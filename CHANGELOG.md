@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.287
+
+- Use the same Library header in Music and Video. Tap the collection shortcuts or swipe between collections.
+
 ## 0.1.286
 
 - Swipe the music mini-player sideways to dismiss the playback queue. Tap Undo to restore the queue at the same song and position.
