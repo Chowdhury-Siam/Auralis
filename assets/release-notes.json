@@ -1,6 +1,12 @@
 {
-  "current": "0.1.286",
+  "current": "0.1.287",
   "releases": [
+    {
+      "version": "0.1.287",
+      "changes": [
+        "Use the same Library header in Music and Video. Tap the collection shortcuts or swipe between collections."
+      ]
+    },
     {
       "version": "0.1.286",
       "changes": [
