@@ -59,7 +59,6 @@ class LibraryLayout extends StatelessWidget {
     this.collectionAction,
     this.searchButton,
     this.onSettings,
-    this.menuKey,
     this.titleKey,
     this.indicatorKey,
     this.reducedMotion = false,
@@ -72,7 +71,7 @@ class LibraryLayout extends StatelessWidget {
   final Widget body;
   final Widget? collectionAction, searchButton;
   final VoidCallback? onSettings;
-  final Key? menuKey, titleKey, indicatorKey;
+  final Key? titleKey, indicatorKey;
   final bool reducedMotion, keyboardOpen;
 
   @override
@@ -83,26 +82,11 @@ class LibraryLayout extends StatelessWidget {
       children: [
         if (!keyboardOpen && MediaQuery.viewInsetsOf(context).bottom == 0) ...[
           _LibraryHeader(
-            toolbar: LibraryToolbar(
-              collection: LibraryCollectionMenu<int>(
-                key: menuKey,
-                titleKey: titleKey,
+            toolbar: _LibraryToolbar(
+              title: _LibraryTitle(
                 title: label,
                 icon: icon,
-                tooltip: 'Library collection: $label',
-                onSelected: onSelected,
-                itemBuilder: (_) => [
-                  for (final (i, (name, symbol)) in collections.indexed)
-                    PopupMenuItem<int>(
-                      value: i,
-                      padding: EdgeInsets.zero,
-                      child: AuralisMenuRow(
-                        title: name,
-                        icon: symbol,
-                        selected: i == index,
-                      ),
-                    ),
-                ],
+                titleKey: titleKey,
               ),
               actions: [
                 ?collectionAction,
@@ -191,14 +175,10 @@ class _LibraryHeader extends StatelessWidget {
   }
 }
 
-class LibraryToolbar extends StatelessWidget {
-  const LibraryToolbar({
-    super.key,
-    required this.collection,
-    required this.actions,
-  });
+class _LibraryToolbar extends StatelessWidget {
+  const _LibraryToolbar({required this.title, required this.actions});
 
-  final Widget collection;
+  final Widget title;
   final List<Widget> actions;
 
   @override
@@ -209,7 +189,7 @@ class LibraryToolbar extends StatelessWidget {
         Expanded(
           child: Align(
             alignment: AlignmentDirectional.centerStart,
-            child: collection,
+            child: title,
           ),
         ),
         if (actions.isNotEmpty) ...[
@@ -706,143 +686,55 @@ class _LibraryCollectionPageState extends State<_LibraryCollectionPage>
   }
 }
 
-class LibraryPageIndicator extends StatelessWidget {
-  const LibraryPageIndicator({
-    super.key,
-    required this.labels,
-    required this.index,
-    required this.onSelected,
-    this.reducedMotion = false,
-    this.compact = false,
-  });
+class _LibraryTitle extends StatelessWidget {
+  const _LibraryTitle({required this.title, required this.icon, this.titleKey});
 
-  final List<String> labels;
-  final int index;
-  final ValueChanged<int> onSelected;
-  final bool reducedMotion;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        for (final (page, label) in labels.indexed)
-          Tooltip(
-            message: 'Show $label',
-            child: Semantics(
-              button: true,
-              selected: index == page,
-              label: '$label, collection ${page + 1} of ${labels.length}',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: () => onSelected(page),
-                child: SizedBox(
-                  width: 32,
-                  height: compact ? 18 : 28,
-                  child: Center(
-                    child: AnimatedContainer(
-                      duration:
-                          reducedMotion ||
-                              MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 180),
-                      width: index == page ? 22 : 8,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(4),
-                        color: index == page
-                            ? colors.primary
-                            : colors.outlineVariant,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// The Music Library collection selector.
-class LibraryCollectionMenu<T> extends StatelessWidget {
-  const LibraryCollectionMenu({
-    super.key,
-    required this.title,
-    required this.icon,
-    required this.tooltip,
-    required this.itemBuilder,
-    required this.onSelected,
-    this.titleKey,
-  });
-
-  final String title, tooltip;
+  final String title;
   final IconData icon;
-  final PopupMenuItemBuilder<T> itemBuilder;
-  final ValueChanged<T> onSelected;
   final Key? titleKey;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final titleSize = MediaQuery.sizeOf(context).width < 480 ? 21.0 : 26.0;
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxWidth < 245;
-        final showIcon = constraints.maxWidth >= 170;
-        return AuralisPopupMenu<T>(
-          tooltip: tooltip,
-          constraints: const BoxConstraints(minWidth: 160, maxWidth: 280),
-          itemBuilder: itemBuilder,
-          onSelected: onSelected,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsetsDirectional.fromSTEB(5, 5, 3, 5),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (showIcon) ...[
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      icon,
-                      size: 20,
-                      color: colors.onPrimaryContainer,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: Text(
-                    title,
-                    key: titleKey,
-                    style: TextStyle(
-                      color: colors.onSurface,
-                      fontSize: compact ? 21 : 26,
-                      height: 1.12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -.6,
-                    ),
+      builder: (context, constraints) => Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsetsDirectional.fromSTEB(5, 5, 3, 5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (constraints.maxWidth >= 170) ...[
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, size: 20, color: colors.onPrimaryContainer),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  key: titleKey,
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontSize: titleSize,
+                    height: 1.12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -.6,
                   ),
                 ),
-                const SizedBox(width: 3),
-                Icon(
-                  Icons.expand_more_rounded,
-                  color: colors.primary,
-                  size: 20,
-                ),
-              ],
+              ),
             ),
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     );
   }
 }
