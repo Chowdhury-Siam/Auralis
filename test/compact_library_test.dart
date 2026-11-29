@@ -21,6 +21,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final settings = MemorySettings()
       ..navigationStyle = AppNavigationStyle.expressive
       ..recentIds = ['saved'];
@@ -51,6 +52,7 @@ void main() {
       final menu = find.byKey(const ValueKey('library-collection-menu'));
       final search = find.byKey(const ValueKey('music-library-search'));
       final searchButton = find.byTooltip('Search Library');
+      final title = find.byKey(const ValueKey('page-title'));
       expect(find.byType(ChoiceChip), findsNothing);
       expect(search, findsNothing);
       expect(searchButton.hitTestable(), findsOneWidget);
@@ -75,7 +77,6 @@ void main() {
         expect(find.byTooltip('Shuffle collection'), findsNothing);
         expect(search, findsNothing);
         expect(searchButton.hitTestable(), findsOneWidget);
-        final title = find.byKey(const ValueKey('page-title'));
         expect(tester.widget<Text>(title).data, collection);
         expect(
           tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
@@ -87,6 +88,26 @@ void main() {
           expect(settings.recentIds, ['saved']);
           expect(tester.takeException(), isNull);
         }
+      }
+      if (size.width == 320) {
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        await tester.pumpAndSettle();
+        for (final collection in [
+          'Artists',
+          'Favorites',
+          'Playlists',
+          'Recently played',
+          'All songs',
+        ]) {
+          final tab = find.byTooltip('Show $collection');
+          expect(tab.hitTestable(), findsOneWidget);
+          await tester.tap(tab);
+          await tester.pumpAndSettle();
+          expect(tester.widget<Text>(title).data, collection);
+          expect(tester.takeException(), isNull, reason: collection);
+        }
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        await tester.pumpAndSettle();
       }
       await tester.tap(searchButton);
       await tester.pumpAndSettle();
