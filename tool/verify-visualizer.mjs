@@ -1,6 +1,7 @@
 // Offline bridge tests. Synthetic tones are test input only, not app playback.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import {butterchurnAudio} from './visualizer-audio-fixture.mjs';
@@ -14,10 +15,12 @@ let presetReads=0, renderCost=0, trigCalls=0;
 const {audio,levels}=butterchurnAudio();
 let lastLevels, lastPreset, lastEquation, lastElapsed;
 const registered = new Map();
-const testPresets={A:{id:'A',baseVals:{zoom:1,wave_scale:1,warp:.1,rot:0},frame_eqs_str:''},
-  B:{id:'B',baseVals:{zoom:1,wave_scale:1,warp:.1,rot:0},frame_eqs_str:''}};
-testPresets['Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix']={
-  id:'excluded',baseVals:{},frame_eqs_str:'',
+const presetA='Martin - charisma', presetB='Martin - acid wiring';
+const removedStock='Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix';
+const testPresets={
+  [presetA]:{id:'A',baseVals:{zoom:1,wave_scale:1,warp:.1,rot:0},frame_eqs_str:''},
+  [presetB]:{id:'B',baseVals:{zoom:1,wave_scale:1,warp:.1,rot:0},frame_eqs_str:''},
+  [removedStock]:{id:'excluded',baseVals:{},frame_eqs_str:''},
 };
 const math=Object.create(Math);
 math.cos=value=>{trigCalls++;return Math.cos(value);};
@@ -150,8 +153,8 @@ assert(Analyzer.current.options.radial);
 assert.equal(Analyzer.current.options.gradient,'classic');
 api.configure({mode:'visualizer',active:true,cycle:true,songMotion:false,cycleSeconds:15,fps:30});
 assert.equal(presetReads,1);
-assert.deepEqual(messages.find(message => message.type==='presets').presets, ['A','B'],
-  'Excluded stock presets must stay out of both the picker and the rotation');
+assert.deepEqual(messages.find(message => message.type==='presets').presets, [presetA,presetB],
+  'Only curated stock presets may appear in the picker and rotation');
 assert.equal(inspectPreset({frame_eqs_str:"a['rot'] = a['time'];"}), 'No authored beat response');
 assert.equal(inspectPreset({baseVals:{wave_a:0,mv_a:0},frame_eqs_str:'a.zoom=a.bass;'}),
   'No visible drawing layer');
@@ -317,6 +320,14 @@ for (let i=0;i<26 && loaded.length===beforeRhythmShift;i++) {
 }
 assert.equal(loaded.length,beforeRhythmShift+1,'A sustained attack-rate change can change the scene');
 
+const beforeBeatEntry=cycleSong('section transition on the next beat');
+hold(quiet,10000);
+hold(accent,2074);
+assert.equal(loaded.length,beforeBeatEntry,'A section can wait briefly for a beat');
+capture(quiet);
+capture(accent);
+assert.equal(loaded.length,beforeBeatEntry+1,'The new scene starts on the next detected attack');
+
 api.configure({cycle:false});
 const beforeDisabled=loaded.length;
 hold(bassTone,10000);
@@ -381,8 +392,8 @@ api.feed(tone(90,90),44100);advance(34);
 assert(scale()>1.005,'A real bass onset must visibly move even a non-reactive preset');
 assert(lastEquation.zoom>1,'Bass attacks must reach preset feedback geometry as well as the compositor');
 assert(lastEquation.warp>.1,'Preset warp must receive the bounded real-audio kick');
-assert.equal(testPresets.A.frame_eqs_str,'','Original preset equations must not be mutated');
-assert(scale()<=1.035,'Master movement must stay restrained and avoid exposed edges');
+assert.equal(testPresets[presetA].frame_eqs_str,'','Original preset equations must not be mutated');
+assert(scale()<=1.065,'A stronger pulse must stay bounded and cover the panel');
 assert(Number(milkStyle.opacity)>quietOpacity,'Louder passages must be visibly distinct');
 for (let i=0;i<90;i++) { api.feed(tone(90,90),44100);advance(34); }
 assert(scale()<1.001,'Held notes must release to a steady view, not keep pumping');
@@ -429,6 +440,24 @@ for (const fps of [20,23,29,30,60,90,100,120,144]) {
     assert(Math.abs(lastEquation.rot)<.0001,'Extra rotation must follow attacks instead of steady volume');
   }
 }
+api.configure({song:'separate percussion accents',fps:30,cycle:false,songMotion:true});
+const percussion=[];
+for (const frequency of [86,1200,6000]) {
+  api.configure({active:false});
+  api.configure({active:true});
+  hold(tone(frequency,16),2000);
+  capture(tone(frequency,100));
+  percussion.push({scale:scale(),...lastEquation});
+}
+const [lowHit,midHit,highHit]=percussion;
+assert(lowHit.scale>1.038 && lowHit.scale>midHit.scale && midHit.scale>highHit.scale,
+  'The panel should visibly bloom on bass, with smaller mid and treble pulses');
+assert(lowHit.zoom>midHit.zoom && midHit.zoom>highHit.zoom,
+  'Bass has the strongest effect on feedback zoom');
+assert(Math.abs(midHit.rot)>Math.abs(lowHit.rot) && Math.abs(midHit.rot)>Math.abs(highHit.rot),
+  'Midrange hits contribute most of the rotation');
+assert(highHit.wave_scale>lowHit.wave_scale,'High percussion accents the waveform');
+
 api.configure({song:'quiet verse after loud chorus',fps:30,cycle:false,songMotion:true});
 hold(tone(86,90),4000);
 hold(tone(86,1),3000);
@@ -541,6 +570,8 @@ const staleRequest=messages.at(-1);
 secondSession.configure({preset:'Imported 1'});
 const currentRequest=messages.at(-1);
 assert.notEqual(staleRequest.ticket,currentRequest.ticket);
+secondSession.configure({preset:removedStock});
+assert.equal(messages.at(-1),currentRequest,'A retired preset cannot cancel a valid load');
 secondSession.deliverPreset(staleRequest.ticket,{id:'stale',baseVals:{}});
 assert.equal(messages.at(-1),currentRequest,'A stale asset cannot overwrite a newer choice');
 assert.equal(receivePreset(secondSession).name,'Imported 1');
@@ -548,7 +579,30 @@ assert.equal(receivePreset(secondSession).name,'Imported 1');
 secondSession.configure({preset:'Imported 2'});
 secondSession.deliverPreset(messages.at(-1).ticket,null);
 assert.equal(messages.at(-1).name,'Imported 1','Missing preset data preserves the current preset');
+secondSession.configure({song:'saved retired preset',cycle:false,preset:removedStock});
+assert.equal(messages.at(-1).name,presetA,'A retired saved preset falls back to the curated default');
 secondSession.destroy();
+
+const packDirectory=`${root}assets/visualizer/projectm`;
+const readJson=path=>JSON.parse(fs.readFileSync(path,'utf8'));
+const pack=readJson(`${packDirectory}/catalog.json`);
+const selected=readJson(`${root}tool/projectm-preset-selection.json`);
+assert(pack.names.length>0);
+assert.deepEqual(pack.names, [...new Set(selected)].sort());
+const pages=fs.readdirSync(packDirectory).filter(name=>/^page-\d+\.json$/.test(name));
+assert.equal(pages.length,Math.ceil(pack.names.length/pack.pageSize));
+const shipped=Array.from({length:pages.length},(_,index)=>{
+  const page=readJson(`${packDirectory}/page-${index}.json`);
+  assert.equal(page.length,Math.min(pack.pageSize,pack.names.length-index*pack.pageSize));
+  return page;
+}).flat();
+const records=shipped.map((preset,index)=>{
+  const name=pack.names[index];
+  assert.equal(inspectPreset(preset),null,`Missing authored audio response for ${name}`);
+  return {name,preset};
+});
+const packVersion=createHash('sha256').update(JSON.stringify(records)).digest('hex').slice(0,16);
+assert.equal(pack.version,packVersion,'Changing the preset catalogue resets saved rotation');
 
 const html=fs.readFileSync(`${root}assets/visualizer/index.html`,'utf8');
 assert.match(html, /#spectrum canvas\s*\{[^}]*width:\s*100%[^}]*height:\s*100%/,
