@@ -1175,10 +1175,7 @@ void main() {
     expect(find.byTooltip('Play queue'), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('library-collection-menu')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('page-title')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
