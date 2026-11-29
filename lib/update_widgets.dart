@@ -7,6 +7,17 @@ import 'external_links.dart';
 import 'updater.dart';
 import 'release_notes.dart';
 
+Future<void> _showUpdateChanges(
+  BuildContext context,
+  AppUpdater updater,
+  ReleaseUpdate release,
+) => showReleaseChanges(
+  context,
+  release.version.toString(),
+  updater.releaseNotes(release),
+  releasePage: updater.releasePage(release),
+);
+
 class UpdateSettings extends StatelessWidget {
   const UpdateSettings({
     super.key,
@@ -123,15 +134,9 @@ class UpdateSettings extends StatelessWidget {
                 },
                 label: const Text('GitHub Releases'),
               ),
-            if (updater.available != null)
+            if (updater.available case final release?)
               TextButton(
-                onPressed: () => showReleaseChanges(
-                  context,
-                  '${updater.available!.version}',
-                  updater.available!.notes.isEmpty
-                      ? 'Release notes are not available for this update.'
-                      : updater.available!.notes,
-                ),
+                onPressed: () => _showUpdateChanges(context, updater, release),
                 child: const Text('What changed'),
               ),
             if (updater.available != null || updater.downloaded != null)
@@ -275,13 +280,7 @@ class _UpdateBannerState extends State<UpdateBanner> {
         runSpacing: 4,
         children: [
           TextButton(
-            onPressed: () => showReleaseChanges(
-              context,
-              version,
-              release.notes.isEmpty
-                  ? 'Release notes are not available for this update.'
-                  : release.notes,
-            ),
+            onPressed: () => _showUpdateChanges(context, updater, release),
             child: const Text('What changed'),
           ),
           if (!hasError)
