@@ -1,5 +1,13 @@
 # Auralis changes
 
+## 0.1.294
+
+- Give Video Home artwork a landscape frame on phones and show the episode thumbnail when available.
+
+## 0.1.293
+
+- Reduce frame drops in Spectrum and Visualizer on Android by adapting drawing resolution and sharing mono audio analysis.
+
 ## 0.1.292
 
 - Give Continue watching a clearer progress display with the saved position and total runtime.
