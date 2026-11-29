@@ -78,191 +78,278 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   Widget build(BuildContext context) => FutureBuilder<MetadataMatch>(
     future: _match,
     builder: (context, snapshot) {
-      final colors = Theme.of(context).colorScheme;
-      final theme = Theme.of(context).textTheme;
-      final data = snapshot.data, title = data?.selected;
-      final waiting = snapshot.connectionState != ConnectionState.done;
-      final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-      final stacked = MediaQuery.sizeOf(context).width < 360 || textScale > 1.5;
-      final details = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title?.title ?? widget.channelName,
-            key: const ValueKey('channel-metadata-title'),
-            style: theme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          if (title != null) ...[
-            if (title.studio?.isNotEmpty == true) ...[
-              const SizedBox(height: 8),
-              Text(title.studio!, style: theme.bodyMedium),
-            ],
-            const SizedBox(height: 8),
-            Text(
-              [
-                if (title.year != null) '${title.year}',
-                if (title.format != null) title.format!.replaceAll('_', ' '),
-                if (title.status != null) title.status!,
-                if (title.rating != null)
-                  '${title.rating!.toStringAsFixed(1)}${title.provider == 'AniList' ? '/100' : '/10'}',
-              ].join(' · '),
-              style: theme.bodyMedium?.copyWith(color: colors.primary),
-            ),
-          ],
-        ],
-      );
+      final data = snapshot.data;
+      final title = data?.selected;
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(22),
           child: Material(
-            color: colors.surfaceContainerLow,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (title?.banner case final String banner)
-                  SizedBox(
-                    height: 150,
-                    child: Stack(
-                      fit: StackFit.expand,
+            color: Theme.of(context).colorScheme.surfaceContainerLow,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final theme = Theme.of(context).textTheme;
+                final colors = Theme.of(context).colorScheme;
+                final largeText =
+                    MediaQuery.textScalerOf(context).scale(16) > 24;
+                final desktop = box.maxWidth >= 780 && !largeText;
+                final stacked = box.maxWidth < 328 || largeText;
+                final banner = title?.banner;
+                final poster = title?.cover == null
+                    ? null
+                    : SizedBox(
+                        width: desktop
+                            ? 126
+                            : stacked
+                            ? 100
+                            : 105,
+                        height: desktop
+                            ? 184
+                            : stacked
+                            ? 145
+                            : 155,
+                        child: _art(title!.cover, poster: true),
+                      );
+                final heading = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title?.title ?? widget.channelName,
+                      key: const ValueKey('channel-metadata-title'),
+                      style:
+                          (desktop ? theme.headlineMedium : theme.headlineSmall)
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    if (title?.studio?.isNotEmpty == true) ...[
+                      const SizedBox(height: 8),
+                      Text(title!.studio!, style: theme.bodyMedium),
+                    ],
+                    if (title != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        [
+                          if (title.year != null) '${title.year}',
+                          if (title.format != null)
+                            title.format!.replaceAll('_', ' '),
+                          if (title.status != null) title.status!,
+                          if (title.rating != null)
+                            '${title.rating!.toStringAsFixed(1)}${title.provider == 'AniList' ? '/100' : '/10'}',
+                        ].join(' · '),
+                        style: theme.bodyMedium?.copyWith(
+                          color: colors.primary,
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+                final information = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        _art(banner),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                colors.surfaceContainerLow,
-                              ],
-                            ),
+                        if (widget.onPlay != null)
+                          FilledButton.icon(
+                            key: const ValueKey('channel-metadata-play'),
+                            onPressed: widget.onPlay,
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            label: const Text('Start'),
+                          ),
+                        TextButton.icon(
+                          key: const ValueKey('channel-metadata-choose'),
+                          onPressed: () => _choose(title),
+                          icon: const Icon(Icons.manage_search_rounded),
+                          label: Text(
+                            title == null ? 'Identify title' : 'Change title',
                           ),
                         ),
                       ],
                     ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (stacked) ...[
-                        if (title?.cover != null) ...[
-                          SizedBox(
-                            width: 100,
-                            height: 145,
-                            child: _art(title!.cover, poster: true),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        details,
-                      ] else
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (title?.cover != null) ...[
-                              SizedBox(
-                                width: 105,
-                                height: 155,
-                                child: _art(title!.cover, poster: true),
-                              ),
-                              const SizedBox(width: 14),
-                            ],
-                            Expanded(child: details),
-                          ],
-                        ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (widget.onPlay != null)
-                            FilledButton.icon(
-                              key: const ValueKey('channel-metadata-play'),
-                              onPressed: widget.onPlay,
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              label: const Text('Start'),
-                            ),
-                          TextButton.icon(
-                            key: const ValueKey('channel-metadata-choose'),
-                            onPressed: () => _choose(title),
-                            icon: const Icon(Icons.manage_search_rounded),
-                            label: Text(
-                              title == null ? 'Identify title' : 'Change title',
-                            ),
-                          ),
-                        ],
+                    if (snapshot.connectionState != ConnectionState.done)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text('Finding title information…'),
+                      )
+                    else if (title == null)
+                      Text(
+                        data?.failed == true
+                            ? 'Title information is unavailable. Your videos are ready to play. Search again when online.'
+                            : 'No confident match. Search and select a title to add its details.',
+                        style: theme.bodySmall,
                       ),
-                      if (waiting) ...[
-                        const SizedBox(height: 4),
-                        const Text('Finding title information…'),
-                      ] else if (title == null)
-                        Text(
-                          data?.failed == true
-                              ? 'Title information is unavailable. Your videos are ready to play. Search again when online.'
-                              : 'No confident match. Search and select a title to add its details.',
-                          style: theme.bodySmall,
-                        ),
-                      if (title != null) ...[
-                        if (title.description.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          Text(
+                    if (title != null) ...[
+                      if (title.description.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 620),
+                          child: Text(
                             title.description,
-                            maxLines: _expanded ? null : 4,
+                            key: const ValueKey('channel-metadata-description'),
+                            maxLines: _expanded ? null : (desktop ? 3 : 4),
                             overflow: _expanded
                                 ? TextOverflow.visible
                                 : TextOverflow.ellipsis,
                             style: theme.bodyMedium?.copyWith(height: 1.45),
                           ),
-                          TextButton.icon(
-                            onPressed: () =>
-                                setState(() => _expanded = !_expanded),
-                            icon: Icon(
-                              _expanded
-                                  ? Icons.expand_less_rounded
-                                  : Icons.expand_more_rounded,
-                            ),
-                            label: Text(_expanded ? 'Show less' : 'Read more'),
+                        ),
+                        TextButton.icon(
+                          onPressed: () =>
+                              setState(() => _expanded = !_expanded),
+                          icon: Icon(
+                            _expanded
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
                           ),
-                        ],
-                        if (title.nativeTitle != null &&
-                            title.nativeTitle != title.title) ...[
-                          const SizedBox(height: 4),
-                          Text(title.nativeTitle!, style: theme.bodySmall),
-                        ],
-                        if (title.episodes != null ||
-                            title.minutes != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            [
-                              if (title.episodes != null)
-                                '${title.episodes} catalogue episodes',
-                              if (title.minutes != null)
-                                '${title.minutes} min${title.format == 'Film' || title.format == 'MOVIE' ? '' : ' / episode'}',
-                            ].join(' · '),
-                          ),
-                        ],
-                        if (title.genres.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final genre in title.genres)
-                                Chip(
-                                  label: Text(genre),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                            ],
-                          ),
-                        ],
+                          label: Text(_expanded ? 'Show less' : 'Read more'),
+                        ),
+                      ],
+                      if (title.nativeTitle != null &&
+                          title.nativeTitle != title.title) ...[
+                        const SizedBox(height: 4),
+                        Text(title.nativeTitle!, style: theme.bodySmall),
+                      ],
+                      if (title.episodes != null || title.minutes != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          [
+                            if (title.episodes != null)
+                              '${title.episodes} catalogue episodes',
+                            if (title.minutes != null)
+                              '${title.minutes} min${title.format == 'Film' || title.format == 'MOVIE' ? '' : ' / episode'}',
+                          ].join(' · '),
+                        ),
+                      ],
+                      if (title.genres.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final genre in title.genres)
+                              Chip(
+                                label: Text(genre),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                          ],
+                        ),
                       ],
                     ],
-                  ),
-                ),
-              ],
+                  ],
+                );
+
+                Widget backdrop(String url) => Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _art(url),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: desktop
+                              ? AlignmentDirectional.centerStart
+                              : Alignment.topCenter,
+                          end: desktop
+                              ? AlignmentDirectional.centerEnd
+                              : Alignment.bottomCenter,
+                          colors: desktop
+                              ? [
+                                  colors.surfaceContainerLow,
+                                  colors.surfaceContainerLow.withValues(
+                                    alpha: .12,
+                                  ),
+                                ]
+                              : [
+                                  Colors.transparent,
+                                  colors.surfaceContainerLow,
+                                ],
+                          stops: desktop ? const [0, .72] : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+
+                if (desktop) {
+                  return Stack(
+                    children: [
+                      if (banner != null)
+                        PositionedDirectional(
+                          key: const ValueKey(
+                            'channel-metadata-desktop-banner',
+                          ),
+                          end: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: box.maxWidth * .43,
+                          child: backdrop(banner),
+                        ),
+                      Align(
+                        alignment: AlignmentDirectional.topStart,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: banner == null ? 860 : box.maxWidth * .64,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(22),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 20,
+                              children: [
+                                ?poster,
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      heading,
+                                      const SizedBox(height: 12),
+                                      information,
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (banner != null)
+                      SizedBox(height: 150, child: backdrop(banner)),
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (poster == null)
+                            heading
+                          else if (stacked) ...[
+                            poster,
+                            const SizedBox(height: 12),
+                            heading,
+                          ] else
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 14,
+                              children: [
+                                poster,
+                                Expanded(child: heading),
+                              ],
+                            ),
+                          const SizedBox(height: 12),
+                          information,
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
