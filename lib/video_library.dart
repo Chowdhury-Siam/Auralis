@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
+import 'app_navigation.dart';
 import 'app_popups.dart';
 import 'app_theme.dart';
 import 'channel_metadata.dart';
