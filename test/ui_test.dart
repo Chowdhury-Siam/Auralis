@@ -273,8 +273,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(player.settings.librarySort, LibrarySort.oldest);
       expect(
-        tester.getTopLeft(find.text('Song -2')).dy,
-        lessThan(tester.getTopLeft(find.text('Song -1')).dy),
+        tester.getTopLeft(find.text('Song -2')).dx,
+        lessThan(tester.getTopLeft(find.text('Song -1')).dx),
       );
       await tester.tap(find.byTooltip('Sort Library'));
       await tester.pumpAndSettle();
@@ -283,8 +283,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        tester.getTopLeft(find.text('Song -1')).dy,
-        lessThan(tester.getTopLeft(find.text('Song -2')).dy),
+        tester.getTopLeft(find.text('Song -1')).dx,
+        lessThan(tester.getTopLeft(find.text('Song -2')).dx),
       );
       player.settings.listening.record(
         const Track(
@@ -305,8 +305,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(player.settings.librarySort, LibrarySort.mostPlayed);
       expect(
-        tester.getTopLeft(find.text('Song -2')).dy,
-        lessThan(tester.getTopLeft(find.text('Song -1')).dy),
+        tester.getTopLeft(find.text('Song -2')).dx,
+        lessThan(tester.getTopLeft(find.text('Song -1')).dx),
       );
       await tester.tap(find.byTooltip('Sort Library'));
       await tester.pumpAndSettle();
