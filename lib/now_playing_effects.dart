@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 /// Artwork-local navigation: one swipe or one wheel burst changes one song.
 class ArtworkTrackSwitcher extends StatefulWidget {
@@ -583,21 +585,25 @@ class _ArtworkMotionState extends State<ArtworkMotion> {
   }
 }
 
-/// The whole mini-player follows a sideways drag, then returns to its place.
+/// The mini-player follows a sideways drag and dismisses on a committed swipe.
 /// Seeking and buttons retain their own gesture recognizers inside the card.
 class PlayerDockMotion extends StatefulWidget {
   const PlayerDockMotion({
     super.key,
     required this.child,
+    required this.identity,
     required this.reducedMotion,
     required this.enabled,
+    required this.onDismiss,
     required this.onExpandStart,
     required this.onExpandUpdate,
     required this.onExpandEnd,
     required this.onExpandCancel,
   });
   final Widget child;
+  final Object identity;
   final bool reducedMotion, enabled;
+  final Future<void> Function() onDismiss;
   final GestureDragStartCallback onExpandStart;
   final GestureDragUpdateCallback onExpandUpdate;
   final GestureDragEndCallback onExpandEnd;
@@ -609,6 +615,8 @@ class PlayerDockMotion extends StatefulWidget {
 class _PlayerDockMotionState extends State<PlayerDockMotion>
     with SingleTickerProviderStateMixin {
   late final _offset = AnimationController.unbounded(vsync: this);
+  double _distance = 0;
+  bool _dismissing = false;
 
   void _returnToRest([double velocity = 0]) {
     if (widget.reducedMotion) {
@@ -625,12 +633,59 @@ class _PlayerDockMotionState extends State<PlayerDockMotion>
     }
   }
 
+  void _settleSwipe(DragEndDetails details, double width) {
+    final velocity = details.primaryVelocity ?? 0;
+    final fling =
+        _distance.abs() >= math.min(48, width * .14) &&
+        velocity.abs() >= 900 &&
+        velocity.sign == _distance.sign;
+    if (_distance.abs() >= width * .52 || fling) {
+      unawaited(_dismiss(_distance.sign, width));
+    } else {
+      _returnToRest(velocity);
+    }
+  }
+
+  Future<void> _dismiss(double direction, double width) async {
+    if (_dismissing) return;
+    final identity = widget.identity;
+    final target =
+        direction * ((MediaQuery.sizeOf(context).width + width) / 2 + 12);
+    setState(() => _dismissing = true);
+    try {
+      if (widget.reducedMotion) {
+        _offset.value = target;
+      } else {
+        await _offset
+            .animateTo(
+              target,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            )
+            .orCancel;
+      }
+      if (mounted && widget.enabled && widget.identity == identity) {
+        await widget.onDismiss();
+      }
+    } on TickerCanceled {
+      // The dock was replaced or the gesture became unavailable.
+    } finally {
+      if (mounted) {
+        _offset.value = 0;
+        setState(() => _dismissing = false);
+      }
+    }
+  }
+
   @override
   void didUpdateWidget(PlayerDockMotion oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.enabled || widget.reducedMotion != oldWidget.reducedMotion) {
+    if (!widget.enabled ||
+        widget.identity != oldWidget.identity ||
+        widget.reducedMotion != oldWidget.reducedMotion) {
       _offset.stop();
       _offset.value = 0;
+      _distance = 0;
     }
   }
 
@@ -642,35 +697,59 @@ class _PlayerDockMotionState extends State<PlayerDockMotion>
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) => GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      dragStartBehavior: DragStartBehavior.down,
-      onHorizontalDragStart: widget.enabled ? (_) => _offset.stop() : null,
-      onHorizontalDragUpdate: widget.enabled
-          ? (details) {
-              _offset.value = (_offset.value + details.delta.dx).clamp(
-                -box.maxWidth * .92,
-                box.maxWidth * .92,
-              );
-            }
-          : null,
-      onHorizontalDragEnd: widget.enabled
-          ? (details) => _returnToRest(details.primaryVelocity ?? 0)
-          : null,
-      onHorizontalDragCancel: widget.enabled ? _returnToRest : null,
-      onVerticalDragStart: widget.enabled ? widget.onExpandStart : null,
-      onVerticalDragUpdate: widget.enabled ? widget.onExpandUpdate : null,
-      onVerticalDragEnd: widget.enabled ? widget.onExpandEnd : null,
-      onVerticalDragCancel: widget.enabled ? widget.onExpandCancel : null,
-      child: AnimatedBuilder(
-        animation: _offset,
-        child: widget.child,
-        builder: (context, child) => Transform.translate(
-          key: const ValueKey('mini-player-drag'),
-          offset: Offset(_offset.value, 0),
-          child: child,
+    builder: (context, box) {
+      final enabled = widget.enabled && !_dismissing;
+      return Semantics(
+        container: true,
+        explicitChildNodes: true,
+        customSemanticsActions: enabled
+            ? {
+                const CustomSemanticsAction(
+                  label: 'Dismiss playback queue',
+                ): () =>
+                    unawaited(_dismiss(1, box.maxWidth)),
+              }
+            : null,
+        child: IgnorePointer(
+          ignoring: _dismissing,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            dragStartBehavior: DragStartBehavior.down,
+            onHorizontalDragStart: enabled
+                ? (_) {
+                    _offset.stop();
+                    _distance = 0;
+                  }
+                : null,
+            onHorizontalDragUpdate: enabled
+                ? (details) {
+                    _distance += details.delta.dx;
+                    _offset.value = (_offset.value + details.delta.dx).clamp(
+                      -box.maxWidth * .92,
+                      box.maxWidth * .92,
+                    );
+                  }
+                : null,
+            onHorizontalDragEnd: enabled
+                ? (details) => _settleSwipe(details, box.maxWidth)
+                : null,
+            onHorizontalDragCancel: enabled ? _returnToRest : null,
+            onVerticalDragStart: enabled ? widget.onExpandStart : null,
+            onVerticalDragUpdate: enabled ? widget.onExpandUpdate : null,
+            onVerticalDragEnd: enabled ? widget.onExpandEnd : null,
+            onVerticalDragCancel: enabled ? widget.onExpandCancel : null,
+            child: AnimatedBuilder(
+              animation: _offset,
+              child: widget.child,
+              builder: (context, child) => Transform.translate(
+                key: const ValueKey('mini-player-drag'),
+                offset: Offset(_offset.value, 0),
+                child: child,
+              ),
+            ),
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
