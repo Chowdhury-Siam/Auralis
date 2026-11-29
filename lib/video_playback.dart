@@ -173,7 +173,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
   Timer? _startupTimeout, _foregroundCheck;
   Future<void>? _lifecyclePause;
   bool _resumePlaying = false, _recovering = false, _openingShouldPlay = false;
-  bool _waitingForVideo = false;
+  bool _waitingForVideo = true;
   Duration? _interruptedPosition;
   DateTime? _sleepAt;
   String? _error;
@@ -400,7 +400,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
       unawaited(_retry(position: position, play: play));
       return;
     }
-    if (_waitingForVideo || _opening || play) {
+    if ((Platform.isAndroid && _waitingForVideo) || _opening || play) {
       final opening = _openingTask;
       final initialPosition = _position;
       _foregroundCheck = Timer(const Duration(seconds: 12), () {
@@ -413,7 +413,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
         }
         final stalled =
             _opening ||
-            _waitingForVideo ||
+            (Platform.isAndroid && _waitingForVideo) ||
             _error != null ||
             (play &&
                 !widget.music.audio.playing &&
@@ -575,11 +575,13 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _chapterReadGeneration++;
     _skipStart = _autoSkipEnd = null;
     _secondarySubtitle = 'no';
+    _waitingForVideo = true;
     _armVideoStartupTimeout();
     _changed();
     unawaited(_applyOrientation());
     try {
       await _trackUpdates;
+      if (!_canPlay) return;
       if (!_source.canPlay) {
         throw const FormatException('Choose a Telegram or local video.');
       }
@@ -587,11 +589,15 @@ class _VideoPlaybackState extends State<VideoPlayback>
         final video = _video =
             widget.createController?.call() ?? _createController();
         final player = _player = video.player;
+        setState(() {});
         _subscriptions.addAll([
           // libmpv also logs recoverable decoder and network errors during
           // playback. Show Retry only when the active file actually aborts.
           _native.playbackErrors.listen((_) {
             if (_acceptVideoParams) _setError('The video could not be played.');
+          }),
+          _native.playbackStarts.listen((_) {
+            if (_acceptVideoParams && _canPlay) _videoStarted();
           }),
           widget.proxy.errors.listen((_) {
             if (_source.telegram != null) {
@@ -618,11 +624,6 @@ class _VideoPlaybackState extends State<VideoPlayback>
           if (Platform.isAndroid)
             player.stream.videoParams.listen((_) {
               if (!_acceptVideoParams || !_canPlay) return;
-              if (!player.state.playing &&
-                  (player.state.width ?? 0) > 0 &&
-                  (player.state.height ?? 0) > 0) {
-                _videoStarted();
-              }
               unawaited(_applyOrientation());
             }),
           player.stream.duration.listen((duration) {
@@ -633,12 +634,6 @@ class _VideoPlaybackState extends State<VideoPlayback>
           }),
           player.stream.position.listen((position) {
             _recordWatching(position);
-            if (_acceptVideoParams &&
-                position > Duration.zero &&
-                _waitingForVideo) {
-              _videoStarted();
-              unawaited(_applyOrientation());
-            }
             if (position > Duration.zero &&
                 !_opening &&
                 player.state.playing &&
@@ -784,6 +779,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
           throw const FormatException('This Telegram video is unavailable.');
         }
         _queue[_index] = source = VideoSource.telegram(restored);
+        _changed();
       }
       final track = source.telegram;
       final local = offline ?? source.uri;
@@ -836,12 +832,12 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _waitingForVideo = false;
     _startupTimeout?.cancel();
     _changed();
+    unawaited(_applyOrientation());
   }
 
   void _armVideoStartupTimeout() {
     _startupTimeout?.cancel();
     if (!Platform.isAndroid) return;
-    _waitingForVideo = true;
     if (_appInBackground && !_pip && !_data.background) return;
     _startupTimeout = Timer(const Duration(seconds: 45), () {
       _setError('The video took too long to start. Try again.');
@@ -1481,24 +1477,31 @@ class _VideoPlaybackState extends State<VideoPlayback>
       body: video == null
           ? ListenableBuilder(
               listenable: _changes,
-              builder: (context, _) => SafeArea(
-                child: Stack(
-                  children: [
-                    Center(
-                      child: _error == null
-                          ? const CircularProgressIndicator()
-                          : _failure(context),
+              builder: (context, _) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  _openingPreview(),
+                  SafeArea(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Center(
+                          child: _error == null
+                              ? const CircularProgressIndicator()
+                              : _failure(context),
+                        ),
+                        PositionedDirectional(
+                          start: 12,
+                          top: 6,
+                          child: BackButton(
+                            onPressed: widget.onBack,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                      ],
                     ),
-                    PositionedDirectional(
-                      start: 12,
-                      top: 6,
-                      child: BackButton(
-                        onPressed: widget.onBack,
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             )
           : Video(
@@ -1549,6 +1552,25 @@ class _VideoPlaybackState extends State<VideoPlayback>
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _openingPreview() {
+    if (!_waitingForVideo || _error != null) return const SizedBox.shrink();
+    final track = _source.telegram;
+    final bytes =
+        widget.telegram.cachedVideoThumbnail(track?.coverFileId) ??
+        track?.coverPreview;
+    if (bytes == null) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: Image.memory(
+        bytes,
+        key: const ValueKey('video-opening-preview'),
+        fit: _fit.boxFit,
+        cacheWidth: 480,
+        excludeFromSemantics: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
       ),
     );
   }
