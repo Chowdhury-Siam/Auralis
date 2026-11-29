@@ -116,7 +116,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   Future<bool>? _browseFolderLoad;
   int _tab = 0;
   int _libraryCollection = 0;
-  static const _collections = [LocalMediaView.videos, LocalMediaView.history];
+  static final _collections = [
+    (LocalMediaView.videos.label, Icons.video_library_rounded),
+    (LocalMediaView.history.label, Icons.history_rounded),
+  ];
   bool _openingPlayer = false, _videoMinimized = false;
   List<VideoSource>? _playbackSources;
   int _playbackIndex = 0, _playbackSelection = 0;
@@ -658,7 +661,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           size.width < 1180 ? 16 : 30,
-          _tab == 2 || (_tab == 1 && (!_showSearchChannel || _library == null))
+          _tab == 1 && (!_showSearchChannel || _library == null)
               ? 6
               : size.height < 560
               ? 12
@@ -800,56 +803,28 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
 
   Widget _videoLibrary(BuildContext context) {
     final settings = widget.music.settings;
-    final colors = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Scaffold consumes body insets; read them above the Scaffold.
-        if (MediaQuery.viewInsetsOf(this.context).bottom == 0)
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              if (MediaQuery.sizeOf(context).width < 900 &&
-                  widget.onSettings != null)
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: IconButton.filledTonal(
-                    tooltip: 'Settings',
-                    style: IconButton.styleFrom(
-                      backgroundColor: colors.primaryContainer,
-                      foregroundColor: colors.onPrimaryContainer,
-                    ),
-                    onPressed: widget.onSettings,
-                    icon: const Icon(Icons.settings_outlined, size: 20),
-                  ),
-                ),
-              LibraryPageIndicator(
-                key: const ValueKey('video-library-indicator'),
-                labels: [for (final view in _collections) view.label],
-                index: _libraryCollection,
-                onSelected: _selectVideoCollection,
-                reducedMotion: settings.reducedMotion,
-                compact: true,
-              ),
-            ],
-          ),
-        Expanded(
-          child: LibraryCollectionPager(
-            key: const ValueKey('video-library-pager'),
-            index: _libraryCollection,
-            count: _collections.length,
-            reducedMotion: settings.reducedMotion,
-            onChanged: _selectVideoCollection,
-            itemBuilder: (context, index) => switch (_collections[index]) {
-              LocalMediaView.history => _videoHistory(
-                context,
-                active: index == _libraryCollection,
-              ),
-              _ => _browser(context),
-            },
-          ),
-        ),
-      ],
+    return LibraryLayout(
+      // Scaffold consumes body insets; read them above the Scaffold.
+      keyboardOpen: MediaQuery.viewInsetsOf(this.context).bottom > 0,
+      collections: _collections,
+      index: _libraryCollection,
+      onSelected: _selectVideoCollection,
+      onSettings: MediaQuery.sizeOf(context).width < 900
+          ? widget.onSettings
+          : null,
+      titleKey: const ValueKey('page-title'),
+      indicatorKey: const ValueKey('video-library-indicator'),
+      reducedMotion: settings.reducedMotion,
+      body: LibraryCollectionPager(
+        key: const ValueKey('video-library-pager'),
+        index: _libraryCollection,
+        count: _collections.length,
+        onChanged: _selectVideoCollection,
+        reducedMotion: settings.reducedMotion,
+        itemBuilder: (context, index) => index == 0
+            ? _browser(context)
+            : _videoHistory(context, active: index == _libraryCollection),
+      ),
     );
   }
 
