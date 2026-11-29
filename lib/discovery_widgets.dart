@@ -240,41 +240,49 @@ class InlineSearchField extends StatelessWidget {
   final VoidCallback? onCleared;
 
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(
-        child: TextField(
-          key: fieldKey,
-          controller: controller,
-          focusNode: focusNode,
-          textInputAction: TextInputAction.search,
-          onChanged: onChanged,
-          onSubmitted: onSubmitted,
-          decoration: InputDecoration(
-            hintText: hint,
-            enabledBorder: auralisFieldBorder(radius: 24),
-            focusedBorder: auralisFieldBorder(
-              radius: 24,
-              side: BorderSide(color: Theme.of(context).colorScheme.primary),
-            ),
-            prefixIcon: const Icon(Icons.search_rounded, size: 20),
-            contentPadding: const EdgeInsets.symmetric(vertical: 12),
-            suffixIcon: controller.text.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: clearTooltip,
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    onPressed: () {
-                      controller.clear();
-                      onCleared?.call();
-                    },
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 720),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: fieldKey,
+              controller: controller,
+              focusNode: focusNode,
+              textInputAction: TextInputAction.search,
+              onChanged: onChanged,
+              onSubmitted: onSubmitted,
+              decoration: InputDecoration(
+                hintText: hint,
+                enabledBorder: auralisFieldBorder(radius: 24),
+                focusedBorder: auralisFieldBorder(
+                  radius: 24,
+                  side: BorderSide(
+                    color: Theme.of(context).colorScheme.primary,
                   ),
+                ),
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                suffixIcon: controller.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: clearTooltip,
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          controller.clear();
+                          onCleared?.call();
+                        },
+                      ),
+              ),
+            ),
           ),
-        ),
+          const SizedBox(width: 4),
+          TextButton(onPressed: onClose, child: const Text('Cancel')),
+        ],
       ),
-      const SizedBox(width: 4),
-      TextButton(onPressed: onClose, child: const Text('Cancel')),
-    ],
+    ),
   );
 }
 
