@@ -1,6 +1,18 @@
 {
-  "current": "0.1.292",
+  "current": "0.1.294",
   "releases": [
+    {
+      "version": "0.1.294",
+      "changes": [
+        "Give Video Home artwork a landscape frame on phones and show the episode thumbnail when available."
+      ]
+    },
+    {
+      "version": "0.1.293",
+      "changes": [
+        "Reduce frame drops in Spectrum and Visualizer on Android by adapting drawing resolution and sharing mono audio analysis."
+      ]
+    },
     {
       "version": "0.1.292",
       "changes": [
