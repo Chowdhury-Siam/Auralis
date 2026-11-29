@@ -2411,7 +2411,6 @@ class _PlayerShellState extends State<PlayerShell>
               onPressed: _openLibrarySearch,
             ),
       onSettings: _mobileNavigation ? () => _navigate(_Page.settings) : null,
-      menuKey: const ValueKey('library-collection-menu'),
       titleKey: const ValueKey('page-title'),
       indicatorKey: const ValueKey('music-library-indicator'),
       reducedMotion: settings.reducedMotion,
