@@ -147,14 +147,28 @@ extension _VideoHome on _TelegramVideoViewState {
       excludeFromSemantics: true,
     );
     if (source == null) return cinema;
-    final artwork = _historyArtwork(source, fallback: cinema) ?? cinema;
-    return _homeSeriesArtwork(source, fallback: artwork);
+    const decodeSize = 1200;
+    final seriesArt = _homeSeriesArtwork(
+      source,
+      fallback: cinema,
+      decodeSize: decodeSize,
+      fit: BoxFit.contain,
+    );
+    return _historyArtwork(
+          source,
+          fallback: seriesArt,
+          decodeSize: decodeSize,
+          fit: BoxFit.contain,
+          preferPreview: false,
+        ) ??
+        seriesArt;
   }
 
   Widget _homeSeriesArtwork(
     VideoSource source, {
     required Widget fallback,
     int? decodeSize,
+    BoxFit fit = BoxFit.cover,
   }) {
     final channelId = int.tryParse(source.channelId ?? '');
     final repository = widget.channelMetadata;
@@ -167,6 +181,7 @@ extension _VideoHome on _TelegramVideoViewState {
       knownMatch: library?.channel.id == channelId ? library?.metadata : null,
       fallback: fallback,
       decodeSize: decodeSize,
+      fit: fit,
     );
   }
 
@@ -403,6 +418,7 @@ class _VideoHomeSeriesArtwork extends StatefulWidget {
     required this.knownMatch,
     required this.fallback,
     this.decodeSize,
+    required this.fit,
   });
 
   final int channelId;
@@ -411,6 +427,7 @@ class _VideoHomeSeriesArtwork extends StatefulWidget {
   final Future<MetadataMatch>? knownMatch;
   final Widget fallback;
   final int? decodeSize;
+  final BoxFit fit;
 
   @override
   State<_VideoHomeSeriesArtwork> createState() =>
@@ -450,6 +467,7 @@ class _VideoHomeSeriesArtworkState extends State<_VideoHomeSeriesArtwork> {
               repository: widget.repository,
               url: cover,
               decodeSize: widget.decodeSize,
+              fit: widget.fit,
               fallback: widget.fallback,
             );
       if (banner == null || banner == cover) return poster;
@@ -458,6 +476,7 @@ class _VideoHomeSeriesArtworkState extends State<_VideoHomeSeriesArtwork> {
         repository: widget.repository,
         url: banner,
         decodeSize: widget.decodeSize,
+        fit: widget.fit,
         fallback: poster,
       );
     },
@@ -481,6 +500,7 @@ class _VideoSpotlight extends StatelessWidget {
   final bool connected;
   final Widget artwork;
   final VoidCallback? onPressed;
+  static const _background = Color(0xFF17111E);
 
   @override
   Widget build(BuildContext context) {
@@ -510,59 +530,80 @@ class _VideoSpotlight extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(26),
       child: ColoredBox(
-        color: const Color(0xFF17111E),
+        color: _background,
         child: LayoutBuilder(
           builder: (context, box) {
             final wide = box.maxWidth >= 670;
+            final artworkHeight = !wide && source != null
+                ? math.min(box.maxWidth * 9 / 16, 250.0)
+                : null;
             return ConstrainedBox(
               constraints: BoxConstraints(minHeight: wide ? 358 : 308),
               child: Stack(
                 alignment: AlignmentDirectional.bottomStart,
                 children: [
-                  Positioned.fill(
-                    child: ExcludeSemantics(
-                      child: wide && source != null
-                          ? Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: FractionallySizedBox(
-                                widthFactor: .67,
-                                heightFactor: 1,
-                                child: artwork,
-                              ),
-                            )
-                          : artwork,
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: wide
-                              ? AlignmentDirectional.centerStart
-                              : Alignment.topCenter,
-                          end: wide
-                              ? AlignmentDirectional.centerEnd
-                              : Alignment.bottomCenter,
-                          colors: wide
-                              ? const [
-                                  Color(0xFF17111E),
-                                  Color(0xF217111E),
-                                  Color(0x4017111E),
-                                ]
-                              : const [
-                                  Color(0x2017111E),
-                                  Color(0xC717111E),
-                                  Color(0xFF17111E),
-                                ],
-                          stops: wide ? const [0, .52, 1] : const [0, .52, .94],
+                  PositionedDirectional(
+                    top: 0,
+                    start: 0,
+                    end: 0,
+                    bottom: artworkHeight == null ? 0 : null,
+                    height: artworkHeight,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ExcludeSemantics(
+                          child: wide && source != null
+                              ? Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: FractionallySizedBox(
+                                    widthFactor: .67,
+                                    heightFactor: 1,
+                                    child: artwork,
+                                  ),
+                                )
+                              : artwork,
                         ),
-                      ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: wide
+                                  ? AlignmentDirectional.centerStart
+                                  : Alignment.topCenter,
+                              end: wide
+                                  ? AlignmentDirectional.centerEnd
+                                  : Alignment.bottomCenter,
+                              colors: wide
+                                  ? const [
+                                      _background,
+                                      Color(0xF217111E),
+                                      Color(0x4017111E),
+                                    ]
+                                  : artworkHeight != null
+                                  ? const [
+                                      Color(0x0017111E),
+                                      Color(0x1017111E),
+                                      _background,
+                                    ]
+                                  : const [
+                                      Color(0x2017111E),
+                                      Color(0xC717111E),
+                                      _background,
+                                    ],
+                              stops: wide
+                                  ? const [0, .52, 1]
+                                  : artworkHeight != null
+                                  ? const [0, .76, 1]
+                                  : const [0, .52, .94],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   Padding(
                     padding: EdgeInsetsDirectional.fromSTEB(
                       wide ? 38 : 20,
-                      wide ? 48 : 92,
+                      artworkHeight ?? (wide ? 48 : 92),
                       wide ? 38 : 20,
                       wide ? 32 : 20,
                     ),
