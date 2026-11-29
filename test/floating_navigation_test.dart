@@ -271,8 +271,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Home'));
     await tester.pumpAndSettle();
-    const rightEdge = 1920 - 26;
-    expect(tester.getRect(find.byType(DiscoveryHero)).right, rightEdge);
+    final workspaceLeft = tester.getRect(find.byType(AppSidebar)).right;
+    final rightEdge = (workspaceLeft + 1920 + 1480) / 2 - 26;
+    final hero = tester.getRect(find.byType(DiscoveryHero));
+    final statsBounds = tester.getRect(
+      find.byKey(const ValueKey('home-live-listening-stats')),
+    );
+    expect(statsBounds.left, greaterThan(hero.right));
+    expect(statsBounds.right, rightEdge);
     await tester.tap(find.byTooltip('Browse'));
     await tester.pumpAndSettle();
     final searchButton = find.byTooltip('Search channels');
@@ -285,6 +291,15 @@ void main() {
     await tester.tap(searchButton);
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+    await tester.tap(find.byTooltip('Library'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Show All songs'));
+    await tester.pumpAndSettle();
+    final trackPositions = [
+      for (final track in tracks)
+        tester.getTopLeft(find.byKey(ValueKey('track-title-${track.id}'))),
+    ];
+    expect(trackPositions.map((position) => position.dx).toSet(), hasLength(2));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
