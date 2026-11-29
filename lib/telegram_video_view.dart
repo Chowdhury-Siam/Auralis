@@ -839,7 +839,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         data: settings.videoPlayback,
         save: settings.save,
         telegram: _telegram,
-        historyArtwork: _historyArtwork,
+        historyArtwork: (source) =>
+            _historyArtwork(source, decodeSize: videoRowDecodeSize(context)),
         channelMetadata: widget.channelMetadata,
         lookupDuration: _lookupVideoDuration,
         embedded: true,
@@ -904,27 +905,44 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     ),
   );
 
-  Widget? _historyArtwork(VideoSource source, {Widget? fallback}) {
+  Widget? _historyArtwork(
+    VideoSource source, {
+    Widget? fallback,
+    int? decodeSize,
+  }) {
     final reference = source.telegram;
     if (!_telegram.ready || reference == null) return null;
     final video = _library?.videos[reference.id] ?? reference;
+    Widget artwork(Track track) => _videoArtwork(
+      track,
+      fallback: fallback,
+      decodeSize: decodeSize,
+      preferPreview: true,
+    );
     if (video.fileId != null || video.coverFileId != null) {
-      return _videoArtwork(video, fallback: fallback);
+      return artwork(video);
     }
     return FutureBuilder<Track?>(
       future: _telegram.videoArtworkTrack(video),
-      builder: (context, snapshot) =>
-          _videoArtwork(snapshot.data ?? video, fallback: fallback),
+      builder: (context, snapshot) => artwork(snapshot.data ?? video),
     );
   }
 
-  Widget _videoArtwork(Track video, {bool watched = false, Widget? fallback}) {
+  Widget _videoArtwork(
+    Track video, {
+    bool watched = false,
+    Widget? fallback,
+    int? decodeSize,
+    bool preferPreview = false,
+  }) {
     final artwork = _VideoArtwork(
       telegram: _telegram,
       title: video.title,
       fileId: video.coverFileId,
       preview: video.coverPreview,
       fallback: fallback,
+      decodeSize: decodeSize,
+      preferPreview: preferPreview,
     );
     if (!watched) return artwork;
     return ColorFiltered(
@@ -934,6 +952,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   }
 
   Widget _browser(BuildContext context) {
+    final decodeSize = videoRowDecodeSize(context);
     final searching = _tab == 1;
     final results = _library;
     final videos =
@@ -956,6 +975,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                 repository: repository,
                 url: cover,
                 poster: true,
+                decodeSize: decodeSize,
                 fallback: placeholder,
               );
             },
@@ -1038,6 +1058,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                         video,
                         watched: watched,
                         fallback: episodeFallback,
+                        decodeSize: decodeSize,
                       ),
                       offline: (media: _telegram.offline, id: video.id),
                       trailing: Row(
@@ -1112,6 +1133,8 @@ class _VideoArtwork extends StatelessWidget {
     required this.fileId,
     required this.preview,
     this.fallback,
+    this.decodeSize,
+    this.preferPreview = false,
     this.placeholderIcon = Icons.movie_outlined,
   });
 
@@ -1120,32 +1143,41 @@ class _VideoArtwork extends StatelessWidget {
   final int? fileId;
   final Uint8List? preview;
   final Widget? fallback;
+  final int? decodeSize;
+  final bool preferPreview;
   final IconData placeholderIcon;
 
   @override
   Widget build(BuildContext context) {
-    final placeholder = _VideoArtworkPlaceholder(placeholderIcon);
+    final placeholder =
+        this.fallback ?? _VideoArtworkPlaceholder(placeholderIcon);
     final preview = this.preview;
     final thumbnail = fileId;
-    final fallback =
-        this.fallback ??
-        (preview == null
-            ? placeholder
-            : Image.memory(
-                preview,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => placeholder,
-              ));
+    final fallback = preview != null && (this.fallback == null || preferPreview)
+        ? Image.memory(
+            preview,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => placeholder,
+          )
+        : placeholder;
     return thumbnail == null
         ? fallback
         : FutureBuilder<Uint8List?>(
+            key: ValueKey(thumbnail),
             future: telegram.videoThumbnail(thumbnail, title),
+            initialData: telegram.cachedVideoThumbnail(thumbnail),
             builder: (context, snapshot) => snapshot.data == null
                 ? fallback
-                : Image.memory(
-                    snapshot.data!,
+                : Image(
+                    image: ResizeImage(
+                      MemoryImage(snapshot.data!),
+                      width: decodeSize ?? 480,
+                      height: decodeSize,
+                      policy: decodeSize == null
+                          ? ResizeImagePolicy.exact
+                          : ResizeImagePolicy.fit,
+                    ),
                     fit: BoxFit.cover,
-                    cacheWidth: 480,
                     errorBuilder: (_, _, _) => fallback,
                   ),
           );
