@@ -250,6 +250,7 @@ class _VideoHistoryRow extends StatelessWidget {
             repository: repository!,
             url: title!.cover,
             poster: true,
+            decodeSize: videoRowDecodeSize(context),
           )
         : artwork ?? VideoSourcePreview(source);
     return Material(
