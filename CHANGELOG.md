@@ -1,5 +1,14 @@
 # Auralis changes
 
+## 0.1.289
+
+- Improve desktop layouts for Music and Video Home, Browse, Library, and Settings.
+- Show series details beside the artwork and display more episodes and songs per row on wide windows.
+
+## 0.1.288
+
+- Load release notes in What changed before installing an update, including when the GitHub API is unavailable.
+
 ## 0.1.287
 
 - Use the same Library header in Music and Video. Tap the collection shortcuts or swipe between collections.
