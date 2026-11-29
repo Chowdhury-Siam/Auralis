@@ -458,10 +458,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Library'));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('library-collection-menu')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('page-title')), findsOneWidget);
       expect(find.byType(AppNavigation), findsOneWidget);
       await tester.tap(find.byTooltip('Browse'));
       await tester.pumpAndSettle();
@@ -476,9 +473,7 @@ void main() {
       settings.recentIds = ['saved'];
       player.refreshSettings();
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('library-collection-menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Recently played').last);
+      await tester.tap(find.byTooltip('Show Recently played'));
       await tester.pumpAndSettle();
       expect(find.text('Clear history'), findsNothing);
       expect(settings.recentIds, ['saved']);
