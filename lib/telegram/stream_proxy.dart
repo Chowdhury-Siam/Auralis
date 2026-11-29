@@ -340,6 +340,7 @@ class TelegramStreamProxy {
         await current(_download(fileId, range.start, range.length));
       }
       var offset = range.start, downloadEnd = range.start;
+      var availableEnd = range.start;
       var retried = false;
       var deadline = DateTime.now().add(stallTimeout);
       Future<void> fillWindow() async {
@@ -365,10 +366,14 @@ class TelegramStreamProxy {
             continue;
           }
         }
-        // Check TDLib before moving the download offset. The next episode
-        // may already have this range, even if its download was parked.
-        final available = await current(_downloaded(fileId, offset));
-        if (!active()) break;
+        // TDLib reports a contiguous prefix. Reuse its end across video
+        // cache pages within this request, and recheck after a seek or miss.
+        if (cache == null || offset >= availableEnd) {
+          final downloaded = await current(_downloaded(fileId, offset));
+          if (!active()) break;
+          availableEnd = offset + max(0, downloaded);
+        }
+        final available = availableEnd - offset;
         if (cache != null &&
             (available <= 0 && offset >= downloadEnd ||
                 offset < downloadEnd &&
@@ -401,6 +406,7 @@ class TelegramStreamProxy {
         } catch (_) {
           if (cache == null || retried || !active()) rethrow;
           retried = true;
+          availableEnd = offset;
           await fillWindow();
           continue;
         }
