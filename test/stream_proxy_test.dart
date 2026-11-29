@@ -241,6 +241,47 @@ void main() {
   );
 
   test(
+    'adjacent and overlapping startup bytes survive a cold reopen',
+    () async {
+      final fixture = await _VideoRanges.create();
+      final episode = _episode(1, remoteFileUniqueId: 'split-media');
+      final uri = await fixture.proxy.uri(episode);
+      for (final (start, end) in [
+        (200, 399),
+        (0, 199),
+        (300, 499),
+        (500, 519),
+      ]) {
+        expect(
+          await fixture.read(uri, start, end),
+          _VideoRanges.bytes(start, end - start + 1),
+        );
+        // Wait for this page's best-effort write before requesting more bytes.
+        final key = fixture.cache.keyFor(episode);
+        expect(
+          await fixture.cache.read(key, end, 1),
+          _VideoRanges.bytes(end, 1),
+        );
+      }
+      await fixture.proxy.close();
+      await fixture.cache.close();
+
+      final restarted = _VideoRanges(fixture.cache.file.parent, 512);
+      addTearDown(() async {
+        restarted.client.close(force: true);
+        await restarted.proxy.close();
+        await restarted.cache.close();
+      });
+      final reopened = await restarted.proxy.uri(episode);
+      expect(
+        await restarted.read(reopened, 0, 519),
+        _VideoRanges.bytes(0, 520),
+      );
+      expect(restarted.calls, isEmpty);
+    },
+  );
+
+  test(
     'Telegram shutdown keeps the resume cache and logout clears it',
     () async {
       final directory = await Directory.systemTemp.createTemp(
