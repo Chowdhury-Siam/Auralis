@@ -300,6 +300,98 @@ void main() {
     );
   }
 
+  testWidgets('Recently opened restores saved thumbnails and series art', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final metadata = _BrowseMetadata(channel.id);
+    final fullThumbnail = Completer<Uint8List?>();
+    final fullImage = File('test/fixtures/cover.png').readAsBytesSync();
+    final preview = File('test/fixtures/theme-orange.png').readAsBytesSync();
+    Json episode(int id, {int? thumbnail}) {
+      final message = post(id, 'Saved episode $id.mp4');
+      final video = message['content']['video'] as Json;
+      if (thumbnail != null) {
+        video['thumbnail'] = {
+          'file': {'id': thumbnail},
+        };
+        video['minithumbnail'] = {'data': base64Encode(preview)};
+      }
+      return message;
+    }
+
+    final td = FakeTd()
+      ..onRequest = (request) async =>
+          switch ((request['@type'], request['message_id'])) {
+            ('getMessage', 70) => episode(70, thumbnail: 93),
+            ('getMessage', 71) => episode(71, thumbnail: 92),
+            ('getMessage', 72) => episode(72),
+            _ => null,
+          };
+    final telegram = _ThumbnailTelegram(td, fullThumbnail.future)
+      ..state = 'authorizationStateReady';
+    final settings = MemorySettings()..defaultInterface = AppInterface.video;
+    VideoSource saved(int id) => VideoSource.restore({
+      'title': 'Saved episode $id',
+      'message': '${channel.id}:$id',
+      'channel': channel.title,
+    })!;
+    final local = VideoSource.file(Uri.file('/movies/Local.mp4'), 'Local');
+    for (final source in [local, saved(72), saved(71), saved(70)]) {
+      settings.videoPlayback.recordVideo(source);
+      settings.videoPlayback.rememberDuration(
+        source,
+        const Duration(seconds: 90),
+      );
+    }
+
+    final player = PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy(telegram.request),
+      settings,
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await player.shutdown();
+      await telegram.shutdown();
+      metadata.close();
+    });
+    await tester.pumpWidget(
+      AuralisApp(player: player, telegram: telegram, channelMetadata: metadata),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Recently opened'), findsOneWidget);
+
+    Finder cardArtwork(VideoSource source, Type type) => find.descendant(
+      of: find.byKey(ValueKey(('home-recent', source.id))),
+      matching: find.byType(type),
+    );
+    ImageProvider provider(VideoSource source) =>
+        tester.widget<Image>(cardArtwork(source, Image)).image;
+
+    expect((provider(saved(70)) as MemoryImage).bytes, preview);
+    expect((provider(saved(71)) as MemoryImage).bytes, preview);
+    expect(
+      tester
+          .widget<MetadataArtwork>(cardArtwork(saved(72), MetadataArtwork))
+          .url,
+      _BrowseMetadata.posterUrl,
+    );
+    expect(
+      (provider(local) as AssetImage).assetName,
+      'assets/branding/video-thumbnail-placeholder.webp',
+    );
+    fullThumbnail.complete(fullImage);
+    await tester.pumpAndSettle();
+    final resolved = provider(saved(70)) as ResizeImage;
+    expect((resolved.imageProvider as MemoryImage).bytes, fullImage);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Video Library uses the series poster for missing thumbnails', (
     tester,
   ) async {
@@ -396,6 +488,7 @@ void main() {
         tester.widget<MetadataArtwork>(poster).url,
         _BrowseMetadata.posterUrl,
       );
+      expect(tester.widget<MetadataArtwork>(poster).decodeSize, 128);
     }
     expect(insideEpisode(1, find.byType(ColorFiltered)), findsOneWidget);
     expect(insideEpisode(2, find.byType(ColorFiltered)), findsNothing);
@@ -403,7 +496,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(insideEpisode(3, find.byType(MetadataArtwork)), findsNothing);
     final artwork = tester.widget<Image>(insideEpisode(3, find.byType(Image)));
-    final image = (artwork.image as ResizeImage).imageProvider as MemoryImage;
+    final decode = artwork.image as ResizeImage;
+    expect(decode.width, 128);
+    expect(decode.height, 128);
+    expect(decode.policy, ResizeImagePolicy.fit);
+    final image = decode.imageProvider as MemoryImage;
     expect(image.bytes, fullImage);
   });
 
