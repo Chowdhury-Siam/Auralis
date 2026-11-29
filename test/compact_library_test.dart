@@ -49,11 +49,14 @@ void main() {
       await tester.tap(find.byTooltip('Library'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      final menu = find.byKey(const ValueKey('library-collection-menu'));
+      final shortcuts = find.byKey(const ValueKey('music-library-indicator'));
       final search = find.byKey(const ValueKey('music-library-search'));
       final searchButton = find.byTooltip('Search Library');
       final title = find.byKey(const ValueKey('page-title'));
       expect(find.byType(ChoiceChip), findsNothing);
+      await tester.tap(title, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(PopupMenuItem<int>), findsNothing);
       expect(search, findsNothing);
       expect(searchButton.hitTestable(), findsOneWidget);
       expect(
@@ -66,12 +69,10 @@ void main() {
         'Playlists',
         'All songs',
       ]) {
-        await tester.tap(menu);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(collection).last);
+        await tester.tap(find.byTooltip('Show $collection'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: collection);
-        final rect = tester.getRect(menu);
+        final rect = tester.getRect(shortcuts);
         expect(rect.left, greaterThanOrEqualTo(0));
         expect(rect.right, lessThanOrEqualTo(size.width));
         expect(find.byTooltip('Shuffle collection'), findsNothing);
@@ -113,19 +114,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(searchButton, findsNothing);
       expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
-      expect(tester.getRect(menu).bottom, lessThan(tester.getRect(search).top));
+      expect(
+        tester.getRect(shortcuts).bottom,
+        lessThan(tester.getRect(search).top),
+      );
       await tester.enterText(search, 'song');
       await tester.pumpAndSettle();
       if (size.width == 320) {
         tester.view.viewInsets = const FakeViewPadding(bottom: 280);
         await tester.pumpAndSettle();
-        expect(menu, findsNothing);
+        expect(shortcuts, findsNothing);
         expect(tester.testTextInput.isVisible, isTrue);
         expect(tester.widget<TextField>(search).controller!.text, 'song');
         expect(tester.takeException(), isNull);
         tester.view.resetViewInsets();
         await tester.pumpAndSettle();
-        expect(menu, findsOneWidget);
+        expect(shortcuts, findsOneWidget);
       }
       expect(find.byTooltip('Clear search').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('Clear search'));
