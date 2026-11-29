@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:auralis/app_theme.dart';
@@ -54,8 +55,11 @@ class _TestPlayerCore extends mpv.PlatformPlayer {
 class _NativeVideo implements mpv.NativePlayer {
   final _core = _TestPlayerCore();
   final _playbackErrors = StreamController<int>.broadcast();
+  final _playbackStarts = StreamController<void>.broadcast();
   @override
   Stream<int> get playbackErrors => _playbackErrors.stream;
+  @override
+  Stream<void> get playbackStarts => _playbackStarts.stream;
   @override
   mpv.PlayerConfiguration get configuration => _core.configuration;
   @override
@@ -87,6 +91,7 @@ class _NativeVideo implements mpv.NativePlayer {
   VoidCallback? beforeStop;
   Future<void> Function()? beforeDispose;
   bool warnOnOpen = false;
+  bool startOnOpen = true;
   final properties = <String, String>{
     'chapter-list/count': '2',
     'chapter-list/0/time': '0',
@@ -114,7 +119,10 @@ class _NativeVideo implements mpv.NativePlayer {
     _core.opened(play, duration);
     _core.tracksChanged(availableTracks);
     if (warnOnOpen) warn();
+    if (startOnOpen) startPlayback();
   }
+
+  void startPlayback() => _playbackStarts.add(null);
 
   void warn() => _core.decoderWarning();
 
@@ -213,6 +221,7 @@ class _NativeVideo implements mpv.NativePlayer {
   Future<void> dispose({bool synchronized = true}) async {
     await beforeDispose?.call();
     await _playbackErrors.close();
+    await _playbackStarts.close();
     await _core.dispose();
   }
 
@@ -327,6 +336,7 @@ class _SkipVideoFixture {
     int selectionRevision = 0,
     int? browsingChannelId,
     List<Track>? libraryOrder,
+    bool settle = true,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
@@ -355,7 +365,11 @@ class _SkipVideoFixture {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+    }
   }
 
   Future<void> close(WidgetTester tester) async {
@@ -375,6 +389,49 @@ class _SkipVideoFixture {
 }
 
 void main() {
+  for (final autoplay in [true, false]) {
+    testWidgets(
+      'a resumed episode shows its preview until startup with autoplay=$autoplay',
+      (tester) async {
+        final fixture = _SkipVideoFixture();
+        addTearDown(() => fixture.close(tester));
+        fixture.telegram.state = 'authorizationStateReady';
+        fixture.native.startOnOpen = false;
+        const position = Duration(seconds: 24);
+        final episode = VideoSource.telegram(
+          Track(
+            id: '-1001:1',
+            title: 'Episode',
+            artist: '',
+            source: 'Cinema',
+            fileId: 1,
+            size: 100,
+            coverPreview: base64Decode(
+              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8'
+              '/x8AAwMCAO+jKjAAAAAASUVORK5CYII=',
+            ),
+          ),
+        );
+        fixture.settings.videoPlayback
+          ..autoplay = autoplay
+          ..remember(episode.id, position, const Duration(minutes: 2));
+        await fixture.mount(tester, videoSource: episode, settle: false);
+
+        final preview = find.byKey(const ValueKey('video-opening-preview'));
+        expect(fixture.native.opened.single.start, position);
+        expect(fixture.native.state.playing, autoplay);
+        expect(preview, findsOneWidget);
+        await fixture.native.seek(position);
+        await tester.pump();
+        expect(preview, findsOneWidget);
+
+        fixture.native.startPlayback();
+        await tester.pumpAndSettle();
+        expect(preview, findsNothing);
+      },
+    );
+  }
+
   for (final size in [const Size(390, 844), const Size(844, 390)]) {
     testWidgets(
       'Vertical swipe levels and opposite-side meters fit ${size.width}×${size.height}',
