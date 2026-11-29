@@ -35,7 +35,9 @@ extension _DiscoveryPages on _PlayerShellState {
     ];
     final stats = settings.listening;
     final hasMusic = daily.isNotEmpty;
-    final prompt = !telegram.ready
+    final prompt = telegram.reconnecting
+        ? 'Reconnecting Telegram…'
+        : !telegram.ready
         ? 'Connect Telegram to bring your music into Auralis.'
         : settings.musicChannels.isEmpty
         ? 'Choose the Telegram channels you want in your music library.'
@@ -243,6 +245,11 @@ extension _DiscoveryPages on _PlayerShellState {
                   style: IconButton.styleFrom(minimumSize: const Size(60, 60)),
                   icon: const Icon(Icons.shuffle_rounded, size: 26),
                 )
+              : telegram.reconnecting
+              ? const SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
               : FilledButton.tonalIcon(
                   onPressed: !telegram.ready
                       ? _openTelegram
@@ -441,6 +448,9 @@ extension _DiscoveryPages on _PlayerShellState {
   }
 
   Widget _musicBrowseEmpty(String query, {required bool checking}) {
+    if (telegram.reconnecting) {
+      return const DiscoveryCard(child: Text('Reconnecting Telegram…'));
+    }
     return DiscoveryCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
