@@ -20,7 +20,7 @@ abstract class AudioBackend extends ChangeNotifier {
   bool get starting => false;
   bool get completed => false;
   VoidCallback? onCompleted;
-  Future<void> open(String uri, {bool play = true});
+  Future<void> open(String uri, {bool play = true, Duration? start});
   Future<void> toggle();
   Future<void> setPlaying(bool value, {bool keepFocus = false}) async {
     if (playing != value) await toggle();
@@ -101,15 +101,15 @@ class MpvBackend extends AudioBackend {
   }
 
   @override
-  Future<void> open(String uri, {bool play = true}) async {
+  Future<void> open(String uri, {bool play = true, Duration? start}) async {
     await _configuration;
     if (play) await _focus();
     error = null;
-    position = Duration.zero;
+    position = start ?? Duration.zero;
     duration = Duration.zero;
     _starting = true;
     try {
-      await _player.open(Media(uri), play: play);
+      await _player.open(Media(uri, start: start), play: play);
     } catch (_) {
       _starting = false;
       rethrow;
@@ -675,7 +675,6 @@ class PlayerController extends ChangeNotifier {
     if (_closed || restoringData) return;
     if (target < 0 || target >= queue.length) return;
     if (_startingTrack && target == index) return;
-    _pauseAfterOpen = false;
     _videoInterrupted = false;
     _resumeAfterInterruption = _focusInterrupted;
     index = target;
@@ -686,7 +685,6 @@ class PlayerController extends ChangeNotifier {
     if (_clearing case final pending?) await pending;
     if (_closed || restoringData) return;
     if (_startingTrack && track.id == current?.id) return;
-    _pauseAfterOpen = false;
     _videoInterrupted = false;
     _resumeAfterInterruption = _focusInterrupted;
     if (from != null) {
@@ -710,12 +708,21 @@ class PlayerController extends ChangeNotifier {
     await _open(track);
   }
 
-  Future<void> _open(Track track) async {
+  Future<void> _open(
+    Track track, {
+    Duration? start,
+    bool play = true,
+    ({int milliseconds, bool qualified}) listening = (
+      milliseconds: 0,
+      qualified: false,
+    ),
+  }) async {
     final saving = flushListeningStats();
     _samplePlaying = false;
     _listeningTrack = null;
     var opened = false;
     final generation = ++_generation;
+    _pauseAfterOpen = !play;
     loading = true;
     error = null;
     notifyListeners();
@@ -738,6 +745,7 @@ class PlayerController extends ChangeNotifier {
         await audio.open(
           uri.toString(),
           play: !_pauseAfterOpen && !_focusInterrupted && !_videoInterrupted,
+          start: start,
         );
       } finally {
         opening.complete();
@@ -772,8 +780,8 @@ class PlayerController extends ChangeNotifier {
         if (opened) {
           _playbackRevision++;
           _listeningTrack = track;
-          _sessionListened = 0;
-          _qualifiedPlay = false;
+          _sessionListened = listening.milliseconds;
+          _qualifiedPlay = listening.qualified;
           _sampleElapsed = _elapsed;
           _samplePosition = audio.position;
           _samplePlaying =
@@ -905,6 +913,59 @@ class PlayerController extends ChangeNotifier {
       error = 'Could not apply or save the volume setting.';
       notifyListeners();
     }
+  }
+
+  Future<AsyncCallback?> dismissQueue() async {
+    final track = current;
+    if (track == null || _closed || restoringData || _clearing != null) {
+      return null;
+    }
+    _recordListening();
+    final tracks = List<Track>.of(queue);
+    final selected = index;
+    final position = loading ? Duration.zero : audio.position;
+    final wasPlaying =
+        !_pauseAfterOpen &&
+        (loading || audio.playing || _resumeAfterInterruption);
+    final wasShuffled = shuffleEnabled;
+    final shuffleOrder = _shuffleOrder;
+    final listening = (
+      milliseconds: _sessionListened,
+      qualified: _qualifiedPlay,
+    );
+    final deadline = sleepUntil;
+    final sleepAtEnd = sleepAfterTrack;
+    final generation = _generation + 1;
+    await clear();
+
+    bool canRestore() =>
+        !_closed &&
+        !restoringData &&
+        _clearing == null &&
+        _generation == generation &&
+        queue.isEmpty;
+    if (!canRestore()) return null;
+
+    return () async {
+      if (!canRestore()) return;
+      queue.addAll(tracks);
+      index = selected;
+      shuffleEnabled = wasShuffled;
+      _shuffleOrder = shuffleOrder;
+
+      final remaining = deadline?.difference(DateTime.now());
+      final play =
+          wasPlaying && (remaining == null || remaining > Duration.zero);
+      if (sleepAtEnd) {
+        sleepAtTrackEnd();
+      } else if (remaining != null && remaining > Duration.zero) {
+        const maxSleep = Duration(hours: 24);
+        setSleepTimer(remaining > maxSleep ? maxSleep : remaining);
+      }
+      _resumeAfterInterruption =
+          play && (_focusInterrupted || _videoInterrupted);
+      await _open(track, start: position, play: play, listening: listening);
+    };
   }
 
   Future<void> clear() => _clearing ??= _clear().whenComplete(() {
