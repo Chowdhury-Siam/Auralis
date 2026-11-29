@@ -32,8 +32,9 @@ class FakeAudio extends AudioBackend {
   String? uri;
   final volumes = <double>[];
   @override
-  Future<void> open(String uri, {bool play = true}) async {
+  Future<void> open(String uri, {bool play = true, Duration? start}) async {
     this.uri = uri;
+    if (start != null) position = start;
     playing = play;
     notifyListeners();
   }
