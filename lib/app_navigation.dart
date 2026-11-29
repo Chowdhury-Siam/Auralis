@@ -5,6 +5,23 @@ import 'models.dart';
 import 'storage.dart';
 import 'preference_widgets.dart';
 
+/// Centers the workspace within the area beside the desktop sidebar.
+class AppPageWidth extends StatelessWidget {
+  const AppPageWidth({super.key, required this.child, this.maxWidth = 1480});
+
+  final Widget child;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: child,
+    ),
+  );
+}
+
 class AppNavigation extends StatelessWidget {
   const AppNavigation({
     super.key,
@@ -32,9 +49,7 @@ class AppNavigation extends StatelessWidget {
     Icons.library_music_rounded,
   ];
 
-  static List<({String label, IconData icon})> _tabs(
-    IconData libraryIcon,
-  ) => [
+  static List<({String label, IconData icon})> _tabs(IconData libraryIcon) => [
     (label: labels[0], icon: icons[0]),
     (label: labels[1], icon: icons[1]),
     (label: labels[2], icon: libraryIcon),
