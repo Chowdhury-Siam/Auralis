@@ -162,7 +162,7 @@ void main() {
   );
 
   testWidgets(
-    'mini-player follows horizontal swipes and springs back without stopping',
+    'mini-player cancels short horizontal swipes and lets the seek bar seek',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -266,7 +266,7 @@ void main() {
           expect(audio.playing, isTrue);
           final gesture = await tester.startGesture(tester.getCenter(preview));
           await gesture.moveBy(Offset(direction * 30, 0));
-          await gesture.moveBy(Offset(direction * size.width * .4, 0));
+          await gesture.moveBy(Offset(direction * size.width * .25, 0));
           await tester.pump();
           final dragged = tester.widget<Transform>(
             find.byKey(const ValueKey('mini-player-drag')),
@@ -296,6 +296,108 @@ void main() {
       }
     },
   );
+
+  for (final (size, reducedMotion, playing, direction) in [
+    (const Size(390, 844), false, true, 1.0),
+    (const Size(320, 568), true, false, -1.0),
+    (const Size(1280, 800), false, true, -1.0),
+  ]) {
+    testWidgets(
+      'swipe dismisses the mini-player and Undo restores it at $size',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final tracks = [
+          for (var i = 1; i <= 4; i++)
+            Track(
+              id: 'swipe:$i',
+              title: 'Song $i',
+              artist: 'Artist',
+              source: 'Channel',
+              fileId: i,
+              size: 100,
+            ),
+        ];
+        final audio = FakeAudio()..duration = const Duration(minutes: 4);
+        final proxy = TelegramStreamProxy((_) async => {});
+        final player = PlayerController(
+          audio,
+          proxy,
+          MemorySettings()..reducedMotion = reducedMotion,
+        );
+        final telegram = TelegramService(
+          Directory('unused'),
+          MemoryVault(),
+          transport: FakeTd(),
+        );
+        addTearDown(player.shutdown);
+        addTearDown(telegram.shutdown);
+        const position = Duration(seconds: 42);
+        await tester.runAsync(() => player.play(tracks[1], from: tracks));
+        await player.seek(position);
+        if (!playing) await player.setPlayback(false);
+        player.shuffle();
+        final shuffledQueue = List<Track>.of(player.queue);
+        player.sleepAtTrackEnd();
+        await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final dock = find.byKey(const ValueKey('player-bar'));
+        final open = find.byKey(const ValueKey('open-current-track'));
+        final offset = Offset(direction * tester.getSize(dock).width * .65, 0);
+        final gesture = await tester.startGesture(tester.getCenter(open));
+        await gesture.moveBy(offset);
+        await tester.pump();
+        expect(player.current, tracks[1]);
+        await gesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 260));
+        await tester.pumpAndSettle();
+
+        final dismissed = find.text('Queue dismissed');
+        expect(dismissed, findsOneWidget);
+        expect(dock, findsNothing);
+        expect(player.queue, isEmpty);
+        expect(audio.playing, isFalse);
+        expect(proxy.isStreaming(2), isFalse);
+        // The native player resets its time when it unloads the song.
+        audio.position = Duration.zero;
+        final navigation = find.byKey(const ValueKey('app-navigation'));
+        if (navigation.evaluate().isNotEmpty) {
+          expect(
+            tester.getBottomLeft(dismissed).dy,
+            lessThan(tester.getTopLeft(navigation).dy),
+          );
+        }
+
+        await tester.tap(find.widgetWithText(SnackBarAction, 'Undo'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        for (var frame = 0; frame < 10 && player.loading; frame++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+        }
+        expect(player.loading, isFalse);
+        expect(player.error, isNull);
+        expect(dock, findsOneWidget);
+        expect(dismissed, findsNothing);
+        expect(player.queue, shuffledQueue);
+        expect(player.current, tracks[1]);
+        expect(player.index, 1);
+        expect(player.shuffleEnabled, isTrue);
+        expect(player.sleepAfterTrack, isTrue);
+        expect(audio.position, position);
+        expect(audio.playing, playing);
+        expect(proxy.isStreaming(2), isTrue);
+        player.shuffle();
+        expect(player.queue, tracks);
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('swiping up on the mini-player opens Now Playing', (
     tester,
