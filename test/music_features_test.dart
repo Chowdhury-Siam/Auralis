@@ -44,10 +44,10 @@ class PendingAudio extends FakeAudio {
   final started = Completer<void>();
   final opening = Completer<void>();
   @override
-  Future<void> open(String uri, {bool play = true}) async {
+  Future<void> open(String uri, {bool play = true, Duration? start}) async {
     started.complete();
     await opening.future;
-    await super.open(uri, play: play);
+    await super.open(uri, play: play, start: start);
   }
 }
 
@@ -139,6 +139,21 @@ void main() {
     expect(restored.favoriteIds, isEmpty);
     expect(restored.recentIds, [a.id, b.id]);
     expect(restored.playlists, isEmpty);
+  });
+
+  test('Undo does not replace a queue started after the dismissal', () async {
+    final player = makePlayer();
+    addTearDown(player.shutdown);
+    await player.play(a, from: [a, b]);
+    final undo = await player.dismissQueue();
+    expect(undo, isNotNull);
+    expect(player.queue, isEmpty);
+
+    await player.play(b, from: [b]);
+    await undo!();
+    expect(player.queue, [b]);
+    expect(player.current, b);
+    expect(player.audio.playing, isTrue);
   });
 
   test('malformed collection fields are bounded and cannot supply stale playback file IDs', () async {
