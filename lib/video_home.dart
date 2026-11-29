@@ -34,85 +34,108 @@ extension _VideoHome on _TelegramVideoViewState {
       ),
     ].take(5);
 
-    return ListView(
-      key: const PageStorageKey('video-home-scroll'),
-      padding: EdgeInsets.only(bottom: _bottomPadding(context)),
+    final spotlight = _VideoSpotlight(
+      key: const ValueKey('video-home-hero'),
+      featured: featured,
+      resumeAt: resumeAt,
+      runtime: featured == null ? Duration.zero : data.durationOf(featured),
+      connected: _ready,
+      artwork: _spotlightArtwork(featured),
+      onPressed: featured != null
+          ? () => unawaited(_playHomeSource(featured))
+          : _ready
+          ? _showChannelSearch
+          : widget.onConnect,
+    );
+    Widget channelShelf({bool vertical = false}) => _VideoHomeShelf(
+      title: 'Your channels',
+      cardWidth: 208,
+      vertical: vertical,
+      action: TextButton(
+        onPressed: _showChannelSearch,
+        child: const Text('All channels'),
+      ),
       children: [
-        Row(
+        for (final channel in channels)
+          _homeChannel(channel, selected: channel.id == library?.channel.id),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final desktop =
+            box.maxWidth >= 980 &&
+            channels.isNotEmpty &&
+            MediaQuery.textScalerOf(context).scale(16) <= 24;
+        return ListView(
+          key: const PageStorageKey('video-home-scroll'),
+          padding: EdgeInsets.only(bottom: _bottomPadding(context)),
           children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  'Auralis Video',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -.55,
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      'Auralis Video',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -.55,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            IconButton.outlined(
-              tooltip: 'Watch history',
-              onPressed: _openHomeHistory,
-              icon: const Icon(Icons.history_rounded),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        _VideoSpotlight(
-          key: const ValueKey('video-home-hero'),
-          featured: featured,
-          resumeAt: resumeAt,
-          runtime: featured == null ? Duration.zero : data.durationOf(featured),
-          connected: _ready,
-          artwork: _spotlightArtwork(featured),
-          onPressed: featured != null
-              ? () => unawaited(_playHomeSource(featured))
-              : _ready
-              ? _showChannelSearch
-              : widget.onConnect,
-        ),
-        if (recentSources.isNotEmpty) ...[
-          const SizedBox(height: 26),
-          _VideoHomeShelf(
-            title: 'Recently opened',
-            cardWidth: 225,
-            children: [
-              for (final source in recentSources) _homeRecentCard(source, data),
-            ],
-          ),
-        ],
-        if (channels.isNotEmpty) ...[
-          const SizedBox(height: 26),
-          _VideoHomeShelf(
-            title: 'Your channels',
-            cardWidth: 208,
-            action: TextButton(
-              onPressed: _showChannelSearch,
-              child: const Text('All channels'),
-            ),
-            children: [
-              for (final channel in channels)
-                _homeChannel(
-                  channel,
-                  selected: channel.id == library?.channel.id,
+                const SizedBox(width: 12),
+                IconButton.outlined(
+                  tooltip: 'Watch history',
+                  onPressed: _openHomeHistory,
+                  icon: const Icon(Icons.history_rounded),
                 ),
-            ],
-          ),
-        ] else if (featured != null && _ready) ...[
-          const SizedBox(height: 14),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              onPressed: _showChannelSearch,
-              icon: const Icon(Icons.explore_outlined),
-              label: const Text('Browse channels'),
+              ],
             ),
-          ),
-        ],
-      ],
+            const SizedBox(height: 14),
+            if (desktop)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 20,
+                children: [
+                  Expanded(child: spotlight),
+                  SizedBox(
+                    key: const ValueKey('video-home-channel-rail'),
+                    width: 300,
+                    child: channelShelf(vertical: true),
+                  ),
+                ],
+              )
+            else
+              spotlight,
+            if (recentSources.isNotEmpty) ...[
+              const SizedBox(height: 26),
+              _VideoHomeShelf(
+                title: 'Recently opened',
+                cardWidth: 225,
+                children: [
+                  for (final source in recentSources)
+                    _homeRecentCard(source, data),
+                ],
+              ),
+            ],
+            if (!desktop && channels.isNotEmpty) ...[
+              const SizedBox(height: 26),
+              channelShelf(),
+            ] else if (channels.isEmpty && featured != null && _ready) ...[
+              const SizedBox(height: 14),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: _showChannelSearch,
+                  icon: const Icon(Icons.explore_outlined),
+                  label: const Text('Browse channels'),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -563,10 +586,12 @@ class _VideoHomeShelf extends StatelessWidget {
     required this.cardWidth,
     required this.children,
     this.action,
+    this.vertical = false,
   });
 
   final String title;
   final double cardWidth;
+  final bool vertical;
   final List<Widget> children;
   final Widget? action;
 
@@ -598,6 +623,13 @@ class _VideoHomeShelf extends StatelessWidget {
         LayoutBuilder(
           builder: (context, constraints) {
             const gap = 12.0;
+            if (vertical) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
+                children: children,
+              );
+            }
             final wide = constraints.maxWidth >= 680;
             final width = math.min(cardWidth, constraints.maxWidth * .79);
             final items = [
