@@ -80,6 +80,13 @@ class TelegramService extends ChangeNotifier {
   TdTransport _transport;
   final TdTransport Function() _createTransport;
   bool _clientClosed = false;
+  bool _foreground = false, _resumeSavedSession = false;
+  int _authorizationRevision = 0;
+  Future<void>? _sessionRecovery;
+  bool get reconnecting =>
+      _resumeSavedSession &&
+      !ready &&
+      (_sessionRecovery != null || state == 'authorizationStateClosing');
   TdTransport get transport => _transport;
   // Resolve the current client even when the playback proxy keeps this tear-off.
   Future<Json> request(Json json) async {
@@ -1025,6 +1032,8 @@ class TelegramService extends ChangeNotifier {
     return pending;
   }
 
+  Uint8List? cachedVideoThumbnail(int? fileId) => _videoThumbnailBytes[fileId];
+
   Iterable<({int id, String title, Uint8List bytes})>
   get cachedVideoThumbnails sync* {
     for (final entry in _videoThumbnailBytes.entries) {
@@ -1076,6 +1085,59 @@ class TelegramService extends ChangeNotifier {
     }
   }
 
+  void onAppBackgrounded() => _foreground = false;
+
+  Future<void> onAppResumed() async {
+    _foreground = true;
+    if (!_resumeSavedSession || busy) return;
+    if (!_clientClosed) {
+      final client = transport;
+      final revision = _authorizationRevision;
+      try {
+        // This reads TDLib's local state even while the network is offline.
+        final auth = await client.request({
+          '@type': 'getAuthorizationState',
+        }, timeout: const Duration(seconds: 3));
+        if (_foreground &&
+            _resumeSavedSession &&
+            !busy &&
+            identical(client, transport) &&
+            revision == _authorizationRevision &&
+            auth['@type'] != state) {
+          await _onAuthorization(auth);
+        }
+      } on TimeoutException {
+        // An idle receiver may still be waking up. Its updates remain active.
+      } on StateError {
+        // A close or account operation may have raced the resume check.
+      } on TdException {
+        // Keep the session until TDLib reports an authorization change.
+      }
+    }
+    await _reopenClosedSession();
+  }
+
+  Future<void> _reopenClosedSession() async {
+    if (_sessionRecovery case final pending?) return pending;
+    if (!_foreground ||
+        !_resumeSavedSession ||
+        !_clientClosed ||
+        busy ||
+        credentialRecoveryRequired) {
+      return;
+    }
+    // Let the close update finish clearing transient state before reopening.
+    await (_sessionRecovery =
+        Future<void>.microtask(() async {
+          if (_foreground && _resumeSavedSession && _clientClosed && !busy) {
+            await action(_connectClient);
+          }
+        }).whenComplete(() {
+          _sessionRecovery = null;
+          notifyListeners();
+        }));
+  }
+
   Future<void> start({
     int? apiId,
     String? apiHash,
@@ -1085,6 +1147,7 @@ class TelegramService extends ChangeNotifier {
       if (state != 'disconnected') {
         throw StateError('Finish signing out before connecting again.');
       }
+      _resumeSavedSession = false;
       try {
         _secrets = await vault.read();
         credentialRecoveryRequired = false;
@@ -1094,6 +1157,12 @@ class TelegramService extends ChangeNotifier {
           'Saved Telegram credentials cannot be unlocked on this device. Restore a password-protected account backup to recover your sign-in, or choose Sign in again to create a new local session.',
         );
       }
+      final savedKey = _secrets['databaseKey'];
+      final hadSavedSession =
+          _secrets['apiId'] is int &&
+          _secrets['apiHash'] is String &&
+          savedKey is String &&
+          savedKey.isNotEmpty;
       if (preferSavedIdentity &&
           _secrets['apiId'] is int &&
           _secrets['apiHash'] is String) {
@@ -1128,47 +1197,61 @@ class TelegramService extends ChangeNotifier {
       }
       _secrets.putIfAbsent('databaseKey', SecretVault.newDatabaseKey);
       await vault.write(_secrets);
-      await directory.create(recursive: true);
-      await _subscription?.cancel();
-      if (_clientClosed) {
-        await _transport.close();
-        _transport = _createTransport();
-        _clientClosed = false;
-        _parametersRequest = null;
-      }
-      _subscription = transport.updates.listen(_onUpdate);
-      final native = Platform.isAndroid
-          ? 'libtdjson.so'
-          : p.join(
-              p.dirname(Platform.resolvedExecutable),
-              'native',
-              'tdjson.dll',
-            );
-      try {
-        await transport.start(native);
-        state = 'connecting';
-        final auth = await transport.request({
-          '@type': 'getAuthorizationState',
-        });
-        await _onAuthorization(auth);
-      } catch (_) {
-        // A retry must create a fresh client, including after partial startup.
-        try {
-          await shutdown();
-        } catch (_) {
-          /* Preserve the original initialization error. */
-        }
-        rethrow;
-      }
+      _resumeSavedSession = hadSavedSession;
+      await _connectClient();
     });
+  }
+
+  Future<void> _connectClient() async {
+    await directory.create(recursive: true);
+    await _subscription?.cancel();
+    if (_clientClosed) {
+      await _transport.close();
+      _transport = _createTransport();
+      _clientClosed = false;
+      _parametersRequest = null;
+    }
+    _subscription = transport.updates.listen(_onUpdate);
+    final native = Platform.isAndroid
+        ? 'libtdjson.so'
+        : p.join(
+            p.dirname(Platform.resolvedExecutable),
+            'native',
+            'tdjson.dll',
+          );
+    state = 'connecting';
+    try {
+      final revision = _authorizationRevision;
+      await transport.start(native);
+      final auth = await transport.request({'@type': 'getAuthorizationState'});
+      if (revision == _authorizationRevision) {
+        await _onAuthorization(auth);
+      } else {
+        // The ordered auth update, including any parameters it started, wins.
+        await _parametersRequest;
+      }
+    } catch (_) {
+      final resumeSavedSession = _resumeSavedSession;
+      // A retry must create a fresh client, including after partial startup.
+      try {
+        await shutdown();
+      } catch (_) {
+        /* Preserve the original initialization error. */
+      } finally {
+        _resumeSavedSession = resumeSavedSession;
+      }
+      rethrow;
+    }
   }
 
   void _onUpdate(Json json) {
     switch (json['@type']) {
       case 'updateAuthorizationState':
+        final client = transport;
         unawaited(
           _onAuthorization(json['authorization_state'] as Json)
               .catchError((Object e) {
+                if (!identical(client, transport) || _clientClosed) return;
                 error = e is FormatException ? e.message : 'Telegram initialization failed. Check your API credentials and network.';
                 notifyListeners();
               }),
@@ -1276,7 +1359,18 @@ class TelegramService extends ChangeNotifier {
 
   Future<Json>? _parametersRequest;
   Future<void> _onAuthorization(Json auth) async {
+    _authorizationRevision++;
     state = auth['@type'] as String;
+    switch (state) {
+      case 'authorizationStateReady':
+        _resumeSavedSession = true;
+      case 'authorizationStateWaitTdlibParameters':
+      case 'authorizationStateClosing':
+      case 'authorizationStateClosed':
+        break;
+      default:
+        _resumeSavedSession = false;
+    }
     authenticationLink =
         state == 'authorizationStateWaitOtherDeviceConfirmation'
         ? auth['link'] as String?
@@ -1303,6 +1397,7 @@ class TelegramService extends ChangeNotifier {
       _clientClosed = true;
       _mediaSweep = null;
       _parametersRequest = null;
+      _chatRefresh = null;
       connection = 'Offline';
       _channels.clear();
       _clearChatFolders();
@@ -1314,8 +1409,7 @@ class TelegramService extends ChangeNotifier {
       }
       _clearChannelMediaCounts();
       clearImageCache();
-      if (state == 'authorizationStateLoggingOut' ||
-          state == 'authorizationStateClosed') {
+      if (state == 'authorizationStateLoggingOut') {
         _channels.clear();
         _clearChatFolders();
       }
@@ -1324,37 +1418,42 @@ class TelegramService extends ChangeNotifier {
       _mediaSweep ??= _purgeOldMedia();
     }
     error = null;
+    if (_clientClosed) unawaited(_reopenClosedSession());
     notifyListeners();
     if (state == 'authorizationStateWaitTdlibParameters') {
-      try {
-        // The update and getAuthorizationState response can arrive together.
-        // Both callers must await the same initialization result.
-        await (_parametersRequest ??= transport.request({
-          '@type': 'setTdlibParameters',
-          'use_test_dc': false,
-          'database_directory': p.join(directory.path, 'database'),
-          'files_directory': p.join(directory.path, 'cache'),
-          'database_encryption_key': _secrets['databaseKey'],
-          'use_file_database': true,
-          'use_chat_info_database': true,
-          'use_message_database': true,
-          'use_secret_chats': false,
-          'api_id': _secrets['apiId'],
-          'api_hash': _secrets['apiHash'],
-          'system_language_code': 'en',
-          'device_model': Platform.isAndroid
-              ? 'Auralis Android'
-              : 'Auralis Windows x64',
-          'system_version': Platform.operatingSystem,
-          'application_version': currentReleaseVersion,
-        }));
-      } on TdException catch (e) {
-        throw FormatException(
-          'Telegram could not open the saved session (TDLib ${e.code}). Restore a valid account backup or retry connecting.',
-        );
-      }
+      // Both the auth update and startup may await the same parameter request.
+      // Keep its safe error message on the shared future.
+      await (_parametersRequest ??= transport
+          .request({
+            '@type': 'setTdlibParameters',
+            'use_test_dc': false,
+            'database_directory': p.join(directory.path, 'database'),
+            'files_directory': p.join(directory.path, 'cache'),
+            'database_encryption_key': _secrets['databaseKey'],
+            'use_file_database': true,
+            'use_chat_info_database': true,
+            'use_message_database': true,
+            'use_secret_chats': false,
+            'api_id': _secrets['apiId'],
+            'api_hash': _secrets['apiHash'],
+            'system_language_code': 'en',
+            'device_model': Platform.isAndroid
+                ? 'Auralis Android'
+                : 'Auralis Windows x64',
+            'system_version': Platform.operatingSystem,
+            'application_version': currentReleaseVersion,
+          })
+          .onError<TdException>((e, _) {
+            throw FormatException(
+              'Telegram could not open the saved session (TDLib ${e.code}). Restore a valid account backup or retry connecting.',
+            );
+          }));
     } else if (ready) {
-      await Future.wait([refreshChats(), ?_mediaSweep]);
+      unawaited(
+        refreshChats().catchError((Object _) {
+          // A failed network refresh cannot invalidate a saved authorization.
+        }),
+      );
     }
   }
 
@@ -1422,10 +1521,19 @@ class TelegramService extends ChangeNotifier {
   });
 
   Future<void>? _chatRefresh;
-  Future<void> refreshChats() => _chatRefresh ??= Future.wait([
-    for (final type in ['chatListMain', 'chatListArchive'])
-      _loadChatList(transport, {'@type': type}),
-  ]).then<void>((_) {}).whenComplete(() => _chatRefresh = null);
+  Future<void> refreshChats() {
+    if (_chatRefresh case final pending?) return pending;
+    final client = transport;
+    late final Future<void> refresh;
+    refresh =
+        Future.wait([
+          for (final type in ['chatListMain', 'chatListArchive'])
+            _loadChatList(client, {'@type': type}),
+        ]).then<void>((_) {}).whenComplete(() {
+          if (identical(_chatRefresh, refresh)) _chatRefresh = null;
+        });
+    return _chatRefresh = refresh;
+  }
 
   final _folderLoads = <int, Future<void>>{};
 
@@ -1903,6 +2011,7 @@ class TelegramService extends ChangeNotifier {
 
   Future<void> logout() => action(() async {
     await transport.request({'@type': 'logOut'});
+    _resumeSavedSession = false;
     authenticationPhoneNumber = null;
     state = _clientClosed ? 'disconnected' : 'authorizationStateLoggingOut';
     connection = _clientClosed ? 'Offline' : 'Signing out';
@@ -1945,12 +2054,15 @@ class TelegramService extends ChangeNotifier {
           : 'Could not connect. Check the installed native libraries, credentials, and network.';
     } finally {
       busy = false;
+      if (_clientClosed) unawaited(_reopenClosedSession());
       notifyListeners();
     }
   }
 
   @override
   void dispose() {
+    _foreground = false;
+    _resumeSavedSession = false;
     unawaited(_videoPosts.close());
     _clearChannelMediaCounts();
     browseMediaChanges.dispose();
@@ -1959,6 +2071,8 @@ class TelegramService extends ChangeNotifier {
   }
 
   Future<void> shutdown() async {
+    _resumeSavedSession = false;
+    _authorizationRevision++;
     state = 'disconnected';
     authenticationLink = null;
     authenticationPhoneNumber = null;
@@ -1975,6 +2089,7 @@ class TelegramService extends ChangeNotifier {
       _clientClosed = true;
       _mediaSweep = null;
       _parametersRequest = null;
+      _chatRefresh = null;
       connection = 'Offline';
       notifyListeners();
     }
