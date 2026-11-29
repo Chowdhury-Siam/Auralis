@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'storage.dart';
 
-const currentReleaseVersion = '0.1.250';
+const currentReleaseVersion = '0.1.286';
 Future<void> showReleaseChanges(
   BuildContext context,
   String version,
