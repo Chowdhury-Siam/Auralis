@@ -239,41 +239,10 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                   ],
                 );
 
-                Widget backdrop(String url) => Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _art(url),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: desktop
-                              ? AlignmentDirectional.centerStart
-                              : Alignment.topCenter,
-                          end: desktop
-                              ? AlignmentDirectional.centerEnd
-                              : Alignment.bottomCenter,
-                          colors: desktop
-                              ? [
-                                  colors.surfaceContainerLow,
-                                  colors.surfaceContainerLow.withValues(
-                                    alpha: .12,
-                                  ),
-                                ]
-                              : [
-                                  Colors.transparent,
-                                  colors.surfaceContainerLow,
-                                ],
-                          stops: desktop ? const [0, .72] : null,
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-
                 if (desktop) {
                   return Stack(
                     children: [
-                      if (banner != null)
+                      if (banner != null) ...[
                         PositionedDirectional(
                           key: const ValueKey(
                             'channel-metadata-desktop-banner',
@@ -282,8 +251,28 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                           top: 0,
                           bottom: 0,
                           width: box.maxWidth * .43,
-                          child: backdrop(banner),
+                          child: _art(banner),
                         ),
+                        // Paint across the whole card so the opaque part
+                        // covers the artwork edge at fractional scaling.
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: AlignmentDirectional.centerStart,
+                                end: AlignmentDirectional.centerEnd,
+                                colors: [
+                                  colors.surfaceContainerLow,
+                                  colors.surfaceContainerLow.withValues(
+                                    alpha: .12,
+                                  ),
+                                ],
+                                stops: const [.59, .88],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                       Align(
                         alignment: AlignmentDirectional.topStart,
                         child: ConstrainedBox(
@@ -321,7 +310,27 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (banner != null)
-                      SizedBox(height: 150, child: backdrop(banner)),
+                      SizedBox(
+                        height: 150,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            _art(banner),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.transparent,
+                                    colors.surfaceContainerLow,
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     Padding(
                       padding: const EdgeInsets.all(16),
                       child: Column(
@@ -364,11 +373,13 @@ class MetadataArtwork extends StatefulWidget {
     required this.repository,
     required this.url,
     this.poster = false,
+    this.decodeSize,
     this.fallback,
   });
   final ChannelMetadataRepository repository;
   final String? url;
   final bool poster;
+  final int? decodeSize;
   final Widget? fallback;
   @override
   State<MetadataArtwork> createState() => _MetadataArtworkState();
@@ -397,6 +408,7 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
 
   @override
   Widget build(BuildContext context) {
+    final decodeSize = widget.decodeSize;
     final fallback =
         widget.fallback ??
         ColoredBox(
@@ -409,10 +421,16 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
         future: _file,
         builder: (_, snapshot) => snapshot.data == null
             ? fallback
-            : Image.file(
-                snapshot.data!,
+            : Image(
+                image: ResizeImage(
+                  FileImage(snapshot.data!),
+                  width: decodeSize ?? (widget.poster ? 360 : 1400),
+                  height: decodeSize,
+                  policy: decodeSize == null
+                      ? ResizeImagePolicy.exact
+                      : ResizeImagePolicy.fit,
+                ),
                 fit: BoxFit.cover,
-                cacheWidth: widget.poster ? 360 : 1400,
                 errorBuilder: (_, _, _) => fallback,
               ),
       ),
