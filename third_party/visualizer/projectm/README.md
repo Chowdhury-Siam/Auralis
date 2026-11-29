@@ -8,8 +8,9 @@ for the compilation notes. The supplied archive's SHA-256 is
 
 The converter removes identical sources, render-equivalent presets, names
 already bundled with Butterchurn, and presets that cannot be converted for
-this renderer. The import report lists the omitted entries and reasons. The
-app reads the name catalogue on first use and loads only the page containing
+this renderer. The import report covers conversion before curation.
+`tool/projectm-preset-selection.json` lists the converted presets shipped in
+the app. The app reads the name catalogue on first use and loads only the page containing
 the requested preset. All renderer assets are available offline.
 
 To regenerate the assets from the original ZIP, use the pinned MIT-licensed
@@ -29,5 +30,5 @@ The quality pass drops animations with no authored audio response.
 Explicit volume modulation and PCM-driven custom waveforms count as audio
 response. The import report also records presets that repeatedly produced
 non-finite warp coordinates under quiet, bass, midrange and treble profiles
-at several points in the animation. The app omits failed built-in presets
-from both the picker and automatic rotation.
+at several points in the animation. The shipped selection is limited further
+to presets with visible changes on repeated beats.
