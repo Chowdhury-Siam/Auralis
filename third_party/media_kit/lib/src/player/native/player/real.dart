@@ -86,9 +86,14 @@ class NativePlayer extends PlatformPlayer {
   }
 
   final _playbackErrors = StreamController<int>.broadcast();
+  final _playbackStarts = StreamController<void>.broadcast();
+  bool _awaitingPlaybackStart = false;
 
   /// libmpv error codes for files whose playback aborted.
   Stream<int> get playbackErrors => _playbackErrors.stream;
+
+  /// Signals initial playback after libmpv has completed any resume seek.
+  Stream<void> get playbackStarts => _playbackStarts.stream;
 
   /// Disposes the [Player] instance & releases the resources.
   @override
@@ -120,6 +125,7 @@ class NativePlayer extends PlatformPlayer {
         await Initializer(mpv).disposeAndDestroy(ctx);
       }
       await _playbackErrors.close();
+      await _playbackStarts.close();
       await super.dispose();
 
       if (joinAndroidVideo) {
@@ -1547,6 +1553,7 @@ class NativePlayer extends PlatformPlayer {
     );
 
     if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_START_FILE) {
+      _awaitingPlaybackStart = true;
       if (isPlayingStateChangeAllowed) {
         state = state.copyWith(
           playing: true,
@@ -1564,11 +1571,18 @@ class NativePlayer extends PlatformPlayer {
         bufferingController.add(true);
       }
     }
-    if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_END_FILE &&
-        !_playbackErrors.isClosed) {
+    if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART &&
+        _awaitingPlaybackStart &&
+        !_playbackStarts.isClosed) {
+      _awaitingPlaybackStart = false;
+      _playbackStarts.add(null);
+    }
+    if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_END_FILE) {
+      _awaitingPlaybackStart = false;
       final ended = event.ref.data.cast<generated.mpv_event_end_file>().ref;
       if (ended.reason ==
-          generated.mpv_end_file_reason.MPV_END_FILE_REASON_ERROR) {
+              generated.mpv_end_file_reason.MPV_END_FILE_REASON_ERROR &&
+          !_playbackErrors.isClosed) {
         _playbackErrors.add(ended.error);
       }
       // With keep-open, normal completion is reported by eof-reached.
