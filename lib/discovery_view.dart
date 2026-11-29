@@ -215,6 +215,42 @@ extension _DiscoveryPages on _PlayerShellState {
         ),
       ],
     );
+    final hero = DiscoveryHero(
+      tracks: daily.take(4).toList(),
+      artwork: (track) =>
+          Artwork(seed: track.title, telegram: telegram, track: track),
+      description: hasMusic ? 'A daily mix from your music library.' : prompt,
+      action: hasMusic
+          ? IconButton.filled(
+              tooltip: 'Shuffle Daily Mix',
+              onPressed: () {
+                final shuffled = List<Track>.of(daily)..shuffle();
+                player.play(shuffled.first, from: shuffled);
+              },
+              style: IconButton.styleFrom(minimumSize: const Size(60, 60)),
+              icon: const Icon(Icons.shuffle_rounded, size: 26),
+            )
+          : telegram.reconnecting
+          ? const SizedBox.square(
+              dimension: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : FilledButton.tonalIcon(
+              onPressed: !telegram.ready ? _openTelegram : _openMusicChannels,
+              icon: Icon(
+                !telegram.ready
+                    ? Icons.send_rounded
+                    : Icons.library_music_rounded,
+              ),
+              label: Text(
+                !telegram.ready
+                    ? 'Connect Telegram'
+                    : settings.musicChannels.isEmpty
+                    ? 'Choose channels'
+                    : 'Open Browse',
+              ),
+            ),
+    );
     return ListView(
       key: const PageStorageKey('home-scroll'),
       padding: EdgeInsets.only(bottom: _dockPadding),
@@ -228,61 +264,38 @@ extension _DiscoveryPages on _PlayerShellState {
           ),
         ),
         const SizedBox(height: 10),
-        DiscoveryHero(
-          tracks: daily.take(4).toList(),
-          artwork: (track) =>
-              Artwork(seed: track.title, telegram: telegram, track: track),
-          description: hasMusic
-              ? 'A daily mix from your music library.'
-              : prompt,
-          action: hasMusic
-              ? IconButton.filled(
-                  tooltip: 'Shuffle Daily Mix',
-                  onPressed: () {
-                    final shuffled = List<Track>.of(daily)..shuffle();
-                    player.play(shuffled.first, from: shuffled);
-                  },
-                  style: IconButton.styleFrom(minimumSize: const Size(60, 60)),
-                  icon: const Icon(Icons.shuffle_rounded, size: 26),
-                )
-              : telegram.reconnecting
-              ? const SizedBox.square(
-                  dimension: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : FilledButton.tonalIcon(
-                  onPressed: !telegram.ready
-                      ? _openTelegram
-                      : _openMusicChannels,
-                  icon: Icon(
-                    !telegram.ready
-                        ? Icons.send_rounded
-                        : Icons.library_music_rounded,
-                  ),
-                  label: Text(
-                    !telegram.ready
-                        ? 'Connect Telegram'
-                        : settings.musicChannels.isEmpty
-                        ? 'Choose channels'
-                        : 'Open Browse',
-                  ),
-                ),
-        ),
-        const SizedBox(height: 16),
         LayoutBuilder(
-          builder: (context, box) => box.maxWidth >= 760
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 6, child: mixCard),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 5, child: side),
-                  ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [mixCard, const SizedBox(height: 18), side],
-                ),
+          builder: (context, box) {
+            final desktop = box.maxWidth >= 900;
+            final horizontal = box.maxWidth >= 760;
+            final main = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (desktop) ...[hero, const SizedBox(height: 16)],
+                mixCard,
+              ],
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!desktop) ...[hero, const SizedBox(height: 16)],
+                if (horizontal)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 20,
+                    children: [
+                      Expanded(flex: 6, child: main),
+                      Expanded(flex: 4, child: side),
+                    ],
+                  )
+                else ...[
+                  main,
+                  const SizedBox(height: 18),
+                  side,
+                ],
+              ],
+            );
+          },
         ),
       ],
     );
