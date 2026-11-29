@@ -81,15 +81,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Library'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('library-collection-menu')));
+    await tester.tap(find.byTooltip('Show Favorites'));
     await tester.pumpAndSettle();
     expect(
-      tester.getSize(find.byType(PopupMenuItem<int>).first).width,
-      lessThanOrEqualTo(280),
+      tester.widget<Text>(find.byKey(const ValueKey('page-title'))).data,
+      'Favorites',
     );
-    await tester.tap(find.text('Favorites').last);
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Library collection: Favorites'), findsOneWidget);
     await tester.tap(find.byTooltip('Settings').first);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings-video')), findsNothing);
@@ -356,7 +353,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           compact
-              ? find.byKey(const ValueKey('library-collection-menu'))
+              ? find.byKey(const ValueKey('page-title'))
               : find.text('Your Mix'),
           findsOneWidget,
         );
