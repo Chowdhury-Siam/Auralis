@@ -658,28 +658,31 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     final settings = widget.music.settings;
     final content = SafeArea(
       bottom: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          size.width < 1180 ? 16 : 30,
-          _tab == 1 && (!_showSearchChannel || _library == null)
-              ? 6
-              : size.height < 560
-              ? 12
-              : 26,
-          size.width < 1180 ? 16 : 26,
-          0,
-        ),
-        child: ListenableBuilder(
-          listenable: Listenable.merge([_telegram, widget.music.viewChanges]),
-          builder: (context, _) => switch (_tab) {
-            0 => _home(context),
-            1 when !_showSearchChannel || _library == null => ListenableBuilder(
-              listenable: _telegram.browseMediaChanges,
-              builder: (context, _) => _channelSearch(context),
-            ),
-            1 => _browser(context),
-            _ => _videoLibrary(context),
-          },
+      child: AppPageWidth(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            size.width < 1180 ? 16 : 30,
+            _tab == 1 && (!_showSearchChannel || _library == null)
+                ? 6
+                : size.height < 560
+                ? 12
+                : 26,
+            size.width < 1180 ? 16 : 26,
+            0,
+          ),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([_telegram, widget.music.viewChanges]),
+            builder: (context, _) => switch (_tab) {
+              0 => _home(context),
+              1 when !_showSearchChannel || _library == null =>
+                ListenableBuilder(
+                  listenable: _telegram.browseMediaChanges,
+                  builder: (context, _) => _channelSearch(context),
+                ),
+              1 => _browser(context),
+              _ => _videoLibrary(context),
+            },
+          ),
         ),
       ),
     );
@@ -959,100 +962,115 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
           );
     final list = LibraryRefresh(
       onRefresh: _refresh,
-      child: CustomScrollView(
-        key: ValueKey((searching, results)),
-        slivers: [
-          if (!searching && results != null && repository != null)
-            SliverToBoxAdapter(
-              child: ChannelMetadataHeader(
-                key: ValueKey(('channel-metadata', results.channel.id)),
-                channelId: results.channel.id,
-                channelName: results.channel.title,
-                repository: repository,
-                onSelectionChanged: () => setState(() {
-                  results.metadata = repository.identifySaved(
-                    results.channel.id,
-                  );
-                }),
-                onPlay: videos.isEmpty
-                    ? null
-                    : () => unawaited(_play(videos.first)),
-              ),
-            ),
-          if (videos.isEmpty && !loading)
-            SliverToBoxAdapter(
-              child: !_ready
-                  ? _connectState(context)
-                  : results == null
-                  ? _emptyState(
-                      context,
-                      title: 'Browse channel videos',
-                      action: TextButton(
-                        onPressed: _showChannelSearch,
-                        child: const Text('Find a channel'),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final columns = libraryRowColumns(
+            context,
+            box.maxWidth,
+            videos.length,
+          );
+          return CustomScrollView(
+            key: ValueKey((searching, results)),
+            slivers: [
+              if (!searching && results != null && repository != null)
+                SliverToBoxAdapter(
+                  child: ChannelMetadataHeader(
+                    key: ValueKey(('channel-metadata', results.channel.id)),
+                    channelId: results.channel.id,
+                    channelName: results.channel.title,
+                    repository: repository,
+                    onSelectionChanged: () => setState(() {
+                      results.metadata = repository.identifySaved(
+                        results.channel.id,
+                      );
+                    }),
+                    onPlay: videos.isEmpty
+                        ? null
+                        : () => unawaited(_play(videos.first)),
+                  ),
+                ),
+              if (videos.isEmpty && !loading)
+                SliverToBoxAdapter(
+                  child: !_ready
+                      ? _connectState(context)
+                      : results == null
+                      ? _emptyState(
+                          context,
+                          title: 'Browse channel videos',
+                          action: TextButton(
+                            onPressed: _showChannelSearch,
+                            child: const Text('Find a channel'),
+                          ),
+                        )
+                      : _emptyState(
+                          context,
+                          title: failed
+                              ? 'Could not load videos'
+                              : 'No playable videos found',
+                          description: failed
+                              ? 'Check your Telegram connection and pull down to refresh.'
+                              : null,
+                        ),
+                ),
+              SliverList.separated(
+                itemCount: (videos.length + columns - 1) ~/ columns,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (context, row) => libraryRowGroup(
+                  row: row,
+                  columns: columns,
+                  itemCount: videos.length,
+                  itemBuilder: (index) {
+                    final video = videos[index];
+                    final watched = _isWatched(video);
+                    final status = _episodeStatus(video, watched);
+                    final source = VideoSource.telegram(video);
+                    return VideoLibraryRow(
+                      key: ValueKey(video.id),
+                      title: video.title,
+                      watched: watched,
+                      subtitle: VideoRuntimeLabel(
+                        duration: widget.music.settings.videoPlayback
+                            .durationOf(source),
+                        lookup: _lookupVideoDuration(source),
+                        status: status,
                       ),
-                    )
-                  : _emptyState(
-                      context,
-                      title: failed
-                          ? 'Could not load videos'
-                          : 'No playable videos found',
-                      description: failed
-                          ? 'Check your Telegram connection and pull down to refresh.'
-                          : null,
-                    ),
-            ),
-          SliverList.separated(
-            itemCount: videos.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final video = videos[index];
-              final watched = _isWatched(video);
-              final status = _episodeStatus(video, watched);
-              final source = VideoSource.telegram(video);
-              return VideoLibraryRow(
-                key: ValueKey(video.id),
-                title: video.title,
-                watched: watched,
-                subtitle: VideoRuntimeLabel(
-                  duration: widget.music.settings.videoPlayback.durationOf(
-                    source,
-                  ),
-                  lookup: _lookupVideoDuration(source),
-                  status: status,
-                ),
-                artwork: _videoArtwork(
-                  video,
-                  watched: watched,
-                  fallback: episodeFallback,
-                ),
-                offline: (media: _telegram.offline, id: video.id),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _watchButton(video, watched),
-                    _videoActions(video),
-                  ],
-                ),
-                onTap: () => unawaited(_play(video)),
-              );
-            },
-          ),
-          if (!searching && !loading && failed)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Center(
-                  child: OutlinedButton.icon(
-                    onPressed: _showChannelSearch,
-                    icon: const Icon(Icons.explore_outlined),
-                    label: const Text('Open Browse'),
-                  ),
+                      artwork: _videoArtwork(
+                        video,
+                        watched: watched,
+                        fallback: episodeFallback,
+                      ),
+                      offline: (media: _telegram.offline, id: video.id),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _watchButton(video, watched),
+                          _videoActions(video),
+                        ],
+                      ),
+                      onTap: () => unawaited(_play(video)),
+                    );
+                  },
                 ),
               ),
-            ),
-          SliverToBoxAdapter(child: SizedBox(height: _bottomPadding(context))),
-        ],
+              if (!searching && !loading && failed)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Center(
+                      child: OutlinedButton.icon(
+                        onPressed: _showChannelSearch,
+                        icon: const Icon(Icons.explore_outlined),
+                        label: const Text('Open Browse'),
+                      ),
+                    ),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: SizedBox(height: _bottomPadding(context)),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (!searching) {
