@@ -108,6 +108,28 @@ void main() {
     expect(fixture.downloads.last['priority'], 32);
   });
 
+  test('video streaming checks a downloaded prefix once per range', () async {
+    final fixture = await _VideoRanges.create();
+    final episode = _episode(1);
+    const page = VideoStreamCache.pageSize;
+    fixture.available[episode.fileId!] = ByteRange(0, episode.size - 1);
+    final uri = await fixture.proxy.uri(episode);
+
+    for (final start in [0, 5 * page]) {
+      const length = 3 * page;
+      expect(
+        await fixture.read(uri, start, start + length - 1),
+        _VideoRanges.bytes(start, length),
+      );
+    }
+
+    final offsets = fixture.calls
+        .where((call) => call['@type'] == 'getFileDownloadedPrefixSize')
+        .map((call) => call['offset']);
+    expect(offsets, [0, 5 * page]);
+    expect(fixture.downloads, isEmpty);
+  });
+
   test(
     'obsolete preload does not start after its prefix check returns',
     () async {
