@@ -20,13 +20,15 @@
   const unavailablePresets=new Set(), projectmIndexes=new Map();
   let lastTransform='', lastOpacity='', audioRevision=0, silent=true;
   let lastBeat=-Infinity, energyAverage=0, bassAverage=0, highAverage=0;
-  let sectionAudioMs=0, sectionShiftMs=0;
+  let sectionAudioMs=0, sectionShiftMs=0, sectionSwitchDeadline=0;
   const sectionSample=new Float32Array(5);
   const sectionRecent=new Float32Array(5), sectionReference=new Float32Array(5);
   const sectionMinAudioMs=9000, sectionHoldMs=1600;
   let blendElapsed=0, blendDuration=0;
   let energyRms=0, lastEnergyRender=0;
-  let outputEnergy=0, outputPulse=0, outputPresence=0;
+  let outputEnergy=0, outputPresence=0;
+  const motionPulse=new Float32Array(3);
+  const motionRelease=[145,105,72];
   let inputGain=1, gainChangedAt=-Infinity;
   const bandRms=new Float32Array(3), bandAverage=new Float32Array(3);
   const previousBandRms=new Float32Array(3);
@@ -90,13 +92,17 @@
     if (presets) return;
     if (typeof butterchurnPresets==='undefined') library('presets');
     presets=butterchurnPresets.getPresets();
-    const excluded=new Set([
-      'Flexi + Martin - astral projection',
-      'Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix',
-      'Flexi - truly soft piece of software - this is generic texturing (Jelly) ',
-      'martin - mandelbox explorer - high speed demo version',
-    ]);
-    builtInNames=Object.keys(presets).filter(name => !excluded.has(name));
+    // Keep presets that visibly respond to repeated beats through their own equations.
+    builtInNames=[
+      "Martin - charisma",
+      "Martin - acid wiring",
+      "Eo.S. + Phat - cubetrace - v2",
+      "Eo.S. + Zylot - skylight (Stained Glass Majesty mix)",
+      "Geiss - Spiral Artifact",
+      "martin - reflections on black tiles",
+      "Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)",
+      "suksma - Rovastar - Sunflower Passion (Enlightment Mix)_Phat_edit + flexi und martin shaders - circumflex in character classes in regular expression",
+    ].filter(name => Object.prototype.hasOwnProperty.call(presets,name));
     names=[...builtInNames,...projectmIndexes.keys()];
     send({type:'presets',presets:builtInNames});
   }
@@ -314,20 +320,25 @@
     const presence=energyRms>.001?fresh:0;
     const presenceWeight=1-Math.exp(-elapsed/(presence>outputPresence?30:160));
     outputPresence+=presenceWeight*(presence-outputPresence);
-    // Snare and cymbal attacks can carry the rhythm without a bass hit.
-    // Each impulse still comes from positive spectral change in that band.
-    const attack=Math.max(impulses[0],impulses[1]*.85,impulses[2]*.7)
-      *Math.exp(-Math.max(0,age)/110)*fresh;
-    const pulseWeight=1-Math.exp(-elapsed/(attack>outputPulse?18:110));
-    outputPulse+=pulseWeight*(attack-outputPulse);
+    // Low hits bloom, mids snap back faster, and high percussion gives a
+    // shorter accent. All three envelopes follow measured audio attacks.
+    const ageWeight=Math.exp(-Math.max(0,age)/110)*fresh;
+    for (let i=0;i<3;i++) {
+      const attack=impulses[i]*ageWeight;
+      const weight=1-Math.exp(-elapsed/(attack>motionPulse[i]?12:motionRelease[i]));
+      motionPulse[i]+=weight*(attack-motionPulse[i]);
+    }
+    const [bass,mid,treble]=motionPulse;
+    const pulse=Math.min(.065,Math.max(.060*bass,.042*mid,.030*treble)
+      +.008*Math.min(bass,mid));
     // Dim the middle of the native crossfade without a readback or extra pass.
     const progress=blendDuration>0?blendElapsed/blendDuration:1;
     blendElapsed=Math.min(blendDuration,blendElapsed+elapsed);
     const shade=1-1.28*progress*(1-progress);
     const opacity=outputPresence*(.84+.16*outputEnergy)*shade;
-    // At most 3.5% outward movement, never shrink/reveal unpainted edges.
+    // Keep the compositor's scale at or above one to cover the full panel.
     const nextOpacity=opacity.toFixed(3);
-    const nextTransform=`scale(${(1+.035*outputPulse).toFixed(4)})`;
+    const nextTransform=`scale(${(1+pulse).toFixed(4)})`;
     if (nextOpacity!==lastOpacity) milk.style.opacity=lastOpacity=nextOpacity;
     if (nextTransform!==lastTransform) milk.style.transform=lastTransform=nextTransform;
   }
@@ -415,7 +426,7 @@
     cancelPresetRequest();
     if (names.includes(options.preset)) {
       selectPreset(options.preset,0);
-    } else if (song) {
+    } else if (song && (options.cycle || !options.preset)) {
       nextPreset(0);
     } else {
       selectPreset(builtInNames[0],0);
@@ -449,9 +460,8 @@
     if (!source) throw Error('No visualizer presets are installed.');
     const variation=hash(`${song}:${options.variation}:${take++}:${name}`)/0x100000000;
     if (visualizer) {
-      // Keep every original equation/shader/layer. A copied per-frame equation
-      // adds a bounded feedback kick and waveform response even in presets
-      // whose authored motion mostly ignores audio. Never edit vendor assets.
+      // Add the optional feedback kick and waveform response to a copy so
+      // disabling song motion restores the original preset.
       const preset={
         ...source,baseVals:{...source.baseVals},
         shapes:(source.shapes||[]).map(item=>({...item,baseVals:{...item.baseVals}})),
@@ -459,14 +469,19 @@
       };
       if (options.songMotion && typeof source.frame_eqs_str==='string') {
         preset.frame_eqs_str=`
-          const __auralisKick=Math.min(1,Math.max(0,a.bass-a.bass_att,
-            .85*(a.mid-a.mid_att),.7*(a.treb-a.treb_att)));
+          const __auralisBass=Math.min(1,Math.max(0,a.bass-a.bass_att));
+          const __auralisMid=Math.min(1,Math.max(0,a.mid-a.mid_att));
+          const __auralisHigh=Math.min(1,Math.max(0,a.treb-a.treb_att));
           const __auralisEnergy=Math.min(1.5,Math.max(0,(a.bass_att+a.mid_att+a.treb_att)/3));
           ${source.frame_eqs_str}
-          if(Number.isFinite(a.zoom)) a.zoom*=1+${.009+variation*.021}*__auralisKick;
-          if(Number.isFinite(a.wave_scale)) a.wave_scale*=.9+${.14+variation*.16}*__auralisEnergy+.35*__auralisKick;
-          if(Number.isFinite(a.warp)) a.warp+=${.02+variation*.07}*__auralisKick;
-          if(Number.isFinite(a.rot)) a.rot+=${(variation-.5)*.045}*__auralisKick;
+          if (Number.isFinite(a.zoom)) a.zoom*=1+${.023+variation*.030}*__auralisBass
+            +.014*__auralisMid+.008*__auralisHigh;
+          if (Number.isFinite(a.wave_scale)) a.wave_scale*=.92+${.12+variation*.12}*__auralisEnergy
+            +.18*__auralisBass+.38*__auralisMid+.46*__auralisHigh;
+          if (Number.isFinite(a.warp)) a.warp+=${.055+variation*.085}*__auralisBass
+            +.030*__auralisMid+.014*__auralisHigh;
+          if (Number.isFinite(a.rot)) a.rot+=${(variation-.5)}
+            *(.025*__auralisBass+.105*__auralisMid+.042*__auralisHigh);
         `;
       }
       visualizer.loadPreset(preset,blend);
@@ -483,7 +498,7 @@
     lastCycle=performance.now();
     blendElapsed=0;
     blendDuration=blend*1000;
-    sectionAudioMs=sectionShiftMs=0;
+    sectionAudioMs=sectionShiftMs=sectionSwitchDeadline=0;
     send(automatic?{type:'preset',name,rotationPosition}:{type:'preset',name});
   }
   function resize() {
@@ -524,8 +539,8 @@
     energyRms=0;lastEnergyRender=0;bandRms.fill(0);bandAverage.fill(0);bandRelease.fill(0);
     previousMagnitude.fill(0);previousBandRms.fill(0);
     flux.fill(0);impulses.fill(0);impulseAt.fill(-Infinity);
-    outputEnergy=0;outputPulse=0;outputPresence=0;
-    sectionAudioMs=sectionShiftMs=0;
+    outputEnergy=0;outputPresence=0;motionPulse.fill(0);
+    sectionAudioMs=sectionShiftMs=sectionSwitchDeadline=0;
     // Keep the last displayed frame when paused; histories reset so it cannot
     // produce a stale beat on resume.
     if (!options.songMotion) {
@@ -570,9 +585,18 @@
       const onBeat=time-lastBeat<120;
       if (options.cycle && !pendingPreset) {
         if (options.songMotion) {
-          if (sectionAudioMs>=sectionMinAudioMs && sectionShiftMs>=sectionHoldMs &&
-              time-lastAudio<=120 && energyRms>=.012) {
-            nextPreset(options.mobile?1:1.35);
+          const sectionChanged=sectionAudioMs>=sectionMinAudioMs &&
+            sectionShiftMs>=sectionHoldMs && time-lastAudio<=120 && energyRms>=.012;
+          if (sectionChanged) {
+            // Give the change a nearby rhythmic entry point. Sustained sections
+            // still advance when they have no distinct beat.
+            if (!sectionSwitchDeadline) sectionSwitchDeadline=time+900;
+            if (onBeat || time>=sectionSwitchDeadline) {
+              nextPreset(options.mobile?1:1.35);
+              sectionSwitchDeadline=0;
+            }
+          } else {
+            sectionSwitchDeadline=0;
           }
         } else {
           const due=options.cycleSeconds*1000;
@@ -647,7 +671,7 @@
         const activityChanged=options.active!==previous.active;
         const songChanged=options.song!==previous.song;
         if (options.cycle!==previous.cycle) {
-          sectionAudioMs=sectionShiftMs=0;
+          sectionAudioMs=sectionShiftMs=sectionSwitchDeadline=0;
           lastCycle=performance.now();
         }
         if (songChanged && !Object.prototype.hasOwnProperty.call(next,'preset')) options.preset='';
@@ -660,7 +684,7 @@
           ensureMilk();
           if (!songInitialized || song!==options.song) {
             startSong();
-          } else if (next.preset && next.preset!==activePreset) {
+          } else if (next.preset!==activePreset && names.includes(next.preset)) {
             selectPreset(next.preset,0);
           } else if (options.songMotion!==previous.songMotion && activeSource && !pendingPreset) {
             selectPreset(activePreset,0);
