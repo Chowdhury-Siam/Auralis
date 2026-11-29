@@ -285,6 +285,16 @@ void main() {
         }
         expect(find.text('Lyrics & artwork'), findsOneWidget);
         expect(find.text('Data & sync'), findsOneWidget);
+        if (!compact) {
+          final general = tester.getRect(
+            find.byKey(const ValueKey('settings-general')),
+          );
+          final appearance = tester.getRect(
+            find.byKey(const ValueKey('settings-appearance')),
+          );
+          expect(appearance.top, general.top);
+          expect(appearance.left, greaterThan(general.right));
+        }
         await tester.ensureVisible(find.text('Lyrics & artwork'));
         await tester.tap(find.text('Lyrics & artwork'));
         await tester.pumpAndSettle();
