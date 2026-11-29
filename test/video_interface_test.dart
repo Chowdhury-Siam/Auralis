@@ -300,6 +300,102 @@ void main() {
     );
   }
 
+  testWidgets(
+    'Phone Video Home frames the saved episode thumbnail above the title',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final metadata = _BrowseMetadata(channel.id);
+      final fullThumbnail = Completer<Uint8List?>();
+      final image = File('test/fixtures/cover.png').readAsBytesSync();
+      final message = post(70, 'Saved episode.mp4');
+      final video = message['content']['video'] as Json;
+      video['thumbnail'] = {
+        'file': {'id': 93},
+      };
+      video['minithumbnail'] = {
+        'data': base64Encode(
+          File('test/fixtures/theme-orange.png').readAsBytesSync(),
+        ),
+      };
+      final transport = FakeTd()
+        ..onRequest = (request) async =>
+            request['@type'] == 'getMessage' ? message : null;
+      final telegram = _ThumbnailTelegram(transport, fullThumbnail.future)
+        ..state = 'authorizationStateReady';
+      final source = VideoSource.restore({
+        'title': 'Saved episode',
+        'message': '${channel.id}:70',
+        'channel': channel.title,
+      })!;
+      final settings = MemorySettings()..defaultInterface = AppInterface.video;
+      settings.videoPlayback
+        ..recordVideo(source)
+        ..remember(
+          source.id,
+          const Duration(minutes: 1),
+          const Duration(minutes: 24),
+        )
+        ..rememberDuration(source, const Duration(minutes: 24));
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await player.shutdown();
+        await telegram.shutdown();
+        metadata.close();
+      });
+      await tester.pumpWidget(
+        AuralisApp(
+          player: player,
+          telegram: telegram,
+          channelMetadata: metadata,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final hero = find.byKey(const ValueKey('video-home-hero'));
+      final artwork = find.descendant(of: hero, matching: find.byType(Image));
+      final series = find.descendant(
+        of: hero,
+        matching: find.byType(MetadataArtwork),
+      );
+      expect(
+        tester.widget<MetadataArtwork>(series).url,
+        _BrowseMetadata.posterUrl,
+      );
+      expect(tester.widget<MetadataArtwork>(series).fit, BoxFit.contain);
+      final artworkBounds = tester.getRect(artwork);
+      expect(artworkBounds.width / artworkBounds.height, closeTo(16 / 9, .01));
+      expect(
+        artworkBounds.bottom,
+        lessThanOrEqualTo(tester.getTopLeft(find.text('Continue watching')).dy),
+      );
+
+      fullThumbnail.complete(image);
+      await tester.pumpAndSettle();
+      expect(series, findsNothing);
+      final thumbnail = tester.widget<Image>(artwork);
+      expect(thumbnail.fit, BoxFit.contain);
+      expect(
+        ((thumbnail.image as ResizeImage).imageProvider as MemoryImage).bytes,
+        image,
+      );
+      expect(tester.getRect(artwork), artworkBounds);
+      expect(find.text('Resume at 1:00'), findsOneWidget);
+      expect(
+        find.widgetWithText(FilledButton, 'Resume').hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Recently opened restores saved thumbnails and series art', (
     tester,
   ) async {
