@@ -18,6 +18,14 @@ part 'video_library_widgets.dart';
 typedef VideoSelection = (List<VideoSource>, int);
 typedef VideoDurationLookup = Future<Duration?>? Function(VideoSource);
 
+/// Decode list artwork close to its on-screen size. Leave room for the
+/// square row to crop a landscape thumbnail or a portrait poster.
+int videoRowDecodeSize(BuildContext context) {
+  final ratio = MediaQuery.devicePixelRatioOf(context);
+  if (ratio <= 1) return 128;
+  return ratio <= 2 ? 256 : 480;
+}
+
 class VideoRuntimeLabel extends StatelessWidget {
   const VideoRuntimeLabel({
     super.key,
