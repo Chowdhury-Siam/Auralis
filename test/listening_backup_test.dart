@@ -32,9 +32,9 @@ const song = Track(
 
 class SampleAudio extends FakeAudio {
   @override
-  Future<void> open(String uri, {bool play = true}) async {
+  Future<void> open(String uri, {bool play = true, Duration? start}) async {
     position = Duration.zero;
-    await super.open(uri, play: play);
+    await super.open(uri, play: play, start: start);
   }
 
   void sample({
