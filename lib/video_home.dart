@@ -148,24 +148,25 @@ extension _VideoHome on _TelegramVideoViewState {
     );
     if (source == null) return cinema;
     final artwork = _historyArtwork(source, fallback: cinema) ?? cinema;
-    final library = _library;
+    return _homeSeriesArtwork(source, fallback: artwork);
+  }
+
+  Widget _homeSeriesArtwork(
+    VideoSource source, {
+    required Widget fallback,
+    int? decodeSize,
+  }) {
+    final channelId = int.tryParse(source.channelId ?? '');
     final repository = widget.channelMetadata;
-    if (repository == null ||
-        library?.channel.id.toString() != source.channelId) {
-      return artwork;
-    }
-    return FutureBuilder<MetadataMatch>(
-      future: library?.metadata,
-      builder: (context, snapshot) {
-        final cover = snapshot.data?.selected?.cover;
-        if (cover == null) return artwork;
-        return MetadataArtwork(
-          key: ValueKey(cover),
-          repository: repository,
-          url: cover,
-          fallback: artwork,
-        );
-      },
+    if (repository == null || channelId == null || !_ready) return fallback;
+    final library = _library;
+    return _VideoHomeSeriesArtwork(
+      channelId: channelId,
+      channelName: source.telegram!.source,
+      repository: repository,
+      knownMatch: library?.channel.id == channelId ? library?.metadata : null,
+      fallback: fallback,
+      decodeSize: decodeSize,
     );
   }
 
@@ -245,9 +246,27 @@ extension _VideoHome on _TelegramVideoViewState {
   Widget _homeRecentCard(VideoSource source, VideoPlaybackData data) {
     final video = source.telegram;
     final watched = data.isWatched(source);
-    const placeholder = _VideoArtworkPlaceholder(Icons.movie_outlined);
+    const placeholder = Stack(
+      fit: StackFit.expand,
+      children: [
+        Image(
+          image: AssetImage('assets/branding/video-thumbnail-placeholder.webp'),
+          fit: BoxFit.cover,
+        ),
+        Center(
+          child: Icon(Icons.local_movies_outlined, color: Color(0xFFD4C6FA)),
+        ),
+      ],
+    );
+    const decodeSize = 480;
+    final fallback = _homeSeriesArtwork(
+      source,
+      fallback: placeholder,
+      decodeSize: decodeSize,
+    );
     final artwork =
-        _historyArtwork(source, fallback: placeholder) ?? placeholder;
+        _historyArtwork(source, fallback: fallback, decodeSize: decodeSize) ??
+        fallback;
     return Builder(
       key: ValueKey(('home-recent', source.id)),
       builder: (context) {
@@ -268,20 +287,20 @@ extension _VideoHome on _TelegramVideoViewState {
                     fit: StackFit.expand,
                     children: [
                       ExcludeSemantics(child: artwork),
-                      const PositionedDirectional(
+                      PositionedDirectional(
                         end: 8,
                         bottom: 8,
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: Color(0xC719141F),
+                            color: colors.primaryContainer,
                             shape: BoxShape.circle,
                           ),
                           child: Padding(
-                            padding: EdgeInsets.all(6),
+                            padding: const EdgeInsets.all(7),
                             child: Icon(
                               Icons.play_arrow_rounded,
                               size: 18,
-                              color: Colors.white,
+                              color: colors.onPrimaryContainer,
                             ),
                           ),
                         ),
@@ -376,6 +395,75 @@ extension _VideoHome on _TelegramVideoViewState {
   }
 }
 
+class _VideoHomeSeriesArtwork extends StatefulWidget {
+  const _VideoHomeSeriesArtwork({
+    required this.channelId,
+    required this.channelName,
+    required this.repository,
+    required this.knownMatch,
+    required this.fallback,
+    this.decodeSize,
+  });
+
+  final int channelId;
+  final String channelName;
+  final ChannelMetadataRepository repository;
+  final Future<MetadataMatch>? knownMatch;
+  final Widget fallback;
+  final int? decodeSize;
+
+  @override
+  State<_VideoHomeSeriesArtwork> createState() =>
+      _VideoHomeSeriesArtworkState();
+}
+
+class _VideoHomeSeriesArtworkState extends State<_VideoHomeSeriesArtwork> {
+  late Future<MetadataMatch> _match = _load();
+
+  Future<MetadataMatch> _load() =>
+      widget.knownMatch ??
+      widget.repository.identify(widget.channelId, widget.channelName);
+
+  @override
+  void didUpdateWidget(_VideoHomeSeriesArtwork oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.channelId != widget.channelId ||
+        oldWidget.channelName != widget.channelName ||
+        oldWidget.repository != widget.repository ||
+        oldWidget.knownMatch != widget.knownMatch) {
+      _match = _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<MetadataMatch>(
+    key: ValueKey((widget.channelId, widget.repository)),
+    future: _match,
+    builder: (context, snapshot) {
+      final title = snapshot.data?.selected;
+      final banner = title?.banner;
+      final cover = title?.cover;
+      final poster = cover == null
+          ? widget.fallback
+          : MetadataArtwork(
+              key: ValueKey(cover),
+              repository: widget.repository,
+              url: cover,
+              decodeSize: widget.decodeSize,
+              fallback: widget.fallback,
+            );
+      if (banner == null || banner == cover) return poster;
+      return MetadataArtwork(
+        key: ValueKey(banner),
+        repository: widget.repository,
+        url: banner,
+        decodeSize: widget.decodeSize,
+        fallback: poster,
+      );
+    },
+  );
+}
+
 class _VideoSpotlight extends StatelessWidget {
   const _VideoSpotlight({
     super.key,
@@ -400,9 +488,7 @@ class _VideoSpotlight extends StatelessWidget {
     final colors = theme.colorScheme;
     final source = featured;
     final position = resumeAt;
-    final progress = position == null || runtime <= Duration.zero
-        ? null
-        : (position.inMicroseconds / runtime.inMicroseconds).clamp(0.0, 1.0);
+    final showProgress = position != null && runtime > Duration.zero;
     final detail = position != null
         ? 'Resume at ${clockText(position)}'
         : source != null
@@ -476,7 +562,7 @@ class _VideoSpotlight extends StatelessWidget {
                   Padding(
                     padding: EdgeInsetsDirectional.fromSTEB(
                       wide ? 38 : 20,
-                      wide ? 48 : 106,
+                      wide ? 48 : 92,
                       wide ? 38 : 20,
                       wide ? 32 : 20,
                     ),
@@ -522,33 +608,22 @@ class _VideoSpotlight extends StatelessWidget {
                                       ),
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            detail,
-                            maxLines: source == null ? null : 2,
-                            overflow: source == null
-                                ? null
-                                : TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: const Color(0xFFE0D7E7),
+                          if (showProgress) ...[
+                            const SizedBox(height: 14),
+                            _VideoResumeProgress(
+                              position: position,
+                              runtime: runtime,
                             ),
-                          ),
-                          if (progress != null) ...[
-                            const SizedBox(height: 12),
-                            SizedBox(
-                              width: 220,
-                              child: LinearProgressIndicator(
-                                key: const ValueKey(
-                                  'video-home-resume-progress',
-                                ),
-                                value: progress,
-                                minHeight: 3,
-                                borderRadius: BorderRadius.circular(4),
-                                color: colors.primaryFixed,
-                                backgroundColor: Colors.white24,
-                                trackGap: 0,
-                                stopIndicatorRadius: 0,
-                                semanticsLabel: 'Playback progress',
+                          ] else ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              detail,
+                              maxLines: source == null ? null : 2,
+                              overflow: source == null
+                                  ? null
+                                  : TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: const Color(0xFFE0D7E7),
                               ),
                             ),
                           ],
@@ -574,6 +649,86 @@ class _VideoSpotlight extends StatelessWidget {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _VideoResumeProgress extends StatelessWidget {
+  const _VideoResumeProgress({required this.position, required this.runtime});
+
+  final Duration position, runtime;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final fraction = (position.inMicroseconds / runtime.inMicroseconds).clamp(
+      0.0,
+      1.0,
+    );
+    final style = theme.textTheme.labelMedium?.copyWith(
+      color: Colors.white,
+      fontWeight: FontWeight.w600,
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 340),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xA0181423),
+          border: Border.all(color: Colors.white24),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 9, 12, 11),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  Text('Resume at ${clockText(position)}', style: style),
+                  Text(
+                    '${clockText(runtime)} total',
+                    style: style?.copyWith(color: Colors.white70),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Semantics(
+                label: 'Playback progress',
+                value: '${(fraction * 100).round()}%',
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: ColoredBox(
+                    key: const ValueKey('video-home-resume-progress'),
+                    color: Colors.white24,
+                    child: SizedBox(
+                      height: 7,
+                      child: FractionallySizedBox(
+                        alignment: AlignmentDirectional.centerStart,
+                        widthFactor: fraction,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            gradient: LinearGradient(
+                              colors: [
+                                colors.primaryFixedDim,
+                                colors.primaryFixed,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
