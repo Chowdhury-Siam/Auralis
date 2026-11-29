@@ -1,5 +1,19 @@
 # Auralis changes
 
+## 0.1.286
+
+- Swipe the music mini-player sideways to dismiss the playback queue. Tap Undo to restore the queue at the same song and position.
+
+## 0.1.285
+
+- Refresh the Music Library header with a themed vinyl design and shortcuts to every collection.
+- Group Sort, Search, and Settings in the Library toolbar.
+
+## 0.1.284
+
+- Show the available episode thumbnail while a Telegram video opens or resumes.
+- Keep adjacent cached video bytes together so reopening can reuse more of the stream.
+
 ## 0.1.283
 
 - Swipe vertically on the left for Android brightness and on the right for volume. The compact meter appears on the opposite side and fades after release.
