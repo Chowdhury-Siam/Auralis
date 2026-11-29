@@ -243,7 +243,7 @@ void main() {
         final libraryRowSize = tester.getSize(videoRow);
         expect(libraryRowSize.height, searchRowSize.height);
         expect(libraryRowSize.width, searchRowSize.width - 16);
-        expect(find.byType(LibraryCollectionMenu<int>), findsNothing);
+        expect(find.byType(PopupMenuItem<int>), findsNothing);
         expect(
           find.widgetWithText(TextField, 'Search your videos'),
           findsNothing,
@@ -299,6 +299,10 @@ void main() {
   testWidgets('Video Library uses the series poster for missing thumbnails', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     final metadata = _BrowseMetadata(channel.id);
     addTearDown(metadata.close);
     final fullThumbnail = Completer<Uint8List?>();
@@ -979,30 +983,27 @@ void main() {
           .descendant(of: episode, matching: find.byType(Material))
           .first;
       expect(tester.getRect(episodeCard).right, rightEdge - 8);
-      final dots = tester.getRect(indicator);
-      expect(dots.center.dx, tester.getRect(panel).center.dx);
-      if (size.width >= 900) {
-        expect(dots.top, 30);
-        expect(dots.height, 18);
-        expect(tester.getRect(panel).top, dots.bottom);
-      } else {
+      final title = find.byKey(const ValueKey('page-title'));
+      final tabs = tester.getRect(indicator);
+      expect(find.byType(LibraryLayout), findsOneWidget);
+      expect(tester.widget<Text>(title).data, 'All videos');
+      expect(tester.getRect(title).bottom, lessThan(tabs.top));
+      expect(tabs.left, greaterThan(tester.getRect(panel).left));
+      expect(tester.getRect(panel).top, greaterThan(tabs.bottom));
+      if (size.width < 900) {
         final settings = find.byTooltip('Settings');
         expect(settings.hitTestable(), findsOneWidget);
-        final button = tester.getRect(
-          find.ancestor(of: settings, matching: find.byType(IconButton)),
-        );
-        expect(dots.center.dy, button.center.dy);
-        expect(tester.getRect(panel).top, button.bottom);
+        expect(tester.getRect(settings).bottom, lessThan(tabs.top));
       }
       expect(find.byTooltip('Shuffle collection'), findsNothing);
       expect(find.byKey(const ValueKey('video-library-counts')), findsNothing);
       expect(find.byTooltip('Sort Library'), findsNothing);
-      expect(find.byType(LibraryToolbar), findsNothing);
-      expect(find.byType(LibraryCollectionMenu<int>), findsNothing);
+      expect(find.byType(PopupMenuItem<int>), findsNothing);
       expect(find.text('1 video · Cinema'), findsNothing);
       await tester.tap(find.byTooltip('Show History'));
       await tester.pumpAndSettle();
       expect(find.text('Video history'), findsOneWidget);
+      expect(tester.widget<Text>(title).data, 'History');
       final history = find.byKey(const ValueKey('video-collection-scroll'));
       expect(tester.getRect(history).right, rightEdge - 8);
       expect(tester.takeException(), isNull);
