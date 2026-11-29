@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:auralis/app.dart';
-import 'package:auralis/library_widgets.dart';
 import 'package:auralis/listening.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
@@ -43,7 +42,10 @@ void main() {
         expect(find.byIcon(Icons.folder_open_rounded), findsNothing);
         await tester.tap(find.byTooltip('Library').first);
         await tester.pumpAndSettle();
-        expect(find.byType(LibraryPageIndicator), findsOneWidget);
+        final collection = mode == AppInterface.music
+            ? 'Show All songs'
+            : 'Show All videos';
+        expect(find.byTooltip(collection).hitTestable(), findsOneWidget);
         expect(
           find.byTooltip('Telegram · Switch to On this device'),
           findsNothing,
