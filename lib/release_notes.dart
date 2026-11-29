@@ -1,24 +1,72 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
+import 'external_links.dart';
 
 import 'package:flutter/services.dart';
 
 import 'storage.dart';
 
-const currentReleaseVersion = '0.1.287';
+const currentReleaseVersion = '0.1.289';
+const _notesUnavailable =
+    'Could not load release notes. Try opening the release.';
+
+String? formatReleaseNotes(Object? catalog, String version) {
+  if (catalog is! Map || catalog['releases'] is! List) return null;
+  for (final release in (catalog['releases'] as List).whereType<Map>()) {
+    if (release['version'] != version || release['changes'] is! List) continue;
+    final notes = (release['changes'] as List)
+        .whereType<String>()
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .map((line) => '• $line')
+        .join('\n\n');
+    return notes.isEmpty ? null : notes;
+  }
+  return null;
+}
+
 Future<void> showReleaseChanges(
   BuildContext context,
   String version,
-  String notes,
-) => showAuralisDialog<void>(
+  FutureOr<String?> notes, {
+  Uri? releasePage,
+}) => showAuralisDialog<void>(
   context: context,
   builder: (c) => AuralisDialog(
     title: Text('What’s new in $version'),
-    content: SelectableText(notes),
+    content: switch (notes) {
+      final Future<String?> pending => FutureBuilder<String?>(
+        future: pending,
+        builder: (context, snapshot) =>
+            snapshot.connectionState == ConnectionState.done
+            ? SelectableText(snapshot.data ?? _notesUnavailable)
+            : const Text('Loading release notes…'),
+      ),
+      final String text => SelectableText(text),
+      null => const SelectableText(_notesUnavailable),
+    },
     actions: [
+      if (releasePage != null)
+        TextButton(
+          onPressed: () async {
+            try {
+              await openExternalLink(releasePage.toString());
+            } catch (_) {
+              if (c.mounted) {
+                ScaffoldMessenger.of(c).showSnackBar(
+                  const SnackBar(
+                    content: Text('Could not open GitHub Releases.'),
+                  ),
+                );
+              }
+            }
+          },
+          child: const Text('Open release'),
+        ),
       FilledButton(
         onPressed: () => Navigator.pop(c),
         child: const Text('Close'),
@@ -29,16 +77,12 @@ Future<void> showReleaseChanges(
 Future<void> showInstalledChanges(BuildContext context, String version) async {
   String notes;
   try {
-    final data = jsonDecode(
+    final catalog = jsonDecode(
       await rootBundle.loadString('assets/release-notes.json'),
-    ) as Map;
-    final releases = (data['releases'] as List).cast<Map>();
-    final match = releases.where((r) => r['version'] == version);
-    notes = match.isEmpty
-        ? 'Release notes are unavailable for this version.'
-        : (match.first['changes'] as List)
-              .map((line) => '• $line')
-              .join('\n\n');
+    );
+    notes =
+        formatReleaseNotes(catalog, version) ??
+        'Release notes are unavailable for this version.';
   } catch (_) {
     notes = 'Release notes could not be loaded. Please try again.';
   }
