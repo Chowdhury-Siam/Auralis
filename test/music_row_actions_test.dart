@@ -154,9 +154,7 @@ void main() {
       settings.recentIds = tracks.map((track) => track.id).toList();
       player.refreshSettings();
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('library-collection-menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Recently played').last);
+      await tester.tap(find.byTooltip('Show Recently played'));
       await tester.pumpAndSettle();
       expect(find.text('Clear history'), findsNothing);
       expect(settings.recentIds, tracks.map((track) => track.id).toList());
