@@ -203,31 +203,32 @@ class VideoStreamCache {
     if (slice == null) return null;
     final start = offset - slice.offset;
     if (start < 0 || start >= slice.length) return null;
+    final data = await _readSlice(slice);
+    if (_maintenance != null || entries[page] != slice) return null;
+    entries.remove(page);
+    if (data == null) {
+      _freeSlots(page).add(slice.slot);
+      return null;
+    }
+    entries[page] = slice;
+    return Uint8List.sublistView(data, start, min(start + count, slice.length));
+  }
+
+  Future<Uint8List?> _readSlice(_Slice slice) async {
     try {
       final reader = await file.open();
-      late Uint8List data;
       try {
         await reader.setPosition(_dataOffset(slice.slot));
-        data = await reader.read(slice.length);
+        final data = await reader.read(slice.length);
+        if (data.length == slice.length &&
+            sha256.convert(data) == slice.digest) {
+          return data;
+        }
       } finally {
         await reader.close();
       }
-      if (_maintenance != null || entries[page] != slice) return null;
-      if (data.length == slice.length && sha256.convert(data) == slice.digest) {
-        entries.remove(page);
-        entries[page] = slice;
-        return Uint8List.sublistView(
-          data,
-          start,
-          min(start + count, slice.length),
-        );
-      }
     } on FileSystemException {
       // Treat unavailable disk as a miss.
-    }
-    if (entries[page] == slice) {
-      entries.remove(page);
-      _freeSlots(page).add(slice.slot);
     }
     return null;
   }
@@ -250,11 +251,12 @@ class VideoStreamCache {
     await _ensureLoaded();
     final entries = _entries(page);
     final old = entries[page];
-    if (old != null &&
-        (old.length > data.length ||
-            (old.offset <= offset &&
-                old.offset + old.length >= offset + data.length))) {
-      return;
+    final end = offset + data.length;
+    final oldEnd = old == null ? 0 : old.offset + old.length;
+    final touches = old != null && offset <= oldEnd && end >= old.offset;
+    if (old != null) {
+      if (old.offset <= offset && end <= oldEnd) return;
+      if (!touches && old.length > data.length) return;
     }
     final free = _freeSlots(page);
     final slot =
@@ -264,6 +266,18 @@ class VideoStreamCache {
             : entries.remove(entries.keys.first)!.slot);
     entries.remove(page);
     try {
+      if (touches && (offset > old.offset || end < oldEnd)) {
+        // TDLib may return a page in several pieces while it downloads. Keep
+        // the contiguous range so a later open can read through it from disk.
+        final previous = await _readSlice(old);
+        if (previous != null) {
+          final start = min(offset, old.offset);
+          data = Uint8List(max(end, oldEnd) - start)
+            ..setRange(old.offset - start, oldEnd - start, previous)
+            ..setRange(offset - start, end - start, data);
+          offset = start;
+        }
+      }
       final writer = _writer ??= await _openWriter();
       final digest = sha256.convert(data);
       await writer.setPosition(_dataOffset(slot));
