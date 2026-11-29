@@ -10,9 +10,15 @@ import inspectPreset from './visualizer-preset-quality.cjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = fs.readFileSync(`${root}assets/visualizer/bridge.js`, 'utf8');
 let time = 0, nextFrame = 0, destroyed = false, renders = 0, lastWave;
-let resizeCallback, windowResizeCallback, visibilityCallback, rendererSize, createdSize;
+let resizeCallback, windowResizeCallback, visibilityCallback, rendererSize, createdSize, mesh;
 let presetReads=0, renderCost=0, trigCalls=0;
 const {audio,levels}=butterchurnAudio();
+const transform=audio.fft.timeToFrequencyDomain.bind(audio.fft);
+let transforms=0;
+audio.fft.timeToFrequencyDomain=samples=>{
+  transforms++;
+  return transform(samples);
+};
 let lastLevels, lastPreset, lastEquation, lastElapsed;
 const registered = new Map();
 const presetA='Martin - charisma', presetB='Martin - acid wiring';
@@ -47,10 +53,11 @@ class Analyzer {
 const engine = {
   audio, renderer:{audioLevels:levels},
   loadPreset(preset, blend) { loaded.push(preset.id);blends.push(blend);lastPreset=preset; },
-  setRendererSize(width, height) {
+  setRendererSize(width, height, options) {
     assert(width <= 4096); assert(height <= 4096);
     assert(width*height <= 8388608+4096);
     rendererSize = [width, height];
+    mesh = options;
   },
   render(options) {
     renders++; lastWave = [...options.audioLevels.timeByteArray];time+=renderCost;
@@ -68,7 +75,7 @@ const engine = {
 };
 const sandbox = {
   Uint8Array, Float32Array, Float64Array, Math:math, Number, String, JSON, Error,
-  setTimeout, clearTimeout,
+  setTimeout, clearTimeout, queueMicrotask,
   performance: {now: () => time},
   requestAnimationFrame(fn) { callbacks.set(++nextFrame, fn); return nextFrame; },
   cancelAnimationFrame(id) { callbacks.delete(id); },
@@ -184,7 +191,13 @@ resizeCallback();
 api.feed(tone(440),44100);
 Analyzer.current._analyzer[0].getFloatFrequencyData(bins);
 assert(bins.every(value=>value===-100),'Animated energy analysis must skip unused Spectrum decibel/smoothing work');
+const firstTransform=transforms;
 advance(40);
+assert.equal(transforms-firstTransform,1,'Three identical mono inputs need only one Butterchurn FFT');
+assert.deepEqual(audio.freqArrayL,transform(audio.timeByteArraySignedL));
+assert.deepEqual(audio.freqArrayR,transform(audio.timeByteArraySignedR));
+advance(34);
+assert.equal(transforms-firstTransform,1,'A reused capture must not repeat its FFT');
 assert(renders > 0);
 assert(lastWave.some(sample => sample !== 128), 'Render consumes actual input samples');
 assert.equal(Math.max(...lastWave),228,'Captured samples must reach Butterchurn without artificial gain');
@@ -201,11 +214,13 @@ advance(1000);
 assert.equal(renders,count);
 api.configure({mode:'visualizer',active:true,cycle:false,mobile:true,fps:30});
 const sharpWidth=rendererSize[0];
-assert(sharpWidth<=1120);
+assert(sharpWidth<=960);
+assert.deepEqual([mesh.meshWidth,mesh.meshHeight],[36,27]);
 renderCost=30;
 for (let i=0;i<90;i++) advance(34);
 assert(rendererSize[0]<sharpWidth,'Slow phone frames should reduce only animated pixel work');
 assert(rendererSize[0]>=sharpWidth*.5-1,'Adaptive quality has a lower bound');
+assert(mesh.meshWidth<36,'A heavy preset must also run its equations on fewer mesh points');
 renderCost=0;
 for (let i=0;i<500;i++) advance(34);
 assert.equal(rendererSize[0],sharpWidth,'Phone quality should recover when there is headroom');
@@ -214,10 +229,29 @@ for (const element of elements.values()) {
 }
 sandbox.window.devicePixelRatio=2;
 resizeCallback();
-assert(rendererSize[0]<=1120 && rendererSize[1]<=1120);
-assert(rendererSize[0]*rendererSize[1]<=640000+2048,'Phones need a separate GPU pixel budget');
+assert(rendererSize[0]<=960 && rendererSize[1]<=960);
+assert(rendererSize[0]*rendererSize[1]<=400000+1024,'Phones need a separate GPU pixel budget');
+sandbox.window.devicePixelRatio=4;
 api.configure({mode:'spectrum',active:true});
 assert.equal(Analyzer.current.options.loRes,true,'Phone Spectrum uses a lower drawing resolution');
+const [spectrumWidth,spectrumHeight]=Analyzer.current.size;
+assert(spectrumWidth*spectrumHeight*4<=320000+1024,'Dense phones cap Spectrum backing pixels');
+assert(Math.abs(spectrumWidth/spectrumHeight-4/3)<.01,'The Spectrum keeps the panel aspect ratio');
+assert.equal(Analyzer.current.options.radial,true,'The mobile pixel budget preserves radial rendering');
+const drawSpectrum=cost=>{
+  time+=34;
+  const timestamp=time;
+  Analyzer.current._analyzer[0].getFloatFrequencyData(bins);
+  time+=cost;
+  Analyzer.current.options.onCanvasDraw(Analyzer.current,{timestamp});
+};
+for (let i=0;i<45;i++) drawSpectrum(25);
+assert.equal(Analyzer.current.size[0],spectrumWidth,'Spectrum does not resize inside a draw');
+await Promise.resolve();
+assert(Analyzer.current.size[0]<spectrumWidth,'Spectrum reduces canvas work under load');
+for (let i=0;i<500;i++) drawSpectrum(0);
+await Promise.resolve();
+assert.equal(Analyzer.current.size[0],spectrumWidth,'Spectrum recovers detail when frames run on time');
 for (const element of elements.values()) {
   element.clientWidth=1200;element.clientHeight=675;
 }
