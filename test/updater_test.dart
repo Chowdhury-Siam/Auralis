@@ -81,6 +81,7 @@ class Client implements HttpClient {
   Future<HttpClientRequest> getUrl(Uri url) async {
     requests.add(url);
     final result = responses.removeAt(0);
+    if (result is Future<Response>) return Request(await result);
     if (result is! Response) throw result;
     return Request(result);
   }
@@ -131,6 +132,20 @@ Map<String, dynamic> release({String version = '0.2.0', String? digest}) => {
 };
 Response metadata([Map<String, dynamic>? json]) =>
     Response(utf8.encode(jsonEncode(json ?? release())));
+
+Response notesCatalog(String version, String note) => Response(
+  utf8.encode(
+    jsonEncode({
+      'current': version,
+      'releases': [
+        {
+          'version': version,
+          'changes': [note],
+        },
+      ],
+    }),
+  ),
+);
 
 void main() {
   test('default updater targets the canonical Auralis repository', () {
@@ -373,7 +388,7 @@ void main() {
       directory: dir,
       settings: prefs,
       client: Client([
-        metadata(),
+        metadata(release()..['body'] = 'Changes for this version'),
         metadata(),
         metadata(release(version: '0.3.0')),
       ]),
@@ -416,6 +431,7 @@ void main() {
     await tester.tap(find.text('What changed'));
     await tester.pumpAndSettle();
     expect(find.text('What’s new in 0.2.0'), findsOneWidget);
+    expect(find.text('Changes for this version'), findsOneWidget);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
 
@@ -736,6 +752,7 @@ void main() {
       ),
       Response([], size: installerBytes.length),
       Response(installerBytes),
+      notesCatalog('0.2.0', 'Release-tag notes'),
     ]);
     final updates = AppUpdater(
       currentVersion: '0.1.0',
@@ -764,6 +781,17 @@ void main() {
     await updates.download();
     expect(updates.error, isNull);
     expect(await updates.downloaded!.readAsBytes(), installerBytes);
+    expect(
+      await updates.releaseNotes(updates.available!),
+      '• Release-tag notes',
+    );
+    expect(
+      client.requests.last,
+      Uri.https(
+        'raw.githubusercontent.com',
+        '/$repository/refs/tags/v0.2.0/assets/release-notes.json',
+      ),
+    );
   });
 
   test(
@@ -901,6 +929,68 @@ void main() {
       );
     },
   );
+
+  test('an unavailable or mismatched tagged catalog can be retried', () async {
+    final client = Client([
+      metadata(release()..['body'] = '  \n '),
+      Response([], statusCode: 503),
+      notesCatalog('0.3.0', 'Other release'),
+      notesCatalog('0.2.0', 'Matching release'),
+    ]);
+    final updates = updater(client);
+    await updates.check();
+    final available = updates.available!;
+    expect(await updates.releaseNotes(available), isNull);
+    expect(await updates.releaseNotes(available), isNull);
+    expect(await updates.releaseNotes(available), '• Matching release');
+    expect(await updates.releaseNotes(available), '• Matching release');
+    expect(client.requests, hasLength(4));
+    expect(updates.error, isNull);
+  });
+
+  testWidgets('What changed loads and shares notes during a download', (
+    tester,
+  ) async {
+    final response = Completer<Response>();
+    final client = Client([metadata(), response.future]);
+    final updates = updater(client);
+    await tester.runAsync(updates.check);
+    updates.downloading = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              UpdateBanner(updater: updates),
+              UpdateSettings(updater: updates),
+            ],
+          ),
+        ),
+      ),
+    );
+    final buttons = find.text('What changed');
+    expect(buttons, findsNWidgets(2));
+    await tester.tap(buttons.first);
+    await tester.pumpAndSettle();
+    expect(find.text('Loading release notes…'), findsOneWidget);
+    expect(find.text('What’s new in 0.2.0'), findsOneWidget);
+    response.complete(notesCatalog('0.2.0', 'Fix playback when resuming'));
+    final loading = find.text('Loading release notes…');
+    for (var frame = 0; frame < 10 && loading.evaluate().isNotEmpty; frame++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(loading, findsNothing);
+    expect(find.text('• Fix playback when resuming'), findsOneWidget);
+
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.tap(buttons.last);
+    await tester.pumpAndSettle();
+    expect(find.text('• Fix playback when resuming'), findsOneWidget);
+    expect(client.requests, hasLength(2));
+    expect(updates.downloading, isTrue);
+  });
 
   test(
     'automatic update preference persists independently of existing settings',
