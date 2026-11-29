@@ -416,9 +416,7 @@ void main() {
       await tester.tap(find.byTooltip('Library'));
       await tester.pumpAndSettle();
       Future<void> selectCollection(String name) async {
-        await tester.tap(find.byKey(const ValueKey('library-collection-menu')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(PopupMenuItem<int>, name));
+        await tester.tap(find.byTooltip('Show $name'));
         await tester.pumpAndSettle();
       }
 
