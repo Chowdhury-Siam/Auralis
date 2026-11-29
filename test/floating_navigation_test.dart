@@ -217,9 +217,7 @@ void main() {
     settings.listening.record(tracks[3], 30000, 1, DateTime.now());
     await tester.tap(find.byTooltip('Library'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('library-collection-menu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Artists'));
+    await tester.tap(find.byTooltip('Show Artists'));
     await tester.pumpAndSettle();
     final grid = find.byKey(const PageStorageKey('music-artists-grid'));
     final lunar = find.widgetWithText(DiscoveryTile, 'Lunar');
