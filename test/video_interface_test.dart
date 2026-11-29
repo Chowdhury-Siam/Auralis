@@ -23,10 +23,12 @@ import 'fakes.dart';
 import 'telegram_video_test.dart' show channel, post;
 
 class _BrowseMetadata extends ChannelMetadataRepository {
-  _BrowseMetadata(this.channelId) : super(Directory('unused'));
+  _BrowseMetadata(this.channelId, {this.withBanner = false})
+    : super(Directory('unused'));
 
   static const posterUrl = 'https://example.test/series-poster.png';
   final int channelId;
+  final bool withBanner;
   final lookups = <int>[];
 
   @override
@@ -37,12 +39,14 @@ class _BrowseMetadata extends ChannelMetadataRepository {
 
   @override
   Future<MetadataMatch> identifySaved(int id) async => id == channelId
-      ? const MetadataMatch(
+      ? MetadataMatch(
           selected: ChannelTitle(
             id: '1',
             provider: 'AniList',
             title: 'Archive series',
             cover: posterUrl,
+            banner: withBanner ? posterUrl : null,
+            description: withBanner ? 'The archive series synopsis.' : '',
           ),
         )
       : const MetadataMatch();
@@ -300,10 +304,10 @@ void main() {
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(800, 900);
+    tester.view.physicalSize = const Size(1600, 900);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
-    final metadata = _BrowseMetadata(channel.id);
+    final metadata = _BrowseMetadata(channel.id, withBanner: true);
     addTearDown(metadata.close);
     final fullThumbnail = Completer<Uint8List?>();
     final fullImage = File('test/fixtures/cover.png').readAsBytesSync();
@@ -364,6 +368,24 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.video_library_rounded));
     await tester.pumpAndSettle();
+    final banner = find.byKey(
+      const ValueKey('channel-metadata-desktop-banner'),
+    );
+    final description = find.byKey(
+      const ValueKey('channel-metadata-description'),
+    );
+    expect(banner, findsOneWidget);
+    expect(tester.getRect(description).width, lessThanOrEqualTo(620));
+    expect(
+      tester.getRect(description).center.dx,
+      lessThan(tester.getRect(banner).center.dx),
+    );
+    final episodes = [
+      for (final id in [1, 2, 3])
+        tester.getTopLeft(find.byKey(ValueKey('${channel.id}:$id'))),
+    ];
+    expect(episodes.map((point) => point.dy).toSet(), hasLength(2));
+    expect(episodes.map((point) => point.dx).toSet(), hasLength(2));
     Finder insideEpisode(int id, Finder matching) => find.descendant(
       of: find.byKey(ValueKey('${channel.id}:$id')),
       matching: matching,
@@ -940,7 +962,12 @@ void main() {
       await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      final rightEdge = size.width - (size.width < 1180 ? 16 : 26);
+      final desktop = size.width >= 900;
+      final sidebar = desktop
+          ? tester.getSize(find.byType(AppSidebar)).width
+          : 0;
+      final extra = (size.width - sidebar - 1480).clamp(0.0, double.infinity);
+      final rightEdge = size.width - extra / 2 - (size.width < 1180 ? 16 : 26);
       final hero = find.byKey(const ValueKey('video-home-hero'));
       expect(tester.getRect(hero).right, rightEdge);
       expect(find.text('History'), findsNothing);
@@ -977,7 +1004,8 @@ void main() {
       expect(find.byTooltip('Library options'), findsNothing);
       expect(find.byTooltip('Refresh videos'), findsNothing);
       final panel = find.byKey(const ValueKey(('video-library-panel', 0)));
-      expect(tester.getRect(panel).right, rightEdge);
+      final panelBounds = tester.getRect(panel);
+      expect(panelBounds.right, rightEdge);
       final episode = find.byKey(ValueKey('${channel.id}:30'));
       final episodeCard = find
           .descendant(of: episode, matching: find.byType(Material))
@@ -1005,7 +1033,9 @@ void main() {
       expect(find.text('Video history'), findsOneWidget);
       expect(tester.widget<Text>(title).data, 'History');
       final history = find.byKey(const ValueKey('video-collection-scroll'));
-      expect(tester.getRect(history).right, rightEdge - 8);
+      final historyInset =
+          (panelBounds.width - 16 - 1120).clamp(0.0, double.infinity) / 2;
+      expect(tester.getRect(history).right, rightEdge - 8 - historyInset);
       expect(tester.takeException(), isNull);
     });
   }
