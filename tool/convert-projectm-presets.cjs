@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const inspectPreset = require('./visualizer-preset-quality.cjs');
+const selectedNames = require('./projectm-preset-selection.json');
 const { execFileSync } = require('node:child_process');
 const { Worker, isMainThread, parentPort } = require('node:worker_threads');
 const { splitPreset, createBasePresetFuns, prepareShader, processUnOptimizedShader } =
@@ -174,20 +175,26 @@ async function main() {
   }
   const total=entries.length;
   records.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const selection = new Set(selectedNames);
+  const selected = records.filter(record => selection.has(record.name));
+  if (selected.length !== selectedNames.length) {
+    const convertedNames = new Set(selected.map(record => record.name));
+    throw Error(`Invalid preset selection. Missing: ${selectedNames.filter(name => !convertedNames.has(name)).join(', ')}`);
+  }
   fs.mkdirSync(destination, { recursive: true });
   for (const entry of fs.readdirSync(destination)) {
     if (/^page-\d+\.json$/.test(entry)) fs.rmSync(path.join(destination,entry));
   }
-  for (let offset = 0; offset < records.length; offset += pageSize) {
-    const data = records.slice(offset, offset + pageSize).map(entry => entry.preset);
+  for (let offset = 0; offset < selected.length; offset += pageSize) {
+    const data = selected.slice(offset, offset + pageSize).map(entry => entry.preset);
     fs.writeFileSync(path.join(destination, `page-${offset/pageSize}.json`), JSON.stringify(data));
   }
-  const manifest = { version: sha256(JSON.stringify(records)).slice(0,16), pageSize,
-    names: records.map(entry => entry.name) };
+  const manifest = { version: sha256(JSON.stringify(selected)).slice(0,16), pageSize,
+    names: selected.map(entry => entry.name) };
   fs.writeFileSync(path.join(destination,'catalog.json'), JSON.stringify(manifest));
   fs.writeFileSync(reportPath, JSON.stringify({ sourceHash, total, imported: records.length,
     counts, skipped }, null, 2)+'\n');
-  console.log(JSON.stringify({ total, imported: records.length, counts }));
+  console.log(JSON.stringify({ total, imported: records.length, shipped: selected.length, counts }));
 }
 if (isMainThread) {
   main().catch(error => { console.error(error); process.exitCode = 1; });
