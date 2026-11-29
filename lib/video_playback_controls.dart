@@ -1415,6 +1415,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                     mode: session._ambient,
                     thermalLimit: session._thermalLimit,
                   ),
+                session._openingPreview(),
                 GestureDetector(
                   key: const ValueKey('video-gesture-surface'),
                   behavior: HitTestBehavior.opaque,
