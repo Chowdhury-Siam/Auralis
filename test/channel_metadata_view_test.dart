@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/channel_metadata_view.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const title = ChannelTitle(
@@ -27,6 +29,9 @@ class FakeMetadata extends ChannelMetadataRepository {
   @override
   Future<MetadataMatch> identify(int id, String name) =>
       requests.putIfAbsent(id, Completer<MetadataMatch>.new).future;
+  @override
+  Future<File?> image(String url) async => null;
+
   @override
   Future<List<ChannelTitle>> search(
     String query, {
@@ -133,6 +138,85 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('desktop banner blends across its edge at 125% scaling', (
+    tester,
+  ) async {
+    const ratio = 1.25;
+    tester.view.devicePixelRatio = ratio;
+    tester.view.physicalSize = const Size(1601, 1000);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final repository = FakeMetadata();
+    addTearDown(repository.close);
+    const capture = ValueKey('capture-channel-metadata');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          colorScheme: const ColorScheme.dark(
+            surfaceContainerLow: Color(0xff181b21),
+            surfaceContainerHigh: Colors.white,
+          ),
+        ),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: RepaintBoundary(
+              key: capture,
+              child: ChannelMetadataHeader(
+                channelId: -1,
+                channelName: 'Channel name',
+                repository: repository,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    repository.requests[-1]!.complete(
+      const MetadataMatch(
+        selected: ChannelTitle(
+          id: '12',
+          provider: 'AniList',
+          title: 'Official title',
+          banner: 'https://example.test/banner.png',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final boundary = find.byKey(capture);
+    final banner = find.byKey(
+      const ValueKey('channel-metadata-desktop-banner'),
+    );
+    final origin = tester.getTopLeft(boundary);
+    final edge = (tester.getTopLeft(banner).dx - origin.dx) * ratio;
+    final width = tester.getSize(boundary).width * ratio;
+    final pixels = (await tester.runAsync(() async {
+      final render = tester.renderObject<RenderRepaintBoundary>(boundary);
+      final image = await render.toImage(pixelRatio: ratio);
+      try {
+        final bytes = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        return [
+          for (final x in [
+            edge.floor() - 1,
+            edge.floor(),
+            edge.ceil() + 1,
+            edge.ceil() + 8,
+            (width * .7).floor(),
+            (width * .95).floor(),
+          ])
+            bytes.getUint32((32 * image.width + x) * 4),
+        ];
+      } finally {
+        image.dispose();
+      }
+    }))!;
+    expect(pixels.take(4), everyElement(0x181b21ff));
+    expect(pixels[4], greaterThan(pixels[3]));
+    expect(pixels[5], greaterThan(pixels[4]));
+  });
 
   testWidgets(
     'late results from a previous channel never overwrite the new channel',
