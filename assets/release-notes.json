@@ -1,6 +1,19 @@
 {
-  "current": "0.1.287",
+  "current": "0.1.289",
   "releases": [
+    {
+      "version": "0.1.289",
+      "changes": [
+        "Improve desktop layouts for Music and Video Home, Browse, Library, and Settings.",
+        "Show series details beside the artwork and display more episodes and songs per row on wide windows."
+      ]
+    },
+    {
+      "version": "0.1.288",
+      "changes": [
+        "Load release notes in What changed before installing an update, including when the GitHub API is unavailable."
+      ]
+    },
     {
       "version": "0.1.287",
       "changes": [
