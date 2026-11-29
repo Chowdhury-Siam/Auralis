@@ -78,59 +78,115 @@ class LibraryLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, icon) = collections[index];
-    final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!keyboardOpen && MediaQuery.viewInsetsOf(context).bottom == 0) ...[
-          LibraryToolbar(
-            collection: LibraryCollectionMenu<int>(
-              key: menuKey,
-              titleKey: titleKey,
-              title: label,
-              icon: icon,
-              tooltip: 'Library collection: $label',
-              onSelected: onSelected,
-              itemBuilder: (_) => [
-                for (final (i, (name, symbol)) in collections.indexed)
-                  PopupMenuItem<int>(
-                    value: i,
-                    padding: EdgeInsets.zero,
-                    child: AuralisMenuRow(
-                      title: name,
-                      icon: symbol,
-                      selected: i == index,
+          _LibraryHeader(
+            toolbar: LibraryToolbar(
+              collection: LibraryCollectionMenu<int>(
+                key: menuKey,
+                titleKey: titleKey,
+                title: label,
+                icon: icon,
+                tooltip: 'Library collection: $label',
+                onSelected: onSelected,
+                itemBuilder: (_) => [
+                  for (final (i, (name, symbol)) in collections.indexed)
+                    PopupMenuItem<int>(
+                      value: i,
+                      padding: EdgeInsets.zero,
+                      child: AuralisMenuRow(
+                        title: name,
+                        icon: symbol,
+                        selected: i == index,
+                      ),
                     ),
+                ],
+              ),
+              actions: [
+                ?collectionAction,
+                ?searchButton,
+                if (onSettings != null)
+                  IconButton(
+                    tooltip: 'Settings',
+                    onPressed: onSettings,
+                    icon: const Icon(Icons.settings_outlined, size: 20),
                   ),
               ],
             ),
-            actions: [
-              ?collectionAction,
-              ?searchButton,
-              if (onSettings != null) ...[
-                const SizedBox(width: 4),
-                IconButton.filledTonal(
-                  tooltip: 'Settings',
-                  style: IconButton.styleFrom(
-                    backgroundColor: colors.primaryContainer,
-                    foregroundColor: colors.onPrimaryContainer,
-                  ),
-                  onPressed: onSettings,
-                  icon: const Icon(Icons.settings_outlined, size: 20),
-                ),
-              ],
-            ],
+            tabs: _LibraryCollectionTabs(
+              key: indicatorKey,
+              collections: collections,
+              index: index,
+              onSelected: onSelected,
+              reducedMotion: reducedMotion,
+            ),
           ),
-          LibraryPageIndicator(
-            key: indicatorKey,
-            labels: [for (final (name, _) in collections) name],
-            index: index,
-            onSelected: onSelected,
-            reducedMotion: reducedMotion,
-          ),
+          const SizedBox(height: 8),
         ],
         Expanded(child: body),
       ],
+    );
+  }
+}
+
+class _LibraryHeader extends StatelessWidget {
+  const _LibraryHeader({required this.toolbar, required this.tabs});
+
+  final Widget toolbar, tabs;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(24);
+    return ClipRRect(
+      borderRadius: radius,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: colors.outlineVariant),
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+            colors: [
+              Color.lerp(
+                colors.surfaceContainer,
+                colors.primaryContainer,
+                .55,
+              )!,
+              colors.surfaceContainerLow,
+            ],
+          ),
+        ),
+        child: Stack(
+          children: [
+            PositionedDirectional(
+              top: -70,
+              end: -42,
+              width: 228,
+              height: 228,
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _LibraryRecordGrooves(
+                    colors.primary.withValues(alpha: .13),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
+              child: Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [toolbar, const SizedBox(height: 4), tabs],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -146,17 +202,126 @@ class LibraryToolbar extends StatelessWidget {
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: collection,
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: collection,
+          ),
+        ),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(width: 4),
+          Material(
+            color: colors.surfaceContainerLowest.withValues(alpha: .65),
+            borderRadius: BorderRadius.circular(24),
+            child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _LibraryRecordGrooves extends CustomPainter {
+  const _LibraryRecordGrooves(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final groove = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (var radius = 26.0; radius <= size.shortestSide / 2; radius += 11) {
+      canvas.drawCircle(center, radius, groove);
+    }
+    canvas.drawCircle(center, 5, groove);
+  }
+
+  @override
+  bool shouldRepaint(_LibraryRecordGrooves oldDelegate) =>
+      color != oldDelegate.color;
+}
+
+class _LibraryCollectionTabs extends StatelessWidget {
+  const _LibraryCollectionTabs({
+    super.key,
+    required this.collections,
+    required this.index,
+    required this.onSelected,
+    required this.reducedMotion,
+  });
+
+  final List<(String, IconData)> collections;
+  final int index;
+  final ValueChanged<int> onSelected;
+  final bool reducedMotion;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final duration = reducedMotion || MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Material(
+          color: colors.surfaceContainerLowest.withValues(alpha: .36),
+          borderRadius: BorderRadius.circular(18),
+          child: Row(
+            children: [
+              for (final (page, (label, icon)) in collections.indexed)
+                Expanded(
+                  child: Tooltip(
+                    message: 'Show $label',
+                    excludeFromSemantics: true,
+                    child: Semantics(
+                      button: true,
+                      selected: index == page,
+                      label: label,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () => onSelected(page),
+                        child: SizedBox(
+                          height: 44,
+                          child: Center(
+                            child: AnimatedContainer(
+                              duration: duration,
+                              width: index == page ? 50 : 34,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: index == page
+                                    ? colors.primaryContainer
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Icon(
+                                icon,
+                                size: 19,
+                                color: index == page
+                                    ? colors.onPrimaryContainer
+                                    : colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
-      ...actions,
-    ],
-  );
+    );
+  }
 }
 
 class LibraryPanel extends StatelessWidget {
@@ -238,20 +403,12 @@ class LibrarySortMenu extends StatelessWidget {
           ),
       ],
       onSelected: onSelected,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Ink(
-          width: 48,
-          height: 40,
-          decoration: BoxDecoration(
-            color: colors.secondaryContainer,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Icon(
-            Icons.sort_rounded,
-            color: colors.onSecondaryContainer,
-            size: 20,
-          ),
+      child: SizedBox.square(
+        dimension: 48,
+        child: Icon(
+          Icons.sort_rounded,
+          color: colors.onSurfaceVariant,
+          size: 20,
         ),
       ),
     );
@@ -631,74 +788,55 @@ class LibraryCollectionMenu<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final background = colors.primaryContainer;
-    final foreground = colors.onPrimaryContainer;
-    const outer = Radius.circular(32), inner = Radius.circular(6);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 280;
-        final showIcon = constraints.maxWidth >= 220;
-        const height = 52.0;
+        final compact = constraints.maxWidth < 245;
+        final showIcon = constraints.maxWidth >= 170;
         return AuralisPopupMenu<T>(
           tooltip: tooltip,
           constraints: const BoxConstraints(minWidth: 160, maxWidth: 280),
           itemBuilder: itemBuilder,
           onSelected: onSelected,
-          child: IntrinsicHeight(
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsetsDirectional.fromSTEB(5, 5, 3, 5),
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Flexible(
-                  child: Container(
-                    constraints: BoxConstraints(minHeight: height),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: compact ? 10 : 14,
-                      vertical: 8,
-                    ),
+                if (showIcon) ...[
+                  Container(
+                    width: 36,
+                    height: 36,
                     decoration: BoxDecoration(
-                      color: background,
-                      borderRadius: const BorderRadiusDirectional.horizontal(
-                        start: outer,
-                        end: inner,
-                      ),
+                      color: colors.primaryContainer,
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (showIcon) ...[
-                          Icon(icon, color: foreground, size: 22),
-                          const SizedBox(width: 8),
-                        ],
-                        Flexible(
-                          child: Text(
-                            title,
-                            key: titleKey,
-                            style: TextStyle(
-                              color: foreground,
-                              fontSize: compact ? 19 : 25,
-                              height: 1.12,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -.6,
-                            ),
-                          ),
-                        ),
-                      ],
+                    child: Icon(
+                      icon,
+                      size: 20,
+                      color: colors.onPrimaryContainer,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Text(
+                    title,
+                    key: titleKey,
+                    style: TextStyle(
+                      color: colors.onSurface,
+                      fontSize: compact ? 21 : 26,
+                      height: 1.12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.6,
                     ),
                   ),
                 ),
-                const SizedBox(width: 4),
-                Container(
-                  width: compact ? 36 : 48,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: background,
-                    borderRadius: const BorderRadiusDirectional.horizontal(
-                      start: inner,
-                      end: outer,
-                    ),
-                  ),
-                  child: Icon(Icons.expand_more_rounded, color: foreground),
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.expand_more_rounded,
+                  color: colors.primary,
+                  size: 20,
                 ),
               ],
             ),
