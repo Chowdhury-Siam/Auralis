@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'release_notes.dart';
 import 'storage.dart';
 
 const releaseRepository = String.fromEnvironment(
@@ -47,7 +48,12 @@ class StableVersion implements Comparable<StableVersion> {
 enum UpdateTarget { windows, android }
 
 const _maxInstallerSize = 512 * 1024 * 1024;
+const _maxReleaseNotesLength = 12000;
 const _redirectCodes = {301, 302, 303, 307, 308};
+
+String _limitNotes(String notes) => notes.length > _maxReleaseNotesLength
+    ? notes.substring(0, _maxReleaseNotesLength)
+    : notes;
 
 String _installerName(
   StableVersion version,
@@ -80,6 +86,8 @@ class ReleaseUpdate {
   final String sha256;
   final int size;
   final String notes;
+  // Both discovery paths build the download URL from the exact release tag.
+  String get tag => url.pathSegments[url.pathSegments.length - 2];
   static ReleaseUpdate? fromJson(
     Map<String, dynamic> json,
     String repository,
@@ -132,7 +140,7 @@ class ReleaseUpdate {
       url,
       digest.substring(7).toLowerCase(),
       size,
-      notes: body.length > 12000 ? body.substring(0, 12000) : body,
+      notes: _limitNotes(body),
     );
   }
 }
@@ -187,6 +195,52 @@ class AppUpdater extends ChangeNotifier {
   Timer? _timer, _initial;
   bool _disposed = false;
   DateTime? _lastAutomaticCheck;
+  String? _notesTag;
+  Future<String?>? _notesRequest;
+
+  Uri releasePage(ReleaseUpdate release) =>
+      Uri.https('github.com', '/$repository/releases/tag/${release.tag}');
+
+  FutureOr<String?> releaseNotes(ReleaseUpdate release) {
+    if (release.notes.trim().isNotEmpty) return release.notes;
+    if (_disposed) return null;
+    final tag = release.tag;
+    if (_notesTag == tag && _notesRequest != null) return _notesRequest!;
+    _notesTag = tag;
+    late final Future<String?> request;
+    request = _readTaggedNotes(release).then((notes) {
+      if (notes == null && identical(_notesRequest, request)) {
+        _notesRequest = null;
+      }
+      return notes;
+    });
+    return _notesRequest = request;
+  }
+
+  Future<String?> _readTaggedNotes(ReleaseUpdate release) async {
+    try {
+      final response = await _get(
+        Uri.https(
+          'raw.githubusercontent.com',
+          '/$repository/refs/tags/${release.tag}/assets/release-notes.json',
+        ),
+        taggedNotes: true,
+        followRedirects: false,
+      );
+      if (response.statusCode != 200) {
+        await response.drain<void>().timeout(const Duration(seconds: 20));
+        return null;
+      }
+      final catalog = jsonDecode(await _readText(response, 1024 * 1024));
+      final version = release.version.toString();
+      if (catalog is! Map || catalog['current'] != version) return null;
+      final notes = formatReleaseNotes(catalog, version);
+      return notes == null ? null : _limitNotes(notes);
+    } catch (_) {
+      // Opening the dialog again can retry after a connectivity failure.
+      return null;
+    }
+  }
 
   void start() {
     _initial ??= Timer(const Duration(seconds: 3), () {
@@ -241,18 +295,22 @@ class AppUpdater extends ChangeNotifier {
     Uri uri, {
     bool head = false,
     bool followRedirects = true,
+    bool taggedNotes = false,
   }) async {
-    // GitHub release downloads redirect to its asset CDN; never follow HTTP or arbitrary hosts.
+    // The tagged notes host is only available to the notes reader.
+    // Installer downloads can redirect to GitHub's release asset CDN.
     for (var i = 0; i < 6; i++) {
       if (uri.scheme != 'https' ||
           uri.userInfo.isNotEmpty ||
           (uri.hasPort && uri.port != 443) ||
-          !{
-            'api.github.com',
-            'github.com',
-            'release-assets.githubusercontent.com',
-            'objects.githubusercontent.com',
-          }.contains(uri.host)) {
+          !(taggedNotes
+              ? uri.host == 'raw.githubusercontent.com'
+              : const {
+                  'api.github.com',
+                  'github.com',
+                  'release-assets.githubusercontent.com',
+                  'objects.githubusercontent.com',
+                }.contains(uri.host))) {
         throw const FormatException('Untrusted download address');
       }
       final request = await (head ? _client.headUrl(uri) : _client.getUrl(uri))
