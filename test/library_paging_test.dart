@@ -18,7 +18,7 @@ import 'fakes.dart';
 void main() {
   for (final reduced in [false, true]) {
     testWidgets(
-      'collection pager follows swipe, indicator and rapid dropdown changes: reduced=$reduced',
+      'collection pager follows swipe, shortcuts and rapid changes: reduced=$reduced',
       (tester) async {
         var selected = 0;
         late StateSetter update;
@@ -29,28 +29,27 @@ void main() {
               builder: (context, setState) {
                 update = setState;
                 return Scaffold(
-                  body: Column(
-                    children: [
-                      LibraryPageIndicator(
-                        labels: const ['One', 'Two', 'Three', 'Four'],
-                        index: selected,
-                        reducedMotion: reduced,
-                        onSelected: (index) => update(() => selected = index),
-                      ),
-                      Expanded(
-                        child: LibraryCollectionPager(
-                          index: selected,
-                          count: 4,
-                          reducedMotion: reduced,
-                          onChanged: (index) {
-                            changes.add(index);
-                            update(() => selected = index);
-                          },
-                          itemBuilder: (_, index) =>
-                              Center(child: Text('Collection $index')),
-                        ),
-                      ),
+                  body: LibraryLayout(
+                    collections: const [
+                      ('One', Icons.looks_one),
+                      ('Two', Icons.looks_two),
+                      ('Three', Icons.looks_3),
+                      ('Four', Icons.looks_4),
                     ],
+                    index: selected,
+                    reducedMotion: reduced,
+                    onSelected: (index) => update(() => selected = index),
+                    body: LibraryCollectionPager(
+                      index: selected,
+                      count: 4,
+                      reducedMotion: reduced,
+                      onChanged: (index) {
+                        changes.add(index);
+                        update(() => selected = index);
+                      },
+                      itemBuilder: (_, index) =>
+                          Center(child: Text('Collection $index')),
+                    ),
                   ),
                 );
               },
@@ -199,11 +198,8 @@ void main() {
         for (final label in labels.skip(1)) {
           await tester.drag(pager, const Offset(-320, 0));
           await tester.pumpAndSettle();
-          if (video) {
-            expect(find.text('Video history'), findsOneWidget);
-          } else {
-            expect(tester.widget<Text>(title).data, label);
-          }
+          expect(tester.widget<Text>(title).data, label);
+          if (video) expect(find.text('Video history'), findsOneWidget);
           expect(navigation.hitTestable(), findsOneWidget);
           expect(player.queue, isEmpty);
           expect(audio.playing, isFalse);
@@ -213,7 +209,6 @@ void main() {
         await tester.pumpAndSettle();
         if (video) {
           expect(find.text('Video history'), findsNothing);
-          expect(find.byType(LibraryCollectionMenu<int>), findsNothing);
           await tester.tap(find.byTooltip('Show History'));
           await tester.pumpAndSettle();
           expect(find.text('Video history'), findsOneWidget);
@@ -222,17 +217,7 @@ void main() {
           expect(find.text('Video history'), findsNothing);
         } else {
           expect(tester.widget<Text>(title).data, labels.first);
-          await tester.tap(
-            find.byKey(const ValueKey('library-collection-menu')),
-          );
-          await tester.pumpAndSettle();
-          expect(
-            find.widgetWithText(PopupMenuItem<int>, 'Offline'),
-            findsNothing,
-          );
-          await tester.tap(
-            find.widgetWithText(PopupMenuItem<int>, 'Playlists'),
-          );
+          await tester.tap(find.byTooltip('Show Playlists'));
           await tester.pumpAndSettle();
           expect(tester.widget<Text>(title).data, 'Playlists');
           expect(find.text('Evening mix'), findsOneWidget);
