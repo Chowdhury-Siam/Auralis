@@ -335,6 +335,7 @@ class _PlayerShellState extends State<PlayerShell>
       .drive(CurveTween(curve: const Interval(.32, .83)));
   final _dockKey = GlobalKey();
   final _surfaceKey = GlobalKey();
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _queueUndoNotice;
   static const _miniPlayerRadius = 28.0;
   Rect? _dockBounds;
   Size? _dockViewport;
@@ -435,6 +436,10 @@ class _PlayerShellState extends State<PlayerShell>
 
   void _prepareMedia() {
     if (!mounted) return;
+    if (_queueUndoNotice case final notice? when player.queue.isNotEmpty) {
+      _queueUndoNotice = null;
+      notice.close();
+    }
     final settings = player.settings;
     final scope = telegram.mediaCache.directory?.path;
     final track = player.current;
@@ -2515,6 +2520,14 @@ class _PlayerShellState extends State<PlayerShell>
     if (scope == 'Playlists' && (!active || selectedPlaylist == null)) {
       return _playlists();
     }
+    if (telegram.reconnecting) {
+      return _empty(
+        Icons.sync_rounded,
+        'Reconnecting Telegram…',
+        bottomPadding: _dockPadding,
+        'Your music will return when your session is ready.',
+      );
+    }
     if (!telegram.ready) {
       return _empty(
         Icons.send_rounded,
@@ -3376,31 +3389,85 @@ class _PlayerShellState extends State<PlayerShell>
     ),
   );
 
-  Widget _floatingDock() => PlayerDockMotion(
-    key: _dockKey,
-    reducedMotion: _reducedPlayerMotion,
-    enabled: !player.restoringData,
-    onExpandStart: (_) => _navigate(_Page.nowPlaying, draggingDock: true),
-    onExpandUpdate: _dragPlayer,
-    onExpandEnd: _settleDock,
-    onExpandCancel: () {
-      if (!_reducedPlayerMotion && destination == _Page.nowPlaying) {
-        unawaited(_closeNowPlaying());
+  Future<void> _dismissMusicQueue((Track, int) selection) async {
+    final controller = player;
+    if ((controller.current, controller.index) != selection) return;
+    try {
+      final undo = await controller.dismissQueue();
+      if (undo == null ||
+          !mounted ||
+          !identical(player, controller) ||
+          controller.queue.isNotEmpty) {
+        return;
       }
-    },
-    child: Material(
-      key: const ValueKey('player-bar'),
-      color: _colors.primaryContainer,
-      elevation: 8,
-      shadowColor: _colors.shadow.withValues(alpha: .46),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(_miniPlayerRadius),
-        side: BorderSide(color: _colors.outlineVariant.withValues(alpha: .45)),
+      final size = MediaQuery.sizeOf(context);
+      final inset = math.max(12.0, (size.width - 440) / 2);
+      final bottom = _mobileNavigation
+          ? 80 + MediaQuery.paddingOf(context).bottom
+          : 12.0;
+      final messenger = ScaffoldMessenger.of(context)..removeCurrentSnackBar();
+      final notice = messenger.showSnackBar(
+        SnackBar(
+          content: const Text('Queue dismissed'),
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(inset, 0, inset, bottom),
+          duration: const Duration(seconds: 6),
+          showCloseIcon: true,
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () {
+              _queueUndoNotice = null;
+              unawaited(undo());
+            },
+          ),
+        ),
+        snackBarAnimationStyle: _reducedPlayerMotion
+            ? AnimationStyle.noAnimation
+            : null,
+      );
+      _queueUndoNotice = notice;
+      unawaited(
+        notice.closed.then((_) {
+          if (identical(_queueUndoNotice, notice)) _queueUndoNotice = null;
+        }),
+      );
+    } catch (_) {
+      if (mounted) _notice('Could not dismiss the queue.');
+    }
+  }
+
+  Widget _floatingDock() {
+    final selection = (player.current!, player.index);
+    return PlayerDockMotion(
+      key: _dockKey,
+      identity: selection,
+      reducedMotion: _reducedPlayerMotion,
+      enabled: !player.restoringData,
+      onDismiss: () => _dismissMusicQueue(selection),
+      onExpandStart: (_) => _navigate(_Page.nowPlaying, draggingDock: true),
+      onExpandUpdate: _dragPlayer,
+      onExpandEnd: _settleDock,
+      onExpandCancel: () {
+        if (!_reducedPlayerMotion && destination == _Page.nowPlaying) {
+          unawaited(_closeNowPlaying());
+        }
+      },
+      child: Material(
+        key: const ValueKey('player-bar'),
+        color: _colors.primaryContainer,
+        elevation: 8,
+        shadowColor: _colors.shadow.withValues(alpha: .46),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(_miniPlayerRadius),
+          side: BorderSide(
+            color: _colors.outlineVariant.withValues(alpha: .45),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: _dockContent(),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: _dockContent(),
-    ),
-  );
+    );
+  }
 
   Widget _dockContent({bool transitionCopy = false}) {
     final audio = player.audio;
