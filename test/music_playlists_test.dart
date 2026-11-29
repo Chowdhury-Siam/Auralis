@@ -120,9 +120,7 @@ void main() {
 
         await tester.tap(find.byTooltip('Library').first);
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('library-collection-menu')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(PopupMenuItem<int>, 'Playlists'));
+        await tester.tap(find.byTooltip('Show Playlists'));
         await tester.pumpAndSettle();
         expect(find.byType(MusicPlaylistsView), findsOneWidget);
         expect(
