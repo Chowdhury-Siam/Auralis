@@ -909,6 +909,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     VideoSource source, {
     Widget? fallback,
     int? decodeSize,
+    BoxFit fit = BoxFit.cover,
+    bool preferPreview = true,
   }) {
     final reference = source.telegram;
     if (!_telegram.ready || reference == null) return null;
@@ -917,12 +919,14 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       track,
       fallback: fallback,
       decodeSize: decodeSize,
-      preferPreview: true,
+      fit: fit,
+      preferPreview: preferPreview,
     );
     if (video.fileId != null || video.coverFileId != null) {
       return artwork(video);
     }
     return FutureBuilder<Track?>(
+      key: ValueKey(reference.id),
       future: _telegram.videoArtworkTrack(video),
       builder: (context, snapshot) => artwork(snapshot.data ?? video),
     );
@@ -933,6 +937,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     bool watched = false,
     Widget? fallback,
     int? decodeSize,
+    BoxFit fit = BoxFit.cover,
     bool preferPreview = false,
   }) {
     final artwork = _VideoArtwork(
@@ -942,6 +947,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       preview: video.coverPreview,
       fallback: fallback,
       decodeSize: decodeSize,
+      fit: fit,
       preferPreview: preferPreview,
     );
     if (!watched) return artwork;
@@ -1134,6 +1140,7 @@ class _VideoArtwork extends StatelessWidget {
     required this.preview,
     this.fallback,
     this.decodeSize,
+    this.fit = BoxFit.cover,
     this.preferPreview = false,
     this.placeholderIcon = Icons.movie_outlined,
   });
@@ -1144,6 +1151,7 @@ class _VideoArtwork extends StatelessWidget {
   final Uint8List? preview;
   final Widget? fallback;
   final int? decodeSize;
+  final BoxFit fit;
   final bool preferPreview;
   final IconData placeholderIcon;
 
@@ -1156,7 +1164,7 @@ class _VideoArtwork extends StatelessWidget {
     final fallback = preview != null && (this.fallback == null || preferPreview)
         ? Image.memory(
             preview,
-            fit: BoxFit.cover,
+            fit: fit,
             errorBuilder: (_, _, _) => placeholder,
           )
         : placeholder;
@@ -1177,7 +1185,7 @@ class _VideoArtwork extends StatelessWidget {
                           ? ResizeImagePolicy.exact
                           : ResizeImagePolicy.fit,
                     ),
-                    fit: BoxFit.cover,
+                    fit: fit,
                     errorBuilder: (_, _, _) => fallback,
                   ),
           );
