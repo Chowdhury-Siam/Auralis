@@ -1,6 +1,25 @@
 {
-  "current": "0.1.289",
+  "current": "0.1.292",
   "releases": [
+    {
+      "version": "0.1.292",
+      "changes": [
+        "Give Continue watching a clearer progress display with the saved position and total runtime.",
+        "Restore episode thumbnails for Recently opened and use series art when an episode has no preview."
+      ]
+    },
+    {
+      "version": "0.1.291",
+      "changes": [
+        "Remove the vertical seam where series artwork fades into the desktop Video Library header."
+      ]
+    },
+    {
+      "version": "0.1.290",
+      "changes": [
+        "Reduce Telegram requests during video streaming and decode smaller images for episode and watch history lists."
+      ]
+    },
     {
       "version": "0.1.289",
       "changes": [
