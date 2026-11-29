@@ -192,11 +192,23 @@ void main() {
     );
     addTearDown(service.shutdown);
     await service.start();
+    first.auth('authorizationStateReady');
+    first.onRequest = (request) async =>
+        request['@type'] == 'getAuthorizationState'
+        ? {'@type': 'authorizationStateReady'}
+        : null;
     final key = vault.data['databaseKey'];
+    await service.onAppResumed();
     await service.logout();
     expect(vault.data.containsKey('apiId'), isFalse);
     first.auth('authorizationStateClosed');
+    await service.onAppResumed();
     await Future<void>.delayed(Duration.zero);
+    expect(
+      second.requests,
+      isEmpty,
+      reason: 'Resume must honor explicit sign-out',
+    );
     await service.start();
     expect(service.error, isNull);
     expect(
@@ -206,6 +218,113 @@ void main() {
       isTrue,
     );
     expect(vault.data['databaseKey'], key);
+  });
+
+  test(
+    'Android resume reopens an idle Telegram client with the saved key',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('auralis-resume-auth-');
+      addTearDown(() => dir.delete(recursive: true));
+      final first = FakeTd(), second = FakeTd(), vault = MemoryVault();
+      var replacements = 0;
+      final service = TelegramService(
+        dir,
+        vault,
+        transport: first,
+        createTransport: () {
+          replacements++;
+          return second;
+        },
+      );
+      addTearDown(service.shutdown);
+      await service.start(
+        apiId: 12345,
+        apiHash: 'abcdef0123456789abcdef0123456789',
+      );
+      first.auth('authorizationStateReady');
+      final savedKey = vault.data['databaseKey'];
+      service.onAppBackgrounded();
+      first.auth('authorizationStateClosing');
+      first.auth('authorizationStateClosed');
+      expect(replacements, 0);
+
+      final opening = Completer<void>(), finish = Completer<void>();
+      addTearDown(() {
+        if (!finish.isCompleted) finish.complete();
+      });
+      second.onRequest = (request) async {
+        if (request['@type'] == 'setTdlibParameters') {
+          opening.complete();
+          await finish.future;
+        }
+        return null;
+      };
+      final resume = service.onAppResumed();
+      final duplicate = service.onAppResumed();
+      await opening.future;
+      expect(service.reconnecting, isTrue);
+      second.auth('authorizationStateReady');
+      finish.complete();
+      await Future.wait([resume, duplicate]);
+      expect(replacements, 1);
+      expect(service.ready, isTrue);
+      expect(service.reconnecting, isFalse);
+      expect(vault.data['databaseKey'], savedKey);
+      expect(
+        second.requests.singleWhere(
+          (request) => request['@type'] == 'setTdlibParameters',
+        )['database_encryption_key'],
+        savedKey,
+      );
+    },
+  );
+
+  test('a late resume snapshot cannot override a newer auth update', () async {
+    final dir = await Directory.systemTemp.createTemp('auralis-resume-order-');
+    addTearDown(() => dir.delete(recursive: true));
+    final td = FakeTd();
+    final service = TelegramService(dir, MemoryVault(), transport: td);
+    addTearDown(service.shutdown);
+    await service.start(
+      apiId: 12345,
+      apiHash: 'abcdef0123456789abcdef0123456789',
+    );
+    td.auth('authorizationStateReady');
+    final snapshot = Completer<Json>();
+    td.onRequest = (request) async =>
+        request['@type'] == 'getAuthorizationState'
+        ? await snapshot.future
+        : null;
+    final resume = service.onAppResumed();
+    td.auth('authorizationStateReady');
+    snapshot.complete({'@type': 'authorizationStateWaitTdlibParameters'});
+    await resume;
+    expect(service.ready, isTrue);
+  });
+
+  test('an offline chat refresh keeps an authorized client open', () async {
+    final dir = await Directory.systemTemp.createTemp('auralis-offline-auth-');
+    addTearDown(() => dir.delete(recursive: true));
+    final td = FakeTd();
+    final service = TelegramService(dir, MemoryVault(), transport: td);
+    addTearDown(service.shutdown);
+    td.onRequest = (request) async {
+      switch (request['@type']) {
+        case 'getAuthorizationState':
+          return {'@type': 'authorizationStateReady'};
+        case 'loadChats':
+          throw TdException(500, 'Network unavailable');
+        default:
+          return null;
+      }
+    };
+    await service.start(
+      apiId: 12345,
+      apiHash: 'abcdef0123456789abcdef0123456789',
+    );
+    await service.onAppResumed();
+    expect(service.ready, isTrue);
+    expect(service.error, isNull);
   });
 
   test('auth drives phone, code and 2FA with encrypted database parameters; codes are not stored', () async {
