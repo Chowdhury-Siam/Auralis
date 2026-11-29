@@ -12,7 +12,9 @@
   const spectrum = document.getElementById('spectrum');
   let visualizer, analyzer, audioContext, request = 0, lastFrame = 0;
   let lastAudio = -Infinity, lastCycle = 0, destroyed = false;
-  let qualityScale=1, qualityAt=0, qualityFrames=0, slowFrames=0, lastDraw=0;
+  const qualityScale={visualizer:1,spectrum:1};
+  let qualityAt=0, qualityFrames=0, slowFrames=0, lastDraw=0;
+  let spectrumDraw=0, spectrumBinsAt=0;
   let lastRaf=0, refreshInterval=1000/60, cadenceTotal=0, cadenceSamples=0;
   let song='', take=0, songInitialized=false;
   let activePreset='', activeSource, pendingPreset, presetTicket=0;
@@ -63,6 +65,9 @@
     sand:['#b46b43','#eda961','#fff1b1'],
   };
   const waveform = new Uint8Array(1024).fill(128);
+  const renderInput={elapsedTime:0,audioLevels:{
+    timeByteArray:waveform,timeByteArrayL:waveform,timeByteArrayR:waveform,
+  }};
   const signal = new Float32Array(1024);
   const captureBytes = new Uint8Array(16384);
   const captureView = new DataView(captureBytes.buffer);
@@ -127,9 +132,9 @@
       imag[i] = 0;
     }
     for (let size=2;size<=1024;size*=2) {
-      const half=size/2;
+      const half=size/2, stride=1024/size;
       for (let start=0;start<1024;start+=size) for (let j=0;j<half;j++) {
-        const twiddle=j*1024/size, c=cosine[twiddle], s=sine[twiddle];
+        const twiddle=j*stride, c=cosine[twiddle], s=sine[twiddle];
         const k=start+j, l=k+half;
         const r=real[l]*c-imag[l]*s, v=real[l]*s+imag[l]*c;
         real[l]=real[k]-r;imag[l]=imag[k]-v;real[k]+=r;imag[k]+=v;
@@ -138,7 +143,7 @@
     if (options.mode==='spectrum') {
       for (let i=0;i<512;i++) {
         const power=real[i]*real[i]+imag[i]*imag[i];
-        const db=Math.max(-100,10*Math.log10(Math.max(1e-16,power/65536)));
+        const db=power<=.0000065536?-100:10*Math.log10(power/65536);
         smooth[i]+=(db>smooth[i]?.85:.3)*(db-smooth[i]);
       }
       return;
@@ -161,11 +166,10 @@
       bandRms[i]=Math.sqrt(bandRms[i]);
       flux[i]/=bandMagnitude[i]+.02;
     }
+    return mean;
   }
-  function react(time) {
-    let mean=0,energy=0;
-    for (let i=0;i<1024;i++) mean+=signal[i];
-    mean/=1024;
+  function react(time,mean) {
+    let energy=0;
     for (let i=0;i<1024;i++) {
       const sample=signal[i]-mean;
       energy+=sample*sample;
@@ -264,11 +268,25 @@
     const audio=visualizer.audio;
     if (typeof audio?.updateAudio==='function') {
       const updateAudio=audio.updateAudio.bind(audio);
+      const fft=audio.fft, transform=fft?.timeToFrequencyDomain;
+      let mono=false;
+      if (typeof transform==='function') {
+        // The pinned processor prepares each waveform channel as usual. Its
+        // three spectra have identical input for our mono capture and its
+        // waveform and equation consumers only read the resulting bins.
+        fft.timeToFrequencyDomain=function(samples) {
+          if (mono && (samples===audio.timeByteArraySignedL ||
+              samples===audio.timeByteArraySignedR)) return audio.freqArray;
+          return transform.call(this,samples);
+        };
+      }
       let lastRevision=-1;
-      audio.updateAudio=(...samples)=>{
+      audio.updateAudio=(center,left,right)=>{
         if (lastRevision===audioRevision) return;
+        mono=center===left && center===right;
+        try { updateAudio(center,left,right); }
+        finally { mono=false; }
         lastRevision=audioRevision;
-        updateAudio(...samples);
       };
     }
     const nativeUpdate=levels.updateAudioLevels.bind(levels);
@@ -328,7 +346,7 @@
       const weight=1-Math.exp(-elapsed/(attack>motionPulse[i]?12:motionRelease[i]));
       motionPulse[i]+=weight*(attack-motionPulse[i]);
     }
-    const [bass,mid,treble]=motionPulse;
+    const bass=motionPulse[0], mid=motionPulse[1], treble=motionPulse[2];
     const pulse=Math.min(.065,Math.max(.060*bass,.042*mid,.030*treble)
       +.008*Math.min(bass,mid));
     // Dim the middle of the native crossfade without a readback or extra pass.
@@ -360,11 +378,21 @@
     }
     for (const node of analyzer._analyzer) {
       node.getFloatFrequencyData = target => {
-        const age=performance.now()-lastAudio;
+        const now=performance.now(), age=now-lastAudio;
+        spectrumBinsAt=now;
         const fade=age<=180?1:Math.max(0,1-(age-180)/180);
+        if (fade===1) { target.set(smooth); return; }
+        if (fade===0) { target.fill(-100); return; }
         for (let i=0;i<target.length;i++) target[i]=-100+(smooth[i]+100)*fade;
       };
     }
+  }
+  function measureSpectrum(_, {timestamp}) {
+    // This callback runs after audioMotion draws. Defer any canvas resize
+    // until its drawing context has unwound.
+    adapt('spectrum',timestamp,performance.now()-spectrumBinsAt,
+      spectrumDraw?timestamp-spectrumDraw:0);
+    spectrumDraw=timestamp;
   }
   function hash(text) {
     let value=2166136261;
@@ -432,25 +460,34 @@
       selectPreset(builtInNames[0],0);
     }
   }
+  function displayRatio() {
+    const ratio=window.devicePixelRatio;
+    return Number.isFinite(ratio) && ratio>0 ? ratio : 1;
+  }
   function milkSize() {
-    const ratio=Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio>0
-      ? window.devicePixelRatio : 1;
+    const ratio=displayRatio();
     const width=Math.max(1,milk.clientWidth)*ratio;
     const height=Math.max(1,milk.clientHeight)*ratio;
-    // Phones start with a smaller budget. Both platforms adapt animated pixels
-    // under frame pressure, independently of the Spectrum and its labels.
-    const edge=options.mobile?1120:4096, pixels=options.mobile?640000:8388608;
-    const scale=Math.min(1,edge/Math.max(width,height),Math.sqrt(pixels/(width*height)))*qualityScale;
+    const edge=options.mobile?960:4096, pixels=options.mobile?400000:8388608;
+    const scale=Math.min(1,edge/Math.max(width,height),Math.sqrt(pixels/(width*height)))*qualityScale.visualizer;
     return [Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale))];
   }
+  function milkMesh() {
+    if (!options.mobile) return {meshWidth:48,meshHeight:36};
+    const step=Math.max(6,Math.round(9*qualityScale.visualizer));
+    return {meshWidth:step*4,meshHeight:step*3};
+  }
+  let milkMeshWidth=0;
   function ensureMilk() {
     if (visualizer) return;
     if (typeof butterchurn==='undefined') library('butterchurn');
     ensurePresets();
     const [width,height]=milkSize();
     milk.width=width;milk.height=height;
+    const mesh=milkMesh();
+    milkMeshWidth=mesh.meshWidth;
     visualizer = butterchurn.default.createVisualizer(null, milk, {
-      width,height,
+      width,height,...mesh,
       pixelRatio:1, textureRatio:options.mobile?.8:1,
     });
     installEnergyResponse();
@@ -505,16 +542,29 @@
     if (analyzer && options.mode==='spectrum') {
       // CSS size is independent of the low-resolution drawing buffer. Refresh
       // immediately when switching modes or expanding, not only on debounce.
-      analyzer.setCanvasSize(Math.max(1,spectrum.clientWidth),Math.max(1,spectrum.clientHeight));
+      const width=Math.max(1,spectrum.clientWidth), height=Math.max(1,spectrum.clientHeight);
+      // audioMotion's low-res mode halves DPR, which can still leave a large
+      // canvas on dense displays. Limit its backing pixels while retaining
+      // the full CSS surface and every style, including the reflected trace.
+      const ratio=displayRatio()/2;
+      const scale=options.mobile
+        ? Math.min(1,1.25/ratio,Math.sqrt(320000/(width*height*ratio*ratio)))*qualityScale.spectrum
+        : 1;
+      analyzer.setCanvasSize(
+        Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale)),
+      );
     }
     if (visualizer && options.mode==='visualizer') {
       const [renderWidth,renderHeight]=milkSize();
       // Butterchurn sizes its render targets, not the supplied canvas element.
       // Keep the visible drawing buffer in the same aspect as the CSS panel.
-      if (milk.width===renderWidth && milk.height===renderHeight) return;
-      milk.width=renderWidth;
-      milk.height=renderHeight;
-      visualizer.setRendererSize(renderWidth,renderHeight);
+      const mesh=milkMesh();
+      if (milk.width===renderWidth && milk.height===renderHeight &&
+          milkMeshWidth===mesh.meshWidth) return;
+      if (milk.width!==renderWidth) milk.width=renderWidth;
+      if (milk.height!==renderHeight) milk.height=renderHeight;
+      milkMeshWidth=mesh.meshWidth;
+      visualizer.setRendererSize(renderWidth,renderHeight,mesh);
     }
   }
   function resizeDisplay() {
@@ -548,19 +598,27 @@
     }
     lastBeat=-Infinity;energyAverage=0;bassAverage=0;highAverage=0;
     qualityAt=performance.now();qualityFrames=0;slowFrames=0;lastDraw=0;
+    spectrumDraw=0;
     lastRaf=0;cadenceTotal=0;cadenceSamples=0;
   }
-  function adapt(time,cost,elapsed) {
+  function adapt(mode,time,cost,elapsed) {
     // A high frame limit on a slower display cannot outrun its refresh rate.
     const budget=Math.max(1000/options.fps,refreshInterval);
     qualityFrames++;
-    if (cost>budget*.75 || (elapsed>0 && elapsed>budget*1.7)) slowFrames++;
-    if (time-qualityAt<2500 || qualityFrames<20) return;
-    let next=qualityScale;
-    if (slowFrames/qualityFrames>.25) next=Math.max(.5,qualityScale*.85);
-    else if (slowFrames/qualityFrames<.05) next=Math.min(1,qualityScale+.05);
+    const mobile=options.mobile;
+    if (cost>budget*(mobile?.55:.75) || elapsed>budget*(mobile?1.45:1.7)) slowFrames++;
+    if (time-qualityAt<(mobile?1200:2500) || qualityFrames<20) return;
+    const current=qualityScale[mode];
+    let next=current;
+    if (slowFrames/qualityFrames>.25) next=Math.max(.5,current*.85);
+    else if (slowFrames/qualityFrames<.05) next=Math.min(1,current+.05);
     qualityAt=time;qualityFrames=0;slowFrames=0;
-    if (Math.abs(next-qualityScale)>.001) { qualityScale=next;resize(); }
+    if (Math.abs(next-current)<=.001) return;
+    qualityScale[mode]=next;
+    if (mode==='visualizer') resize();
+    else queueMicrotask(()=>{
+      if (!destroyed && options.mode===mode) resize();
+    });
   }
   function loop(time) {
     if (!options.active || destroyed) return;
@@ -610,10 +668,9 @@
         (lastDraw?time-lastDraw:interval)/1000));
       // Explicit positive frame time also avoids Butterchurn's zero-delta
       // FPS singularity when a first frame shares its creation timestamp.
-      visualizer.render({elapsedTime,audioLevels:{
-        timeByteArray:waveform,timeByteArrayL:waveform,timeByteArrayR:waveform,
-      }});
-      adapt(time,performance.now()-started,lastDraw?time-lastDraw:0);
+      renderInput.elapsedTime=elapsedTime;
+      visualizer.render(renderInput);
+      adapt('visualizer',time,performance.now()-started,lastDraw?time-lastDraw:0);
       lastDraw=time;
     } catch (error) {
       if (projectmIndexes.has(activePreset)) {
@@ -692,14 +749,23 @@
         } else {
           cancelPresetRequest();
           songInitialized=false;
+          const firstSpectrum=!analyzer;
           ensureSpectrum();
-          analyzer.setOptions({
-            mode:2,radial:false,radialInvert:false,mirror:0,ledBars:false,barSpace:.1,
-            outlineBars:false,alphaBars:false,peakLine:false,showPeaks:true,
-            reflexRatio:0,fillAlpha:.2,lineWidth:1.5,roundBars:true,
-            ...spectrumStyles[options.spectrum],gradient:options.palette,maxFPS:options.fps,
-            loRes:options.mobile,
-          });
+          if (firstSpectrum || modeChanged || options.spectrum!==previous.spectrum) {
+            analyzer.setOptions({
+              mode:2,radial:false,radialInvert:false,mirror:0,ledBars:false,barSpace:.1,
+              outlineBars:false,alphaBars:false,peakLine:false,showPeaks:true,
+              reflexRatio:0,fillAlpha:.2,lineWidth:1.5,roundBars:true,
+              ...spectrumStyles[options.spectrum],
+            });
+          }
+          if (firstSpectrum || modeChanged || options.palette!==previous.palette ||
+              options.fps!==previous.fps || options.mobile!==previous.mobile) {
+            analyzer.setOptions({
+              gradient:options.palette,maxFPS:options.fps,loRes:options.mobile,
+              onCanvasDraw:options.mobile?measureSpectrum:undefined,
+            });
+          }
         }
         resize();
         status.style.display='none';
@@ -735,19 +801,21 @@
       }
       // Preserve full native precision through gain compensation and FFT.
       // Only Butterchurn's pinned waveform API needs unsigned 8-bit samples.
+      const animated=options.mode==='visualizer';
+      const sampleStep=rate/44100;
       for (let i=0;i<1024;i++) {
-        const source=count-1-(1023-i)*rate/44100;
-        const index=Math.min(count-1,Math.round(source));
+        const source=count-1-(1023-i)*sampleStep;
+        const index=Math.round(source);
         const sample=source<0?0:stride===4
           ?captureView.getFloat32(index*4,true):(bytes.charCodeAt(index)-128)/128;
         const value=gain>0 && Number.isFinite(sample)?sample/gain:0;
         signal[i]=Math.max(-1,Math.min(1,value));
-        waveform[i]=Math.max(0,Math.min(255,Math.round(128+signal[i]*128)));
+        if (animated) waveform[i]=Math.min(255,Math.round(128+signal[i]*128));
       }
       audioRevision++;
       silent=false;
-      fft();
-      if (options.mode==='visualizer') react(time);
+      const mean=fft();
+      if (animated) react(time,mean);
       lastAudio=time;
     },
     step(direction) {
