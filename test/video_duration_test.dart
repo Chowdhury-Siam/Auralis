@@ -203,10 +203,16 @@ void main() {
         expect(find.text('Continue watching'), findsOneWidget);
         expect(find.text('Local episode'), findsOneWidget);
         expect(find.text('Resume at 9:00'), findsOneWidget);
+        expect(find.text('10:00 total'), findsOneWidget);
         final progress = find.byKey(
           const ValueKey('video-home-resume-progress'),
         );
-        expect(tester.widget<LinearProgressIndicator>(progress).value, .9);
+        final fill = find.descendant(
+          of: progress,
+          matching: find.byType(FractionallySizedBox),
+        );
+        expect(tester.widget<FractionallySizedBox>(fill).widthFactor, .9);
+        expect(tester.getSize(progress).height, 7);
         expect(find.byTooltip('Open video files'), findsNothing);
         expect(find.byIcon(Icons.folder_open_rounded), findsNothing);
         expect(tester.takeException(), isNull);
