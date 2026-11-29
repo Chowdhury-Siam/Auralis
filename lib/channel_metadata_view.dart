@@ -374,12 +374,14 @@ class MetadataArtwork extends StatefulWidget {
     required this.url,
     this.poster = false,
     this.decodeSize,
+    this.fit = BoxFit.cover,
     this.fallback,
   });
   final ChannelMetadataRepository repository;
   final String? url;
   final bool poster;
   final int? decodeSize;
+  final BoxFit fit;
   final Widget? fallback;
   @override
   State<MetadataArtwork> createState() => _MetadataArtworkState();
@@ -430,7 +432,7 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
                       ? ResizeImagePolicy.exact
                       : ResizeImagePolicy.fit,
                 ),
-                fit: BoxFit.cover,
+                fit: widget.fit,
                 errorBuilder: (_, _, _) => fallback,
               ),
       ),
