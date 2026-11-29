@@ -129,6 +129,7 @@ Future<void> main() async {
     AppUpdater? updater;
     Future<void>? shutdownFuture;
     Future<void> shutdown() => shutdownFuture ??= () async {
+      telegram.onAppBackgrounded();
       try {
         await player.flushListeningStats();
         await sync.close();
@@ -172,9 +173,14 @@ Future<void> main() async {
     }
     AppLifecycleListener(
       onResume: () {
+        if (Platform.isAndroid && shutdownFuture == null) {
+          unawaited(telegram.onAppResumed());
+        }
         updater?.checkOnResume();
         sync.resume();
       },
+      onHide: Platform.isAndroid ? telegram.onAppBackgrounded : null,
+      onDetach: Platform.isAndroid ? telegram.onAppBackgrounded : null,
       onPause: () => unawaited(() async {
         await player.flushListeningStats();
         await sync.flush();
@@ -199,6 +205,10 @@ Future<void> main() async {
         showSetup: showSetup,
       ),
     );
+    if (Platform.isAndroid &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      unawaited(telegram.onAppResumed());
+    }
     updater?.start();
     unawaited(sync.start());
     if (telegram.hasApplicationCredentials || await vault.file.exists()) {
