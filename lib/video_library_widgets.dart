@@ -53,16 +53,9 @@ class _VideoHistoryLayout extends StatelessWidget {
         SliverToBoxAdapter(child: SizedBox(height: bottomPadding)),
       ],
     );
-    if (embedded) return scroll;
+    if (embedded) return AppPageWidth(maxWidth: 1120, child: scroll);
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1120),
-            child: scroll,
-          ),
-        ),
-      ),
+      body: SafeArea(child: AppPageWidth(maxWidth: 1120, child: scroll)),
     );
   }
 }
