@@ -5,6 +5,36 @@ import 'package:flutter/material.dart';
 import 'app_popups.dart';
 import 'models.dart';
 
+int libraryRowColumns(BuildContext context, double width, int itemCount) =>
+    width >= 960 &&
+        itemCount > 1 &&
+        MediaQuery.textScalerOf(context).scale(16) <= 24
+    ? 2
+    : 1;
+
+/// A lazy list row can hold two items without giving either a fixed height.
+Widget libraryRowGroup({
+  required int row,
+  required int columns,
+  required int itemCount,
+  required Widget Function(int) itemBuilder,
+}) {
+  if (columns == 1) return itemBuilder(row);
+  final first = row * columns;
+  return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 12,
+    children: [
+      for (var column = 0; column < columns; column++)
+        Expanded(
+          child: first + column < itemCount
+              ? itemBuilder(first + column)
+              : const SizedBox.shrink(),
+        ),
+    ],
+  );
+}
+
 class LibraryRefresh extends StatefulWidget {
   const LibraryRefresh({
     super.key,
@@ -82,23 +112,17 @@ class LibraryLayout extends StatelessWidget {
       children: [
         if (!keyboardOpen && MediaQuery.viewInsetsOf(context).bottom == 0) ...[
           _LibraryHeader(
-            toolbar: _LibraryToolbar(
-              title: _LibraryTitle(
-                title: label,
-                icon: icon,
-                titleKey: titleKey,
-              ),
-              actions: [
-                ?collectionAction,
-                ?searchButton,
-                if (onSettings != null)
-                  IconButton(
-                    tooltip: 'Settings',
-                    onPressed: onSettings,
-                    icon: const Icon(Icons.settings_outlined, size: 20),
-                  ),
-              ],
-            ),
+            title: _LibraryTitle(title: label, icon: icon, titleKey: titleKey),
+            actions: [
+              ?collectionAction,
+              ?searchButton,
+              if (onSettings != null)
+                IconButton(
+                  tooltip: 'Settings',
+                  onPressed: onSettings,
+                  icon: const Icon(Icons.settings_outlined, size: 20),
+                ),
+            ],
             tabs: _LibraryCollectionTabs(
               key: indicatorKey,
               collections: collections,
@@ -116,9 +140,14 @@ class LibraryLayout extends StatelessWidget {
 }
 
 class _LibraryHeader extends StatelessWidget {
-  const _LibraryHeader({required this.toolbar, required this.tabs});
+  const _LibraryHeader({
+    required this.title,
+    required this.actions,
+    required this.tabs,
+  });
 
-  final Widget toolbar, tabs;
+  final Widget title, tabs;
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -162,9 +191,23 @@ class _LibraryHeader extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
               child: Material(
                 type: MaterialType.transparency,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [toolbar, const SizedBox(height: 4), tabs],
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final inline =
+                        box.maxWidth >= 760 &&
+                        MediaQuery.textScalerOf(context).scale(16) <= 24;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _LibraryToolbar(
+                          title: title,
+                          actions: actions,
+                          tabs: inline ? tabs : null,
+                        ),
+                        if (!inline) ...[const SizedBox(height: 4), tabs],
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
@@ -176,9 +219,14 @@ class _LibraryHeader extends StatelessWidget {
 }
 
 class _LibraryToolbar extends StatelessWidget {
-  const _LibraryToolbar({required this.title, required this.actions});
+  const _LibraryToolbar({
+    required this.title,
+    required this.actions,
+    this.tabs,
+  });
 
   final Widget title;
+  final Widget? tabs;
   final List<Widget> actions;
 
   @override
@@ -192,6 +240,10 @@ class _LibraryToolbar extends StatelessWidget {
             child: title,
           ),
         ),
+        if (tabs case final tabs?) ...[
+          Flexible(child: tabs),
+          const SizedBox(width: 12),
+        ],
         if (actions.isNotEmpty) ...[
           const SizedBox(width: 4),
           Material(
