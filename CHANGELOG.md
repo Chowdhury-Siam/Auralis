@@ -1,5 +1,18 @@
 # Auralis changes
 
+## 0.1.292
+
+- Give Continue watching a clearer progress display with the saved position and total runtime.
+- Restore episode thumbnails for Recently opened and use series art when an episode has no preview.
+
+## 0.1.291
+
+- Remove the vertical seam where series artwork fades into the desktop Video Library header.
+
+## 0.1.290
+
+- Reduce Telegram requests during video streaming and decode smaller images for episode and watch history lists.
+
 ## 0.1.289
 
 - Improve desktop layouts for Music and Video Home, Browse, Library, and Settings.
