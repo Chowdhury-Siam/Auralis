@@ -430,8 +430,8 @@ void main() {
 
       await selectCollection('Recently played');
       expect(
-        tester.getTopLeft(find.text(b.title)).dy,
-        lessThan(tester.getTopLeft(find.text(a.title)).dy),
+        tester.getTopLeft(find.text(b.title)).dx,
+        lessThan(tester.getTopLeft(find.text(a.title)).dx),
       );
       await selectCollection('All songs');
       await tester.tap(find.byTooltip('Track actions for ${a.title}'));
