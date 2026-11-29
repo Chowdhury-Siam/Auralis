@@ -770,7 +770,7 @@ class _PlayerShellState extends State<PlayerShell>
         },
       ),
     );
-    return Padding(
+    final content = Padding(
       padding: immersiveLyrics
           ? EdgeInsets.zero
           : EdgeInsets.fromLTRB(
@@ -810,6 +810,13 @@ class _PlayerShellState extends State<PlayerShell>
         ],
       ),
     );
+    return switch (page) {
+      _Page.home ||
+      _Page.browse ||
+      _Page.library => AppPageWidth(child: content),
+      _Page.settings => AppPageWidth(maxWidth: 1056, child: content),
+      _ => content,
+    };
   }
 
   Widget _originContent() => LayoutBuilder(
@@ -1448,9 +1455,12 @@ class _PlayerShellState extends State<PlayerShell>
                 title: Text(_settingsTitle),
               ),
               body: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: _settingsPage(),
+                child: AppPageWidth(
+                  maxWidth: 1032,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: _settingsPage(),
+                  ),
                 ),
               ),
             ),
@@ -2607,14 +2617,28 @@ class _PlayerShellState extends State<PlayerShell>
         'Try another search or choose a different source.',
       );
     }
-    return ListView.builder(
-      key: key,
-      padding: EdgeInsets.only(bottom: _dockPadding),
-      itemCount: visible.length,
-      itemBuilder: (context, i) => _trackTile(
-        visible[i],
-        onPlay: () => player.play(visible[i], from: visible),
-      ),
+    return LayoutBuilder(
+      builder: (context, box) {
+        final columns = libraryRowColumns(
+          context,
+          box.maxWidth,
+          visible.length,
+        );
+        return ListView.builder(
+          key: key,
+          padding: EdgeInsets.only(bottom: _dockPadding),
+          itemCount: (visible.length + columns - 1) ~/ columns,
+          itemBuilder: (context, row) => libraryRowGroup(
+            row: row,
+            columns: columns,
+            itemCount: visible.length,
+            itemBuilder: (i) => _trackTile(
+              visible[i],
+              onPlay: () => player.play(visible[i], from: visible),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -4067,7 +4091,9 @@ class _PlayerShellState extends State<PlayerShell>
   Widget _settingsPage() => Align(
     alignment: Alignment.topLeft,
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 760),
+      constraints: BoxConstraints(
+        maxWidth: _settingsSection == null ? 1000 : 760,
+      ),
       child: KeyedSubtree(
         key: const ValueKey('settings-page'),
         child: _settingsSection == null
