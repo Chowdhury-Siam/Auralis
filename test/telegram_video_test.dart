@@ -499,7 +499,8 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(find.text('Auralis Video'), findsOneWidget);
+      expect(find.text('AURALIS'), findsOneWidget);
+      expect(find.byKey(const ValueKey('video-home-hero')), findsOneWidget);
       expect(find.byTooltip('Telegram'), findsNothing);
       final musicShortcut = find.widgetWithIcon(
         IconButton,
@@ -540,7 +541,8 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await returnGesture.up();
       await tester.pumpAndSettle();
-      expect(find.text('Auralis Video'), findsNothing);
+      expect(find.byKey(const ValueKey('video-home-hero')), findsNothing);
+      expect(find.text('AURALIS'), findsOneWidget);
       expect(find.text('Your Mix'), findsOneWidget);
     },
   );
@@ -592,7 +594,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Auralis Video'), findsOneWidget);
+      expect(find.text('AURALIS'), findsOneWidget);
+      expect(find.byKey(const ValueKey('video-home-hero')), findsOneWidget);
       expect(find.text('Connect Telegram'), findsOneWidget);
       expect(
         find.widgetWithIcon(IconButton, Icons.music_note_rounded),
@@ -741,6 +744,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.defaultInterface, AppInterface.video);
     expect(settings.setupComplete, isTrue);
-    expect(find.text('Auralis Video'), findsOneWidget);
+    expect(find.text('AURALIS'), findsOneWidget);
+    expect(find.byKey(const ValueKey('video-home-hero')), findsOneWidget);
   });
 }
