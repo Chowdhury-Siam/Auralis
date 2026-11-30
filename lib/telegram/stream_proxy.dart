@@ -220,6 +220,15 @@ class TelegramStreamProxy {
         'synchronous': false,
       });
 
+  static bool _invalidReference(Object failure) {
+    if (failure is! TdException) return false;
+    final message = failure.message.toLowerCase();
+    return message.contains('file_reference') ||
+        message.contains('file reference') ||
+        message.contains('file_id') ||
+        message.contains('file id');
+  }
+
   Future<void> _start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     if (_closing) {
@@ -343,10 +352,44 @@ class TelegramStreamProxy {
       var availableEnd = range.start;
       var retried = false;
       var deadline = DateTime.now().add(stallTimeout);
+      final audioCheckInterval = Duration(
+        milliseconds: min(2000, max(100, stallTimeout.inMilliseconds ~/ 4)),
+      );
+      var nextAudioCheck = DateTime.now().add(audioCheckInterval);
       Future<void> fillWindow() async {
         final length = min(_videoWindow, range.end - offset + 1);
         await current(_download(fileId, offset, length));
         downloadEnd = offset + length;
+      }
+
+      Future<void> waitForBytes() async {
+        final now = DateTime.now();
+        if (!now.isBefore(deadline)) {
+          throw TimeoutException('Telegram buffer stalled');
+        }
+        if (cache == null && !now.isBefore(nextAudioCheck)) {
+          nextAudioCheck = now.add(audioCheckInterval);
+          final file = await current(
+            request({'@type': 'getFile', 'file_id': fileId})
+                .timeout(deadline.difference(now)),
+          );
+          if (!active()) return;
+          final local = file['local'] as Json?;
+          final downloadOffset = local?['download_offset'] as num? ?? 0;
+          // Leave a slow download running if it can still reach this byte.
+          // A stopped or displaced transfer needs the unread suffix.
+          if (local?['is_downloading_active'] != true ||
+              downloadOffset > offset) {
+            await current(
+              _download(
+                fileId,
+                offset,
+                range.end - offset + 1,
+              ).timeout(deadline.difference(DateTime.now())),
+            );
+          }
+        }
+        await current(Future<void>.delayed(const Duration(milliseconds: 100)));
       }
 
       while (offset <= range.end && active()) {
@@ -383,10 +426,7 @@ class TelegramStreamProxy {
           if (!active()) break;
         }
         if (available <= 0) {
-          if (DateTime.now().isAfter(deadline)) {
-            throw TimeoutException('Telegram buffer stalled');
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await waitForBytes();
           continue;
         }
         count = min(count, available);
@@ -402,9 +442,27 @@ class TelegramStreamProxy {
           );
           if (!active()) break;
           bytes = base64Decode(data['data'] as String);
-          if (bytes.length != count) throw const FormatException('Short read');
-        } catch (_) {
-          if (cache == null || retried || !active()) rethrow;
+          if (bytes.isEmpty ||
+              bytes.length > count ||
+              cache != null && bytes.length != count) {
+            throw const FormatException('Unexpected Telegram read length');
+          }
+        } catch (failure) {
+          if (!active()) rethrow;
+          if (cache == null) {
+            if (failure is! FormatException &&
+                failure is! TimeoutException &&
+                !(failure is TdException &&
+                    failure.code == 400 &&
+                    !_invalidReference(failure))) {
+              rethrow;
+            }
+            // The downloaded prefix can change before readFilePart runs.
+            // Retry the same byte without closing the decoder's response.
+            await waitForBytes();
+            continue;
+          }
+          if (retried) rethrow;
           retried = true;
           availableEnd = offset;
           await fillWindow();
@@ -416,8 +474,10 @@ class TelegramStreamProxy {
         }
         response.add(bytes);
         await current(response.flush());
-        offset += count;
-        deadline = DateTime.now().add(stallTimeout);
+        offset += bytes.length;
+        final now = DateTime.now();
+        deadline = now.add(stallTimeout);
+        nextAudioCheck = now.add(audioCheckInterval);
       }
     } on SocketException {
       // The player closes its old request when seeking or changing tracks.
@@ -425,14 +485,7 @@ class TelegramStreamProxy {
       // A disconnected playback request must not stop the server.
     } catch (failure) {
       if (active() && !_errors.isClosed) {
-        final message = failure is TdException
-            ? failure.message.toLowerCase()
-            : '';
-        if (videoCache != null &&
-            (message.contains('file_reference') ||
-                message.contains('file reference') ||
-                message.contains('file_id') ||
-                message.contains('file id'))) {
+        if (videoCache != null && _invalidReference(failure)) {
           _expired.add(track);
         } else {
           _errors.add('Telegram could not fill the playback buffer.');
