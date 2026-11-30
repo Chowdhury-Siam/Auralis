@@ -100,37 +100,22 @@ class _EmptyVideoHistory extends StatelessWidget {
   }
 }
 
-class VideoSourcePreview extends StatelessWidget {
-  const VideoSourcePreview(this.source, {super.key});
-  final VideoSource? source;
+class VideoEpisodePlaceholder extends StatelessWidget {
+  const VideoEpisodePlaceholder({super.key});
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final fallback = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [colors.primaryContainer, colors.secondaryContainer],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
+    return ColoredBox(
+      color: colors.surfaceContainerHighest,
       child: Center(
         child: Icon(
-          Icons.play_arrow_rounded,
-          size: 32,
-          color: colors.onPrimaryContainer,
+          Icons.movie_outlined,
+          color: colors.onSurfaceVariant,
+          semanticLabel: 'Episode artwork unavailable',
         ),
       ),
     );
-    final preview = source?.telegram?.coverPreview;
-    return preview == null
-        ? fallback
-        : Image.memory(
-            preview,
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => fallback,
-          );
   }
 }
 
@@ -183,8 +168,7 @@ class _VideoHistoryRow extends StatelessWidget {
     required this.onActions,
     this.lookupDuration,
     this.artwork,
-    this.metadata,
-    this.repository,
+    required this.displayTitle,
   });
 
   final VideoHistoryEntry entry;
@@ -195,8 +179,7 @@ class _VideoHistoryRow extends StatelessWidget {
   final ValueChanged<String> onActions;
   final Future<Duration?>? lookupDuration;
   final Widget? artwork;
-  final Future<MetadataMatch>? metadata;
-  final ChannelMetadataRepository? repository;
+  final String displayTitle;
 
   Widget _details(BuildContext context, Duration duration) {
     final local = entry.playedAt.toLocal();
@@ -221,18 +204,10 @@ class _VideoHistoryRow extends StatelessWidget {
     );
   }
 
-  Widget _row(BuildContext context, ChannelTitle? title) {
-    final source = entry.source;
-    final displayTitle = source.displayTitle(series: title?.title);
+  @override
+  Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final poster = title?.cover != null && repository != null
-        ? MetadataArtwork(
-            repository: repository!,
-            url: title!.cover,
-            poster: true,
-            decodeSize: videoRowDecodeSize(context),
-          )
-        : artwork ?? VideoSourcePreview(source);
+    final poster = artwork ?? const VideoEpisodePlaceholder();
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -303,13 +278,4 @@ class _VideoHistoryRow extends StatelessWidget {
       ),
     );
   }
-
-  @override
-  Widget build(BuildContext context) => metadata == null
-      ? _row(context, null)
-      : FutureBuilder<MetadataMatch>(
-          future: metadata,
-          builder: (context, snapshot) =>
-              _row(context, snapshot.data?.selected),
-        );
 }
