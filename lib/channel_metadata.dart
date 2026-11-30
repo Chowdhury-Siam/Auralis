@@ -249,6 +249,14 @@ class MetadataMatch {
   final bool manual, failed;
 }
 
+/// AniList relationships help distinguish a first release from a sequel.
+class AnimeEditions {
+  const AnimeEditions({required this.hasPrequel, this.related = const []});
+
+  final bool hasPrequel;
+  final List<ChannelTitle> related;
+}
+
 class ChannelMetadataRepository {
   ChannelMetadataRepository(
     this.directory, {
@@ -263,6 +271,7 @@ class ChannelMetadataRepository {
   final _identifying = <(int, String), Future<MetadataMatch>>{};
   final _searching = <String, Future<List<ChannelTitle>>>{};
   final _images = <String, Future<File?>>{};
+  final _animeEditions = <int, Future<AnimeEditions?>>{};
   final _revisions = <int, int>{};
   final _blocked = <String, DateTime>{};
   Future<void> _requests = Future.value(), _writes = Future.value();
@@ -527,44 +536,115 @@ class ChannelMetadataRepository {
     if (rows.isEmpty && !simplified && base.isNotEmpty && base != query) {
       return _anime(base, simplified: true);
     }
-    return [
-      for (final m in rows)
-        ChannelTitle(
-          id: '${m['id']}',
-          provider: 'AniList',
-          title:
-              (m['title']['english'] ??
-                      m['title']['romaji'] ??
-                      m['title']['native'])
-                  as String,
-          aliases: [
-            for (final s in [
-              m['title']['english'],
-              m['title']['romaji'],
-              m['title']['native'],
-              ...?m['synonyms'],
-            ])
-              if (s is String) s,
-          ],
-          nativeTitle: m['title']['native'] as String?,
-          description: metadataPlainText(m['description'] as String? ?? ''),
-          cover:
-              (m['coverImage']?['extraLarge'] ?? m['coverImage']?['large'])
-                  as String?,
-          banner: m['bannerImage'] as String?,
-          genres: _strings(m['genres']),
-          year: m['seasonYear'] as int?,
-          status: (m['status'] as String?)?.replaceAll('_', ' '),
-          rating: (m['averageScore'] as num?)?.toDouble(),
-          episodes: m['episodes'] as int?,
-          minutes: m['duration'] as int?,
-          format: m['format'] as String?,
-          studio: ((m['studios']?['nodes'] as List?) ?? [])
-              .map((s) => s['name'])
-              .join(', '),
-          url: m['siteUrl'] as String?,
-        ),
-    ];
+    return [for (final m in rows) _animeTitle(m as Map<String, dynamic>)];
+  }
+
+  ChannelTitle _animeTitle(Map<String, dynamic> m) => ChannelTitle(
+    id: '${m['id']}',
+    provider: 'AniList',
+    title:
+        (m['title']['english'] ?? m['title']['romaji'] ?? m['title']['native'])
+            as String,
+    aliases: [
+      for (final s in [
+        m['title']['english'],
+        m['title']['romaji'],
+        m['title']['native'],
+        ...?m['synonyms'],
+      ])
+        if (s is String) s,
+    ],
+    nativeTitle: m['title']['native'] as String?,
+    description: metadataPlainText(m['description'] as String? ?? ''),
+    cover:
+        (m['coverImage']?['extraLarge'] ?? m['coverImage']?['large'])
+            as String?,
+    banner: m['bannerImage'] as String?,
+    genres: _strings(m['genres']),
+    year: m['seasonYear'] as int?,
+    status: (m['status'] as String?)?.replaceAll('_', ' '),
+    rating: (m['averageScore'] as num?)?.toDouble(),
+    episodes: m['episodes'] as int?,
+    minutes: m['duration'] as int?,
+    format: m['format'] as String?,
+    studio: ((m['studios']?['nodes'] as List?) ?? [])
+        .map((s) => s['name'])
+        .join(', '),
+    url: m['siteUrl'] as String?,
+  );
+
+  Future<AnimeEditions?> animeEditions(ChannelTitle title) {
+    final id = title.provider == 'AniList' ? int.tryParse(title.id) : null;
+    if (id == null || _closed) return Future.value(null);
+    if (_animeEditions[id] case final cached?) return cached;
+    if (_animeEditions.length >= 96) {
+      _animeEditions.remove(_animeEditions.keys.first);
+    }
+    final request = _loadAnimeEditions(id);
+    _animeEditions[id] = request;
+    unawaited(
+      request.then((result) {
+        if (result == null && identical(_animeEditions[id], request)) {
+          _animeEditions.remove(id);
+        }
+      }),
+    );
+    return request;
+  }
+
+  Future<AnimeEditions?> _loadAnimeEditions(int id) async {
+    final key = 'anime-editions-$id';
+    final cached = await _read(key);
+    AnimeEditions parse(Map<String, dynamic> data) => AnimeEditions(
+      hasPrequel: data['hasPrequel'] as bool,
+      related: [
+        for (final row in data['related'] as List)
+          ChannelTitle.fromJson(row as Map<String, dynamic>),
+      ],
+    );
+    AnimeEditions? previous;
+    if (cached != null) {
+      try {
+        previous = parse(cached);
+        final stamp = DateTime.parse(cached['at'] as String);
+        if (_now().difference(stamp) < const Duration(days: 7)) return previous;
+      } catch (_) {}
+    }
+    try {
+      final response = await _request(Uri.https('graphql.anilist.co', '/'), {
+        'query': r'''query($id:Int!){Media(id:$id,type:ANIME){relations{edges{relationType(version:2) node{id type format title{romaji english native} synonyms coverImage{large extraLarge} episodes}}}}}''',
+        'variables': {'id': id},
+      }) as Map<String, dynamic>;
+      final edges = response['data']?['Media']?['relations']?['edges'] as List?;
+      if (response['errors'] != null || edges == null) return previous;
+      final related = <ChannelTitle>[];
+      var hasPrequel = false;
+      for (final edge in edges.whereType<Map<String, dynamic>>()) {
+        final node = edge['node'];
+        final relation = edge['relationType'];
+        if (node is! Map<String, dynamic> || node['type'] != 'ANIME') continue;
+        if (relation == 'PREQUEL' &&
+            const ['TV', 'TV_SHORT', 'ONA'].contains(node['format'])) {
+          hasPrequel = true;
+        }
+        if (const [
+          'PREQUEL',
+          'SEQUEL',
+          'SIDE_STORY',
+          'PARENT',
+        ].contains(relation)) {
+          related.add(_animeTitle(node));
+        }
+      }
+      await _write(key, {
+        'at': _now().toIso8601String(),
+        'hasPrequel': hasPrequel,
+        'related': [for (final title in related) title.toJson()],
+      });
+      return AnimeEditions(hasPrequel: hasPrequel, related: related);
+    } catch (_) {
+      return previous;
+    }
   }
 
   Future<List<ChannelTitle>> _series(String query) async {
