@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
@@ -54,6 +55,7 @@ class _VideoResults {
 
   final MusicChat channel;
   Future<MetadataMatch>? metadata;
+  String? seriesName;
   final videos = <String, Track>{};
   Track? latest;
   final cursors = <bool, int>{false: 0, true: 0};
@@ -67,7 +69,12 @@ class _VideoResults {
       sortOrder = order;
     }
     if (order != LibrarySort.duration) {
-      return sorted ??= sortVideoLibrary(videos.values, order);
+      return sorted ??= sortVideoLibrary(
+        videos.values,
+        order,
+        displayTitle: (video) =>
+            VideoSource.telegram(video).displayTitle(series: seriesName),
+      );
     }
     if (sorted case final cached?) return cached;
     final durations = {
@@ -99,6 +106,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   bool _browseSearchOpen = false;
   final _videoSources = <int>{};
   final _videoCounts = <int, int>{};
+  final _videoMetadata =
+      <int, ({Future<MetadataMatch> future, String? series})>{};
   final _durationLookups = <(String, int?, int), Future<Duration?>>{};
   final _durationWorkers = List.generate(2, (_) => Future<void>.value());
   int _nextDurationWorker = 0, _durationSession = 0;
@@ -173,6 +182,20 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   void didUpdateWidget(covariant TelegramVideoView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(widget.incoming, oldWidget.incoming)) _acceptIncoming();
+    if (oldWidget.channelMetadata != widget.channelMetadata) {
+      _videoMetadata.clear();
+      if (_library case final results?) {
+        results.seriesName = null;
+        results.sorted = null;
+        results.metadata = _readVideoMetadata(
+          results.channel.id,
+          widget.channelMetadata?.identify(
+            results.channel.id,
+            results.channel.title,
+          ),
+        );
+      }
+    }
   }
 
   void _acceptIncoming() {
@@ -207,6 +230,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         _search.clear();
         _videoSources.clear();
         _videoCounts.clear();
+        _videoMetadata.clear();
         ++_durationSession;
         _durationLookups.clear();
       });
@@ -248,8 +272,12 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     }
     final results = _VideoResults(
       channel,
-      widget.channelMetadata?.identify(channel.id, channel.title),
+      _readVideoMetadata(
+        channel.id,
+        widget.channelMetadata?.identify(channel.id, channel.title),
+      ),
     );
+    results.seriesName = _videoMetadata[channel.id]?.series;
     setState(() {
       _library = results;
     });
@@ -262,6 +290,54 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       );
     }
     return _load(results);
+  }
+
+  Future<MetadataMatch>? _readVideoMetadata(
+    int channel,
+    Future<MetadataMatch>? future,
+  ) {
+    if (future == null) return null;
+    if (identical(_videoMetadata[channel]?.future, future)) return future;
+    final series = _videoMetadata[channel]?.series;
+    _videoMetadata[channel] = (future: future, series: series);
+    unawaited(
+      future.then<void>((match) {
+        final pending = _videoMetadata[channel];
+        if (!mounted || !identical(pending?.future, future)) return;
+        final name = match.selected?.title;
+        if (pending?.series == name) return;
+        setState(() {
+          _videoMetadata[channel] = (future: future, series: name);
+          final results = _library;
+          if (results != null && results.channel.id == channel) {
+            results.seriesName = name;
+            if (results.sortOrder == LibrarySort.title) {
+              results.sorted = null;
+              if (_playbackSources != null) {
+                _playbackLibraryOrder = results.sortedVideos(
+                  widget.music.settings.videoPlayback,
+                );
+              }
+            }
+          }
+        });
+      }, onError: (Object _, StackTrace _) {}),
+    );
+    return future;
+  }
+
+  Future<MetadataMatch>? _savedVideoMetadata(int channel) =>
+      _videoMetadata[channel]?.future ??
+      _readVideoMetadata(
+        channel,
+        widget.channelMetadata?.identifySaved(channel),
+      );
+
+  String _displayTitle(VideoSource source) {
+    final channel = int.tryParse(source.channelId ?? '');
+    if (channel == null) return source.displayTitle();
+    _savedVideoMetadata(channel);
+    return source.displayTitle(series: _videoMetadata[channel]?.series);
   }
 
   Future<void> _load(_VideoResults results) async {
@@ -440,8 +516,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     onPressed: () => _toggleWatched(episode),
   );
 
-  Widget _videoActions(Track video) => IconButton.filledTonal(
-    tooltip: 'Video actions for ${video.title}',
+  Widget _videoActions(Track video, String title) => IconButton.filledTonal(
+    tooltip: 'Video actions for $title',
     icon: const Icon(Icons.more_vert_rounded, size: 20),
     onPressed: () async {
       final source = VideoSource.telegram(video);
@@ -449,6 +525,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       final action = await showVideoItemSheet(
         context: context,
         source: source,
+        displayTitle: _displayTitle(source),
         data: data,
         artwork: _videoArtwork(video),
         telegram: _telegram,
@@ -759,6 +836,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
             telegram: _telegram,
             music: widget.music,
             proxy: _proxy,
+            displayTitle: _displayTitle,
             onOpened: _recordVideo,
             onWatched: () {
               if (mounted) setState(() {});
@@ -842,6 +920,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         historyArtwork: (source) =>
             _historyArtwork(source, decodeSize: videoRowDecodeSize(context)),
         channelMetadata: widget.channelMetadata,
+        metadataForChannel: _savedVideoMetadata,
         lookupDuration: _lookupVideoDuration,
         embedded: true,
         active: active,
@@ -859,14 +938,6 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     required Widget list,
     Key panelKey = const ValueKey(('video-library-panel', 0)),
   }) => LibraryContentPanel(panelKey: panelKey, loading: loading, body: list);
-
-  void _openHomeHistory() {
-    FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _tab = 2;
-      _libraryCollection = 1;
-    });
-  }
 
   void _openHomeChannel(MusicChat channel) {
     _showSearchChannel = false;
@@ -1006,8 +1077,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     channelName: results.channel.title,
                     repository: repository,
                     onSelectionChanged: () => setState(() {
-                      results.metadata = repository.identifySaved(
+                      results.metadata = _readVideoMetadata(
                         results.channel.id,
+                        repository.identifySaved(results.channel.id),
                       );
                     }),
                     onPlay: videos.isEmpty
@@ -1050,9 +1122,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     final watched = _isWatched(video);
                     final status = _episodeStatus(video, watched);
                     final source = VideoSource.telegram(video);
+                    final title = _displayTitle(source);
                     return VideoLibraryRow(
                       key: ValueKey(video.id),
-                      title: video.title,
+                      title: title,
                       watched: watched,
                       subtitle: VideoRuntimeLabel(
                         duration: widget.music.settings.videoPlayback
@@ -1071,7 +1144,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _watchButton(video, watched),
-                          _videoActions(video),
+                          _videoActions(video, title),
                         ],
                       ),
                       onTap: () => unawaited(_play(video)),
