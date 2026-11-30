@@ -7,7 +7,10 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'video_duration.dart';
+import 'video_episode_title.dart';
 import 'video_playback_data.dart';
+
+export 'video_episode_title.dart' show videoExtensions;
 
 const videoIntentChannel = MethodChannel('app.auralis/video_intents');
 const _videoFileChannel = MethodChannel('app.auralis/video');
@@ -38,23 +41,6 @@ Future<void> storeVideoSnapshot(Uint8List bytes, String filename) async {
     if (await temporary.exists()) await temporary.delete();
   }
 }
-
-const videoExtensions = [
-  'mp4',
-  'mkv',
-  'webm',
-  'mov',
-  'avi',
-  'm4v',
-  'mpg',
-  'mpeg',
-  'ts',
-  'm2ts',
-  'wmv',
-  'flv',
-  'ogv',
-  '3gp',
-];
 
 List<VideoSource> videosFromAndroid(List<Map<Object?, Object?>>? rows) => [
   for (final row in rows ?? const [])
