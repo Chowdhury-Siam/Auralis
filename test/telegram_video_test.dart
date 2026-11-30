@@ -10,6 +10,7 @@ import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/td_transport.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:auralis/video_playback_data.dart';
+import 'package:auralis/video_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -138,94 +139,81 @@ void main() {
     expect(td.requests, hasLength(2));
   });
 
-  testWidgets('History loads the full thumbnail for a saved video', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    final td = FakeTd();
-    final message = post(55, 'Saved episode.mp4');
-    (message['content']['video'] as Map<String, dynamic>)['thumbnail'] = {
-      'file': {'id': 90},
-    };
-    final photo = File('test/fixtures/cover.png').absolute.path;
-    td.onRequest = (request) async => switch (request['@type']) {
-      'getMessage' when request['message_id'] == 55 => message,
-      'downloadFile' when request['file_id'] == 90 => {
-        'local': {'path': photo, 'is_downloading_completed': true},
-      },
-      _ => null,
-    };
-    final telegram = TelegramService(
-      Directory('unused'),
-      MemoryVault(),
-      transport: td,
-    )..state = 'authorizationStateReady';
-    final settings = MemorySettings()..defaultInterface = AppInterface.video;
-    final saved = VideoSource.restore({
-      'title': 'Saved episode',
-      'message': '${channel.id}:55',
-      'channel': channel.title,
-    })!;
-    settings.videoPlayback.recordVideo(saved);
-    final player = PlayerController(
-      FakeAudio(),
-      TelegramStreamProxy(telegram.request),
-      settings,
-    );
-    try {
-      await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
-      await tester.pumpAndSettle();
-      final navigation = find.byKey(const ValueKey('video-navigation'));
-      await tester.tap(
-        find.descendant(
-          of: navigation,
-          matching: find.byIcon(Icons.video_library_rounded),
-        ),
+  testWidgets(
+    'History uses a neutral placeholder when a saved episode has no AniList match',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final td = FakeTd();
+      final message = post(55, 'Saved episode.mp4');
+      (message['content']['video'] as Map<String, dynamic>)['thumbnail'] = {
+        'file': {'id': 90},
+      };
+      final photo = File('test/fixtures/cover.png').absolute.path;
+      td.onRequest = (request) async => switch (request['@type']) {
+        'getMessage' when request['message_id'] == 55 => message,
+        'downloadFile' when request['file_id'] == 90 => {
+          'local': {'path': photo, 'is_downloading_completed': true},
+        },
+        _ => null,
+      };
+      final telegram = TelegramService(
+        Directory('unused'),
+        MemoryVault(),
+        transport: td,
+      )..state = 'authorizationStateReady';
+      final settings = MemorySettings()..defaultInterface = AppInterface.video;
+      final saved = VideoSource.restore({
+        'title': 'Saved episode',
+        'message': '${channel.id}:55',
+        'channel': channel.title,
+      })!;
+      settings.videoPlayback.recordVideo(saved);
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Show History'));
-      await tester.pumpAndSettle();
-
-      expect(
-        td.requests.where((r) => r['@type'] == 'getMessage'),
-        hasLength(1),
-      );
-      expect(
-        td.requests.where(
-          (r) => r['@type'] == 'downloadFile' && r['file_id'] == 90,
-        ),
-        hasLength(1),
-      );
-      final thumbnail = find.descendant(
-        of: find.byKey(ValueKey(saved.id)),
-        matching: find.byType(Image),
-      );
-      // File I/O runs in real time. Pump the widget clock so its completion
-      // can reach the FutureBuilder instead of awaiting its cached future.
-      for (
-        var attempt = 0;
-        attempt < 100 && thumbnail.evaluate().isEmpty;
-        attempt++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      try {
+        await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
+        await tester.pumpAndSettle();
+        final navigation = find.byKey(const ValueKey('video-navigation'));
+        await tester.tap(
+          find.descendant(
+            of: navigation,
+            matching: find.byIcon(Icons.video_library_rounded),
+          ),
         );
-        await tester.pump();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Show History'));
+        await tester.pumpAndSettle();
+
+        expect(
+          td.requests.where(
+            (r) => r['@type'] == 'downloadFile' && r['file_id'] == 90,
+          ),
+          isEmpty,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey(saved.id)),
+            matching: find.byType(VideoEpisodePlaceholder),
+          ),
+          findsOneWidget,
+        );
+        expect(saved.telegram!.coverFileId, isNull);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await player.shutdown();
+          await telegram.shutdown();
+        });
       }
-      expect(thumbnail, findsOneWidget);
-      expect(saved.telegram!.coverFileId, isNull);
-      expect(tester.takeException(), isNull);
-    } finally {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.runAsync(() async {
-        await player.shutdown();
-        await telegram.shutdown();
-      });
-    }
-  });
+    },
+  );
 
   testWidgets(
     'Browse discovers a new channel and Library shows history and live videos before indexing catches up',
