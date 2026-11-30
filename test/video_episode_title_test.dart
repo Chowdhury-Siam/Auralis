@@ -1,0 +1,164 @@
+import 'package:auralis/local_media.dart';
+import 'package:auralis/models.dart';
+import 'package:auralis/video_episode_title.dart';
+import 'package:auralis/video_playback_data.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'telegram_video_test.dart' show channel, post;
+
+void main() {
+  test('cleans bracketed and dotted release metadata', () {
+    const examples = {
+      '[DB]Yamada-kun to 7-nin no Majo_-_01_(Dual Audio_10bit_BD1080p_x265).mkv':
+          'Yamada-kun to 7-nin no Majo - 01',
+      '[SubsPlease] Sousou no Frieren - 05 (1080p) [A1B2C3D4].mkv':
+          'Sousou no Frieren - 05',
+      'Frieren.S1E2.2160p.WEB-DL.AAC5.1.H.265.10bit.HDR10+.mp4':
+          'Frieren - S01E02',
+      '[Erai-raws] SPY×FAMILY — Ep. 3v2 【BluRay FLAC】.AVI': 'SPY×FAMILY - 03',
+      '魔法使いの嫁 · E1 [BD 720p x264 Dual Audio].mkv': '魔法使いの嫁 - 01',
+      'D.Gray-man_002_[AV1_OPUS].webm': 'D.Gray-man - 02',
+      'Steins;Gate_0_-_7_[BDRemux_10bit_DTS-HD MA 5.1].mkv':
+          'Steins;Gate 0 - 07',
+      'One Piece - 1120 [1080p HEVC E-AC-3 5.1].mkv': 'One Piece - 1120',
+      '[Neko-Encodes] 葬送のフリーレン [S1E2]（1080p）.mkv': '葬送のフリーレン - S01E02',
+      'Black Clover [001] [720p].mkv': 'Black Clover - 01',
+      'Black Clover - 01 5.1 [CRC32:12345678].mkv': 'Black Clover - 01',
+    };
+    for (final MapEntry(key: original, value: expected) in examples.entries) {
+      expect(formatVideoTitle(original), expected, reason: original);
+    }
+  });
+
+  test('uses a reliable series only when the filename needs one', () {
+    const short = 'S03E01-Double Seven (1) [AC52A009].mkv';
+    expect(
+      formatVideoTitle(short, series: 'Black Clover', channel: 'Anime Archive'),
+      'Black Clover - S03E01',
+    );
+    expect(
+      formatVideoTitle(short, channel: 'Black Clover'),
+      'Black Clover - S03E01',
+    );
+    expect(
+      formatVideoTitle(short, channel: 'Anime Archive'),
+      'S03E01 - Double Seven (1)',
+    );
+    expect(
+      formatVideoTitle('[DB] Bleach - 01.mkv', series: 'Black Clover'),
+      'Bleach - 01',
+    );
+    for (final original in [
+      '1.avi',
+      '01.mkv',
+      '001.mp4',
+      'Ep 1',
+      'E01',
+      'Episode 01',
+    ]) {
+      expect(
+        formatVideoTitle(original, series: 'Black Clover'),
+        'Black Clover - 01',
+      );
+    }
+    expect(formatVideoTitle('12', series: 'Black Clover'), 'Black Clover - 12');
+    expect(
+      formatVideoTitle('S1E1', series: 'Black Clover'),
+      'Black Clover - S01E01',
+    );
+    expect(formatVideoTitle('001.mkv', channel: 'Anime Archive'), '01');
+  });
+
+  test(
+    'preserves meaningful numbers, Unicode brackets and ambiguous episode text',
+    () {
+      const preserved = [
+        'Room 101',
+        '2001: A Space Odyssey',
+        'Blade Runner - 2049',
+        '9-1-1',
+        'Mob Psycho 100',
+        '86',
+        'The 5.1 Experience',
+        'Project X264 Origins',
+        'Interlude (Part 2)',
+        '映画 [20240112]',
+        'Show - 01-02',
+        'Show - S01E01-E02',
+        'Eureka Seven - 3.5',
+        'Eureka Seven 3.05',
+        'The 3.5.1 Release',
+        'Season 2 Preview',
+      ];
+      for (final title in preserved) {
+        expect(formatVideoTitle('$title.mkv'), title, reason: title);
+      }
+      expect(formatVideoTitle('[推しの子] - 02 [1080p].mkv'), '[推しの子] - 02');
+      expect(
+        formatVideoTitle('昭和元禄落語心中 - 02 - 助六再び.mkv'),
+        '昭和元禄落語心中 - 02 - 助六再び',
+      );
+      expect(
+        formatVideoTitle('Shows - S1E4 - Recap.mkv'),
+        'Shows - S01E04 - Recap',
+      );
+      expect(formatVideoTitle('86.mkv', series: '86'), '86');
+    },
+  );
+
+  test('Telegram keeps the useful suffix of an extensionless filename', () {
+    final track = Track.fromVideoMessage(
+      post(77, 'Black.Clover.S1E2'),
+      channel.title,
+    )!;
+    final source = VideoSource.telegram(track);
+    expect(track.title, 'Black.Clover.S1E2');
+    expect(source.displayTitle(), 'Black Clover - S01E02');
+    expect(
+      VideoSource.restore(source.toJson())?.displayTitle(),
+      source.displayTitle(),
+    );
+    expect(track.fileId, 77);
+    expect(source.id, 'telegram:${channel.id}:77');
+  });
+
+  test(
+    'sorts local videos by cleaned title and keeps duplicates independent',
+    () {
+      LocalMedia file(String name, String folder) => LocalMedia({
+        'name': name,
+        'uri': Uri.file('/$folder/$name').toString(),
+      }, isVideo: true);
+      final ten = file('[DB] Frieren S1E10 (1080p).mkv', 'release');
+      final two = file('[SubsPlease] Frieren S01E2 (720p).mp4', 'release');
+      final copy = file('Frieren S1E02 [AC52A009].mkv', 'local');
+      final data = VideoPlaybackData()
+        ..recordVideo(two.video)
+        ..recordVideo(copy.video)
+        ..setWatched(two.video, true)
+        ..remember(
+          two.video.id,
+          const Duration(minutes: 6),
+          const Duration(minutes: 25),
+        );
+      final selection = selectLocalMedia(
+        [ten, two, copy],
+        LocalMediaView.videos,
+        null,
+        'frieren - s01e',
+        LibrarySort.title,
+      ).rows;
+      expect(selection.take(2), unorderedEquals([two, copy]));
+      expect(selection.last, ten);
+      expect(two.video.displayTitle(), copy.video.displayTitle());
+      expect(two.video.id, isNot(copy.video.id));
+      expect(two.video.title, two.name);
+      expect(two.video.toJson()['title'], two.name);
+      final restored = VideoPlaybackData.fromJson(data.toJson());
+      expect(restored.isWatched(two.video), isTrue);
+      expect(restored.isWatched(copy.video), isFalse);
+      expect(restored.positions[two.video.id], const Duration(minutes: 6));
+      expect(restored.history[two.video.id]?.source.title, two.name);
+    },
+  );
+}
