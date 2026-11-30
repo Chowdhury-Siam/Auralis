@@ -753,7 +753,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
         alignment: AlignmentDirectional.centerStart,
         child: _pill(
           Text(
-            '${session._source.title}  ·  ${session._index + 1}/${session._queue.length}',
+            '${session._displayTitle(session._source)}  ·  ${session._index + 1}/${session._queue.length}',
             key: const ValueKey('video-player-title'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
