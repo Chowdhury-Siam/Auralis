@@ -13,6 +13,7 @@ import 'package:auralis/player.dart';
 import 'package:auralis/storage.dart';
 import 'package:auralis/telegram/td_transport.dart';
 import 'package:auralis/video_playback_data.dart';
+import 'package:auralis/video_library.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:flutter/material.dart';
@@ -46,12 +47,36 @@ class _BrowseMetadata extends ChannelMetadataRepository {
             id: '1',
             provider: 'AniList',
             title: 'Archive series',
+            format: 'TV',
             cover: posterUrl,
             banner: withBanner ? posterUrl : null,
             description: withBanner ? 'The archive series synopsis.' : '',
           ),
         )
       : const MetadataMatch();
+
+  static const secondPoster = 'https://example.test/second-season.png';
+
+  @override
+  Future<AnimeEditions?> animeEditions(ChannelTitle title) async =>
+      const AnimeEditions(
+        hasPrequel: false,
+        related: [
+          ChannelTitle(
+            id: '2',
+            provider: 'AniList',
+            title: 'Archive series Season 2',
+            format: 'TV',
+            cover: secondPoster,
+          ),
+        ],
+      );
+
+  @override
+  Future<List<ChannelTitle>> search(
+    String name, {
+    MetadataKind kind = MetadataKind.any,
+  }) async => [];
 
   @override
   Future<File?> image(String url) async => File('test/fixtures/cover.png');
@@ -65,8 +90,12 @@ class _ThumbnailTelegram extends TelegramService {
   final _missingThumbnail = Future<Uint8List?>.value();
 
   @override
-  Future<Uint8List?> videoThumbnail(int fileId, String title) =>
-      fileId == 93 ? fullThumbnail : _missingThumbnail;
+  Future<Uint8List?> videoThumbnail(int fileId, String title) {
+    episodeThumbnailRequests.add(fileId);
+    return fileId == 93 ? fullThumbnail : _missingThumbnail;
+  }
+
+  final episodeThumbnailRequests = <int>[];
 }
 
 void main() {
@@ -313,7 +342,7 @@ void main() {
         final metadata = _BrowseMetadata(hasPoster ? channel.id : 0);
         final fullThumbnail = Completer<Uint8List?>();
         final image = File('test/fixtures/cover.png').readAsBytesSync();
-        final message = post(70, 'Saved episode.mp4');
+        final message = post(70, 'Episode 1.mp4');
         final video = message['content']['video'] as Json;
         video['thumbnail'] = {
           'file': {'id': 93},
@@ -329,7 +358,7 @@ void main() {
         final telegram = _ThumbnailTelegram(transport, fullThumbnail.future)
           ..state = 'authorizationStateReady';
         final source = VideoSource.restore({
-          'title': 'Saved episode',
+          'title': 'Episode 1',
           'message': '${channel.id}:70',
           'channel': channel.title,
         })!;
@@ -386,7 +415,9 @@ void main() {
         expect(find.byTooltip('Watch history'), findsNothing);
 
         final posterBounds = tester.getRect(poster);
-        final titleBounds = tester.getRect(find.text(source.title));
+        final titleBounds = tester.getRect(
+          find.text(hasPoster ? 'Archive series - S01E01' : source.title),
+        );
         expect(posterBounds.width / posterBounds.height, closeTo(2 / 3, .01));
         expect(posterBounds.left, greaterThan(titleBounds.right));
         expect(posterBounds.bottom, closeTo(titleBounds.bottom, .01));
@@ -412,111 +443,76 @@ void main() {
           );
         } else {
           expect(series, findsNothing);
-          final thumbnail = tester.widget<Image>(artwork);
-          expect(thumbnail.fit, BoxFit.cover);
+          expect(artwork, findsNothing);
           expect(
-            ((thumbnail.image as ResizeImage).imageProvider as MemoryImage)
-                .bytes,
-            image,
+            find.descendant(
+              of: poster,
+              matching: find.byType(VideoEpisodePlaceholder),
+            ),
+            findsOneWidget,
           );
         }
+        expect(telegram.episodeThumbnailRequests, isEmpty);
         expect(tester.getRect(poster), posterBounds);
         expect(tester.takeException(), isNull);
       },
     );
   }
 
-  testWidgets('Recently opened restores saved thumbnails and series art', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-
-    final metadata = _BrowseMetadata(channel.id);
-    final fullThumbnail = Completer<Uint8List?>();
-    final fullImage = File('test/fixtures/cover.png').readAsBytesSync();
-    final preview = File('test/fixtures/theme-orange.png').readAsBytesSync();
-    Json episode(int id, {int? thumbnail}) {
-      final message = post(id, 'Saved episode $id.mp4');
-      final video = message['content']['video'] as Json;
-      if (thumbnail != null) {
-        video['thumbnail'] = {
-          'file': {'id': thumbnail},
-        };
-        video['minithumbnail'] = {'data': base64Encode(preview)};
-      }
-      return message;
-    }
-
-    final td = FakeTd()
-      ..onRequest = (request) async =>
-          switch ((request['@type'], request['message_id'])) {
-            ('getMessage', 70) => episode(70, thumbnail: 93),
-            ('getMessage', 71) => episode(71, thumbnail: 92),
-            ('getMessage', 72) => episode(72),
-            _ => null,
-          };
-    final telegram = _ThumbnailTelegram(td, fullThumbnail.future)
-      ..state = 'authorizationStateReady';
-    final settings = MemorySettings()..defaultInterface = AppInterface.video;
-    VideoSource saved(int id) => VideoSource.restore({
-      'title': 'Saved episode $id',
-      'message': '${channel.id}:$id',
-      'channel': channel.title,
-    })!;
-    final local = VideoSource.file(Uri.file('/movies/Local.mp4'), 'Local');
-    for (final source in [local, saved(72), saved(71), saved(70)]) {
-      settings.videoPlayback.recordVideo(source);
-      settings.videoPlayback.rememberDuration(
-        source,
-        const Duration(seconds: 90),
+  testWidgets(
+    'Recently opened uses the corresponding AniList season and a neutral fallback',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final metadata = _BrowseMetadata(channel.id);
+      final td = FakeTd();
+      final telegram = _ThumbnailTelegram(td, Future.value(null))
+        ..state = 'authorizationStateReady';
+      final settings = MemorySettings()..defaultInterface = AppInterface.video;
+      final second = VideoSource.telegram(
+        Track.fromVideoMessage(post(70, 'S02E09.mkv'), channel.title)!,
       );
-    }
-
-    final player = PlayerController(
-      FakeAudio(),
-      TelegramStreamProxy(telegram.request),
-      settings,
-    );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox());
-      await player.shutdown();
-      await telegram.shutdown();
-      metadata.close();
-    });
-    await tester.pumpWidget(
-      AuralisApp(player: player, telegram: telegram, channelMetadata: metadata),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Recently opened'), findsOneWidget);
-
-    Finder cardArtwork(VideoSource source, Type type) => find.descendant(
-      of: find.byKey(ValueKey(('home-recent', source.id))),
-      matching: find.byType(type),
-    );
-    ImageProvider provider(VideoSource source) =>
-        tester.widget<Image>(cardArtwork(source, Image)).image;
-
-    expect((provider(saved(70)) as MemoryImage).bytes, preview);
-    expect((provider(saved(71)) as MemoryImage).bytes, preview);
-    expect(
-      tester
-          .widget<MetadataArtwork>(cardArtwork(saved(72), MetadataArtwork))
-          .url,
-      _BrowseMetadata.posterUrl,
-    );
-    expect(
-      (provider(local) as AssetImage).assetName,
-      'assets/branding/video-thumbnail-placeholder.webp',
-    );
-    fullThumbnail.complete(fullImage);
-    await tester.pumpAndSettle();
-    final resolved = provider(saved(70)) as ResizeImage;
-    expect((resolved.imageProvider as MemoryImage).bytes, fullImage);
-    expect(tester.takeException(), isNull);
-  });
+      final unknown = VideoSource.telegram(
+        Track.fromVideoMessage(post(71, 'S03E01.mkv'), channel.title)!,
+      );
+      for (final source in [unknown, second]) {
+        settings.videoPlayback.recordVideo(source);
+      }
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await player.shutdown();
+        await telegram.shutdown();
+        metadata.close();
+      });
+      await tester.pumpWidget(
+        AuralisApp(
+          player: player,
+          telegram: telegram,
+          channelMetadata: metadata,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Recently opened'), findsOneWidget);
+      Finder inCard(VideoSource source, Type type) => find.descendant(
+        of: find.byKey(ValueKey(('home-recent', source.id))),
+        matching: find.byType(type),
+      );
+      expect(
+        tester.widget<MetadataArtwork>(inCard(second, MetadataArtwork)).url,
+        _BrowseMetadata.secondPoster,
+      );
+      expect(inCard(unknown, MetadataArtwork), findsNothing);
+      expect(inCard(unknown, VideoEpisodePlaceholder), findsOneWidget);
+      expect(telegram.episodeThumbnailRequests, isEmpty);
+    },
+  );
 
   testWidgets('Home, Library and History share the cleaned episode label', (
     tester,
@@ -576,7 +572,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     const cleanTitle = 'Archive series - S01E02';
-    const unresolvedTitle = 'S01E02 - Double Seven (1)';
+    const unresolvedTitle = 'S01E02';
     expect(find.text(unresolvedTitle), findsOneWidget);
     expect(find.text('Resume at 0:20'), findsOneWidget);
 
@@ -617,117 +613,125 @@ void main() {
     expect(find.text(cleanTitle), findsNWidgets(2));
   });
 
-  testWidgets('Video Library uses the series poster for missing thumbnails', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1600, 900);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    final metadata = _BrowseMetadata(channel.id, withBanner: true);
-    addTearDown(metadata.close);
-    final fullThumbnail = Completer<Uint8List?>();
-    final fullImage = File('test/fixtures/cover.png').readAsBytesSync();
-    final mini = base64Encode(
-      File('test/fixtures/theme-orange.png').readAsBytesSync(),
-    );
-    Json episode(int id, {int? thumbnail}) {
-      final message = post(id, 'Episode $id.mp4');
-      final video = message['content']['video'] as Json;
-      video['minithumbnail'] = {'data': mini};
-      if (thumbnail != null) {
-        video['thumbnail'] = {
-          'file': {'id': thumbnail},
-        };
-      }
-      return message;
-    }
-
-    final watched = episode(1);
-    final td = FakeTd()
-      ..onRequest = (request) async => switch (request['@type']) {
-        'searchChatMessages' => {
-          'messages': [
-            if (request['filter']?['@type'] == 'searchMessagesFilterVideo') ...[
-              watched,
-              episode(2, thumbnail: 92),
-              episode(3, thumbnail: 93),
-            ],
-          ],
-          'next_from_message_id': 0,
-        },
-        _ => null,
-      };
-    final telegram = _ThumbnailTelegram(td, fullThumbnail.future)
-      ..state = 'authorizationStateReady';
-    final settings = MemorySettings()
-      ..defaultInterface = AppInterface.video
-      ..selectedChannels = [channel]
-      ..videoChannelId = channel.id;
-    settings.videoPlayback.setWatched(
-      VideoSource.telegram(Track.fromVideoMessage(watched, channel.title)!),
-      true,
-    );
-    final player = PlayerController(
-      FakeAudio(),
-      TelegramStreamProxy(telegram.request),
-      settings,
-    );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox());
-      await player.shutdown();
-      await telegram.shutdown();
-    });
-
-    await tester.pumpWidget(
-      AuralisApp(player: player, telegram: telegram, channelMetadata: metadata),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.video_library_rounded));
-    await tester.pumpAndSettle();
-    final banner = find.byKey(
-      const ValueKey('channel-metadata-desktop-banner'),
-    );
-    final description = find.byKey(
-      const ValueKey('channel-metadata-description'),
-    );
-    expect(banner, findsOneWidget);
-    expect(tester.getRect(description).width, lessThanOrEqualTo(620));
-    expect(
-      tester.getRect(description).center.dx,
-      lessThan(tester.getRect(banner).center.dx),
-    );
-    final episodes = [
-      for (final id in [1, 2, 3])
-        tester.getTopLeft(find.byKey(ValueKey('${channel.id}:$id'))),
-    ];
-    expect(episodes.map((point) => point.dy).toSet(), hasLength(2));
-    expect(episodes.map((point) => point.dx).toSet(), hasLength(2));
-    Finder insideEpisode(int id, Finder matching) => find.descendant(
-      of: find.byKey(ValueKey('${channel.id}:$id')),
-      matching: matching,
-    );
-    for (final id in [1, 2, 3]) {
-      final poster = insideEpisode(id, find.byType(MetadataArtwork));
-      expect(
-        tester.widget<MetadataArtwork>(poster).url,
-        _BrowseMetadata.posterUrl,
+  testWidgets(
+    'Video Library uses the season poster even when file thumbnails are available',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1600, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final metadata = _BrowseMetadata(channel.id, withBanner: true);
+      addTearDown(metadata.close);
+      final fullThumbnail = Completer<Uint8List?>();
+      final fullImage = File('test/fixtures/cover.png').readAsBytesSync();
+      final mini = base64Encode(
+        File('test/fixtures/theme-orange.png').readAsBytesSync(),
       );
-      expect(tester.widget<MetadataArtwork>(poster).decodeSize, 128);
-    }
-    expect(insideEpisode(1, find.byType(ColorFiltered)), findsOneWidget);
-    expect(insideEpisode(2, find.byType(ColorFiltered)), findsNothing);
-    fullThumbnail.complete(fullImage);
-    await tester.pumpAndSettle();
-    expect(insideEpisode(3, find.byType(MetadataArtwork)), findsNothing);
-    final artwork = tester.widget<Image>(insideEpisode(3, find.byType(Image)));
-    final decode = artwork.image as ResizeImage;
-    expect(decode.width, 128);
-    expect(decode.height, 128);
-    expect(decode.policy, ResizeImagePolicy.fit);
-    final image = decode.imageProvider as MemoryImage;
-    expect(image.bytes, fullImage);
-  });
+      Json episode(int id, {int? thumbnail}) {
+        final message = post(id, 'Episode $id.mp4');
+        final video = message['content']['video'] as Json;
+        video['minithumbnail'] = {'data': mini};
+        if (thumbnail != null) {
+          video['thumbnail'] = {
+            'file': {'id': thumbnail},
+          };
+        }
+        return message;
+      }
+
+      final watched = episode(1);
+      final td = FakeTd()
+        ..onRequest = (request) async => switch (request['@type']) {
+          'searchChatMessages' => {
+            'messages': [
+              if (request['filter']?['@type'] ==
+                  'searchMessagesFilterVideo') ...[
+                watched,
+                episode(2, thumbnail: 92),
+                episode(3, thumbnail: 93),
+              ],
+            ],
+            'next_from_message_id': 0,
+          },
+          _ => null,
+        };
+      final telegram = _ThumbnailTelegram(td, fullThumbnail.future)
+        ..state = 'authorizationStateReady';
+      final settings = MemorySettings()
+        ..defaultInterface = AppInterface.video
+        ..selectedChannels = [channel]
+        ..videoChannelId = channel.id;
+      settings.videoPlayback.setWatched(
+        VideoSource.telegram(Track.fromVideoMessage(watched, channel.title)!),
+        true,
+      );
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await player.shutdown();
+        await telegram.shutdown();
+      });
+
+      await tester.pumpWidget(
+        AuralisApp(
+          player: player,
+          telegram: telegram,
+          channelMetadata: metadata,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.video_library_rounded));
+      await tester.pumpAndSettle();
+      final banner = find.byKey(
+        const ValueKey('channel-metadata-desktop-banner'),
+      );
+      final description = find.byKey(
+        const ValueKey('channel-metadata-description'),
+      );
+      expect(banner, findsOneWidget);
+      expect(tester.getRect(description).width, lessThanOrEqualTo(620));
+      expect(
+        tester.getRect(description).center.dx,
+        lessThan(tester.getRect(banner).center.dx),
+      );
+      final episodes = [
+        for (final id in [1, 2, 3])
+          tester.getTopLeft(find.byKey(ValueKey('${channel.id}:$id'))),
+      ];
+      expect(episodes.map((point) => point.dy).toSet(), hasLength(2));
+      expect(episodes.map((point) => point.dx).toSet(), hasLength(2));
+      Finder insideEpisode(int id, Finder matching) => find.descendant(
+        of: find.byKey(ValueKey('${channel.id}:$id')),
+        matching: matching,
+      );
+      for (final id in [1, 2, 3]) {
+        final poster = insideEpisode(id, find.byType(MetadataArtwork));
+        expect(
+          tester.widget<MetadataArtwork>(poster).url,
+          _BrowseMetadata.posterUrl,
+        );
+        expect(tester.widget<MetadataArtwork>(poster).decodeSize, 128);
+      }
+      expect(insideEpisode(1, find.byType(ColorFiltered)), findsOneWidget);
+      expect(insideEpisode(2, find.byType(ColorFiltered)), findsNothing);
+      fullThumbnail.complete(fullImage);
+      await tester.pumpAndSettle();
+      expect(insideEpisode(3, find.byType(MetadataArtwork)), findsOneWidget);
+      final artwork = tester.widget<Image>(
+        insideEpisode(3, find.byType(Image)),
+      );
+      final decode = artwork.image as ResizeImage;
+      expect(decode.width, 128);
+      expect(decode.height, 128);
+      expect(decode.policy, ResizeImagePolicy.fit);
+      expect(decode.imageProvider, isA<FileImage>());
+      expect(telegram.episodeThumbnailRequests, isEmpty);
+    },
+  );
 
   testWidgets(
     'filter Browse by Telegram chat folders, switch channels and sort videos',
@@ -776,7 +780,10 @@ void main() {
           'messages': request['filter']?['@type'] == 'searchMessagesFilterVideo'
               ? [
                   if (request['chat_id'] == archive.id)
-                    {...post(55, 'Archive episode.mp4'), 'chat_id': archive.id}
+                    {
+                      ...post(55, 'S02E09 - Archive episode.mp4'),
+                      'chat_id': archive.id,
+                    }
                   else ...[
                     post(40, 'Zebra.mp4'),
                     post(30, 'Alpha.mp4'),
@@ -976,7 +983,15 @@ void main() {
       await tester.tap(find.text(archive.title));
       await tester.pumpAndSettle();
       expect(tester.widget<AppNavigation>(navigation).selected, 1);
-      expect(find.text('Archive episode'), findsOneWidget);
+      expect(find.text('Archive series - S02E09'), findsOneWidget);
+      final episodeArtwork = find.descendant(
+        of: find.byKey(ValueKey('${archive.id}:55')),
+        matching: find.byType(MetadataArtwork),
+      );
+      expect(
+        tester.widget<MetadataArtwork>(episodeArtwork).url,
+        _BrowseMetadata.secondPoster,
+      );
       expect(alpha, findsNothing);
       expect(settings.videoChannelId, archive.id);
 
@@ -1004,7 +1019,8 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
       expect(settings.videoChannelId, channel.id);
-      expect(find.text('Archive episode'), findsNothing);
+      expect(find.text('Archive series - S02E09'), findsNothing);
+      expect(episodeArtwork, findsNothing);
       await tester.tap(find.byTooltip('Sort Library'));
       await tester.pumpAndSettle();
       final dialog = find.byType(Dialog);
@@ -1043,7 +1059,8 @@ void main() {
       );
 
       await openTab(Icons.video_library_rounded);
-      expect(find.text('Archive episode'), findsNothing);
+      expect(find.text('Archive series - S02E09'), findsNothing);
+      expect(episodeArtwork, findsNothing);
       expect(find.text('Alpha'), findsOneWidget);
       expect(find.byTooltip('Sort Library'), findsNothing);
       expect(
