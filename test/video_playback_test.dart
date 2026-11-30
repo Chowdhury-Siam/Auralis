@@ -421,6 +421,10 @@ void main() {
         expect(fixture.native.opened.single.start, position);
         expect(fixture.native.state.playing, autoplay);
         expect(preview, findsOneWidget);
+        expect(
+          find.descendant(of: preview, matching: find.byType(Image)),
+          findsNothing,
+        );
         await fixture.native.seek(position);
         await tester.pump();
         expect(preview, findsOneWidget);
