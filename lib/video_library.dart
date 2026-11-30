@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'app_navigation.dart';
 import 'app_popups.dart';
 import 'app_theme.dart';
-import 'channel_metadata.dart';
-import 'channel_metadata_view.dart';
 import 'models.dart';
 import 'media_item_sheet.dart';
 import 'offline_media.dart';
@@ -115,7 +113,7 @@ Future<String?> showVideoItemSheet({
     context: context,
     title: displayTitle ?? source.displayTitle(),
     subtitle: source.telegram?.source ?? 'On your device',
-    artwork: artwork ?? VideoSourcePreview(source),
+    artwork: artwork ?? const VideoEpisodePlaceholder(),
     details: [
       if (source.telegram case final Track track)
         ...mediaItemDetails(track, video: true, videoDuration: duration)
@@ -397,13 +395,11 @@ class VideoLibraryPage extends StatefulWidget {
     required this.data,
     required this.save,
     this.historyArtwork,
-    this.channelMetadata,
-    this.metadataForChannel,
+    this.displayTitle,
     this.telegram,
     this.lookupDuration,
     this.changes,
     this.embedded = false,
-    this.active = true,
     this.onPlay,
     this.bottomPadding = 28,
   });
@@ -411,12 +407,11 @@ class VideoLibraryPage extends StatefulWidget {
   final VideoPlaybackData data;
   final Future<void> Function() save;
   final Widget? Function(VideoSource)? historyArtwork;
-  final ChannelMetadataRepository? channelMetadata;
-  final Future<MetadataMatch>? Function(int channel)? metadataForChannel;
+  final String Function(VideoSource)? displayTitle;
   final TelegramService? telegram;
   final VideoDurationLookup? lookupDuration;
   final Listenable? changes;
-  final bool embedded, active;
+  final bool embedded;
   final ValueChanged<VideoSelection>? onPlay;
   final double bottomPadding;
 
@@ -425,17 +420,7 @@ class VideoLibraryPage extends StatefulWidget {
 }
 
 class _VideoLibraryPageState extends State<VideoLibraryPage> {
-  final _historyTitles = <int, Future<MetadataMatch>>{};
   VideoPlaybackData get _data => widget.data;
-
-  @override
-  void didUpdateWidget(covariant VideoLibraryPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.channelMetadata != widget.channelMetadata ||
-        widget.active && !oldWidget.active) {
-      _historyTitles.clear();
-    }
-  }
 
   Future<void> _change(VoidCallback update) async {
     try {
@@ -468,6 +453,7 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
       context: context,
       source: source,
       displayTitle: displayTitle,
+      artwork: widget.historyArtwork?.call(source),
       data: _data,
       removeLabel: removeLabel,
       lookupDuration: widget.lookupDuration,
@@ -535,22 +521,14 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
                 final entry = item!;
                 final source = entry.source;
                 final watched = _data.isWatched(source);
-                final repository = widget.channelMetadata;
-                final channel = int.tryParse(source.channelId ?? '');
-                final metadata = repository == null || channel == null
-                    ? null
-                    : widget.metadataForChannel?.call(channel) ??
-                          _historyTitles.putIfAbsent(
-                            channel,
-                            () => repository.identifySaved(channel),
-                          );
                 return _VideoHistoryRow(
                   key: ValueKey(source.id),
                   entry: entry,
                   runtime: _data.durationOf(source),
                   lookupDuration: widget.lookupDuration?.call(source),
-                  metadata: metadata,
-                  repository: repository,
+                  displayTitle:
+                      widget.displayTitle?.call(source) ??
+                      source.displayTitle(),
                   artwork: widget.historyArtwork?.call(source),
                   position: _data.positions[source.id],
                   watched: watched,
