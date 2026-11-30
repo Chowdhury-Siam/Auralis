@@ -393,7 +393,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         _pendingAnimeEditions.add(query)) {
       unawaited(_loadEpisodeEdition(repository, query));
     }
-    final edition = _animeEpisodeEditions[query];
+    final edition =
+        _animeEpisodeEditions[query] ??
+        (query == null ? null : identifiedChannelEdition(query));
     final season = parsed.title.season ?? edition?.season;
     final channelName = animeChannelName(source.telegram?.source);
     final name =
