@@ -1,5 +1,15 @@
 # Auralis changes
 
+## 0.1.296
+
+- Clean up video episode titles and normalize season and episode numbers across Video Home, Library, History, and the player.
+- Use identified series names for episode-only filenames and sort Video Library naturally by display title.
+
+## 0.1.295
+
+- Redesign Video Home with a poster, blurred artwork, and a Resume button beside the playback progress.
+- Share the Music Home wordmark and open watch history from Video Library.
+
 ## 0.1.294
 
 - Give Video Home artwork a landscape frame on phones and show the episode thumbnail when available.
