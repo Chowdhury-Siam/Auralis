@@ -16,6 +16,8 @@ String _family(String name) => cleanChannelTitle(animeTitleParts(name).name);
 Iterable<String> _names(ChannelTitle title) sync* {
   yield title.title;
   yield* title.aliases;
+  final verifiedName = _verifiedFirstTvSeasons[title.id];
+  if (title.provider == 'AniList' && verifiedName != null) yield verifiedName;
 }
 
 bool _sameFamily(
@@ -41,9 +43,9 @@ bool _regular(ChannelTitle title) =>
 bool _special(ChannelTitle title) =>
     const ['OVA', 'OAD', 'SPECIAL', 'TV_SPECIAL'].contains(title.format);
 
-// AniList 20966 is the 12-episode 2015 TV series sold as Season 1.
-// AniList 20740 is the separately listed OVA.
-const _verifiedFirstTvSeasons = {'20966'};
+// AniList 20966 is the 2015 TV series. Older saved entries can be missing
+// the romaji alias needed to recognize abbreviated filenames.
+const _verifiedFirstTvSeasons = {'20966': 'Yamada-kun to 7-nin no Majo'};
 
 AnimeTitleParts _edition(ChannelTitle title) {
   final canonical = animeTitleParts(title.title);
@@ -134,9 +136,10 @@ AnimeEpisodeEdition? identifiedChannelEdition(AnimeEpisodeQuery query) {
   }
   final season =
       _edition(selected).season ??
-      (_verifiedFirstTvSeasons.contains(selected.id) ? 1 : null);
+      (_verifiedFirstTvSeasons.containsKey(selected.id) ? 1 : null);
   if (query.season != null && query.season != season) return null;
-  if (query.season != null && !_verifiedFirstTvSeasons.contains(selected.id)) {
+  if (query.season != null &&
+      !_verifiedFirstTvSeasons.containsKey(selected.id)) {
     return null;
   }
   return (
@@ -154,7 +157,7 @@ Future<AnimeEpisodeEdition?> resolveAnimeEpisodeEdition(
   final channelEdition = identifiedChannelEdition(query);
   if (preferred != null &&
       channelEdition?.season == 1 &&
-      _verifiedFirstTvSeasons.contains(preferred.id)) {
+      _verifiedFirstTvSeasons.containsKey(preferred.id)) {
     return channelEdition;
   }
   // Using a manually chosen entry with an explicit channel label is safe
