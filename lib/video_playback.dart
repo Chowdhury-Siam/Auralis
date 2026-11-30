@@ -72,6 +72,7 @@ class VideoPlayback extends StatefulWidget {
     required this.music,
     required this.proxy,
     required this.onOpened,
+    this.displayTitle,
     this.onWatched,
     this.minimized = false,
     this.miniBottomInset = 0,
@@ -93,6 +94,7 @@ class VideoPlayback extends StatefulWidget {
   final PlayerController music;
   final TelegramStreamProxy proxy;
   final ValueChanged<VideoSource> onOpened;
+  final String Function(VideoSource)? displayTitle;
   final VoidCallback? onWatched;
   final bool minimized;
   final double miniBottomInset;
@@ -161,6 +163,8 @@ class _VideoPlaybackState extends State<VideoPlayback>
   // Keep Android's content URI descriptor alive while mpv can read the track.
   final _externalAudio = <mpv.Media>[];
   VideoSource get _source => _queue[_index];
+  String _displayTitle(VideoSource source) =>
+      widget.displayTitle?.call(source) ?? source.displayTitle();
   VideoPlaybackData get _data => widget.music.settings.videoPlayback;
 
   mpv.Player? _player;
@@ -1599,7 +1603,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
                       color: colors.primary,
                     ),
                     title: Text(
-                      _source.title,
+                      _displayTitle(_source),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
