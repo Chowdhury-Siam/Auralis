@@ -1,6 +1,13 @@
 {
-  "current": "0.1.297",
+  "current": "0.1.298",
   "releases": [
+    {
+      "version": "0.1.298",
+      "changes": [
+        "Use season-matched AniList cover artwork for video episodes and a neutral placeholder when the edition is uncertain.",
+        "Standardize identified episodes as Anime Name - S01E01 across Video Mode and cache the AniList edition metadata."
+      ]
+    },
     {
       "version": "0.1.297",
       "changes": [
