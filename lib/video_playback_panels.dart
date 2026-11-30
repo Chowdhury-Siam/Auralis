@@ -758,6 +758,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
             context: dialog,
             source: entry,
             displayTitle: _displayTitle(entry),
+            artwork: _episodeArtwork(entry, decodeSize: 480),
             data: _data,
             playNext: entry.id != _source.id,
             telegram: widget.telegram,
@@ -789,7 +790,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
     final source = await _showPlaybackSheet<VideoSource>(
       context: context,
       builder: (dialog) => ListenableBuilder(
-        listenable: _changes,
+        listenable: Listenable.merge([_changes, widget.episodeChanges]),
         builder: (context, _) => _VideoPanel(
           title: 'Queue',
           detail: '${_queue.length} ${_queue.length == 1 ? 'video' : 'videos'}',
@@ -957,7 +958,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          VideoSourcePreview(entry),
+          _episodeArtwork(entry, decodeSize: 256),
           PositionedDirectional(
             top: 4,
             start: 4,
