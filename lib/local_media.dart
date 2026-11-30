@@ -78,6 +78,7 @@ class LocalMedia {
   );
 
   bool matches(String query) => [
+    if (isVideo) video.displayTitle(),
     title,
     name,
     folder,
@@ -163,7 +164,11 @@ LocalMediaSelection selectLocalMedia(
       return name != 0 ? name : a.key.compareTo(b.key);
     });
   final sorted = matching.firstOrNull?.isVideo == true
-      ? sortVideoLibrary(byTrack.keys, sort)
+      ? sortVideoLibrary(
+          byTrack.keys,
+          sort,
+          displayTitle: (track) => byTrack[track]!.video.displayTitle(),
+        )
       : (byTrack.keys.toList()..sort(sort.compare));
   return LocalMediaSelection([
     for (final track in sorted) byTrack[track]!,
