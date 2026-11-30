@@ -75,7 +75,7 @@ final _episodeRange = RegExp(r'^[-–—~+&/]\s*(?:e\s*)?\d', caseSensitive: fal
 final _subtitleSeparator = RegExp(r'^[-–—|·:：]');
 final _uploader = RegExp(r'^@?[a-z0-9_]{3,24}\s+cc$', caseSensitive: false);
 final _displayFormatting = RegExp(
-  r'[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]',
+  r'[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]',
 );
 final _releaseTail = RegExp(r'[\s._|·–—-]+$');
 final _previousNumber = RegExp(
