@@ -656,10 +656,10 @@ void main() {
     'the controls drawer and queue grid keep the same playback session',
     (tester) async {
       final fixture = _SkipVideoFixture();
-      final next = VideoSource.file(
-        Uri.file('/movies/next.mp4'),
-        'Second episode',
-      );
+      const rawTitle = '[DB] Local Show S1E2 (1080p) [AC52A009].mkv';
+      const cleanTitle = 'Local Show - S01E02';
+      const originalPath = '/movies/$rawTitle';
+      final next = VideoSource.file(Uri.file(originalPath), rawTitle);
       try {
         await fixture.mount(tester, next: [next]);
 
@@ -685,13 +685,19 @@ void main() {
         await tester.tap(find.byTooltip('Show queue as grid'));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('video-queue-grid')), findsOneWidget);
-        expect(find.text('Second episode'), findsOneWidget);
+        expect(find.text(cleanTitle), findsOneWidget);
         await tester.tap(find.byTooltip('Show queue as list'));
         await tester.pumpAndSettle();
         expect(find.byType(ReorderableListView), findsOneWidget);
-        await tester.tap(find.text('Second episode'));
+        await tester.tap(find.text(cleanTitle));
         await tester.pumpAndSettle();
-        expect(fixture.native.opened.last.uri, '/movies/next.mp4');
+        expect(
+          tester
+              .widget<Text>(find.byKey(const ValueKey('video-player-title')))
+              .data,
+          startsWith(cleanTitle),
+        );
+        expect(fixture.native.opened.last.uri, originalPath);
         expect(fixture.native.opened, hasLength(2));
       } finally {
         await fixture.close(tester);
