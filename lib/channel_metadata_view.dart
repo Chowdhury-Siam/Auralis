@@ -12,12 +12,14 @@ class ChannelMetadataHeader extends StatefulWidget {
     required this.channelId,
     required this.channelName,
     required this.repository,
+    this.match,
     this.onPlay,
     this.onSelectionChanged,
   });
   final int channelId;
   final String channelName;
   final ChannelMetadataRepository repository;
+  final Future<MetadataMatch>? match;
   final VoidCallback? onPlay;
   final VoidCallback? onSelectionChanged;
   @override
@@ -34,7 +36,9 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   }
 
   void _load() {
-    _match = widget.repository.identify(widget.channelId, widget.channelName);
+    _match =
+        widget.match ??
+        widget.repository.identify(widget.channelId, widget.channelName);
   }
 
   @override
@@ -42,7 +46,8 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.channelId != widget.channelId ||
         oldWidget.channelName != widget.channelName ||
-        oldWidget.repository != widget.repository) {
+        oldWidget.repository != widget.repository ||
+        !identical(oldWidget.match, widget.match)) {
       _expanded = false;
       _load();
     }
@@ -66,7 +71,7 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
     }
     setState(() {
       _expanded = false;
-      _match = repository.identifySaved(id);
+      if (widget.match == null) _match = repository.identifySaved(id);
     });
     widget.onSelectionChanged?.call();
   }
