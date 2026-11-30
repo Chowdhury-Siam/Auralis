@@ -411,12 +411,10 @@ class _BrowseChannelArtworkState extends State<_BrowseChannelArtwork> {
     final colors = Theme.of(context).colorScheme;
     final (background, foreground) = discoveryColors(channel.id.abs(), colors);
     final fallback = channel.photoFileId != null || channel.photoPreview != null
-        ? _VideoArtwork(
+        ? _VideoChannelArtwork(
             telegram: widget.telegram,
-            title: channel.title,
             fileId: channel.photoFileId,
             preview: channel.photoPreview,
-            placeholderIcon: Icons.video_library_outlined,
           )
         : ColoredBox(
             color: background,
