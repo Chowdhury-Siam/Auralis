@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 
 import 'models.dart';
+import 'video_episode_title.dart';
 import 'video_gesture_options.dart';
 
 export 'video_gesture_options.dart';
@@ -23,6 +24,8 @@ class VideoSource {
   final Duration runtime;
 
   String get title => telegram?.title ?? name ?? 'Video';
+  String displayTitle({String? series}) =>
+      formatVideoTitle(title, series: series, channel: telegram?.source);
   Duration get duration => telegram?.duration ?? runtime;
   bool get canPlay =>
       telegram != null || (uri != null && _isLocalVideoUri(uri!, title));
