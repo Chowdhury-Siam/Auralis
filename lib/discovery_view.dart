@@ -255,14 +255,7 @@ extension _DiscoveryPages on _PlayerShellState {
       key: const PageStorageKey('home-scroll'),
       padding: EdgeInsets.only(bottom: _dockPadding),
       children: [
-        Text(
-          'AURALIS',
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-            color: _colors.primary,
-            letterSpacing: 2,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
+        const HomeWordmark(),
         const SizedBox(height: 10),
         LayoutBuilder(
           builder: (context, box) {
