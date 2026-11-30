@@ -28,7 +28,7 @@ final _crc = RegExp(
 );
 final _releaseGroup = RegExp(
   r'^(?:db|subsplease|erai[- .]?raws|horriblesubs|judas|ember|asw|'
-  r'commie|coalgirls|doki|nyaa|anime[- .]?time|anidl|yify|yts|rarbg|eztv|'
+  r'commie|coalgirls|doki|nyaa|anime[- .]?time|anidl|yify|yts|rarbg|eztv|sav10r|'
   r'[a-z0-9][a-z0-9.-]*[-. ](?:raws|encodes|releases|subs))$',
   caseSensitive: false,
 );
@@ -74,6 +74,9 @@ final _paddedNumber = RegExp(r'^0\d{1,3}(?:v\d+)?$', caseSensitive: false);
 final _episodeRange = RegExp(r'^[-–—~+&/]\s*(?:e\s*)?\d', caseSensitive: false);
 final _subtitleSeparator = RegExp(r'^[-–—|·:：]');
 final _uploader = RegExp(r'^@?[a-z0-9_]{3,24}\s+cc$', caseSensitive: false);
+final _displayFormatting = RegExp(
+  r'[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]',
+);
 final _releaseTail = RegExp(r'[\s._|·–—-]+$');
 final _previousNumber = RegExp(
   r'\s[-–—|·]\s*\d+(?:v\d+)?$',
@@ -113,8 +116,7 @@ String formatVideoTitle(String filename, {String? series, String? channel}) {
   return _titles[key] = _format(filename, series, channel);
 }
 
-String _cleanEpisodeText(String filename) {
-  final stem = videoFilenameStem(filename);
+String _cleanEpisodeStem(String stem) {
   final stripped = _stripReleaseTags(stem);
   final unwrapped = stripped.replaceAllMapped(_brackets, (match) {
     final value = _bracketText(match);
@@ -137,8 +139,15 @@ String _cleanEpisodeText(String filename) {
   return title.isEmpty ? stem : title;
 }
 
+String _filenameForDisplay(String filename) => videoFilenameStem(
+  filename
+      .replaceAll(_displayFormatting, '')
+      .replaceAll('［', '[')
+      .replaceAll('］', ']'),
+);
+
 String _format(String filename, String? series, String? channel) {
-  final title = _cleanEpisodeText(filename);
+  final title = _cleanEpisodeStem(_filenameForDisplay(filename));
   if (title.isEmpty) return filename;
 
   final markers = _explicitEpisode.allMatches(title).iterator;
@@ -259,6 +268,7 @@ final _courLabel = RegExp(
 );
 final _editionBrackets = RegExp(r'[\s()\[\]{}]+$');
 final _looseNumber = RegExp(r'\s+(0\d{1,3})(?:v\d+)?$', caseSensitive: false);
+final _taggedNumber = RegExp(r'\s+(\d{1,4})(?:v\d+)?$', caseSensitive: false);
 final _numberWithSubtitle = RegExp(
   r'\s[-–—|·]\s*(\d{1,4})(?:v\d+)?(?=\s*[-–—|·:：])',
   caseSensitive: false,
@@ -306,10 +316,20 @@ final _episodes = <String, AnimeEpisodeNumber?>{};
 AnimeEpisodeNumber? parseAnimeEpisode(String filename) {
   if (_episodes.containsKey(filename)) return _episodes[filename];
   if (_episodes.length >= 4096) _episodes.remove(_episodes.keys.first);
-  return _episodes[filename] = _parseAnimeEpisode(_cleanEpisodeText(filename));
+  final stem = _filenameForDisplay(filename);
+  final uploaderTagged = _brackets
+      .allMatches(stem)
+      .any((match) => match[1] != null && _uploader.hasMatch(match[1]!.trim()));
+  return _episodes[filename] = _parseAnimeEpisode(
+    _cleanEpisodeStem(stem),
+    uploaderTagged: uploaderTagged,
+  );
 }
 
-AnimeEpisodeNumber? _parseAnimeEpisode(String title) {
+AnimeEpisodeNumber? _parseAnimeEpisode(
+  String title, {
+  required bool uploaderTagged,
+}) {
   final markers = _explicitEpisode.allMatches(title).iterator;
   final RegExpMatch marker;
   final int? explicitSeason;
@@ -326,7 +346,7 @@ AnimeEpisodeNumber? _parseAnimeEpisode(String title) {
     final bare =
         _numberWithSubtitle.firstMatch(title) ??
         _bareEpisode.firstMatch(title) ??
-        _looseNumber.firstMatch(title);
+        (uploaderTagged ? _taggedNumber : _looseNumber).firstMatch(title);
     if (bare == null || _year.hasMatch(bare[1]!)) return null;
     if (_episodeRange.hasMatch(title.substring(bare.end).trimLeft())) {
       return null;
