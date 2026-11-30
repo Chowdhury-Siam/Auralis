@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.297
+
+- Keep Telegram music streaming through temporary read failures and resume interrupted downloads from the first missing byte.
+
 ## 0.1.296
 
 - Clean up video episode titles and normalize season and episode numbers across Video Home, Library, History, and the player.
