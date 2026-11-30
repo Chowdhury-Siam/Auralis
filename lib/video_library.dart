@@ -97,6 +97,7 @@ Future<String?> showVideoItemSheet({
   required BuildContext context,
   required VideoSource source,
   required VideoPlaybackData data,
+  String? displayTitle,
   Widget? artwork,
   String? removeLabel,
   bool playNext = false,
@@ -112,7 +113,7 @@ Future<String?> showVideoItemSheet({
       : offlineMediaAction(telegram, track, video: true);
   final selected = await showMediaItemSheet(
     context: context,
-    title: source.title,
+    title: displayTitle ?? source.displayTitle(),
     subtitle: source.telegram?.source ?? 'On your device',
     artwork: artwork ?? VideoSourcePreview(source),
     details: [
@@ -397,6 +398,7 @@ class VideoLibraryPage extends StatefulWidget {
     required this.save,
     this.historyArtwork,
     this.channelMetadata,
+    this.metadataForChannel,
     this.telegram,
     this.lookupDuration,
     this.changes,
@@ -410,6 +412,7 @@ class VideoLibraryPage extends StatefulWidget {
   final Future<void> Function() save;
   final Widget? Function(VideoSource)? historyArtwork;
   final ChannelMetadataRepository? channelMetadata;
+  final Future<MetadataMatch>? Function(int channel)? metadataForChannel;
   final TelegramService? telegram;
   final VideoDurationLookup? lookupDuration;
   final Listenable? changes;
@@ -456,6 +459,7 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
 
   Future<void> _showItemActions(
     VideoSource source, {
+    required String displayTitle,
     required VoidCallback play,
     required VoidCallback remove,
     required String removeLabel,
@@ -463,6 +467,7 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
     final action = await showVideoItemSheet(
       context: context,
       source: source,
+      displayTitle: displayTitle,
       data: _data,
       removeLabel: removeLabel,
       lookupDuration: widget.lookupDuration,
@@ -534,10 +539,11 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
                 final channel = int.tryParse(source.channelId ?? '');
                 final metadata = repository == null || channel == null
                     ? null
-                    : _historyTitles.putIfAbsent(
-                        channel,
-                        () => repository.identifySaved(channel),
-                      );
+                    : widget.metadataForChannel?.call(channel) ??
+                          _historyTitles.putIfAbsent(
+                            channel,
+                            () => repository.identifySaved(channel),
+                          );
                 return _VideoHistoryRow(
                   key: ValueKey(source.id),
                   entry: entry,
@@ -552,8 +558,9 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
                   onWatch: () =>
                       _change(() => _data.setWatched(source, !watched)),
                   onRemove: () => _change(() => _data.removeHistory(source.id)),
-                  onActions: () => _showItemActions(
+                  onActions: (displayTitle) => _showItemActions(
                     source,
+                    displayTitle: displayTitle,
                     play: () => _play([source], 0),
                     remove: () => _data.removeHistory(source.id),
                     removeLabel: 'Remove from history',
