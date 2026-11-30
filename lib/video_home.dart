@@ -126,40 +126,7 @@ extension _VideoHome on _TelegramVideoViewState {
       alignment: Alignment(.35, -.35),
       excludeFromSemantics: true,
     );
-    if (source == null) return cinema;
-    const decodeSize = 640;
-    final episodeArt = _historyArtwork(
-      source,
-      fallback: cinema,
-      decodeSize: decodeSize,
-    );
-    return _homeSeriesArtwork(
-      source,
-      fallback: episodeArt ?? cinema,
-      decodeSize: decodeSize,
-      preferPoster: true,
-    );
-  }
-
-  Widget _homeSeriesArtwork(
-    VideoSource source, {
-    required Widget fallback,
-    int? decodeSize,
-    bool preferPoster = false,
-  }) {
-    final channelId = int.tryParse(source.channelId ?? '');
-    final repository = widget.channelMetadata;
-    if (repository == null || channelId == null || !_ready) return fallback;
-    final library = _library;
-    return _VideoHomeSeriesArtwork(
-      channelId: channelId,
-      channelName: source.telegram!.source,
-      repository: repository,
-      knownMatch: library?.channel.id == channelId ? library?.metadata : null,
-      fallback: fallback,
-      decodeSize: decodeSize,
-      preferPoster: preferPoster,
-    );
+    return source == null ? cinema : _episodeArtwork(source, decodeSize: 640);
   }
 
   Future<void> _playHomeSource(VideoSource source) {
@@ -191,12 +158,10 @@ extension _VideoHome on _TelegramVideoViewState {
                       child: ClipOval(
                         child: SizedBox.square(
                           dimension: 40,
-                          child: _VideoArtwork(
+                          child: _VideoChannelArtwork(
                             telegram: _telegram,
-                            title: channel.title,
                             fileId: channel.photoFileId,
                             preview: channel.photoPreview,
-                            placeholderIcon: Icons.video_library_outlined,
                           ),
                         ),
                       ),
@@ -239,27 +204,7 @@ extension _VideoHome on _TelegramVideoViewState {
     final video = source.telegram;
     final title = _displayTitle(source);
     final watched = data.isWatched(source);
-    const placeholder = Stack(
-      fit: StackFit.expand,
-      children: [
-        Image(
-          image: AssetImage('assets/branding/video-thumbnail-placeholder.webp'),
-          fit: BoxFit.cover,
-        ),
-        Center(
-          child: Icon(Icons.local_movies_outlined, color: Color(0xFFD4C6FA)),
-        ),
-      ],
-    );
-    const decodeSize = 480;
-    final fallback = _homeSeriesArtwork(
-      source,
-      fallback: placeholder,
-      decodeSize: decodeSize,
-    );
-    final artwork =
-        _historyArtwork(source, fallback: fallback, decodeSize: decodeSize) ??
-        fallback;
+    final artwork = _episodeArtwork(source, decodeSize: 480);
     return Builder(
       key: ValueKey(('home-recent', source.id)),
       builder: (context) {
@@ -386,79 +331,6 @@ extension _VideoHome on _TelegramVideoViewState {
       },
     );
   }
-}
-
-class _VideoHomeSeriesArtwork extends StatefulWidget {
-  const _VideoHomeSeriesArtwork({
-    required this.channelId,
-    required this.channelName,
-    required this.repository,
-    required this.knownMatch,
-    required this.fallback,
-    this.decodeSize,
-    required this.preferPoster,
-  });
-
-  final int channelId;
-  final String channelName;
-  final ChannelMetadataRepository repository;
-  final Future<MetadataMatch>? knownMatch;
-  final Widget fallback;
-  final int? decodeSize;
-  final bool preferPoster;
-
-  @override
-  State<_VideoHomeSeriesArtwork> createState() =>
-      _VideoHomeSeriesArtworkState();
-}
-
-class _VideoHomeSeriesArtworkState extends State<_VideoHomeSeriesArtwork> {
-  late Future<MetadataMatch> _match = _load();
-
-  Future<MetadataMatch> _load() =>
-      widget.knownMatch ??
-      widget.repository.identify(widget.channelId, widget.channelName);
-
-  @override
-  void didUpdateWidget(_VideoHomeSeriesArtwork oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.channelId != widget.channelId ||
-        oldWidget.channelName != widget.channelName ||
-        oldWidget.repository != widget.repository ||
-        oldWidget.knownMatch != widget.knownMatch) {
-      _match = _load();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<MetadataMatch>(
-    key: ValueKey((widget.channelId, widget.repository)),
-    future: _match,
-    builder: (context, snapshot) {
-      final title = snapshot.data?.selected;
-      final banner = title?.banner;
-      final cover = widget.preferPoster ? title?.cover ?? banner : title?.cover;
-      final poster = cover == null
-          ? widget.fallback
-          : MetadataArtwork(
-              key: ValueKey(cover),
-              repository: widget.repository,
-              url: cover,
-              decodeSize: widget.decodeSize,
-              fallback: widget.fallback,
-            );
-      if (widget.preferPoster || banner == null || banner == cover) {
-        return poster;
-      }
-      return MetadataArtwork(
-        key: ValueKey(banner),
-        repository: widget.repository,
-        url: banner,
-        decodeSize: widget.decodeSize,
-        fallback: poster,
-      );
-    },
-  );
 }
 
 class _VideoSpotlight extends StatelessWidget {
