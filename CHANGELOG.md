@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.299
+
+- Recognize episode numbers in uploader-tagged filenames and reuse the identified AniList poster on episode cards while season details load.
+- Recognize the verified first TV season of Yamada-kun to 7-nin no Majo from the saved AniList entry.
+
 ## 0.1.298
 
 - Use season-matched AniList cover artwork for video episodes and a neutral placeholder when the edition is uncertain.
