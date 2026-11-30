@@ -1120,6 +1120,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     channelId: results.channel.id,
                     channelName: results.channel.title,
                     repository: repository,
+                    match: results.metadata,
                     onSelectionChanged: () => setState(() {
                       results.metadata = _readVideoMetadata(
                         results.channel.id,
