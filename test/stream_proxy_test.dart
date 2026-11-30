@@ -901,6 +901,142 @@ void main() {
   );
 
   test(
+    'music keeps streaming past a temporarily unreadable downloaded prefix',
+    () async {
+      const prefix = VideoStreamCache.pageSize;
+      final bytes = _VideoRanges.bytes(0, prefix * 2 + 37);
+      final downloads = <int>[];
+      final errors = <String>[];
+      var retries = 0;
+      final proxy = TelegramStreamProxy((json) async {
+        final offset = json['offset'] as int? ?? 0;
+        switch (json['@type']) {
+          case 'downloadFile':
+            downloads.add(offset);
+          case 'getFileDownloadedPrefixSize':
+            return {'size': bytes.length - offset};
+          case 'readFilePart':
+            final count = json['count'] as int;
+            if (offset == prefix) {
+              if (retries++ == 0) {
+                throw TdException(400, 'File part is not yet available');
+              }
+              return {'data': base64Encode(bytes.sublist(offset, offset + 17))};
+            }
+            return {
+              'data': base64Encode(bytes.sublist(offset, offset + count)),
+            };
+        }
+        return {};
+      });
+      final client = HttpClient();
+      final subscription = proxy.errors.listen(errors.add);
+      addTearDown(() async {
+        client.close(force: true);
+        await proxy.close();
+        await subscription.cancel();
+      });
+      final uri = await proxy.uri(_song(bytes.length));
+      final response = await (await client.getUrl(uri)).close();
+      expect(await response.expand((chunk) => chunk).toList(), bytes);
+      expect(retries, 2);
+      expect(downloads, [0]);
+      expect(errors, isEmpty);
+    },
+  );
+
+  test('music refills a stopped download at the first missing byte', () async {
+    const prefix = VideoStreamCache.pageSize;
+    final bytes = _VideoRanges.bytes(0, prefix + 495);
+    final downloads = <(int, int)>[];
+    var probes = 0;
+    final proxy = TelegramStreamProxy((json) async {
+      final offset = json['offset'] as int? ?? 0;
+      switch (json['@type']) {
+        case 'downloadFile':
+          downloads.add((offset, json['limit'] as int));
+        case 'getFile':
+          return {
+            'local': {
+              // A slow but active transfer must get time to deliver more bytes.
+              'is_downloading_active': ++probes == 1,
+              'download_offset': 0,
+            },
+          };
+        case 'getFileDownloadedPrefixSize':
+          final end = downloads.length == 1 ? prefix : bytes.length;
+          return {'size': end - offset};
+        case 'readFilePart':
+          return {
+            'data': base64Encode(
+              bytes.sublist(offset, offset + (json['count'] as int)),
+            ),
+          };
+      }
+      return {};
+    }, stallTimeout: const Duration(milliseconds: 1200));
+    final client = HttpClient();
+    addTearDown(() async {
+      client.close(force: true);
+      await proxy.close();
+    });
+    final uri = await proxy.uri(_song(bytes.length));
+    final response = await (await client.getUrl(uri)).close();
+    expect(await response.expand((chunk) => chunk).toList(), bytes);
+    expect(probes, 2);
+    expect(downloads, [(0, bytes.length), (prefix, 495)]);
+  });
+
+  test('a music seek supersedes a pending refill status check', () async {
+    final probing = Completer<void>();
+    final oldStatus = Completer<Json>();
+    final downloads = <int>[];
+    final proxy = TelegramStreamProxy((json) async {
+      final offset = json['offset'] as int? ?? 0;
+      switch (json['@type']) {
+        case 'downloadFile':
+          downloads.add(offset);
+        case 'getFile':
+          probing.complete();
+          return oldStatus.future;
+        case 'getFileDownloadedPrefixSize':
+          return {'size': offset == 0 ? 0 : 10};
+        case 'readFilePart':
+          return {
+            'data': base64Encode(List<int>.filled(json['count'] as int, 7)),
+          };
+      }
+      return {};
+    }, stallTimeout: const Duration(seconds: 2));
+    final client = HttpClient();
+    addTearDown(() async {
+      client.close(force: true);
+      await proxy.close();
+    });
+    final uri = await proxy.uri(_song(100));
+    final oldRequest = await client.getUrl(uri);
+    final oldResult = oldRequest
+        .close()
+        .then((r) => r.drain<void>())
+        .catchError((Object _) {});
+    await probing.future.timeout(const Duration(seconds: 3));
+    final seek = await client.getUrl(uri);
+    seek.headers.set('Range', 'bytes=90-99');
+    final response = await seek.close().timeout(const Duration(seconds: 2));
+    expect(response.statusCode, 206);
+    expect(
+      await response.expand((chunk) => chunk).toList(),
+      List.filled(10, 7),
+    );
+    await oldResult;
+    oldStatus.complete({
+      'local': {'is_downloading_active': false},
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(downloads, [0, 90]);
+  });
+
+  test(
     'a stalled Telegram download reports an error and terminates the request',
     () async {
       final proxy = TelegramStreamProxy(
@@ -936,6 +1072,16 @@ void main() {
     },
   );
 }
+
+Track _song(int size) => Track(
+  id: 'song',
+  title: 'Music',
+  artist: '',
+  source: 'Music',
+  fileId: 10,
+  size: size,
+  mime: 'audio/mpeg',
+);
 
 Track _episode(
   int number, {
