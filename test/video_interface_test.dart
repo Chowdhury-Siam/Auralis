@@ -24,13 +24,18 @@ import 'fakes.dart';
 import 'telegram_video_test.dart' show channel, post;
 
 class _BrowseMetadata extends ChannelMetadataRepository {
-  _BrowseMetadata(this.channelId, {this.withBanner = false, this.waitForMatch})
-    : super(Directory('unused'));
+  _BrowseMetadata(
+    this.channelId, {
+    this.withBanner = false,
+    this.waitForMatch,
+    this.savedTitle,
+  }) : super(Directory('unused'));
 
   static const posterUrl = 'https://example.test/series-poster.png';
   final int channelId;
   final bool withBanner;
   final Future<void>? waitForMatch;
+  final ChannelTitle? savedTitle;
   final lookups = <int>[];
 
   @override
@@ -43,15 +48,17 @@ class _BrowseMetadata extends ChannelMetadataRepository {
   @override
   Future<MetadataMatch> identifySaved(int id) async => id == channelId
       ? MetadataMatch(
-          selected: ChannelTitle(
-            id: '1',
-            provider: 'AniList',
-            title: 'Archive series',
-            format: 'TV',
-            cover: posterUrl,
-            banner: withBanner ? posterUrl : null,
-            description: withBanner ? 'The archive series synopsis.' : '',
-          ),
+          selected:
+              savedTitle ??
+              ChannelTitle(
+                id: '1',
+                provider: 'AniList',
+                title: 'Archive series',
+                format: 'TV',
+                cover: posterUrl,
+                banner: withBanner ? posterUrl : null,
+                description: withBanner ? 'The archive series synopsis.' : '',
+              ),
         )
       : const MetadataMatch();
 
@@ -612,6 +619,117 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(cleanTitle), findsNWidgets(2));
   });
+
+  testWidgets(
+    'Yamada episodes reuse the cached series poster on Home, Library and History',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      const name = 'Yamada-kun to 7-nin no Majo';
+      const selected = MusicChat(-100123, name);
+      const poster = 'https://example.test/yamada.png';
+      final metadata = _BrowseMetadata(
+        selected.id,
+        savedTitle: const ChannelTitle(
+          id: '20966',
+          provider: 'AniList',
+          title: 'Yamada and the Seven Witches',
+          format: 'TV',
+          episodes: 12,
+          cover: poster,
+        ),
+      );
+      const rawTitle = 'Yamada Kun 10[T4TSA c\u2063c]';
+      final tenth = post(91, '$rawTitle.mkv');
+      final first = post(92, 'Yamada Kun 01[T4TSA cc].mkv');
+      final td = FakeTd()
+        ..onRequest = (request) async =>
+            request['@type'] == 'searchChatMessages'
+            ? {
+                'messages': [
+                  if (request['filter']?['@type'] ==
+                      'searchMessagesFilterVideo') ...[
+                    tenth,
+                    first,
+                  ],
+                ],
+                'next_from_message_id': 0,
+              }
+            : null;
+      final telegram = _ThumbnailTelegram(td, Future.value(null))
+        ..state = 'authorizationStateReady';
+      final saved = VideoSource.restore({
+        'message': '${selected.id}:91',
+        'title': rawTitle,
+        'channel': name,
+      })!;
+      final settings = MemorySettings()
+        ..defaultInterface = AppInterface.video
+        ..selectedChannels = [selected]
+        ..videoChannelId = selected.id;
+      settings.videoPlayback
+        ..recordVideo(saved)
+        ..remember(
+          saved.id,
+          const Duration(seconds: 20),
+          const Duration(seconds: 90),
+        );
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await player.shutdown();
+        await telegram.shutdown();
+        metadata.close();
+      });
+      await tester.pumpWidget(
+        AuralisApp(
+          player: player,
+          telegram: telegram,
+          channelMetadata: metadata,
+        ),
+      );
+      await tester.pumpAndSettle();
+      void expectEpisode(Finder card, String episode) {
+        expect(
+          find.descendant(of: card, matching: find.text('$name - $episode')),
+          findsOneWidget,
+        );
+        final art = find.descendant(
+          of: card,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is MetadataArtwork && widget.url == poster,
+          ),
+        );
+        expect(
+          find.descendant(of: art, matching: find.byType(Image)),
+          findsWidgets,
+        );
+      }
+
+      expectEpisode(find.byKey(const ValueKey('video-home-hero')), 'S01E10');
+      await tester.tap(find.byTooltip('Library'));
+      await tester.pumpAndSettle();
+      expect(find.text('Yamada and the Seven Witches'), findsOneWidget);
+      expectEpisode(find.byKey(ValueKey('${selected.id}:92')), 'S01E01');
+      expectEpisode(find.byKey(ValueKey('${selected.id}:91')), 'S01E10');
+      await tester.tap(find.byTooltip('Show History'));
+      await tester.pumpAndSettle();
+      expectEpisode(find.byKey(ValueKey(saved.id)), 'S01E10');
+      expect(settings.videoPlayback.history[saved.id]?.source.title, rawTitle);
+      expect(
+        settings.videoPlayback.positions[saved.id],
+        const Duration(seconds: 20),
+      );
+      expect(telegram.episodeThumbnailRequests, isEmpty);
+    },
+  );
 
   testWidgets(
     'Video Library uses the season poster even when file thumbnails are available',
