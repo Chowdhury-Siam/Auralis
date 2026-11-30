@@ -1,0 +1,241 @@
+const videoExtensions = [
+  'mp4',
+  'mkv',
+  'webm',
+  'mov',
+  'avi',
+  'm4v',
+  'mpg',
+  'mpeg',
+  'ts',
+  'm2ts',
+  'wmv',
+  'flv',
+  'ogv',
+  '3gp',
+];
+
+final _extension = RegExp(
+  r'\.(?:' + videoExtensions.join('|') + r')$',
+  caseSensitive: false,
+);
+final _brackets = RegExp(
+  r'\[([^\[\]]+)\]|\(([^()]+)\)|\{([^{}]+)\}|【([^【】]+)】|（([^（）]+)）',
+);
+final _crc = RegExp(
+  r'^(?:crc32[ :=-]+|(?=[0-9a-f]*[a-f]))[0-9a-f]{8}$',
+  caseSensitive: false,
+);
+final _releaseGroup = RegExp(
+  r'^(?:db|subsplease|erai[- .]?raws|horriblesubs|judas|ember|asw|'
+  r'commie|coalgirls|doki|nyaa|anime[- .]?time|anidl|yify|yts|rarbg|eztv|'
+  r'[a-z0-9][a-z0-9.-]*[-. ](?:raws|encodes|releases|subs))$',
+  caseSensitive: false,
+);
+const _source =
+    r'(?:bd(?:rip|remux)?|b[rd]rip|blu[ .-]?ray|web[ .-]?(?:dl|rip)|hdtv|dvd(?:rip)?|remux)';
+const _resolution = r'(?:(?:360|480|576|720|1080|1440|2160|4320)[pi]|[248]k)';
+const _codec =
+    r'(?:[xh][ .-]?26[456]|hevc|av[1c]|vp[89]|xvid|divx|mpeg[ .-]?[24])';
+const _audio =
+    r'(?:(?:dual|multi)[ .-]*(?:audio|subs?|subbed)|jpn[ .-]+eng|'
+    r'(?:he[ .-]?)?aac(?:[ .-]?lc)?|flac|opus|e[ .-]?ac[ .-]?3|ac[ .-]?3|'
+    r'dd[p+]?(?=[ .-]?[257][ .][01])|dts(?:[ .-]?hd(?:[ .-]?ma)?)?|true[ .-]?hd|atmos)';
+const _audioChannels = r'(?:[257]\.[01])';
+const _depth = r'(?:8|10|12)[ .-]?bits?|hi10p';
+const _range = r'hdr(?:10\+?)?|sdr|dolby[ .-]?vision';
+const _technical =
+    '(?:$_source(?:$_resolution)?|$_resolution|$_codec|$_audio(?:[ .-]?$_audioChannels)?|$_depth|$_range)';
+const _techSeparator = r'[\s._,;|+/·–—-]+';
+final _technicalGroup = RegExp(
+  '^(?:$_technical|$_audioChannels)(?:$_techSeparator(?:$_technical|$_audioChannels))*\$',
+  caseSensitive: false,
+);
+final _technicalSuffix = RegExp(
+  '[\\s._|·–—-]+$_technical(?:$_techSeparator(?:$_technical|$_audioChannels))*\$',
+  caseSensitive: false,
+);
+final _audioSuffix = RegExp('[\\s._]+$_audioChannels\$');
+final _explicitEpisode = RegExp(
+  r'(?<![\p{L}\p{N}])(?:s(\d{1,3})[ .·–—-]*e[ .-]*|'
+  r'(?:episode|ep\.?|e)[ .-]*)(\d{1,4})(?:v\d+)?(?![\p{L}\p{N}]|\.\d)',
+  caseSensitive: false,
+  unicode: true,
+);
+final _bareEpisode = RegExp(
+  r'(?:^|\s*[-–—|·]\s*)(\d{1,4})(?:v\d+)?$',
+  caseSensitive: false,
+);
+final _joinedNumber = RegExp(
+  r'(?:_|(?<!\d)\.)(0\d{1,3})(?:v\d+)?$',
+  caseSensitive: false,
+);
+final _paddedNumber = RegExp(r'^0\d{1,3}(?:v\d+)?$', caseSensitive: false);
+final _episodeRange = RegExp(r'^[-–—~+&/]\s*(?:e\s*)?\d', caseSensitive: false);
+final _subtitleSeparator = RegExp(r'^[-–—|·:：]');
+final _releaseTail = RegExp(r'[\s._|·–—-]+$');
+final _previousNumber = RegExp(
+  r'\s[-–—|·]\s*\d+(?:v\d+)?$',
+  caseSensitive: false,
+);
+final _year = RegExp(r'^(?:18|19|20|21)\d{2}$');
+final _edge = RegExp(r'^[\s:|·–—-]+|[\s:|·–—-]+$');
+final _spaces = RegExp(r'\s+');
+final _wordDots = RegExp(
+  r'(?<!\b\p{L})(?<=[\p{L}\p{N}])\.(?=[\p{L}\p{N}])',
+  unicode: true,
+);
+final _letter = RegExp(r'\p{L}', unicode: true);
+final _genericChannel = RegExp(
+  r'\b(?:archive|collection|library|hub|world|club|cinema|movies|series|'
+  r'cartoons|releases|uploads|updates|downloads|telegram|channel|anime|'
+  r'watch|streaming|general|playlist|official|multimedia)\b|[@/\\|\n]|'
+  r'^(?:videos?|films?|tv|media(?: mix)?|on (?:this|your) device|season\s+\d+)$',
+  caseSensitive: false,
+);
+final _special = RegExp(
+  r'\b(?:ova|oad|special|recap|preview|trailer|ncop|nced)\b',
+  caseSensitive: false,
+);
+
+typedef _TitleKey = (String, String?, String?);
+final _titles = <_TitleKey, String>{};
+
+String videoFilenameStem(String filename) =>
+    filename.trim().replaceFirst(_extension, '');
+
+/// Formats a label without changing the original name or the video's ID.
+String formatVideoTitle(String filename, {String? series, String? channel}) {
+  final key = (filename, series, channel);
+  if (_titles[key] case final cached?) return cached;
+  if (_titles.length >= 8192) _titles.remove(_titles.keys.first);
+  return _titles[key] = _format(filename, series, channel);
+}
+
+String _format(String filename, String? series, String? channel) {
+  final stem = videoFilenameStem(filename);
+  final stripped = _stripReleaseTags(stem);
+  final unwrapped = stripped.replaceAllMapped(_brackets, (match) {
+    final value = _bracketText(match);
+    if (_explicitEpisode.matchAsPrefix(value)?.end == value.length) {
+      return ' $value ';
+    }
+    if (match[1] != null &&
+        match.end == stripped.length &&
+        match.start > 0 &&
+        _paddedNumber.hasMatch(value)) {
+      return ' - $value';
+    }
+    return match[0]!;
+  });
+  final joined = _joinedNumber.firstMatch(unwrapped);
+  final structured = joined == null
+      ? unwrapped
+      : '${unwrapped.substring(0, joined.start)} - ${joined[1]}';
+  final title = _normalize(structured);
+  if (title.isEmpty) return stem.isEmpty ? filename : stem;
+
+  final markers = _explicitEpisode.allMatches(title).iterator;
+  if (markers.moveNext()) {
+    final marker = markers.current;
+    final tail = title.substring(marker.end).trimLeft();
+    if (markers.moveNext() || _episodeRange.hasMatch(tail)) return title;
+    final prefix = _part(title.substring(0, marker.start));
+    final suffix = _part(tail);
+    final number = _number(marker[2]!);
+    final season = marker[1];
+    final label = season == null ? number : 'S${_number(season)}E$number';
+    final knownSeries = prefix.isNotEmpty
+        ? prefix
+        : _seriesName(series, channel);
+    if (knownSeries.isEmpty) {
+      return season == null
+          ? title
+          : [label, if (suffix.isNotEmpty) suffix].join(' - ');
+    }
+    if (prefix.isEmpty &&
+        suffix.isNotEmpty &&
+        !_subtitleSeparator.hasMatch(tail)) {
+      return title;
+    }
+    return [
+      knownSeries,
+      label,
+      if (suffix.isNotEmpty && (prefix.isNotEmpty || _special.hasMatch(suffix)))
+        suffix,
+    ].join(' - ');
+  }
+
+  final bare = _bareEpisode.firstMatch(title);
+  if (bare == null || _year.hasMatch(bare[1]!)) return title;
+  final prefix = _part(title.substring(0, bare.start));
+  final number = _number(bare[1]!);
+  // A trailing number without a clear separator can be part of the series title.
+  if (prefix.isNotEmpty &&
+      (!_letter.hasMatch(prefix) ||
+          (bare.start > 0 &&
+              !_spaces.hasMatch(bare[0]!) &&
+              !bare[1]!.startsWith('0')) ||
+          _previousNumber.hasMatch(prefix))) {
+    return title;
+  }
+  final knownSeries = prefix.isNotEmpty ? prefix : _seriesName(series, channel);
+  if (knownSeries.isEmpty) return number;
+  if (knownSeries == title) return title;
+  return '$knownSeries - $number';
+}
+
+String _stripReleaseTags(String stem) {
+  var untagged = stem.replaceAllMapped(_brackets, (match) {
+    final tag = _bracketText(match);
+    final technical = tag.replaceAll('_', ' ');
+    return _crc.hasMatch(tag) ||
+            _technicalGroup.hasMatch(technical) ||
+            (match[1] != null && _releaseGroup.hasMatch(technical))
+        ? ' '
+        : match[0]!;
+  }).trim();
+  if (untagged != stem) untagged = untagged.replaceFirst(_releaseTail, '');
+  final cleaned = untagged.replaceFirst(_technicalSuffix, '');
+  if (cleaned != untagged) return cleaned.replaceFirst(_releaseTail, '');
+  if (_audioSuffix.firstMatch(untagged) case final audio?) {
+    final before = untagged.substring(0, audio.start);
+    final normalized = _normalize(before);
+    final bare = _bareEpisode.firstMatch(normalized);
+    if (_explicitEpisode.firstMatch(normalized)?.end == normalized.length ||
+        bare != null &&
+            !_year.hasMatch(bare[1]!) &&
+            _letter.hasMatch(normalized.substring(0, bare.start))) {
+      return before;
+    }
+  }
+  return cleaned;
+}
+
+String _bracketText(Match match) =>
+    (match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]!).trim();
+
+String _number(String digits) => int.parse(digits).toString().padLeft(2, '0');
+
+String _part(String value) => value.replaceAll(_edge, '');
+
+String _normalize(String value) => value
+    .replaceAll('_', ' ')
+    .replaceAllMapped(_wordDots, (dot) {
+      final left = value.codeUnitAt(dot.start - 1);
+      final right = value.codeUnitAt(dot.end);
+      return left >= 48 && left <= 57 && right >= 48 && right <= 57 ? '.' : ' ';
+    })
+    .replaceAll(_spaces, ' ')
+    .trim();
+
+String _seriesName(String? series, String? channel) {
+  final name = series?.trim() ?? '';
+  if (name.isNotEmpty) return name;
+  final original = channel?.trim() ?? '';
+  if (_genericChannel.hasMatch(original)) return '';
+  final fallback = _normalize(_stripReleaseTags(original));
+  return _letter.hasMatch(fallback) && !_genericChannel.hasMatch(fallback)
+      ? fallback
+      : '';
+}
