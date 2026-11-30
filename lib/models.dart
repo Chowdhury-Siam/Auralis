@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
 
+import 'video_episode_title.dart';
+
 typedef LocalMediaFolder = ({String location, String name});
 
 Uint8List? decodePreview(dynamic value) {
@@ -25,23 +27,6 @@ const audioExtensions = [
   'wav',
   'wma',
 ];
-
-const _videoExtensions = {
-  '.mp4',
-  '.mkv',
-  '.webm',
-  '.mov',
-  '.avi',
-  '.m4v',
-  '.mpg',
-  '.mpeg',
-  '.ts',
-  '.m2ts',
-  '.wmv',
-  '.3gp',
-  '.flv',
-  '.ogv',
-};
 
 class Track {
   const Track({
@@ -90,7 +75,9 @@ class Track {
     final mime = media['mime_type'] as String? ?? 'application/octet-stream';
     if (key == 'document' &&
         !mime.toLowerCase().startsWith('video/') &&
-        !_videoExtensions.contains(p.extension(name).toLowerCase())) {
+        !videoExtensions.contains(
+          p.extension(name).toLowerCase().replaceFirst('.', ''),
+        )) {
       return null;
     }
     final file = media[key];
@@ -104,7 +91,7 @@ class Track {
     final remote = file['remote'];
     final uniqueId = remote is Map ? remote['unique_id'] : null;
     final caption = (content['caption']?['text'] as String? ?? '').trim();
-    final title = p.basenameWithoutExtension(name);
+    final title = videoFilenameStem(p.basename(name));
     return Track(
       id: '${message['chat_id']}:${message['id']}',
       title: title.isNotEmpty
@@ -270,15 +257,23 @@ int compareTrackTitles(String titleA, String idA, String titleB, String idB) {
 
 final _episodeNumber = RegExp(r's0*(\d+)e0*(\d+)');
 
-List<Track> sortVideoLibrary(Iterable<Track> videos, LibrarySort order) {
+List<Track> sortVideoLibrary(
+  Iterable<Track> videos,
+  LibrarySort order, {
+  String Function(Track)? displayTitle,
+}) {
   final sorted = videos.toList();
   if (order != LibrarySort.title) return sorted..sort(order.compare);
   final titles = {
     for (final video in sorted)
-      video: video.title.toLowerCase().replaceAllMapped(
-        _episodeNumber,
-        (episode) => 's${episode[1]}e${episode[2]}',
-      ),
+      video:
+          (displayTitle?.call(video) ??
+                  formatVideoTitle(video.title, channel: video.source))
+              .toLowerCase()
+              .replaceAllMapped(
+                _episodeNumber,
+                (episode) => 's${episode[1]}e${episode[2]}',
+              ),
   };
   return sorted..sort((a, b) {
     final result = compareNatural(titles[a]!, titles[b]!);
