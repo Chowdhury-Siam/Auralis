@@ -73,6 +73,8 @@ class VideoPlayback extends StatefulWidget {
     required this.proxy,
     required this.onOpened,
     this.displayTitle,
+    this.episodeArtwork,
+    this.episodeChanges,
     this.onWatched,
     this.minimized = false,
     this.miniBottomInset = 0,
@@ -95,6 +97,8 @@ class VideoPlayback extends StatefulWidget {
   final TelegramStreamProxy proxy;
   final ValueChanged<VideoSource> onOpened;
   final String Function(VideoSource)? displayTitle;
+  final Widget Function(VideoSource, {int? decodeSize})? episodeArtwork;
+  final Listenable? episodeChanges;
   final VoidCallback? onWatched;
   final bool minimized;
   final double miniBottomInset;
@@ -1560,22 +1564,15 @@ class _VideoPlaybackState extends State<VideoPlayback>
     );
   }
 
+  Widget _episodeArtwork(VideoSource source, {required int decodeSize}) =>
+      widget.episodeArtwork?.call(source, decodeSize: decodeSize) ??
+      const VideoEpisodePlaceholder();
+
   Widget _openingPreview() {
     if (!_waitingForVideo || _error != null) return const SizedBox.shrink();
-    final track = _source.telegram;
-    final bytes =
-        widget.telegram.cachedVideoThumbnail(track?.coverFileId) ??
-        track?.coverPreview;
-    if (bytes == null) return const SizedBox.shrink();
     return IgnorePointer(
-      child: Image.memory(
-        bytes,
-        key: const ValueKey('video-opening-preview'),
-        fit: _fit.boxFit,
-        cacheWidth: 480,
-        excludeFromSemantics: true,
-        errorBuilder: (_, _, _) => const SizedBox.shrink(),
-      ),
+      key: const ValueKey('video-opening-preview'),
+      child: _episodeArtwork(_source, decodeSize: 480),
     );
   }
 
