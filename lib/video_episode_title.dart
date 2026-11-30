@@ -73,6 +73,7 @@ final _joinedNumber = RegExp(
 final _paddedNumber = RegExp(r'^0\d{1,3}(?:v\d+)?$', caseSensitive: false);
 final _episodeRange = RegExp(r'^[-–—~+&/]\s*(?:e\s*)?\d', caseSensitive: false);
 final _subtitleSeparator = RegExp(r'^[-–—|·:：]');
+final _uploader = RegExp(r'^@?[a-z0-9_]{3,24}\s+cc$', caseSensitive: false);
 final _releaseTail = RegExp(r'[\s._|·–—-]+$');
 final _previousNumber = RegExp(
   r'\s[-–—|·]\s*\d+(?:v\d+)?$',
@@ -112,7 +113,7 @@ String formatVideoTitle(String filename, {String? series, String? channel}) {
   return _titles[key] = _format(filename, series, channel);
 }
 
-String _format(String filename, String? series, String? channel) {
+String _cleanEpisodeText(String filename) {
   final stem = videoFilenameStem(filename);
   final stripped = _stripReleaseTags(stem);
   final unwrapped = stripped.replaceAllMapped(_brackets, (match) {
@@ -133,7 +134,12 @@ String _format(String filename, String? series, String? channel) {
       ? unwrapped
       : '${unwrapped.substring(0, joined.start)} - ${joined[1]}';
   final title = _normalize(structured);
-  if (title.isEmpty) return stem.isEmpty ? filename : stem;
+  return title.isEmpty ? stem : title;
+}
+
+String _format(String filename, String? series, String? channel) {
+  final title = _cleanEpisodeText(filename);
+  if (title.isEmpty) return filename;
 
   final markers = _explicitEpisode.allMatches(title).iterator;
   if (markers.moveNext()) {
@@ -191,7 +197,8 @@ String _stripReleaseTags(String stem) {
     final technical = tag.replaceAll('_', ' ');
     return _crc.hasMatch(tag) ||
             _technicalGroup.hasMatch(technical) ||
-            (match[1] != null && _releaseGroup.hasMatch(technical))
+            (match[1] != null &&
+                (_releaseGroup.hasMatch(technical) || _uploader.hasMatch(tag)))
         ? ' '
         : match[0]!;
   }).trim();
@@ -239,3 +246,122 @@ String _seriesName(String? series, String? channel) {
       ? fallback
       : '';
 }
+
+typedef AnimeTitleParts = ({String name, int? season, int? cour});
+
+final _seasonLabel = RegExp(
+  r'(?:^|[\s:|·–—-])(?:season\s*(\d{1,3})|s(\d{1,3})|(\d{1,3})(?:st|nd|rd|th)\s+season)(?=$|[\s)\]:|·–—-])',
+  caseSensitive: false,
+);
+final _courLabel = RegExp(
+  r'(?:^|[\s:|·–—-])(?:part|cour)\s*(\d{1,2})(?=$|[\s)\]:|·–—-])',
+  caseSensitive: false,
+);
+final _editionBrackets = RegExp(r'[\s()\[\]{}]+$');
+final _looseNumber = RegExp(r'\s+(0\d{1,3})(?:v\d+)?$', caseSensitive: false);
+final _numberWithSubtitle = RegExp(
+  r'\s[-–—|·]\s*(\d{1,4})(?:v\d+)?(?=\s*[-–—|·:：])',
+  caseSensitive: false,
+);
+final _extraEdition = RegExp(
+  r'(?:^|[\s(\[–—-])(?:ova|oad|onas?|specials?|recap|ncop|nced)(?=$|[\s)\]–—-])',
+  caseSensitive: false,
+);
+final _extraLabel = RegExp(
+  r'^(?:ova|oad|special|recap|ncop|nced)$',
+  caseSensitive: false,
+);
+
+/// Only explicit catalogue labels count as a season or cour. Numbers in a
+/// title and release-season fields are not television season numbers.
+AnimeTitleParts animeTitleParts(String text) {
+  final value = _normalize(text);
+  final season = _seasonLabel.firstMatch(
+    value.replaceAll('(', ' ').replaceAll('[', ' '),
+  );
+  final cour = _courLabel.firstMatch(
+    value.replaceAll('(', ' ').replaceAll('[', ' '),
+  );
+  final first = [season?.start, cour?.start].whereType<int>().toList()..sort();
+  final name = first.isEmpty
+      ? value
+      : _part(
+          value.substring(0, first.first).replaceFirst(_editionBrackets, ''),
+        );
+  return (
+    name: name,
+    season: int.tryParse(season?[1] ?? season?[2] ?? season?[3] ?? ''),
+    cour: int.tryParse(cour?[1] ?? ''),
+  );
+}
+
+typedef AnimeEpisodeNumber = ({
+  AnimeTitleParts title,
+  int number,
+  bool special,
+});
+
+final _episodes = <String, AnimeEpisodeNumber?>{};
+
+AnimeEpisodeNumber? parseAnimeEpisode(String filename) {
+  if (_episodes.containsKey(filename)) return _episodes[filename];
+  if (_episodes.length >= 4096) _episodes.remove(_episodes.keys.first);
+  return _episodes[filename] = _parseAnimeEpisode(_cleanEpisodeText(filename));
+}
+
+AnimeEpisodeNumber? _parseAnimeEpisode(String title) {
+  final markers = _explicitEpisode.allMatches(title).iterator;
+  final RegExpMatch marker;
+  final int? explicitSeason;
+  final String number;
+  if (markers.moveNext()) {
+    marker = markers.current;
+    if (markers.moveNext() ||
+        _episodeRange.hasMatch(title.substring(marker.end).trimLeft())) {
+      return null;
+    }
+    explicitSeason = int.tryParse(marker[1] ?? '');
+    number = marker[2]!;
+  } else {
+    final bare =
+        _numberWithSubtitle.firstMatch(title) ??
+        _bareEpisode.firstMatch(title) ??
+        _looseNumber.firstMatch(title);
+    if (bare == null || _year.hasMatch(bare[1]!)) return null;
+    if (_episodeRange.hasMatch(title.substring(bare.end).trimLeft())) {
+      return null;
+    }
+    marker = bare;
+    explicitSeason = null;
+    number = bare[1]!;
+  }
+  final prefix = _part(title.substring(0, marker.start));
+  if (_previousNumber.hasMatch(prefix)) return null;
+  final edition = animeTitleParts(prefix);
+  final season = explicitSeason ?? edition.season;
+  final tail = _part(title.substring(marker.end));
+  return (
+    title: (name: edition.name, season: season, cour: edition.cour),
+    number: int.parse(number),
+    special:
+        season == 0 ||
+        _extraEdition.hasMatch(prefix) ||
+        _extraLabel.hasMatch(tail),
+  );
+}
+
+/// Return a series-shaped channel name for an episode-only filename.
+String? animeChannelName(String? channel) {
+  if (channel == null) return null;
+  final value = _seriesName(null, channel);
+  return value.isEmpty ? null : value;
+}
+
+String animeEpisodeCode(int season, int episode) =>
+    'S${_number('$season')}E${_number('$episode')}';
+
+String animeEpisodeLabel(String name, int season, int episode) =>
+    '$name - ${animeEpisodeCode(season, episode)}';
+
+String animeUnnumberedSeasonLabel(String name, int episode) =>
+    '$name - ${_number('$episode')}';
