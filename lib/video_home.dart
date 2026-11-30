@@ -37,6 +37,7 @@ extension _VideoHome on _TelegramVideoViewState {
     final spotlight = _VideoSpotlight(
       key: const ValueKey('video-home-hero'),
       featured: featured,
+      displayTitle: featured == null ? null : _displayTitle(featured),
       resumeAt: resumeAt,
       runtime: featured == null ? Duration.zero : data.durationOf(featured),
       connected: _ready,
@@ -70,28 +71,7 @@ extension _VideoHome on _TelegramVideoViewState {
           key: const PageStorageKey('video-home-scroll'),
           padding: EdgeInsets.only(bottom: _bottomPadding(context)),
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      'Auralis Video',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -.55,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                IconButton.outlined(
-                  tooltip: 'Watch history',
-                  onPressed: _openHomeHistory,
-                  icon: const Icon(Icons.history_rounded),
-                ),
-              ],
-            ),
+            const HomeWordmark(),
             const SizedBox(height: 14),
             if (desktop)
               Row(
@@ -147,28 +127,25 @@ extension _VideoHome on _TelegramVideoViewState {
       excludeFromSemantics: true,
     );
     if (source == null) return cinema;
-    const decodeSize = 1200;
-    final seriesArt = _homeSeriesArtwork(
+    const decodeSize = 640;
+    final episodeArt = _historyArtwork(
       source,
       fallback: cinema,
       decodeSize: decodeSize,
-      fit: BoxFit.contain,
     );
-    return _historyArtwork(
-          source,
-          fallback: seriesArt,
-          decodeSize: decodeSize,
-          fit: BoxFit.contain,
-          preferPreview: false,
-        ) ??
-        seriesArt;
+    return _homeSeriesArtwork(
+      source,
+      fallback: episodeArt ?? cinema,
+      decodeSize: decodeSize,
+      preferPoster: true,
+    );
   }
 
   Widget _homeSeriesArtwork(
     VideoSource source, {
     required Widget fallback,
     int? decodeSize,
-    BoxFit fit = BoxFit.cover,
+    bool preferPoster = false,
   }) {
     final channelId = int.tryParse(source.channelId ?? '');
     final repository = widget.channelMetadata;
@@ -181,7 +158,7 @@ extension _VideoHome on _TelegramVideoViewState {
       knownMatch: library?.channel.id == channelId ? library?.metadata : null,
       fallback: fallback,
       decodeSize: decodeSize,
-      fit: fit,
+      preferPoster: preferPoster,
     );
   }
 
@@ -260,6 +237,7 @@ extension _VideoHome on _TelegramVideoViewState {
 
   Widget _homeRecentCard(VideoSource source, VideoPlaybackData data) {
     final video = source.telegram;
+    final title = _displayTitle(source);
     final watched = data.isWatched(source);
     const placeholder = Stack(
       fit: StackFit.expand,
@@ -339,7 +317,7 @@ extension _VideoHome on _TelegramVideoViewState {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              source.title,
+                              title,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleSmall?.copyWith(
@@ -363,7 +341,7 @@ extension _VideoHome on _TelegramVideoViewState {
                           ],
                         ),
                       ),
-                      if (video != null) _videoActions(video),
+                      if (video != null) _videoActions(video, title),
                     ],
                   ),
                 ),
@@ -418,7 +396,7 @@ class _VideoHomeSeriesArtwork extends StatefulWidget {
     required this.knownMatch,
     required this.fallback,
     this.decodeSize,
-    required this.fit,
+    required this.preferPoster,
   });
 
   final int channelId;
@@ -427,7 +405,7 @@ class _VideoHomeSeriesArtwork extends StatefulWidget {
   final Future<MetadataMatch>? knownMatch;
   final Widget fallback;
   final int? decodeSize;
-  final BoxFit fit;
+  final bool preferPoster;
 
   @override
   State<_VideoHomeSeriesArtwork> createState() =>
@@ -459,7 +437,7 @@ class _VideoHomeSeriesArtworkState extends State<_VideoHomeSeriesArtwork> {
     builder: (context, snapshot) {
       final title = snapshot.data?.selected;
       final banner = title?.banner;
-      final cover = title?.cover;
+      final cover = widget.preferPoster ? title?.cover ?? banner : title?.cover;
       final poster = cover == null
           ? widget.fallback
           : MetadataArtwork(
@@ -467,16 +445,16 @@ class _VideoHomeSeriesArtworkState extends State<_VideoHomeSeriesArtwork> {
               repository: widget.repository,
               url: cover,
               decodeSize: widget.decodeSize,
-              fit: widget.fit,
               fallback: widget.fallback,
             );
-      if (banner == null || banner == cover) return poster;
+      if (widget.preferPoster || banner == null || banner == cover) {
+        return poster;
+      }
       return MetadataArtwork(
         key: ValueKey(banner),
         repository: widget.repository,
         url: banner,
         decodeSize: widget.decodeSize,
-        fit: widget.fit,
         fallback: poster,
       );
     },
@@ -487,6 +465,7 @@ class _VideoSpotlight extends StatelessWidget {
   const _VideoSpotlight({
     super.key,
     required this.featured,
+    required this.displayTitle,
     required this.resumeAt,
     required this.runtime,
     required this.connected,
@@ -495,6 +474,7 @@ class _VideoSpotlight extends StatelessWidget {
   });
 
   final VideoSource? featured;
+  final String? displayTitle;
   final Duration? resumeAt;
   final Duration runtime;
   final bool connected;
@@ -508,188 +488,193 @@ class _VideoSpotlight extends StatelessWidget {
     final colors = theme.colorScheme;
     final source = featured;
     final position = resumeAt;
-    final showProgress = position != null && runtime > Duration.zero;
     final detail = position != null
-        ? 'Resume at ${clockText(position)}'
-        : source != null
-        ? source.telegram?.source ?? 'On your device'
-        : connected
-        ? 'Discover videos in your Telegram channels.'
-        : 'Connect Telegram to start watching.';
-    final label = source != null
-        ? (position == null ? 'Play video' : 'Resume')
-        : connected
-        ? 'Browse videos'
-        : 'Connect Telegram';
-    final icon = source != null
-        ? Icons.play_arrow_rounded
-        : connected
-        ? Icons.explore_outlined
-        : Icons.send_rounded;
+        ? _VideoResumeProgress(position: position, runtime: runtime)
+        : Text(
+            source != null
+                ? source.telegram?.source ?? 'On your device'
+                : connected
+                ? 'Discover videos in your Telegram channels.'
+                : 'Connect Telegram to start watching.',
+            style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white70),
+          );
+    final button = FilledButton.icon(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: colors.primaryFixed,
+        foregroundColor: colors.onPrimaryFixed,
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      icon: Icon(
+        source != null
+            ? Icons.play_arrow_rounded
+            : connected
+            ? Icons.explore_outlined
+            : Icons.send_rounded,
+        size: 20,
+      ),
+      label: Text(
+        source != null
+            ? (position == null ? 'Play video' : 'Resume')
+            : connected
+            ? 'Browse videos'
+            : 'Connect Telegram',
+      ),
+    );
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(26),
       child: ColoredBox(
         color: _background,
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final wide = box.maxWidth >= 670;
-            final artworkHeight = !wide && source != null
-                ? math.min(box.maxWidth * 9 / 16, 250.0)
-                : null;
-            return ConstrainedBox(
-              constraints: BoxConstraints(minHeight: wide ? 358 : 308),
-              child: Stack(
-                alignment: AlignmentDirectional.bottomStart,
-                children: [
-                  PositionedDirectional(
-                    top: 0,
-                    start: 0,
-                    end: 0,
-                    bottom: artworkHeight == null ? 0 : null,
-                    height: artworkHeight,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        ExcludeSemantics(
-                          child: wide && source != null
-                              ? Align(
-                                  alignment: AlignmentDirectional.centerEnd,
-                                  child: FractionallySizedBox(
-                                    widthFactor: .67,
-                                    heightFactor: 1,
-                                    child: artwork,
-                                  ),
-                                )
-                              : artwork,
-                        ),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: wide
-                                  ? AlignmentDirectional.centerStart
-                                  : Alignment.topCenter,
-                              end: wide
-                                  ? AlignmentDirectional.centerEnd
-                                  : Alignment.bottomCenter,
-                              colors: wide
-                                  ? const [
-                                      _background,
-                                      Color(0xF217111E),
-                                      Color(0x4017111E),
-                                    ]
-                                  : artworkHeight != null
-                                  ? const [
-                                      Color(0x0017111E),
-                                      Color(0x1017111E),
-                                      _background,
-                                    ]
-                                  : const [
-                                      Color(0x2017111E),
-                                      Color(0xC717111E),
-                                      _background,
-                                    ],
-                              stops: wide
-                                  ? const [0, .52, 1]
-                                  : artworkHeight != null
-                                  ? const [0, .76, 1]
-                                  : const [0, .52, .94],
-                            ),
+        child: Stack(
+          alignment: AlignmentDirectional.bottomStart,
+          children: [
+            Positioned.fill(
+              child: ExcludeSemantics(
+                child: RepaintBoundary(
+                  child: source == null
+                      ? artwork
+                      : ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: 22,
+                            sigmaY: 22,
+                            tileMode: TileMode.clamp,
                           ),
+                          child: artwork,
+                        ),
+                ),
+              ),
+            ),
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x6617111E), Color(0xEB17111E)],
+                  ),
+                ),
+              ),
+            ),
+            LayoutBuilder(
+              builder: (context, box) {
+                final wide = box.maxWidth >= 670;
+                final inset = wide ? 28.0 : 17.0;
+                final contentWidth = box.maxWidth - inset * 2;
+                final inlineFooter =
+                    source != null &&
+                    contentWidth >= 290 &&
+                    MediaQuery.textScalerOf(context).scale(14) <= 18;
+                final heading = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (source != null) ...[
+                      Text(
+                        position == null
+                            ? 'Latest from your channel'
+                            : 'Continue watching',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: colors.primaryFixed,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                    ],
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        displayTitle ?? 'Find your next watch',
+                        maxLines: source == null ? null : 3,
+                        overflow: source == null ? null : TextOverflow.ellipsis,
+                        style:
+                            (wide
+                                    ? theme.textTheme.displaySmall
+                                    : theme.textTheme.headlineMedium)
+                                ?.copyWith(
+                                  color: Colors.white,
+                                  height: 1.08,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: wide ? -1.15 : -.65,
+                                ),
+                      ),
+                    ),
+                  ],
+                );
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    inset,
+                    source == null ? 110 : 22,
+                    inset,
+                    21,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (source == null)
+                        heading
+                      else
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          spacing: wide ? 28 : 16,
+                          children: [
+                            Expanded(child: heading),
+                            SizedBox(
+                              key: const ValueKey('video-home-poster'),
+                              width: math.min(
+                                contentWidth * .43,
+                                wide ? 208.0 : 166.0,
+                              ),
+                              child: AspectRatio(
+                                aspectRatio: 2 / 3,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(16),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Colors.black38,
+                                        blurRadius: 16,
+                                        offset: Offset(0, 7),
+                                      ),
+                                    ],
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: ExcludeSemantics(child: artwork),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      SizedBox(height: source == null ? 10 : 22),
+                      if (inlineFooter)
+                        Row(
+                          spacing: 16,
+                          children: [
+                            Expanded(child: detail),
+                            button,
+                          ],
+                        )
+                      else ...[
+                        detail,
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: source == null
+                              ? AlignmentDirectional.centerStart
+                              : AlignmentDirectional.centerEnd,
+                          child: button,
                         ),
                       ],
-                    ),
+                    ],
                   ),
-                  Padding(
-                    padding: EdgeInsetsDirectional.fromSTEB(
-                      wide ? 38 : 20,
-                      artworkHeight ?? (wide ? 48 : 92),
-                      wide ? 38 : 20,
-                      wide ? 32 : 20,
-                    ),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: wide
-                            ? math.min(550, box.maxWidth * .50)
-                            : 440,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (source != null) ...[
-                            Text(
-                              position == null
-                                  ? 'Latest from your channel'
-                                  : 'Continue watching',
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                color: colors.primaryFixed,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                          ],
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              source?.title ?? 'Find your next watch',
-                              maxLines: source == null ? null : 3,
-                              overflow: source == null
-                                  ? null
-                                  : TextOverflow.ellipsis,
-                              style:
-                                  (wide
-                                          ? theme.textTheme.displaySmall
-                                          : theme.textTheme.headlineMedium)
-                                      ?.copyWith(
-                                        color: Colors.white,
-                                        height: 1.08,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: wide ? -1.15 : -.65,
-                                      ),
-                            ),
-                          ),
-                          if (showProgress) ...[
-                            const SizedBox(height: 14),
-                            _VideoResumeProgress(
-                              position: position,
-                              runtime: runtime,
-                            ),
-                          ] else ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              detail,
-                              maxLines: source == null ? null : 2,
-                              overflow: source == null
-                                  ? null
-                                  : TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: const Color(0xFFE0D7E7),
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            onPressed: onPressed,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: colors.primaryFixed,
-                              foregroundColor: colors.onPrimaryFixed,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 12,
-                              ),
-                            ),
-                            icon: Icon(icon, size: 20),
-                            label: Text(label),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
+                );
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -705,73 +690,58 @@ class _VideoResumeProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final fraction = (position.inMicroseconds / runtime.inMicroseconds).clamp(
-      0.0,
-      1.0,
-    );
     final style = theme.textTheme.labelMedium?.copyWith(
       color: Colors.white,
       fontWeight: FontWeight.w600,
     );
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 340),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xA0181423),
-          border: Border.all(color: Colors.white24),
-          borderRadius: BorderRadius.circular(16),
+    if (runtime <= Duration.zero) {
+      return Text('Resume at ${clockText(position)}', style: style);
+    }
+    final fraction = (position.inMicroseconds / runtime.inMicroseconds).clamp(
+      0.0,
+      1.0,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text('Resume at ${clockText(position)}', style: style),
+            Text(
+              '${clockText(runtime)} total',
+              style: style?.copyWith(color: Colors.white70),
+            ),
+          ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 9, 12, 11),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  Text('Resume at ${clockText(position)}', style: style),
-                  Text(
-                    '${clockText(runtime)} total',
-                    style: style?.copyWith(color: Colors.white70),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Semantics(
-                label: 'Playback progress',
-                value: '${(fraction * 100).round()}%',
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: ColoredBox(
-                    key: const ValueKey('video-home-resume-progress'),
-                    color: Colors.white24,
-                    child: SizedBox(
-                      height: 7,
-                      child: FractionallySizedBox(
-                        alignment: AlignmentDirectional.centerStart,
-                        widthFactor: fraction,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(6),
-                            gradient: LinearGradient(
-                              colors: [
-                                colors.primaryFixedDim,
-                                colors.primaryFixed,
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+        const SizedBox(height: 7),
+        Semantics(
+          label: 'Playback progress',
+          value: '${(fraction * 100).round()}%',
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: ColoredBox(
+              key: const ValueKey('video-home-resume-progress'),
+              color: Colors.white24,
+              child: SizedBox(
+                height: 7,
+                child: FractionallySizedBox(
+                  alignment: AlignmentDirectional.centerStart,
+                  widthFactor: fraction,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.primaryFixed,
+                      borderRadius: BorderRadius.circular(6),
                     ),
                   ),
                 ),
               ),
-            ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
