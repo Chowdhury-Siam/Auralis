@@ -1,6 +1,12 @@
 {
-  "current": "0.1.296",
+  "current": "0.1.297",
   "releases": [
+    {
+      "version": "0.1.297",
+      "changes": [
+        "Keep Telegram music streaming through temporary read failures and resume interrupted downloads from the first missing byte."
+      ]
+    },
     {
       "version": "0.1.296",
       "changes": [
