@@ -170,26 +170,6 @@ class _VideoHistoryDate extends StatelessWidget {
   }
 }
 
-String? _historyEpisode(String title) {
-  final season = RegExp(
-    r'\bs(\d{1,2})[ ._-]*e(\d{1,4})\b',
-    caseSensitive: false,
-  ).firstMatch(title.replaceAll('_', ' '));
-  if (season != null) {
-    return 'S${int.parse(season[1]!)} · Ep. ${int.parse(season[2]!)}';
-  }
-  final episode = RegExp(
-    r'\b(?:episode|ep)\.?\s*(\d{1,4})\b',
-    caseSensitive: false,
-  ).firstMatch(title);
-  final numbered = RegExp(
-    r'\s[-–]\s*(\d{1,3})(?:v\d+)?(?=\s|\[|\.|$)',
-    caseSensitive: false,
-  ).firstMatch(title);
-  final number = episode?[1] ?? numbered?[1];
-  return number == null ? null : 'Ep. ${int.parse(number)}';
-}
-
 class _VideoHistoryRow extends StatelessWidget {
   const _VideoHistoryRow({
     super.key,
@@ -211,7 +191,8 @@ class _VideoHistoryRow extends StatelessWidget {
   final Duration runtime;
   final Duration? position;
   final bool watched;
-  final VoidCallback onTap, onWatch, onRemove, onActions;
+  final VoidCallback onTap, onWatch, onRemove;
+  final ValueChanged<String> onActions;
   final Future<Duration?>? lookupDuration;
   final Widget? artwork;
   final Future<MetadataMatch>? metadata;
@@ -223,14 +204,12 @@ class _VideoHistoryRow extends StatelessWidget {
       TimeOfDay.fromDateTime(local),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
     );
-    final episode = _historyEpisode(entry.source.title);
     final resume = position == null || position == Duration.zero
         ? null
         : '${clockText(position!)} / ${duration > Duration.zero ? clockText(duration) : '—:—'}';
     return Text(
-      [?episode, time, ?resume].join(' · '),
+      [time, ?resume].join(' · '),
       semanticsLabel: [
-        ?episode,
         time,
         if (resume != null) 'Resume at ${clockText(position!)}',
         if (watched) 'Watched',
@@ -244,6 +223,7 @@ class _VideoHistoryRow extends StatelessWidget {
 
   Widget _row(BuildContext context, ChannelTitle? title) {
     final source = entry.source;
+    final displayTitle = source.displayTitle(series: title?.title);
     final colors = Theme.of(context).colorScheme;
     final poster = title?.cover != null && repository != null
         ? MetadataArtwork(
@@ -257,8 +237,8 @@ class _VideoHistoryRow extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        onLongPress: onActions,
-        onSecondaryTap: onActions,
+        onLongPress: () => onActions(displayTitle),
+        onSecondaryTap: () => onActions(displayTitle),
         borderRadius: BorderRadius.circular(8),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -275,7 +255,7 @@ class _VideoHistoryRow extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      title?.title ?? source.title,
+                      displayTitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleSmall
