@@ -94,6 +94,8 @@ void main() {
       'S1E9.mp4': (1, 9),
       'S02E12.mkv': (2, 12),
       'Yamada Kun 01[T4TSA cc].mkv': (null, 1),
+      'Yamada Kun 10[T4TSA cc].mkv': (null, 10),
+      'Yamada Kun 09［T4TSA cc\u200b］.mkv': (null, 9),
       'Episode 12': (null, 12),
       'Ep12': (null, 12),
       '12': (null, 12),
@@ -110,6 +112,8 @@ void main() {
     expect(parseAnimeEpisode('Example - S01E02-E03'), isNull);
     expect(parseAnimeEpisode('Example - 02-03'), isNull);
     expect(parseAnimeEpisode('Blade Runner - 2049'), isNull);
+    expect(parseAnimeEpisode('Mob Psycho 100'), isNull);
+    expect(formatVideoTitle('Yamada Kun 09［T4TSA cc\u200b］'), 'Yamada Kun 09');
   });
 
   test('verified first season expands abbreviated names and preserves matched aliases', () async {
@@ -129,6 +133,61 @@ void main() {
       plan('[DB]Yamada-kun to 7-nin no Majo - 01', yamada.title, yamada),
     );
     expect(romaji, edition);
+  });
+
+  test(
+    'the saved Yamada TV entry identifies episodes 01 through 12 offline',
+    () async {
+      const name = 'Yamada-kun to 7-nin no Majo';
+      const selected = ChannelTitle(
+        id: '20966',
+        provider: 'AniList',
+        title: 'Yamada and the Seven Witches',
+        aliases: [name],
+        format: 'TV',
+        episodes: 12,
+        cover: 'https://example.test/yamada.webp',
+      );
+      var lookups = 0;
+      final repository = ChannelMetadataRepository(
+        Directory('unused'),
+        fetch: (_, _) async {
+          lookups++;
+          throw const SocketException('Offline');
+        },
+      );
+      addTearDown(repository.close);
+      for (var episode = 1; episode <= 12; episode++) {
+        final padded = episode.toString().padLeft(2, '0');
+        final query = plan('Yamada Kun $padded[T4TSA cc].mkv', name, selected);
+        expect(identifiedChannelEdition(query), (
+          name: name,
+          season: 1,
+          cover: selected.cover,
+        ));
+        expect(
+          await resolveAnimeEpisodeEdition(repository, query),
+          identifiedChannelEdition(query),
+        );
+        expect(animeEpisodeLabel(name, 1, episode), '$name - S01E$padded');
+      }
+      expect(lookups, 0);
+      expect(identifiedChannelEdition(plan('S02E10', name, selected)), isNull);
+      expect(identifiedChannelEdition(plan('S00E01', name, selected)), isNull);
+    },
+  );
+
+  test('a cached channel supplies artwork without inventing a season', () {
+    final query = plan('Ep10', 'Example Show', first);
+    expect(identifiedChannelEdition(query), (
+      name: 'Example Show',
+      season: null,
+      cover: first.cover,
+    ));
+    expect(
+      identifiedChannelEdition(plan('S02E10', 'Example Show', first)),
+      isNull,
+    );
   });
 
   test(
