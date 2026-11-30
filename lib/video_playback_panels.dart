@@ -751,12 +751,13 @@ extension _PlaybackPanels on _VideoPlaybackState {
 
   Widget _queueItemActions(BuildContext dialog, VideoSource entry) =>
       IconButton.filledTonal(
-        tooltip: 'Video actions for ${entry.title}',
+        tooltip: 'Video actions for ${_displayTitle(entry)}',
         icon: const Icon(Icons.more_vert_rounded, size: 20),
         onPressed: () async {
           final action = await showVideoItemSheet(
             context: dialog,
             source: entry,
+            displayTitle: _displayTitle(entry),
             data: _data,
             playNext: entry.id != _source.id,
             telegram: widget.telegram,
@@ -847,7 +848,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
                             child: _queuePreview(entry, index),
                           ),
                           title: Text(
-                            entry.title,
+                            _displayTitle(entry),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodyMedium?.copyWith(
@@ -1024,7 +1025,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
                       child: Padding(
                         padding: const EdgeInsetsDirectional.only(start: 4),
                         child: Text(
-                          entry.title,
+                          _displayTitle(entry),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1384,7 +1385,11 @@ extension _PlaybackPanels on _VideoPlaybackState {
           builder: (context, snapshot) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(_source.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+              Text(
+                _displayTitle(_source),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
               const SizedBox(height: 10),
               if (snapshot.hasError)
                 const Text('Playback statistics are unavailable.')
