@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.300
+
+- Use the same saved AniList match for the Library series header and episode cards.
+- Fix Yamada Season 1 posters and episode labels when saved title metadata lacks the romaji alias or a Telegram uploader tag contains invisible formatting.
+
 ## 0.1.299
 
 - Recognize episode numbers in uploader-tagged filenames and reuse the identified AniList poster on episode cards while season details load.
