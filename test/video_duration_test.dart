@@ -217,8 +217,12 @@ void main() {
         expect(find.byIcon(Icons.folder_open_rounded), findsNothing);
         expect(tester.takeException(), isNull);
 
-        final history = find.byTooltip('Watch history');
-        await tester.tap(history);
+        expect(find.byTooltip('Watch history'), findsNothing);
+        await tester.tap(
+          width == 320 ? find.byTooltip('Library') : find.text('Library'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Show History'));
         await tester.pumpAndSettle();
         expect(find.text('Video history'), findsOneWidget);
         expect(find.text('Local episode'), findsOneWidget);
