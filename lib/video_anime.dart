@@ -41,6 +41,10 @@ bool _regular(ChannelTitle title) =>
 bool _special(ChannelTitle title) =>
     const ['OVA', 'OAD', 'SPECIAL', 'TV_SPECIAL'].contains(title.format);
 
+// AniList 20966 is the 12-episode 2015 TV series sold as Season 1.
+// AniList 20740 is the separately listed OVA.
+const _verifiedFirstTvSeasons = {'20966'};
+
 AnimeTitleParts _edition(ChannelTitle title) {
   final canonical = animeTitleParts(title.title);
   final aliases = title.aliases.map(animeTitleParts);
@@ -118,11 +122,41 @@ AnimeEpisodeQuery? animeEpisodeQuery(
   );
 }
 
+/// Reuse the exact AniList entry already identified for this channel.
+/// A different requested season or cour still needs a separate match.
+AnimeEpisodeEdition? identifiedChannelEdition(AnimeEpisodeQuery query) {
+  final selected = query.selected;
+  if (selected == null ||
+      !_regular(selected) ||
+      query.special ||
+      query.cour != null) {
+    return null;
+  }
+  final season =
+      _edition(selected).season ??
+      (_verifiedFirstTvSeasons.contains(selected.id) ? 1 : null);
+  if (query.season != null && query.season != season) return null;
+  if (query.season != null && !_verifiedFirstTvSeasons.contains(selected.id)) {
+    return null;
+  }
+  return (
+    name: _matchingName(selected, query.name),
+    season: season,
+    cover: selected.cover,
+  );
+}
+
 Future<AnimeEpisodeEdition?> resolveAnimeEpisodeEdition(
   ChannelMetadataRepository repository,
   AnimeEpisodeQuery query,
 ) async {
   final preferred = query.selected;
+  final channelEdition = identifiedChannelEdition(query);
+  if (preferred != null &&
+      channelEdition?.season == 1 &&
+      _verifiedFirstTvSeasons.contains(preferred.id)) {
+    return channelEdition;
+  }
   // Using a manually chosen entry with an explicit channel label is safe
   // even when the catalogue calls that season by a subtitle.
   if (query.manualEdition && preferred != null) {
@@ -217,7 +251,7 @@ Future<AnimeEpisodeEdition?> resolveAnimeEpisodeEdition(
   }
 
   final known = await choose();
-  if (known != null) return known;
+  if (known != null || channelEdition != null) return known ?? channelEdition;
   // Without a season, a confirmed sequel can still identify the canonical
   // anime name, while its conventional numbering and poster stay unresolved.
   if (query.season == null && query.cour == null && preferred != null) {
