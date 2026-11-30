@@ -6,6 +6,26 @@ import 'app_theme.dart';
 import 'app_motion.dart';
 import 'models.dart';
 
+class HomeWordmark extends StatelessWidget {
+  const HomeWordmark({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      header: true,
+      child: Text(
+        'AURALIS',
+        style: theme.textTheme.labelLarge?.copyWith(
+          color: theme.colorScheme.primary,
+          letterSpacing: 2,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
 (Color, Color) discoveryColors(int index, ColorScheme colors) =>
     switch (index % 5) {
       0 => (colors.primaryContainer, colors.onPrimaryContainer),
