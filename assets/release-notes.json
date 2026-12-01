@@ -1,6 +1,45 @@
 {
-  "current": "0.1.302",
+  "current": "0.1.308",
   "releases": [
+    {
+      "version": "0.1.308",
+      "changes": [
+        "Add DeepL API Free to the in-app lyrics translators, with the DeepL browser shortcut still available.",
+        "Manage up to 10 labeled DeepL API Free keys and view account quotas and device usage in Lyrics & translation settings."
+      ]
+    },
+    {
+      "version": "0.1.307",
+      "changes": [
+        "Open the DeepL translator directly after copying lyrics.",
+        "Protect Telegram song downloads while embedding lyrics and show which step failed when an update cannot finish."
+      ]
+    },
+    {
+      "version": "0.1.306",
+      "changes": [
+        "Open preloaded Telegram episodes without waiting for unrelated buffer cleanup or stopping the decoder twice.",
+        "Keep the series poster from flashing during short episode switches."
+      ]
+    },
+    {
+      "version": "0.1.305",
+      "changes": [
+        "Give every track in All songs its own compact card on mobile and desktop."
+      ]
+    },
+    {
+      "version": "0.1.304",
+      "changes": [
+        "Group the video player's central playback controls in a compact capsule with a clearer play and pause button."
+      ]
+    },
+    {
+      "version": "0.1.303",
+      "changes": [
+        "Show the matched AniList poster in the Your channels chips on Video Home."
+      ]
+    },
     {
       "version": "0.1.302",
       "changes": [
