@@ -1,5 +1,14 @@
 # Auralis changes
 
+## 0.1.314
+
+- Choose a season, movie, OVA, ONA, or special from the Video Library information panel when a channel contains multiple editions.
+- Show the selected edition’s catalogue details and artwork when available, and keep its playback queue within that edition.
+
+## 0.1.313
+
+- Match Mahouka S1 filenames to the saved first season of The Irregular at Magic High School so episode cards use the full title and season poster.
+
 ## 0.1.312
 
 - Use the same individual song cards across All songs, artist pages, Favorites, playlists, and Recently played in Music Library.
