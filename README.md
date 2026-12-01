@@ -113,7 +113,7 @@ Edit the prefilled **Song name** or **Artist**, then use that field's search
 button or the keyboard Search action. These edits only change the search, not
 the track's metadata; existing lyrics stay in place until you choose a match.
 
-Google Translate, MyMemory and the DeepL browser shortcut support automatic
+Google Translate, MyMemory, DeepL API Free and the DeepL browser shortcut support automatic
 source-language detection for English translation. Actual language coverage,
 availability and free-service limits depend on the provider.
 
@@ -247,7 +247,7 @@ The bottom player floats above the page, showing content through its margins and
 
 Embedded lyrics load when supported tags are available. Use **Lyrics options** to retry reading the music file, import `.lrc`, or paste text. If saved or embedded lyrics are missing, automatic lookup uses the source order in **Settings → Lyrics & artwork → Lyrics & translation**. Defaults are LRCLIB exact/search then lyrics.ovh; either source can be first and the fallback can be disabled. **Find lyrics** retries the lookup. Hold or right-click **Find lyrics online** in **Lyrics options** to search LRCLIB by song name or artist and choose a match. Back and the single options menu are at the top; the source footer is removed. **Follow song** returns to automatic scrolling after you browse elsewhere.
 
-Favorites, playlists, listening statistics, recent music, channels and shared preferences can sync across Android and Windows through your own Cloudflare Worker and Turso database. Open Settings → Data & sync → Account & sync to deploy, sign in with a username, switch accounts or recover access. Owner credentials enable automatic updates when an app bundles a newer Worker. See [multi-device sync setup](docs/SYNC.md). Artwork, original lyrics and translations have an account-scoped device cache and are excluded from backups. In-app translation runs automatically by default; choose Japanese → English or English → Japanese and Google Translate/MyMemory provider order in Settings. DeepL’s website option remains available from Lyrics. Word-level karaoke is not included.
+Favorites, playlists, listening statistics, recent music, channels and shared preferences can sync across Android and Windows through your own Cloudflare Worker and Turso database. Open Settings → Data & sync → Account & sync to deploy, sign in with a username, switch accounts or recover access. Owner credentials enable automatic updates when an app bundles a newer Worker. See [multi-device sync setup](docs/SYNC.md). Artwork, original lyrics and translations have an account-scoped device cache and are excluded from backups. In-app translation runs automatically by default. Choose Any language → English or English → Japanese and set Google Translate, MyMemory, or DeepL API Free as a translator in Settings. The DeepL website shortcut is also available from Lyrics. Word-level karaoke is not included.
 
 See the [lyrics guide](docs/GUIDE.md#now-playing-lyrics) and [audio-quality notes](docs/GUIDE.md#streaming-audio-quality).
 
@@ -331,7 +331,7 @@ remain available from an open video's **More → Video settings** panel.
 | **General** | Choose playback repeat and library sort order |
 | **Appearance** | Choose phone navigation style and corner radius |
 | **Video settings** | Configure video playback and picture/subtitle options; open live diagnostics from the player |
-| **Lyrics & artwork → Lyrics & translation** | Automatic lookup/translation, direction, and primary/fallback providers |
+| **Lyrics & artwork → Lyrics & translation** | Automatic lookup and translation, direction, provider order, and DeepL API keys and quota |
 | **Data & sync → Listening stats** | Review listening activity and rankings |
 | **Data & sync → Backup & Restore** | Save and recover your Telegram account, collections, stats, and preferences |
 | **App updates** | Check stable releases and choose whether to install |
