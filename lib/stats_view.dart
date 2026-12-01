@@ -484,15 +484,15 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
           Wrap(
             spacing: 6,
             children: [
-              ChoiceChip(
-                label: const Text('Listening time'),
+              AuralisChoiceChip(
+                label: 'Listening time',
                 selected: !_chartPlays,
-                onSelected: (_) => setState(() => _chartPlays = false),
+                onSelected: () => setState(() => _chartPlays = false),
               ),
-              ChoiceChip(
-                label: const Text('Play count'),
+              AuralisChoiceChip(
+                label: 'Play count',
                 selected: _chartPlays,
-                onSelected: (_) => setState(() => _chartPlays = true),
+                onSelected: () => setState(() => _chartPlays = true),
               ),
             ],
           ),
@@ -657,15 +657,15 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  ChoiceChip(
-                    label: const Text('Tracks'),
+                  AuralisChoiceChip(
+                    label: 'Tracks',
                     selected: !_showArtists,
-                    onSelected: (_) => setState(() => _showArtists = false),
+                    onSelected: () => setState(() => _showArtists = false),
                   ),
-                  ChoiceChip(
-                    label: const Text('Artists'),
+                  AuralisChoiceChip(
+                    label: 'Artists',
                     selected: _showArtists,
-                    onSelected: (_) => setState(() => _showArtists = true),
+                    onSelected: () => setState(() => _showArtists = true),
                   ),
                 ],
               ),
@@ -673,15 +673,15 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  ChoiceChip(
-                    label: const Text('Rank by plays'),
+                  AuralisChoiceChip(
+                    label: 'Rank by plays',
                     selected: !_rankByTime,
-                    onSelected: (_) => setState(() => _rankByTime = false),
+                    onSelected: () => setState(() => _rankByTime = false),
                   ),
-                  ChoiceChip(
-                    label: const Text('Rank by time'),
+                  AuralisChoiceChip(
+                    label: 'Rank by time',
                     selected: _rankByTime,
-                    onSelected: (_) => setState(() => _rankByTime = true),
+                    onSelected: () => setState(() => _rankByTime = true),
                   ),
                 ],
               ),
@@ -920,10 +920,10 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
           runSpacing: 4,
           children: [
             for (final range in _StatsRange.values)
-              ChoiceChip(
-                label: Text(range.label),
+              AuralisChoiceChip(
+                label: range.label,
                 selected: range == _range,
-                onSelected: (_) => setState(() => _range = range),
+                onSelected: () => setState(() => _range = range),
               ),
           ],
         ),
