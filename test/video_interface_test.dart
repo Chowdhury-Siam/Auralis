@@ -16,6 +16,7 @@ import 'package:auralis/video_playback_data.dart';
 import 'package:auralis/video_library.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -621,10 +622,13 @@ void main() {
   });
 
   testWidgets(
-    'Yamada episodes reuse the cached series poster on Home, Library and History',
+    'Yamada episodes and the Home channel chip reuse the cached AniList poster',
     (tester) async {
+      final phone = defaultTargetPlatform == TargetPlatform.android;
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1100, 1000);
+      tester.view.physicalSize = phone
+          ? const Size(410, 920)
+          : const Size(1100, 1000);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
 
@@ -666,16 +670,21 @@ void main() {
             : null;
       final telegram = _ThumbnailTelegram(td, Future.value(null))
         ..state = 'authorizationStateReady';
+      const savedTitle = 'Yamada Kun 10[T4TSA cc]';
       final saved = VideoSource.restore({
         'message': '${selected.id}:91',
-        'title': rawTitle,
+        'title': savedTitle,
         'channel': name,
       })!;
+      final watched = VideoSource.telegram(
+        Track.fromVideoMessage(first, name)!,
+      );
       final settings = MemorySettings()
         ..defaultInterface = AppInterface.video
         ..selectedChannels = [selected]
         ..videoChannelId = selected.id;
       settings.videoPlayback
+        ..setWatched(watched, true)
         ..recordVideo(saved)
         ..remember(
           saved.id,
@@ -701,11 +710,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      void expectEpisode(Finder card, String episode) {
-        expect(
-          find.descendant(of: card, matching: find.text('$name - $episode')),
-          findsOneWidget,
-        );
+      void expectPoster(Finder card) {
         final art = find.descendant(
           of: card,
           matching: find.byWidgetPredicate(
@@ -718,27 +723,55 @@ void main() {
         );
       }
 
+      void expectEpisode(Finder card, String episode) {
+        expect(
+          find.descendant(of: card, matching: find.text('$name - $episode')),
+          findsOneWidget,
+        );
+        expectPoster(card);
+      }
+
       expectEpisode(find.byKey(const ValueKey('video-home-hero')), 'S01E10');
+      final channelLabel = find.text(name);
+      expect(channelLabel, findsOneWidget);
+      expectPoster(
+        find.ancestor(of: channelLabel, matching: find.byType(InkWell)).first,
+      );
       await tester.tap(find.byTooltip('Library'));
       await tester.pumpAndSettle();
       expect(find.text('Yamada and the Seven Witches'), findsOneWidget);
-      expectEpisode(find.byKey(ValueKey('${selected.id}:92')), 'S01E01');
-      expectEpisode(find.byKey(ValueKey('${selected.id}:91')), 'S01E10');
+      final firstRow = find.byKey(ValueKey('${selected.id}:92'));
+      final tenthRow = find.byKey(ValueKey('${selected.id}:91'));
+      await tester.ensureVisible(tenthRow);
+      await tester.pumpAndSettle();
+      expectEpisode(firstRow, 'S01E01');
+      expectEpisode(tenthRow, 'S01E10');
+      expect(
+        find.descendant(of: firstRow, matching: find.textContaining('Watched')),
+        findsOneWidget,
+      );
       await tester.tap(find.byTooltip('Video actions for $name - S01E01'));
       await tester.pumpAndSettle();
-      expectEpisode(find.byType(Dialog), 'S01E01');
+      expectEpisode(find.byType(phone ? BottomSheet : Dialog), 'S01E01');
       await tester.tap(find.byTooltip('Close actions'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Show History'));
       await tester.pumpAndSettle();
       expectEpisode(find.byKey(ValueKey(saved.id)), 'S01E10');
-      expect(settings.videoPlayback.history[saved.id]?.source.title, rawTitle);
+      expect(
+        settings.videoPlayback.history[saved.id]?.source.title,
+        savedTitle,
+      );
       expect(
         settings.videoPlayback.positions[saved.id],
         const Duration(seconds: 20),
       );
       expect(telegram.episodeThumbnailRequests, isEmpty);
     },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.windows,
+    }),
   );
 
   testWidgets(
