@@ -34,31 +34,37 @@ final _releaseGroup = RegExp(
 );
 const _source =
     r'(?:bd(?:rip|remux)?|b[rd]rip|blu[ .-]?ray|web[ .-]?(?:dl|rip)|hdtv|dvd(?:rip)?|remux)';
-const _resolution = r'(?:(?:360|480|576|720|1080|1440|2160|4320)[pi]|[248]k)';
+const _resolution =
+    r'(?:(?:360|480|576|720|1080|1440|2160|4320)[pi]|[248]k|\d{3,4}x\d{3,4})';
 const _codec =
     r'(?:[xh][ .-]?26[456]|hevc|av[1c]|vp[89]|xvid|divx|mpeg[ .-]?[24])';
 const _audio =
     r'(?:(?:dual|multi)[ .-]*(?:audio|subs?|subbed)|jpn[ .-]+eng|'
     r'(?:he[ .-]?)?aac(?:[ .-]?lc)?|flac|opus|e[ .-]?ac[ .-]?3|ac[ .-]?3|'
-    r'dd[p+]?(?=[ .-]?[257][ .][01])|dts(?:[ .-]?hd(?:[ .-]?ma)?)?|true[ .-]?hd|atmos)';
+    r'dd[p+]?|dts(?:[ .-]?hd(?:[ .-]?ma)?)?|true[ .-]?hd|atmos)';
 const _audioChannels = r'(?:[257]\.[01])';
 const _depth = r'(?:8|10|12)[ .-]?bits?|hi10p';
 const _range = r'hdr(?:10\+?)?|sdr|dolby[ .-]?vision';
 const _technical =
     '(?:$_source(?:$_resolution)?|$_resolution|$_codec|$_audio(?:[ .-]?$_audioChannels)?|$_depth|$_range)';
+const _technicalTail = '(?:$_technical|$_audioChannels|multi|cr|amzn|nf|dsn?p)';
 const _techSeparator = r'[\s._,;|+/·–—-]+';
 final _technicalGroup = RegExp(
   '^(?:$_technical|$_audioChannels)(?:$_techSeparator(?:$_technical|$_audioChannels))*\$',
   caseSensitive: false,
 );
 final _technicalSuffix = RegExp(
-  '[\\s._|·–—-]+$_technical(?:$_techSeparator(?:$_technical|$_audioChannels))*\$',
+  '(?:[\\s._|·–—-]+$_technical|(?<=[\\p{L})\\]])$_resolution)'
+  '(?:$_techSeparator$_technicalTail)*\$',
   caseSensitive: false,
+  unicode: true,
 );
+final _sceneGroup = RegExp(r'-[a-z0-9][a-z0-9._]{1,31}$', caseSensitive: false);
 final _audioSuffix = RegExp('[\\s._]+$_audioChannels\$');
 final _explicitEpisode = RegExp(
-  r'(?<![\p{L}\p{N}])(?:s(\d{1,3})[ .·–—-]*e[ .-]*|'
-  r'(?:episode|ep\.?|e)[ .-]*)(\d{1,4})(?:v\d+)?(?![\p{L}\p{N}]|\.\d)',
+  r'(?<![\p{L}\p{N}])(?:(?:s|(?=\d{1,3}\s*x))(\d{1,3})[ .·–—-]*[ex][ .-]*|'
+  r'(?:episodes?|ep\.?|e)[ .-]*|第\s*)(\d{1,4})(?:v\d+)?(?:\s*[話话集])?'
+  r'(?![\p{L}\p{N}]|\.\d)',
   caseSensitive: false,
   unicode: true,
 );
@@ -215,6 +221,10 @@ String _stripReleaseTags(String stem) {
         : match[0]!;
   }).trim();
   if (untagged != stem) untagged = untagged.replaceFirst(_releaseTail, '');
+  if (_sceneGroup.firstMatch(untagged) case final group?) {
+    final beforeGroup = untagged.substring(0, group.start);
+    if (_technicalSuffix.hasMatch(beforeGroup)) untagged = beforeGroup;
+  }
   final cleaned = untagged.replaceFirst(_technicalSuffix, '');
   if (cleaned != untagged) return cleaned.replaceFirst(_releaseTail, '');
   if (_audioSuffix.firstMatch(untagged) case final audio?) {
@@ -347,6 +357,32 @@ AnimeEpisodeNumber? parseAnimeEpisode(
     _cleanEpisodeStem(stem),
     uploaderTagged: uploaderTagged,
   );
+}
+
+/// Group a multi-episode file without presenting it as one numbered episode.
+AnimeTitleParts? animeEpisodeRangeTitle(String cleaned) {
+  final markers = _explicitEpisode.allMatches(cleaned).toList();
+  if (markers.isEmpty) {
+    final first = _numberWithSubtitle.firstMatch(cleaned);
+    if (first == null ||
+        !_episodeRange.hasMatch(cleaned.substring(first.end).trimLeft())) {
+      return null;
+    }
+    return animeTitleParts(_part(cleaned.substring(0, first.start)));
+  }
+  final first = markers.first;
+  if (markers.length == 1 &&
+      !_episodeRange.hasMatch(cleaned.substring(first.end).trimLeft())) {
+    return null;
+  }
+  final season = int.tryParse(first[1] ?? '');
+  if (markers
+      .skip(1)
+      .any((other) => other[1] != null && int.tryParse(other[1]!) != season)) {
+    return null;
+  }
+  final title = animeTitleParts(_part(cleaned.substring(0, first.start)));
+  return (name: title.name, season: season ?? title.season, cour: title.cour);
 }
 
 AnimeEpisodeNumber? _parseTaggedEpisodeCandidate(String stem) {
