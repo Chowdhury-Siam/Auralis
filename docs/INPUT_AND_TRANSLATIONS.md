@@ -39,6 +39,18 @@ texture dimensions; the picture still uses the selected aspect/fit behavior.
 
 ## Lyrics
 
+Open **Settings → Lyrics & artwork → Lyrics & translation → DeepL API keys**
+to save up to 10 labeled API Free keys, choose the active key, and check quota.
+Select **DeepL API Free** under **Translate first** or **Translate fallback** to
+use it for in-app translation. **Translate with DeepL** in the Lyrics menu
+opens the website and copies the timestamped lyrics.
+
+The account quota shows usage across the current DeepL billing period. Keys
+from the same account share that total. Each saved key also shows how many
+characters Auralis has used on this device since the key was added. Use the
+refresh button for the latest account totals. Android Keystore or Windows
+DPAPI protects the keys in a separate device vault outside backups and sync.
+
 Lyrics → translation menu → Translate with DeepL → Add translation (or the
 translation menu's direct Add translation action) accepts pasted text/LRC.
 Plain translations need one nonempty line per nonempty original lyric row.
