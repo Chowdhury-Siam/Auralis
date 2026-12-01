@@ -521,7 +521,7 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
                 final entry = item!;
                 final source = entry.source;
                 final watched = _data.isWatched(source);
-                return _VideoHistoryRow(
+                return _VideoHistoryCard(
                   key: ValueKey(source.id),
                   entry: entry,
                   runtime: _data.durationOf(source),
