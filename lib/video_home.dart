@@ -135,6 +135,23 @@ extension _VideoHome on _TelegramVideoViewState {
   }
 
   Widget _homeChannel(MusicChat channel, {required bool selected}) {
+    _savedVideoMetadata(channel.id, channel.title);
+    final repository = widget.channelMetadata;
+    final match = _videoMetadata[channel.id]?.match?.selected;
+    final cover = match?.provider == 'AniList' ? match?.cover : null;
+    final fallback = _VideoChannelArtwork(
+      telegram: _telegram,
+      fileId: channel.photoFileId,
+      preview: channel.photoPreview,
+    );
+    final artwork = repository != null && cover != null
+        ? MetadataArtwork(
+            repository: repository,
+            url: cover,
+            decodeSize: 160,
+            fallback: fallback,
+          )
+        : fallback;
     return Builder(
       builder: (context) {
         final theme = Theme.of(context);
@@ -156,14 +173,7 @@ extension _VideoHome on _TelegramVideoViewState {
                   children: [
                     ExcludeSemantics(
                       child: ClipOval(
-                        child: SizedBox.square(
-                          dimension: 40,
-                          child: _VideoChannelArtwork(
-                            telegram: _telegram,
-                            fileId: channel.photoFileId,
-                            preview: channel.photoPreview,
-                          ),
-                        ),
+                        child: SizedBox.square(dimension: 40, child: artwork),
                       ),
                     ),
                     const SizedBox(width: 10),
