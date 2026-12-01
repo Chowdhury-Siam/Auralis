@@ -27,7 +27,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
             _VideoMenuRow(
               label: choice.label,
               icon: Icons.tune_rounded,
-              selected: choice.selected ? true : null,
+              selected: choice.selected,
               onTap: () => Navigator.pop(dialog, choice.value),
             ),
         ],
@@ -184,36 +184,29 @@ extension _PlaybackPanels on _VideoPlaybackState {
                     ),
                   ],
                 ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    spacing: 6,
-                    children: [
-                      for (final speed in const [
-                        .25,
-                        .5,
-                        .75,
-                        1.0,
-                        1.25,
-                        1.5,
-                        1.75,
-                        2.0,
-                        2.5,
-                        3.0,
-                        4.0,
-                      ])
-                        ChoiceChip(
-                          label: Text('${_videoSpeedLabel(speed)}×'),
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          labelPadding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                          ),
-                          showCheckmark: false,
-                          selected: speed == rate,
-                          onSelected: (_) => apply(speed),
-                        ),
-                    ],
-                  ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final speed in const [
+                      .25,
+                      .5,
+                      .75,
+                      1.0,
+                      1.25,
+                      1.5,
+                      1.75,
+                      2.0,
+                      2.5,
+                      3.0,
+                      4.0,
+                    ])
+                      AuralisChoiceChip(
+                        label: '${_videoSpeedLabel(speed)}×',
+                        selected: speed == rate,
+                        onSelected: () => apply(speed),
+                      ),
+                  ],
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -348,10 +341,10 @@ extension _PlaybackPanels on _VideoPlaybackState {
                     ('mono', 'Mono'),
                     ('stereo', 'Stereo'),
                   ])
-                    ChoiceChip(
-                      label: Text(label),
+                    AuralisChoiceChip(
+                      label: label,
                       selected: value == _audioChannels,
-                      onSelected: (_) async {
+                      onSelected: () async {
                         if (!_canPlay || value == _audioChannels) return;
                         try {
                           await _native.setProperty('audio-channels', value);
@@ -1741,7 +1734,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
       ),
       for (final group in _videoControlGroups(context, video)) ...group.items,
     ];
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final reducedMotion = AuralisMotion.disabledOf(context);
     final action = await showGeneralDialog<_PanelAction>(
       context: context,
       barrierDismissible: true,
@@ -1787,10 +1780,8 @@ extension _PlaybackPanels on _VideoPlaybackState {
                 final colors = Theme.of(context).colorScheme;
                 final selected = item.selected == true;
                 return Material(
-                  color: selected
-                      ? colors.primaryContainer
-                      : colors.surfaceContainer,
-                  borderRadius: BorderRadius.circular(12),
+                  color: auralisOptionColor(colors, selected: selected),
+                  shape: auralisOptionShape(colors, selected: selected),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () => Navigator.pop(dialog, item.value),
@@ -1799,7 +1790,11 @@ extension _PlaybackPanels on _VideoPlaybackState {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(item.icon, size: 20),
+                          Icon(
+                            selected ? Icons.check_rounded : item.icon,
+                            size: 20,
+                            color: selected ? colors.onPrimaryContainer : null,
+                          ),
                           const SizedBox(height: 5),
                           Text(
                             item.label,
@@ -1835,6 +1830,8 @@ extension _PlaybackPanels on _VideoPlaybackState {
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
           final group = page;
+          final colors = Theme.of(context).colorScheme;
+          final optionShape = auralisOptionShape(colors);
           void select(_PanelAction action) => Navigator.pop(dialog, action);
           return _VideoPanel(
             title: group?.title ?? 'More',
@@ -1908,6 +1905,9 @@ extension _PlaybackPanels on _VideoPlaybackState {
                         ),
                       ])
                         ActionChip(
+                          shape: optionShape,
+                          side: optionShape.side,
+                          backgroundColor: auralisOptionColor(colors),
                           avatar: Icon(icon, size: 16),
                           label: Text(label),
                           onPressed: () => select(open),
