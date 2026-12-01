@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:auralis/app.dart';
 import 'package:auralis/app_navigation.dart';
+import 'package:auralis/app_popups.dart';
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/channel_metadata_view.dart';
 import 'package:auralis/discovery_widgets.dart';
@@ -24,6 +25,22 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
 import 'telegram_video_test.dart' show channel, post;
+
+final _editionSelector = find.byKey(const ValueKey('channel-edition-select'));
+
+Future<void> _pickEdition(WidgetTester tester, String label) async {
+  await tester.ensureVisible(_editionSelector);
+  await tester.tap(_editionSelector);
+  await tester.pumpAndSettle();
+  final option = find.widgetWithText(AuralisMenuRow, label);
+  await tester.ensureVisible(option);
+  await tester.tap(option);
+  await tester.pumpAndSettle();
+  expect(
+    find.descendant(of: _editionSelector, matching: find.text(label)),
+    findsOneWidget,
+  );
+}
 
 class _BrowseMetadata extends ChannelMetadataRepository {
   _BrowseMetadata(
@@ -733,11 +750,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(unresolvedTitle), findsOneWidget);
     expect(find.text('Bleach - 01'), findsNothing);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Other videos'));
-    await tester.pumpAndSettle();
+    await _pickEdition(tester, 'Other videos');
     expect(find.text('Bleach - 01'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Season 1'));
-    await tester.pumpAndSettle();
+    await _pickEdition(tester, 'Season 1');
     match.complete();
     await tester.pumpAndSettle();
     expect(
@@ -1056,22 +1071,15 @@ void main() {
       await tester.pumpAndSettle();
 
       Finder row(int id) => find.byKey(ValueKey('${channel.id}:$id'));
-      Finder option(String label) => find.widgetWithText(ChoiceChip, label);
-      Future<void> pick(String label) async {
-        final chip = option(label);
-        await tester.ensureVisible(chip);
-        await tester.tap(chip);
-        await tester.pumpAndSettle();
-        expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
-      }
-
-      expect(option('All videos'), findsNothing);
-      expect(tester.widget<ChoiceChip>(option('Season 1')).selected, isTrue);
+      expect(
+        find.descendant(of: _editionSelector, matching: find.text('Season 1')),
+        findsOneWidget,
+      );
       expect(find.text(first.description), findsOneWidget);
       expect(row(31), findsOneWidget);
       expect(row(32), findsNothing);
       expect(row(35), findsNothing);
-      await pick('Season 2');
+      await _pickEdition(tester, 'Season 2');
       expect(find.text(second.description), findsOneWidget);
       expect(find.text(first.description), findsNothing);
       expect(row(31), findsNothing);
@@ -1088,9 +1096,7 @@ void main() {
         findsOneWidget,
       );
 
-      expect(option('Movie · ${movie.title}'), findsNothing);
-      await pick('Movie');
-      expect(find.byTooltip(movie.title), findsNothing);
+      await _pickEdition(tester, 'Movie');
       expect(
         tester
             .widget<Text>(find.byKey(const ValueKey('channel-metadata-title')))
@@ -1101,18 +1107,18 @@ void main() {
       expect(find.text('96 min'), findsOneWidget);
       expect(row(34), findsOneWidget);
       expect(row(32), findsNothing);
-      await pick('Special · Reminiscence Arc');
+      await _pickEdition(tester, 'Special · Reminiscence Arc');
       expect(find.text(special.description), findsOneWidget);
       expect(row(36), findsOneWidget);
       expect(row(34), findsNothing);
-      await pick('Other videos');
+      await _pickEdition(tester, 'Other videos');
       expect(row(35), findsOneWidget);
       expect(row(34), findsNothing);
-      await pick('Season 1');
+      await _pickEdition(tester, 'Season 1');
       expect(row(31), findsOneWidget);
       expect(find.text(first.description), findsOneWidget);
 
-      await pick('Season 2');
+      await _pickEdition(tester, 'Season 2');
       await tester.tap(find.byKey(const ValueKey('channel-metadata-play')));
       await tester.pump();
       await tester.pump();
