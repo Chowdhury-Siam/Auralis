@@ -10,11 +10,13 @@ class VideoChannelEdition {
     this.title,
     this.season,
     this.cour,
+    this.isMovie = false,
   });
 
   final String key, label;
   final ChannelTitle? title;
   final int? season, cour;
+  final bool isMovie;
 }
 
 typedef VideoEditionGroups = ({
@@ -417,6 +419,7 @@ VideoEditionGroups groupVideoChannelEditions(
             title: selected,
             season: selectedSeason,
             cour: selectedCour,
+            isMovie: selectedFormat == 'Movie',
           );
     editions[key] = edition;
     byVideo[video.id] = edition;
