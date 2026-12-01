@@ -251,10 +251,16 @@ class MetadataMatch {
 
 /// AniList relationships help distinguish a first release from a sequel.
 class AnimeEditions {
-  const AnimeEditions({required this.hasPrequel, this.related = const []});
+  const AnimeEditions({
+    required this.hasPrequel,
+    this.related = const [],
+    this.prequels = const [],
+    this.sequels = const [],
+  });
 
   final bool hasPrequel;
   final List<ChannelTitle> related;
+  final List<String> prequels, sequels;
 }
 
 class ChannelMetadataRepository {
@@ -601,23 +607,29 @@ class ChannelMetadataRepository {
         for (final row in data['related'] as List)
           ChannelTitle.fromJson(row as Map<String, dynamic>),
       ],
+      prequels: _strings(data['prequels']),
+      sequels: _strings(data['sequels']),
     );
     AnimeEditions? previous;
     if (cached != null) {
       try {
         previous = parse(cached);
         final stamp = DateTime.parse(cached['at'] as String);
-        if (_now().difference(stamp) < const Duration(days: 7)) return previous;
+        if (cached.containsKey('sequels') &&
+            _now().difference(stamp) < const Duration(days: 7)) {
+          return previous;
+        }
       } catch (_) {}
     }
     try {
       final response = await _request(Uri.https('graphql.anilist.co', '/'), {
-        'query': r'''query($id:Int!){Media(id:$id,type:ANIME){relations{edges{relationType(version:2) node{id type format title{romaji english native} synonyms coverImage{large extraLarge} episodes}}}}}''',
+        'query': r'''query($id:Int!){Media(id:$id,type:ANIME){relations{edges{relationType(version:2) node{id type format title{romaji english native} synonyms description(asHtml:false) coverImage{large extraLarge} bannerImage genres seasonYear status averageScore episodes duration siteUrl studios(isMain:true){nodes{name}}}}}}}''',
         'variables': {'id': id},
       }) as Map<String, dynamic>;
       final edges = response['data']?['Media']?['relations']?['edges'] as List?;
       if (response['errors'] != null || edges == null) return previous;
       final related = <ChannelTitle>[];
+      final prequels = <String>[], sequels = <String>[];
       var hasPrequel = false;
       for (final edge in edges.whereType<Map<String, dynamic>>()) {
         final node = edge['node'];
@@ -627,11 +639,14 @@ class ChannelMetadataRepository {
             const ['TV', 'TV_SHORT', 'ONA'].contains(node['format'])) {
           hasPrequel = true;
         }
+        if (relation == 'PREQUEL') prequels.add('${node['id']}');
+        if (relation == 'SEQUEL') sequels.add('${node['id']}');
         if (const [
           'PREQUEL',
           'SEQUEL',
           'SIDE_STORY',
           'PARENT',
+          'SUMMARY',
         ].contains(relation)) {
           related.add(_animeTitle(node));
         }
@@ -640,8 +655,15 @@ class ChannelMetadataRepository {
         'at': _now().toIso8601String(),
         'hasPrequel': hasPrequel,
         'related': [for (final title in related) title.toJson()],
+        'prequels': prequels,
+        'sequels': sequels,
       });
-      return AnimeEditions(hasPrequel: hasPrequel, related: related);
+      return AnimeEditions(
+        hasPrequel: hasPrequel,
+        related: related,
+        prequels: prequels,
+        sequels: sequels,
+      );
     } catch (_) {
       return previous;
     }
