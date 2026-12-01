@@ -131,6 +131,47 @@ void main() {
   });
 
   test(
+    'video handoff serves the preload while the previous file is deleted',
+    () async {
+      final fixture = await _VideoRanges.create();
+      final deleting = Completer<void>(), finish = Completer<Json>();
+      addTearDown(() {
+        if (!finish.isCompleted) finish.complete({});
+      });
+      fixture.override = (json) {
+        if (json['@type'] == 'deleteFile' &&
+            json['file_id'] == 1 &&
+            !deleting.isCompleted) {
+          deleting.complete();
+          return finish.future;
+        }
+        return null;
+      };
+      final first = _episode(1);
+      final second = _episode(2);
+      await fixture.proxy.uri(first);
+      await fixture.proxy.preload(second);
+      final uri = await fixture.proxy
+          .uri(second)
+          .timeout(const Duration(seconds: 2));
+      await deleting.future;
+      expect(await fixture.read(uri, 0, 1023), _VideoRanges.bytes(0, 1024));
+      expect(fixture.downloads.single['priority'], 2);
+
+      var reopened = false;
+      final back = fixture.proxy.uri(first).then((uri) {
+        reopened = true;
+        return uri;
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(reopened, isFalse);
+      finish.complete({});
+      await back;
+      expect(fixture.proxy.isStreaming(first.fileId!), isTrue);
+    },
+  );
+
+  test(
     'obsolete preload does not start after its prefix check returns',
     () async {
       final fixture = await _VideoRanges.create();
