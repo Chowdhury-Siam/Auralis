@@ -1,0 +1,264 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:auralis/app.dart';
+import 'package:auralis/deepl_api.dart';
+import 'package:auralis/lyrics.dart';
+import 'package:auralis/lyrics_translation.dart';
+import 'package:auralis/models.dart';
+import 'package:auralis/player.dart';
+import 'package:auralis/telegram/stream_proxy.dart';
+import 'package:auralis/telegram/telegram_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fakes.dart';
+import 'lyrics_translation_test.dart' show google, track;
+import 'updater_test.dart' show Client, Headers, Request, Response;
+
+const personal = 'fake-personal-key:fx';
+const work = 'fake-project-key:fx';
+
+class DeepLRequest extends Request {
+  DeepLRequest(super.response);
+  final _headers = DeepLHeaders();
+  int _length = -1;
+  @override
+  DeepLHeaders get headers => _headers;
+  @override
+  int get contentLength => _length;
+  @override
+  set contentLength(int value) => _length = value;
+  final body = <int>[];
+
+  @override
+  void add(List<int> data) => body.addAll(data);
+
+  Map<String, dynamic> get json =>
+      jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
+}
+
+class DeepLHeaders extends Headers {
+  ContentType? _type;
+  @override
+  ContentType? get contentType => _type;
+  @override
+  set contentType(ContentType? value) => _type = value;
+}
+
+class DeepLClient extends Client {
+  DeepLClient(super.responses);
+  final calls = <({Uri uri, bool post, DeepLRequest request})>[];
+
+  Future<HttpClientRequest> _make(Uri uri, bool post) async {
+    final request = DeepLRequest(responses.removeAt(0) as Response);
+    calls.add((uri: uri, post: post, request: request));
+    return request;
+  }
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) => _make(url, false);
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) => _make(url, true);
+}
+
+Response reply(Object data) => Response(utf8.encode(jsonEncode(data)));
+Response usage(int used, {int limit = 500000}) =>
+    reply({'character_count': used, 'character_limit': limit});
+Response translations(Iterable<String> lines, {int? billed}) => reply({
+  'translations': [
+    for (final line in lines) {'text': line, 'billed_characters': ?billed},
+  ],
+});
+
+void main() {
+  test('saves named keys, selects the active key and keeps its usage across restarts', () async {
+    final vault = MemoryVault();
+    final client = DeepLClient([
+      usage(1600),
+      usage(10800),
+      translations(['星'], billed: 3),
+      usage(1800),
+      usage(11000),
+    ]);
+    final api = DeepLApi(vault, createClient: () => client);
+    addTearDown(api.dispose);
+    await api.add('Personal', '  $personal ');
+    final personalId = api.keys.single.id;
+    await api.add('Project', work);
+    final workId = api.keys.last.id;
+    expect(api.selectedId, personalId);
+    await api.select(workId);
+    final translated = await api.translate(
+      ['Star'],
+      TranslationDirection.englishJapanese,
+      active: () => true,
+    );
+    expect(translated, ['星']);
+    final call = client.calls[2];
+    expect(call.uri.path, '/v2/translate');
+    expect(call.uri.hasQuery, isFalse);
+    expect(call.request.headers.value('Authorization'), 'DeepL-Auth-Key $work');
+    expect(call.request.headers.contentType, ContentType.json);
+    expect(call.request.json, {
+      'text': ['Star'],
+      'target_lang': 'JA',
+      'source_lang': 'EN',
+      'show_billed_characters': true,
+    });
+    expect(api.keys.map((key) => key.deviceCharacters), [0, 3]);
+    expect(api.keys.map((key) => key.quota!.used), [1600, 10800]);
+    await api.refreshUsage();
+    expect(api.keys.map((key) => key.quota!.used), [1800, 11000]);
+    expect(
+      client.calls.every((call) => call.uri.host == 'api-free.deepl.com'),
+      isTrue,
+    );
+    expect(client.calls.every((call) => !call.request.followRedirects), isTrue);
+
+    final restarted = DeepLApi(vault, createClient: () => client);
+    addTearDown(restarted.dispose);
+    await restarted.load();
+    expect(restarted.selectedId, workId);
+    expect(restarted.keys.map((key) => key.label), ['Personal', 'Project']);
+    expect(restarted.keys.map((key) => key.deviceCharacters), [0, 3]);
+    await restarted.remove(workId);
+    expect(restarted.selectedId, personalId);
+  });
+
+  test(
+    'only saves verified Free keys and rejects duplicates and keys beyond ten',
+    () async {
+      final client = DeepLClient([
+        Response([], statusCode: 403),
+        for (var i = 0; i < 10; i++) usage(i),
+      ]);
+      final api = DeepLApi(MemoryVault(), createClient: () => client);
+      addTearDown(api.dispose);
+      final fails = throwsA(isA<DeepLApiFailure>());
+      await expectLater(api.add('Wrong plan', 'fake-paid-project'), fails);
+      await expectLater(api.add('Rejected', work), fails);
+      expect(api.keys, isEmpty);
+      for (var i = 0; i < 10; i++) {
+        await api.add('Account $i', 'fake-account-key-$i:fx');
+        if (i == 0) {
+          await expectLater(
+            api.add('Same key', 'fake-account-key-0:fx'),
+            fails,
+          );
+        }
+      }
+      await expectLater(api.add('Extra', personal), fails);
+      expect(api.keys.length, 10);
+      expect(client.calls.length, 11);
+    },
+  );
+
+  test('DeepL batches distinct lyric lines and only falls back for unfinished lines', () async {
+    final lines = [for (var i = 0; i < 51; i++) '歌$i'];
+    final apiHttp = DeepLClient([
+      usage(20),
+      translations([for (var i = 0; i < 50; i++) 'Lyric $i']),
+      Response([], statusCode: 456),
+    ]);
+    final api = DeepLApi(MemoryVault(), createClient: () => apiHttp);
+    addTearDown(api.dispose);
+    await api.add('Personal', personal);
+    final legacy = Client([google('Lyric 50')]);
+    final translator = LyricsTranslator(deepL: api, createClient: () => legacy);
+    addTearDown(translator.close);
+    final original = Lyrics.parse(
+      [
+        for (var i = 0; i < lines.length; i++)
+          '[00:${i.toString().padLeft(2, '0')}]${lines[i]}',
+        '[00:55]${lines.first}',
+      ].join('\n'),
+    );
+    final translation = await translator.translate(
+      track,
+      original,
+      first: TranslationSource.deepL,
+      fallback: TranslationSource.google,
+      active: () => true,
+    );
+    final posts = apiHttp.calls.where((call) => call.post).toList();
+    expect(posts.first.request.json['text'], lines.take(50));
+    expect(posts.first.request.json['target_lang'], 'EN-US');
+    expect(posts.first.request.json.containsKey('source_lang'), isFalse);
+    expect(posts.last.request.json['text'], [lines[50]]);
+    expect(legacy.requests.single.queryParameters['q'], lines[50]);
+    expect(
+      translation.lines.map((line) => line.time),
+      original.lines.map((line) => line.time),
+    );
+    expect(translation.lines.first.text, '${lines.first}\nLyric 0');
+    expect(translation.lines[50].text, '${lines.last}\nLyric 50');
+    expect(translation.lines.last.text, translation.lines.first.text);
+    expect(
+      api.keys.single.deviceCharacters,
+      lines.take(50).fold(0, (sum, line) => sum + line.runes.length),
+    );
+  });
+
+  testWidgets(
+    'lyrics settings let users add a masked key and check its quota',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy((_) async => {}),
+        MemorySettings(),
+      );
+      final telegram = TelegramService(
+        Directory('unused'),
+        MemoryVault(),
+        transport: FakeTd(),
+      );
+      final http = DeepLClient([usage(400), usage(800)]);
+      final api = DeepLApi(MemoryVault(), createClient: () => http);
+      addTearDown(player.shutdown);
+      addTearDown(telegram.shutdown);
+      addTearDown(api.dispose);
+      await tester.pumpWidget(
+        AuralisApp(player: player, telegram: telegram, deepL: api),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Library'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lyrics & artwork'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('DeepL API keys'));
+      await tester.tap(find.text('DeepL API keys'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add key'));
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.first, 'Personal');
+      await tester.enterText(fields.last, personal);
+      expect(tester.widget<TextField>(fields.last).obscureText, isTrue);
+      await tester.tap(find.text('Save key'));
+      await tester.pumpAndSettle();
+      expect(find.text('Personal'), findsOneWidget);
+      expect(find.text('Active key'), findsOneWidget);
+      expect(
+        find.text('400 of 500,000 account characters used'),
+        findsOneWidget,
+      );
+      expect(find.text(personal), findsNothing);
+      await tester.tap(find.byTooltip('Refresh account usage'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('800 of 500,000 account characters used'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
