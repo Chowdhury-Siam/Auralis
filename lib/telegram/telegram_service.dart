@@ -166,7 +166,13 @@ class TelegramService extends ChangeNotifier {
     final channel = _channels[id];
     if (channel == null) return;
     final video = Track.fromVideoMessage(message, channel.title);
-    if (video != null) _videoPosts.add((chatId: channel.id, video: video));
+    if (video == null) return;
+    _videoPosts.add((chatId: channel.id, video: video));
+    final key = (channel.id, true);
+    if (_browseChannelChecks[key]?.matches != true) {
+      _browseChannelChecks[key] = _BrowseChannelCheck()..matches = true;
+      browseMediaChanges.value++;
+    }
   }
 
   List<MusicChat> get channels => _channels.values.toList()
