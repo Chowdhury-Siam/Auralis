@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'storage.dart';
 import 'lyrics_translation.dart';
+import 'deepl_api.dart';
 import 'media_cache.dart';
 import 'lyrics_added_translation.dart';
 import 'json_processing.dart';
@@ -185,11 +186,13 @@ class LyricsRepository extends ChangeNotifier {
     this.cache,
     this.localCache,
     this.preferences,
+    this.deepL,
   }) : _createClient = createClient ?? HttpClient.new;
   final HttpClient Function() _createClient;
   final MediaCache Function()? cache;
   final MediaCache? localCache;
   final AppSettings? preferences;
+  final DeepLApi? deepL;
   MediaCache? _cacheFor(Track track) =>
       track.localUri == null ? cache?.call() : localCache ?? cache?.call();
   final _translations = <Object, Lyrics>{};
@@ -221,6 +224,12 @@ class LyricsRepository extends ChangeNotifier {
     return result;
   }
 
+  String? get selectedDeepLKeyId =>
+      preferences?.translationFirst == TranslationSource.deepL ||
+          preferences?.translationFallback == TranslationSource.deepL
+      ? deepL?.selectedId
+      : null;
+
   Object _translationKey(Track track, Lyrics source) => (
     _key(track),
     source,
@@ -229,6 +238,7 @@ class LyricsRepository extends ChangeNotifier {
         ? TranslationSource.myMemory
         : preferences!.translationFallback,
     preferences?.translationDirection ?? TranslationDirection.japaneseEnglish,
+    selectedDeepLKeyId,
   );
   Lyrics? translated(Track track, Lyrics source) =>
       addedTranslation(track, source) ??
@@ -237,6 +247,7 @@ class LyricsRepository extends ChangeNotifier {
     createClient: _createClient,
     cache: cache,
     localCache: localCache,
+    deepL: deepL,
   );
   // Legacy API name retained; the default direction now auto-detects any language.
   Future<Lyrics> translateJapanese(
