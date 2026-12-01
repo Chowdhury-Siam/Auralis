@@ -154,9 +154,15 @@ void main() {
       final changes = ValueNotifier(0);
       addTearDown(changes.dispose);
       final key = GlobalKey();
+      VideoSelection? selection;
       await tester.pumpWidget(
         app(
-          VideoLibraryPage(data: data, save: () async {}, changes: changes),
+          VideoLibraryPage(
+            data: data,
+            save: () async {},
+            changes: changes,
+            onPlay: (value) => selection = value,
+          ),
           capture: key,
         ),
       );
@@ -173,6 +179,13 @@ void main() {
       );
       await capture(tester, key, 'video-history-desktop');
       final card = find.byKey(ValueKey(second.id));
+      expect(
+        find.descendant(of: card, matching: find.byType(Card)),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(second.title));
+      expect(selection?.$1.single.id, second.id);
+      expect(selection?.$2, 0);
       await tester.longPress(
         find.descendant(of: card, matching: find.byType(InkWell)).first,
       );
