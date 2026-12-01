@@ -14,6 +14,7 @@ import 'package:media_kit/media_kit.dart' as mpv;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_motion.dart';
 import 'app_popups.dart';
 import 'models.dart';
 import 'player.dart';
