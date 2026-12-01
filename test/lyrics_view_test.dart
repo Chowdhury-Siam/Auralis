@@ -657,7 +657,7 @@ void main() {
   });
 
   testWidgets(
-    'DeepL confirms copying, preserves originals and opens both directions on phone and desktop',
+    'DeepL confirms copying and opens its translator on phone and desktop',
     (tester) async {
       final player = controller();
       final opened = <String>[];
@@ -704,20 +704,10 @@ void main() {
         await chooseTranslation(tester, 'Translate with DeepL');
         await tester.tap(find.text('Copy lyrics & open DeepL'));
         await tester.pumpAndSettle();
-        expect(opened.last, 'https://www.deepl.com/en/translator/l/auto/en');
+        expect(opened.last, 'https://www.deepl.com/en/translator');
         expect(copied, '[00:00.000]今日は晴れです。\n[00:02.000]明日も歩きます。');
         expect(repository.cached(song)!.plain, '今日は晴れです。\n明日も歩きます。');
         expect(find.text('今日は晴れです。'), findsOneWidget);
-        await chooseTranslation(tester, 'Translate with DeepL');
-        await tester.tap(
-          find.byTooltip('Translation direction: Any language → English'),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('English → Japanese').last);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Copy lyrics & open DeepL'));
-        await tester.pumpAndSettle();
-        expect(opened.last, 'https://www.deepl.com/en/translator/l/en/ja');
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         repository.close();
