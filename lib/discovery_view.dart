@@ -15,15 +15,23 @@ extension _DiscoveryPages on _PlayerShellState {
   );
 
   Widget _home() {
-    final recent = _tracksForIds(player.settings.recentIds).take(12).toList();
-    final now = DateTime.now();
-    final mix = List<Track>.of(library.tracks)
-      ..shuffle(math.Random(now.year * 10000 + now.month * 100 + now.day));
     final settings = player.settings;
+    final recent = _tracksForIds(settings.recentIds).take(12).toList();
+    final now = DateTime.now();
+    final day = now.year * 10000 + now.month * 100 + now.day;
+    final revision = library.trackRevision;
+    final cached = _dailyShuffle;
+    final List<Track> mix;
+    if (cached != null && cached.day == day && cached.revision == revision) {
+      mix = cached.tracks;
+    } else {
+      mix = List<Track>.of(library.tracks)..shuffle(math.Random(day));
+      _dailyShuffle = (day: day, revision: revision, tracks: mix);
+    }
     final familiar = {
       for (final track in recent) track.artist,
-      for (final track in mix)
-        if (settings.favoriteIds.contains(track.id)) track.artist,
+      for (final id in settings.favoriteIds)
+        if (library.trackById(id) case final Track track) track.artist,
     }..remove('');
     final picks = mix
         .where((track) => familiar.contains(track.artist))
@@ -33,7 +41,54 @@ extension _DiscoveryPages on _PlayerShellState {
       ...picks,
       ...mix.where((track) => !picks.contains(track)).take(24 - picks.length),
     ];
-    final stats = settings.listening;
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        final desktop =
+            box.maxWidth >= 900 &&
+            MediaQuery.textScalerOf(context).scale(16) <= 24;
+        final mixCard = _homeMix(
+          daily,
+          familiar: familiar.isNotEmpty,
+          desktop: desktop,
+        );
+        final side = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 16,
+          children: [
+            _homeRecent(recent, desktop: desktop),
+            _homeStats(desktop: desktop),
+          ],
+        );
+        return ListView(
+          key: const PageStorageKey('home-scroll'),
+          padding: EdgeInsets.only(bottom: _dockPadding),
+          children: [
+            if (!desktop) ...[const HomeWordmark(), const SizedBox(height: 10)],
+            _homeHero(daily, desktop: desktop),
+            SizedBox(height: desktop ? 20 : 16),
+            if (desktop)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 20,
+                children: [
+                  Expanded(flex: 6, child: mixCard),
+                  Expanded(flex: 4, child: side),
+                ],
+              )
+            else ...[
+              mixCard,
+              const SizedBox(height: 18),
+              side,
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _homeHero(List<Track> daily, {required bool desktop}) {
+    final settings = player.settings;
     final hasMusic = daily.isNotEmpty;
     final prompt = telegram.reconnecting
         ? 'Reconnecting Telegram…'
@@ -44,192 +99,37 @@ extension _DiscoveryPages on _PlayerShellState {
         : library.loading
         ? 'Your mix will be ready when your tracks load.'
         : 'Refresh your library or choose a channel that has music.';
-    final mixCard = DiscoveryCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            color: _colors.secondaryContainer,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: DefaultTextStyle.merge(
-                    style: TextStyle(color: _colors.onSecondaryContainer),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Daily Mix',
-                          style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(
-                          familiar.isEmpty
-                              ? 'From your library'
-                              : 'Familiar artists and fresh picks',
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (hasMusic)
-                  IconButton.filledTonal(
-                    tooltip: 'Play Daily Mix',
-                    onPressed: () => player.play(daily.first, from: daily),
-                    icon: const Icon(Icons.play_arrow_rounded),
-                  ),
-              ],
-            ),
-          ),
-          if (!hasMusic)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Tracks from your library will appear here.'),
-            ),
-          if (hasMusic) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
-              child: Column(
-                children: [
-                  for (final track in _mixExpanded ? daily : daily.take(4))
-                    _trackTile(
-                      track,
-                      onPlay: () => player.play(track, from: daily),
-                    ),
-                ],
-              ),
-            ),
-            if (daily.length > 4)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-                child: TextButton.icon(
-                  onPressed: _toggleMixExpanded,
-                  icon: Icon(
-                    _mixExpanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                  ),
-                  label: Text(
-                    _mixExpanded
-                        ? 'Show fewer tracks'
-                        : 'Show full mix (${daily.length})',
-                  ),
-                ),
-              ),
-          ],
-        ],
-      ),
-    );
-    final side = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _sectionHeading(
-          'Recently played',
-          action: IconButton.filledTonal(
-            onPressed: _openRecent,
-            tooltip: 'Open listening history',
-            icon: const Icon(Icons.arrow_forward_rounded, size: 20),
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (recent.isEmpty)
-          Text(
-            'Your recent tracks will appear here.',
-            style: TextStyle(color: _colors.onSurfaceVariant),
-          )
-        else
-          LayoutBuilder(
-            builder: (context, box) => Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < math.min(6, recent.length); i++)
-                  SizedBox(
-                    width: box.maxWidth < 300
-                        ? box.maxWidth
-                        : (box.maxWidth - 8) / 2,
-                    child: _recentPill(recent[i], recent, i),
-                  ),
-              ],
-            ),
-          ),
-        const SizedBox(height: 18),
-        ListenableBuilder(
-          key: const ValueKey('home-live-listening-stats'),
-          listenable: player.statsChanges,
-          builder: (context, _) => RepaintBoundary(
-            child: DiscoveryCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _sectionHeading(
-                    'Listening stats',
-                    action: IconButton.filledTonal(
-                      tooltip: 'Open listening stats',
-                      onPressed: _stats,
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 20),
-                    ),
-                  ),
-                  Text(
-                    'All time',
-                    style: TextStyle(color: _colors.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    listeningTime(stats.milliseconds),
-                    style: Theme.of(context).textTheme.headlineLarge
-                        ?.copyWith(fontWeight: FontWeight.w800),
-                  ),
-                  Text('${stats.plays} plays · ${stats.tracks.length} tracks'),
-                  if (stats.tracks.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      'Top track',
-                      style: TextStyle(color: _colors.onSurfaceVariant),
-                    ),
-                    Text(
-                      stats.topTrack!.value.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Last 7 days',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 8),
-                  ListeningBars(
-                    points: listeningDays(stats, now, 7),
-                    height: 48,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-    final hero = DiscoveryHero(
+
+    void shuffle() {
+      final shuffled = List<Track>.of(daily)..shuffle();
+      unawaited(player.play(shuffled.first, from: shuffled));
+    }
+
+    return DiscoveryHero(
+      desktop: desktop,
       tracks: daily.take(4).toList(),
-      artwork: (track) =>
-          Artwork(seed: track.title, telegram: telegram, track: track),
+      artwork: (track, decodeWidth) => Artwork(
+        seed: track.title,
+        telegram: telegram,
+        track: track,
+        decodeWidth: decodeWidth,
+      ),
       description: hasMusic ? 'A daily mix from your music library.' : prompt,
       action: hasMusic
-          ? IconButton.filled(
-              tooltip: 'Shuffle Daily Mix',
-              onPressed: () {
-                final shuffled = List<Track>.of(daily)..shuffle();
-                player.play(shuffled.first, from: shuffled);
-              },
-              style: IconButton.styleFrom(minimumSize: const Size(60, 60)),
-              icon: const Icon(Icons.shuffle_rounded, size: 26),
-            )
+          ? desktop
+                ? FilledButton.icon(
+                    onPressed: shuffle,
+                    icon: const Icon(Icons.shuffle_rounded),
+                    label: const Text('Shuffle Daily Mix'),
+                  )
+                : IconButton.filled(
+                    tooltip: 'Shuffle Daily Mix',
+                    onPressed: shuffle,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(60, 60),
+                    ),
+                    icon: const Icon(Icons.shuffle_rounded, size: 26),
+                  )
           : telegram.reconnecting
           ? const SizedBox.square(
               dimension: 22,
@@ -251,64 +151,312 @@ extension _DiscoveryPages on _PlayerShellState {
               ),
             ),
     );
-    return ListView(
-      key: const PageStorageKey('home-scroll'),
-      padding: EdgeInsets.only(bottom: _dockPadding),
-      children: [
-        const HomeWordmark(),
-        const SizedBox(height: 10),
-        LayoutBuilder(
-          builder: (context, box) {
-            final desktop = box.maxWidth >= 900;
-            final horizontal = box.maxWidth >= 760;
-            final main = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+  }
+
+  Widget _homeMix(
+    List<Track> daily, {
+    required bool familiar,
+    required bool desktop,
+  }) {
+    final previewCount = desktop && MediaQuery.sizeOf(context).height >= 850
+        ? 6
+        : 4;
+    void playMix() => unawaited(player.play(daily.first, from: daily));
+    return DiscoveryCard(
+      key: const ValueKey('home-daily-mix'),
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: desktop
+                ? _colors.surfaceContainer
+                : _colors.secondaryContainer,
+            padding: EdgeInsets.symmetric(
+              horizontal: desktop ? 20 : 16,
+              vertical: 12,
+            ),
+            child: Row(
+              spacing: 8,
               children: [
-                if (desktop) ...[hero, const SizedBox(height: 16)],
-                mixCard,
-              ],
-            );
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!desktop) ...[hero, const SizedBox(height: 16)],
-                if (horizontal)
-                  Row(
+                Expanded(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 20,
                     children: [
-                      Expanded(flex: 6, child: main),
-                      Expanded(flex: 4, child: side),
+                      Text(
+                        'Daily Mix',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          color: desktop ? null : _colors.onSecondaryContainer,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      if (!desktop)
+                        Text(
+                          familiar
+                              ? 'Familiar artists and fresh picks'
+                              : 'From your library',
+                          style: TextStyle(color: _colors.onSecondaryContainer),
+                        ),
                     ],
-                  )
-                else ...[
-                  main,
-                  const SizedBox(height: 18),
-                  side,
-                ],
+                  ),
+                ),
+                if (daily.isNotEmpty)
+                  desktop
+                      ? FilledButton.tonalIcon(
+                          onPressed: playMix,
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: const Text('Play Daily Mix'),
+                        )
+                      : IconButton.filledTonal(
+                          tooltip: 'Play Daily Mix',
+                          onPressed: playMix,
+                          icon: const Icon(Icons.play_arrow_rounded),
+                        ),
               ],
-            );
-          },
-        ),
-      ],
+            ),
+          ),
+          if (daily.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Tracks from your library will appear here.'),
+            )
+          else ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+              child: Column(
+                children: [
+                  for (final track
+                      in _mixExpanded ? daily : daily.take(previewCount))
+                    _trackTile(
+                      track,
+                      onPlay: () => player.play(track, from: daily),
+                    ),
+                ],
+              ),
+            ),
+            if (daily.length > previewCount)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                child: TextButton.icon(
+                  onPressed: _toggleMixExpanded,
+                  icon: Icon(
+                    _mixExpanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                  ),
+                  label: Text(
+                    _mixExpanded
+                        ? 'Show fewer tracks'
+                        : 'Show full mix (${daily.length})',
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
     );
   }
 
-  Widget _recentPill(Track track, List<Track> queue, int index) {
-    final (background, foreground) = discoveryColors(index, _colors);
+  Widget _homeRecent(List<Track> recent, {required bool desktop}) {
+    final section = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHeading(
+          'Recently played',
+          action: IconButton.filledTonal(
+            onPressed: _openRecent,
+            tooltip: 'Open listening history',
+            icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (recent.isEmpty)
+          Text(
+            'Your recent tracks will appear here.',
+            style: TextStyle(color: _colors.onSurfaceVariant),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, box) {
+              final compactText =
+                  MediaQuery.textScalerOf(context).scale(16) <= 24;
+              final twoColumnsAt = desktop ? 460 : (compactText ? 300 : 560);
+              final columns = box.maxWidth >= twoColumnsAt ? 2 : 1;
+              final short = MediaQuery.sizeOf(context).height < 850;
+              final previewCount = desktop && columns == 1
+                  ? (short ? 3 : 4)
+                  : 6;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (
+                    var i = 0;
+                    i < math.min(previewCount, recent.length);
+                    i++
+                  )
+                    SizedBox(
+                      width: (box.maxWidth - (columns - 1) * 8) / columns,
+                      child: _recentPill(
+                        recent[i],
+                        recent,
+                        i,
+                        desktop: desktop,
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+    return desktop
+        ? DiscoveryCard(
+            key: const ValueKey('home-recent-tracks'),
+            child: section,
+          )
+        : section;
+  }
+
+  Widget _homeStats({required bool desktop}) => ListenableBuilder(
+    key: const ValueKey('home-live-listening-stats'),
+    listenable: player.statsChanges,
+    builder: (context, _) {
+      final stats = player.settings.listening;
+      final top = stats.topTrack?.value;
+      final summary = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('All time', style: TextStyle(color: _colors.onSurfaceVariant)),
+          const SizedBox(height: 4),
+          Text(
+            listeningTime(stats.milliseconds),
+            style: Theme.of(context).textTheme.headlineLarge
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          Text('${stats.plays} plays · ${stats.tracks.length} tracks'),
+        ],
+      );
+      final topTrack = top == null
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Top track',
+                  style: TextStyle(color: _colors.onSurfaceVariant),
+                ),
+                const SizedBox(height: 4),
+                Tooltip(
+                  message: top.title,
+                  child: Text(
+                    top.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            );
+      return RepaintBoundary(
+        child: DiscoveryCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionHeading(
+                'Listening stats',
+                action: IconButton.filledTonal(
+                  tooltip: 'Open listening stats',
+                  onPressed: _stats,
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (desktop && topTrack != null)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 12,
+                  children: [
+                    Expanded(flex: 5, child: summary),
+                    Expanded(flex: 4, child: topTrack),
+                  ],
+                )
+              else ...[
+                summary,
+                if (topTrack != null) ...[const SizedBox(height: 10), topTrack],
+              ],
+              const SizedBox(height: 16),
+              const Text(
+                'Last 7 days',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              ListeningBars(
+                points: listeningDays(stats, DateTime.now(), 7),
+                height: 48,
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _recentPill(
+    Track track,
+    List<Track> queue,
+    int index, {
+    required bool desktop,
+  }) {
+    final active = player.current?.id == track.id;
+    final (background, foreground) = desktop
+        ? active
+              ? (_colors.primaryContainer, _colors.onPrimaryContainer)
+              : (_colors.surfaceContainer, _colors.onSurface)
+        : discoveryColors(index, _colors);
+    final labels = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          track.title,
+          maxLines: desktop ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: foreground,
+            fontWeight: FontWeight.w700,
+            fontSize: desktop ? 13 : 12,
+            height: desktop ? 1.2 : null,
+          ),
+        ),
+        Text(
+          track.artist,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: desktop && !active ? _colors.onSurfaceVariant : foreground,
+            fontSize: desktop ? 12 : 11,
+            height: desktop ? 1.2 : null,
+          ),
+        ),
+      ],
+    );
     return Material(
       color: background,
-      borderRadius: BorderRadius.circular(24),
+      borderRadius: BorderRadius.circular(desktop ? 14 : 24),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => player.play(track, from: queue),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(5, 5, 10, 5),
+        child: Container(
+          constraints: desktop ? const BoxConstraints(minHeight: 64) : null,
+          padding: desktop
+              ? const EdgeInsets.fromLTRB(8, 8, 6, 8)
+              : const EdgeInsets.fromLTRB(5, 5, 10, 5),
           child: Row(
             children: [
-              ClipOval(
+              ClipRRect(
+                borderRadius: BorderRadius.circular(desktop ? 8 : 18),
                 child: SizedBox.square(
-                  dimension: 35,
+                  dimension: desktop ? 40 : 35,
                   child: Artwork(
                     seed: track.title,
                     telegram: telegram,
@@ -317,29 +465,11 @@ extension _DiscoveryPages on _PlayerShellState {
                   ),
                 ),
               ),
-              const SizedBox(width: 7),
+              SizedBox(width: desktop ? 10 : 7),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: foreground,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                    Text(
-                      track.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: foreground, fontSize: 11),
-                    ),
-                  ],
-                ),
+                child: desktop
+                    ? Tooltip(message: track.title, child: labels)
+                    : labels,
               ),
               _trackActions(
                 track,
@@ -528,7 +658,7 @@ extension _DiscoveryPages on _PlayerShellState {
   Widget _musicArtists(List<Track> tracks) {
     final query = search.text.trim().toLowerCase();
     final sort = player.settings.librarySort;
-    final history = player.settings.listening.tracks;
+    final playCount = player.settings.listening.playCount;
     final artists = <String, ({String name, int? rank, int songCount})>{};
     for (final track in tracks) {
       final name = _artistName(track);
@@ -549,8 +679,7 @@ extension _DiscoveryPages on _PlayerShellState {
           track.duration == Duration.zero
               ? previousRank
               : (previousRank ?? 0) + track.duration.inMilliseconds,
-        LibrarySort.mostPlayed =>
-          (previousRank ?? 0) - (history[track.id]?.plays ?? 0),
+        LibrarySort.mostPlayed => (previousRank ?? 0) - playCount(track.id),
         LibrarySort.title || LibrarySort.artist => 0,
       };
       artists[key] = (
