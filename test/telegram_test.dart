@@ -7,6 +7,7 @@ import 'package:auralis/telegram/embedded_cover.dart';
 import 'package:auralis/telegram/td_transport.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import 'fakes.dart';
 
@@ -137,7 +138,10 @@ void main() {
       expect(edit['message_id'], 42);
       expect(edit['input_message_content'], {
         '@type': 'inputMessageAudio',
-        'audio': {'@type': 'inputFileLocal', 'path': prepared.absolute.path},
+        'audio': {
+          '@type': 'inputFileLocal',
+          'path': p.join(dir.path, 'Song.flac'),
+        },
         'duration': 90,
         'title': 'Song',
         'performer': 'Artist',
