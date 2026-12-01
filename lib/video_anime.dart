@@ -149,6 +149,18 @@ AnimeEpisodeEdition? identifiedChannelEdition(AnimeEpisodeQuery query) {
   );
 }
 
+bool confirmsTaggedAnimeEpisode(
+  AnimeEpisodeNumber episode,
+  AnimeEpisodeQuery? query,
+) {
+  final count = query?.selected?.episodes;
+  return count != null &&
+      episode.title.name.isNotEmpty &&
+      episode.number > 0 &&
+      episode.number <= count &&
+      identifiedChannelEdition(query!)?.season != null;
+}
+
 Future<AnimeEpisodeEdition?> resolveAnimeEpisodeEdition(
   ChannelMetadataRepository repository,
   AnimeEpisodeQuery query,
