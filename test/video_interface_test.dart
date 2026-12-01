@@ -1088,7 +1088,15 @@ void main() {
         findsOneWidget,
       );
 
-      await pick('Movie · The Girl Who Summons the Stars');
+      expect(option('Movie · ${movie.title}'), findsNothing);
+      await pick('Movie');
+      expect(find.byTooltip(movie.title), findsNothing);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('channel-metadata-title')))
+            .data,
+        movie.title,
+      );
       expect(find.text(movie.description), findsOneWidget);
       expect(find.text('96 min'), findsOneWidget);
       expect(row(34), findsOneWidget);
