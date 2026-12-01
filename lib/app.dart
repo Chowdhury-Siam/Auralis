@@ -298,6 +298,7 @@ class _PlayerShellState extends State<PlayerShell>
   late _Page destination = _rootPage;
   late _Page _primaryPage = _rootPage;
   bool _mixExpanded = false;
+  ({int day, int revision, List<Track> tracks})? _dailyShuffle;
   late bool _videoMode;
   List<VideoSource>? _incomingVideos;
   void _toggleMixExpanded() => setState(() => _mixExpanded = !_mixExpanded);
@@ -320,6 +321,8 @@ class _PlayerShellState extends State<PlayerShell>
   bool showLyrics = false;
   String collection = 'All songs';
   String? selectedPlaylist, _selectedArtist;
+  PageStorageBucket _sortedMusicScroll = PageStorageBucket();
+  late LibrarySort _displayedMusicSort = player.settings.librarySort;
   late final LyricsRepository lyrics;
   late final _localLyricsCache = MediaCache(
     Directory(p.join(player.settings.file.parent.path, 'local-lyrics')),
@@ -2206,10 +2209,9 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   List<Track> _tracksForIds(Iterable<String> ids) {
-    final byId = {for (final track in library.tracks) track.id: track};
     return [
       for (final id in ids)
-        if (byId[id] case final Track track) track,
+        if (library.trackById(id) case final Track track) track,
     ];
   }
 
@@ -2438,6 +2440,10 @@ class _PlayerShellState extends State<PlayerShell>
     void select(int index) =>
         _selectLibraryCollection(_libraryCollections[index].$1);
     final settings = player.settings;
+    if (_displayedMusicSort != settings.librarySort) {
+      _displayedMusicSort = settings.librarySort;
+      _sortedMusicScroll = PageStorageBucket();
+    }
     return LibraryLayout(
       keyboardOpen: _keyboardOpen,
       collections: _libraryCollections,
@@ -2545,14 +2551,28 @@ class _PlayerShellState extends State<PlayerShell>
           count: _libraryCollections.length,
           reducedMotion: settings.reducedMotion,
           onChanged: select,
-          itemBuilder: (_, index) => LibraryRefresh(
-            onRefresh: library.refresh,
-            child: _libraryCollectionBody(_libraryCollections[index].$1),
-          ),
+          itemBuilder: (_, index) {
+            final scope = _libraryCollections[index].$1;
+            final body = LibraryRefresh(
+              onRefresh: library.refresh,
+              child: _libraryCollectionBody(scope),
+            );
+            if (!_usesMusicSort(scope)) return body;
+            // A new order starts at the first result. Playback and channel
+            // updates can still rebuild the list without moving the scroll.
+            return PageStorage(
+              key: ObjectKey(_sortedMusicScroll),
+              bucket: _sortedMusicScroll,
+              child: body,
+            );
+          },
         ),
       ),
     );
   }
+
+  bool _usesMusicSort(String scope) =>
+      scope != 'Recently played' && scope != 'Playlists';
 
   Widget _libraryCollectionBody(String scope) {
     final tracks = _collectionTracks(scope);
@@ -2613,17 +2633,16 @@ class _PlayerShellState extends State<PlayerShell>
         'Add music using track actions. Saved entries appear when their Telegram channels are selected and loaded.',
       );
     }
+    final sort = _usesMusicSort(scope) ? player.settings.librarySort : null;
     return _trackList(
-      _visibleTracks(
-        tracks,
-        preserveOrder: scope == 'Recently played' || scope == 'Playlists',
-      ),
+      _visibleTracks(tracks, sort: sort),
       key: PageStorageKey(('music-collection', scope)),
       separateCards: scope == 'All songs',
+      showPlayCount: sort == LibrarySort.mostPlayed,
     );
   }
 
-  List<Track> _visibleTracks(List<Track> tracks, {bool preserveOrder = false}) {
+  List<Track> _visibleTracks(List<Track> tracks, {LibrarySort? sort}) {
     final filter = search.text.trim().toLowerCase();
     final visible = tracks
         .where(
@@ -2632,10 +2651,8 @@ class _PlayerShellState extends State<PlayerShell>
           ),
         )
         .toList();
-    if (!preserveOrder) {
-      final sort = player.settings.librarySort;
-      final history = player.settings.listening.tracks;
-      int playCount(String id) => history[id]?.plays ?? 0;
+    if (sort != null) {
+      final playCount = player.settings.listening.playCount;
       visible.sort((a, b) => sort.compare(a, b, playCount: playCount));
     }
     return visible;
@@ -2645,6 +2662,7 @@ class _PlayerShellState extends State<PlayerShell>
     List<Track> visible, {
     Key? key,
     required bool separateCards,
+    required bool showPlayCount,
   }) {
     if (visible.isEmpty) {
       return _empty(
@@ -2672,6 +2690,9 @@ class _PlayerShellState extends State<PlayerShell>
               visible[i],
               onPlay: () => player.play(visible[i], from: visible),
               separateCard: separateCards,
+              playCount: showPlayCount
+                  ? player.settings.listening.playCount(visible[i].id)
+                  : null,
             ),
           ),
         );
@@ -2683,6 +2704,7 @@ class _PlayerShellState extends State<PlayerShell>
     Track track, {
     required VoidCallback onPlay,
     bool separateCard = false,
+    int? playCount,
   }) {
     final active = player.current?.id == track.id;
     return Padding(
@@ -2699,7 +2721,11 @@ class _PlayerShellState extends State<PlayerShell>
         ),
         titleKey: ValueKey('track-title-${track.id}'),
         title: track.title.isEmpty ? 'Untitled audio' : track.title,
-        subtitle: '${track.artist} · ${track.source}',
+        subtitle: [
+          if (playCount != null) listeningPlayCount(playCount),
+          track.artist,
+          track.source,
+        ].join(' · '),
         trailing: _trackActions(track, onPlay: onPlay),
       ),
     );
