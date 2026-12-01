@@ -532,7 +532,12 @@ void main() {
           await tester.tap(trigger);
           await tester.pumpAndSettle();
           final items = find.byType(PopupMenuItem<int>);
-          expect(items, findsNWidgets(2));
+          expect(
+            items,
+            findsNWidgets(
+              title == 'First translator' ? TranslationSource.values.length : 2,
+            ),
+          );
           final material = find
               .ancestor(of: items.first, matching: find.byType(Material))
               .first;
