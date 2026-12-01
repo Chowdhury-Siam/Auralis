@@ -1950,28 +1950,29 @@ class _PlayerShellState extends State<PlayerShell>
       );
 
   Future<void> _choosePlaylist(Track track) async {
+    final playlists = player.settings.playlists.entries.toList();
     final selected = await showAuralisDialog<String>(
       context: context,
       builder: (context) => AuralisDialog(
         title: const Text('Add to playlist'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final entry in player.settings.playlists.entries)
-              AuralisChoiceTile(
-                leading: const Icon(Icons.queue_music_rounded),
-                title: Text(
-                  entry.key,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text('${entry.value.length} tracks'),
-                onTap: () => Navigator.pop(context, entry.key),
+        content: playlists.isEmpty
+            ? const Text('Create a playlist to save this track.')
+            : AuralisChoiceList(
+                itemCount: playlists.length,
+                itemBuilder: (context, index) {
+                  final entry = playlists[index];
+                  return AuralisChoiceTile(
+                    leading: const Icon(Icons.queue_music_rounded, size: 20),
+                    title: Text(
+                      entry.key,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text('${entry.value.length} tracks'),
+                    onTap: () => Navigator.pop(context, entry.key),
+                  );
+                },
               ),
-            if (player.settings.playlists.isEmpty)
-              const Text('Create a playlist to save this track.'),
-          ],
-        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -2044,6 +2045,9 @@ class _PlayerShellState extends State<PlayerShell>
               children: [
                 for (final minutes in [15, 30, 45, 60, 90])
                   ActionChip(
+                    shape: auralisOptionShape(_colors),
+                    side: auralisOptionShape(_colors).side,
+                    backgroundColor: auralisOptionColor(_colors),
                     label: Text('$minutes min'),
                     onPressed: () {
                       player.setSleepTimer(Duration(minutes: minutes));
