@@ -66,9 +66,7 @@ Lyrics addLyricsTranslation(Lyrics source, String text) {
   }
   final combined = [
     for (var i = 0; i < rows.length; i++)
-      translated[i].isEmpty || translated[i] == rows[i]
-          ? rows[i]
-          : '${rows[i]}\n${translated[i]}',
+      combineBilingualLyricRow(rows[i], translated[i]),
   ];
   final result = Lyrics(
     combined.join('\n'),
@@ -85,4 +83,20 @@ Lyrics addLyricsTranslation(Lyrics source, String text) {
     );
   }
   return result;
+}
+
+String combineBilingualLyricRow(String original, String translated) {
+  if (translated.isEmpty || translated == original) return original;
+  final sourceLines = original.split('\n');
+  final translatedLines = translated.split('\n');
+  if (sourceLines.length != translatedLines.length) {
+    return '$original\n$translated';
+  }
+  return [
+    for (final (index, line) in sourceLines.indexed) ...[
+      line,
+      if (translatedLines[index].isNotEmpty && translatedLines[index] != line)
+        translatedLines[index],
+    ],
+  ].join('\n');
 }
