@@ -121,14 +121,20 @@ void main() {
       '-2:6',
     ]);
     expect(library.tracks.last.source, 'Channel -2');
+    expect(library.trackById('-2:6'), same(library.tracks.last));
     expect(library.loading, isFalse);
     expect(library.error, isNull);
     final restored = AppSettings(settings.file);
     await restored.load();
     expect(restored.selectedChannels.map((c) => c.id), [-1, -2]);
+    final revision = library.trackRevision;
+    await library.refresh();
+    expect(library.trackRevision, greaterThan(revision));
+    expect(library.trackById('-2:6'), same(library.tracks.last));
     await library.select(const MusicChat(-1, 'One'), false);
     expect(library.tracks.every((t) => t.id.startsWith('-2:')), isTrue);
     expect(library.tracks.length, 3);
+    expect(library.trackById('-1:30'), isNull);
   });
 
   test(
