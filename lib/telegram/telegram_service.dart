@@ -91,6 +91,10 @@ class TelegramService extends ChangeNotifier {
   // Resolve the current client even when the playback proxy keeps this tear-off.
   Future<Json> request(Json json) async {
     final client = transport;
+    if (json['@type'] == 'cancelDownloadFile' &&
+        _fullFileUsers.containsKey(json['file_id'])) {
+      return const {'@type': 'ok'};
+    }
     final preloading = json['@type'] == 'downloadFile' && json['priority'] == 2;
     if (preloading ||
         json['@type'] == 'downloadFile' && json['priority'] == 32) {
@@ -101,7 +105,7 @@ class TelegramService extends ChangeNotifier {
       if (preloading &&
           (!ready ||
               !isPreloading(json['file_id'] as int) ||
-              _offlineFiles.containsKey(json['file_id']))) {
+              _fullFileUsers.containsKey(json['file_id']))) {
         return const {};
       }
     }
@@ -188,7 +192,7 @@ class TelegramService extends ChangeNotifier {
   bool Function() hasActiveStream = () => false;
   Future<void>? _mediaSweep, _storageCleanup;
   final Map<int, int> _metadataUsers = {};
-  final Map<int, int> _offlineFiles = {};
+  final Map<int, int> _fullFileUsers = {};
   final Map<int, Future<void>> _audioDeletes = {};
 
   Future<Json> _optimizeMedia(List<Json> types) => transport.request({
@@ -260,7 +264,7 @@ class TelegramService extends ChangeNotifier {
         !isPreloading(fileId) ||
         isStreaming(fileId) ||
         _metadataUsers.containsKey(fileId) ||
-        _offlineFiles.containsKey(fileId)) {
+        _fullFileUsers.containsKey(fileId)) {
       return;
     }
     await transport.request({
@@ -689,7 +693,7 @@ class TelegramService extends ChangeNotifier {
         // TDLib has one download offset per file; never move a playing stream.
         if (isStreaming(id) ||
             isPreloading(id) ||
-            _offlineFiles.containsKey(id)) {
+            _fullFileUsers.containsKey(id)) {
           return null;
         }
         await metadataRequest({
@@ -763,13 +767,6 @@ class TelegramService extends ChangeNotifier {
     }
   }
 
-  Future<bool> hasCompleteSong(Track track) async {
-    final id = track.fileId;
-    if (!ready || id == null) return false;
-    final file = await transport.request({'@type': 'getFile', 'file_id': id});
-    return _completeMedia(file, track.size) != null;
-  }
-
   File? _completeMedia(Json file, int size) {
     final local = file['local'] as Json?;
     final path = local?['path'];
@@ -782,6 +779,21 @@ class TelegramService extends ChangeNotifier {
     return song.existsSync() && (size <= 0 || song.lengthSync() == size)
         ? song
         : null;
+  }
+
+  // TDLib shares one download offset per file. Reserve it for a full download
+  // so artwork, lyrics reads, and preload cleanup can't interrupt that transfer.
+  Future<T> _withFullFile<T>(int id, Future<T> Function() read) async {
+    _fullFileUsers.update(id, (count) => count + 1, ifAbsent: () => 1);
+    try {
+      return await read();
+    } finally {
+      if (_fullFileUsers[id] == 1) {
+        _fullFileUsers.remove(id);
+      } else {
+        _fullFileUsers[id] = _fullFileUsers[id]! - 1;
+      }
+    }
   }
 
   Future<void> saveOffline(Track track, {required bool video}) async {
@@ -799,9 +811,10 @@ class TelegramService extends ChangeNotifier {
       resolved,
       video: video,
       download: (copy, reportProgress) async {
-        final saved = await _withTemporaryFile(id, _imageGeneration, () async {
-          _offlineFiles.update(id, (count) => count + 1, ifAbsent: () => 1);
-          try {
+        final saved = await _withTemporaryFile(
+          id,
+          _imageGeneration,
+          () => _withFullFile(id, () async {
             final file = await _downloadOfflineFile(
               client,
               id,
@@ -812,14 +825,9 @@ class TelegramService extends ChangeNotifier {
             if (!current()) return false;
             await copy(file);
             return true;
-          } finally {
-            if (_offlineFiles[id] == 1) {
-              _offlineFiles.remove(id);
-            } else {
-              _offlineFiles[id] = _offlineFiles[id]! - 1;
-            }
-          }
-        }, isCurrent: current);
+          }),
+          isCurrent: current,
+        );
         if (saved != true) {
           throw StateError('Connect Telegram to finish saving this media.');
         }
@@ -883,6 +891,7 @@ class TelegramService extends ChangeNotifier {
     Lyrics lyrics,
     Directory output, {
     String? name,
+    Future<File> Function(Future<File> Function())? withPlaybackReleased,
   }) async {
     final id = track.fileId, generation = _imageGeneration;
     if (!ready || id == null || lyrics.instrumental) {
@@ -891,12 +900,31 @@ class TelegramService extends ChangeNotifier {
       );
     }
     final client = transport;
+    bool current() =>
+        ready && identical(client, transport) && generation == _imageGeneration;
+    final safeName = (name ?? track.title)
+        .replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), '_')
+        .trim()
+        .replaceFirst(RegExp(r'[. ]+$'), '');
+    final shortened = String.fromCharCodes(safeName.runes.take(96));
+    Future<File> write(File source) async => File(
+      await writeEmbeddedLyrics(
+        source,
+        output,
+        lyrics.timestampedText,
+        name: shortened.isEmpty ? 'Auralis song' : shortened,
+      ),
+    );
     final result = await _withTemporaryFile(id, generation, () async {
-      var source = _completeMedia(
+      final cached = _completeMedia(
         await client.request({'@type': 'getFile', 'file_id': id}),
         track.size,
       );
-      if (source == null) {
+      if (!current()) return null;
+      if (cached != null) return write(cached);
+
+      Future<File> downloadAndWrite() => _withFullFile(id, () async {
+        if (!current()) throw StateError('The Telegram account changed.');
         if (isStreaming(id)) {
           throw StateError('Stop the current song download and try again.');
         }
@@ -908,26 +936,20 @@ class TelegramService extends ChangeNotifier {
           'limit': 0,
           'synchronous': true,
         }, timeout: const Duration(minutes: 5));
-        source = _completeMedia(downloaded, track.size);
-      }
-      if (source == null || !ready || generation != _imageGeneration) {
-        return null;
-      }
-      final safeName = (name ?? track.title)
-          .replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), '_')
-          .trim()
-          .replaceFirst(RegExp(r'[. ]+$'), '');
-      final shortened = String.fromCharCodes(safeName.runes.take(96));
-      return File(
-        await writeEmbeddedLyrics(
-          source,
-          output,
-          lyrics.timestampedText,
-          name: shortened.isEmpty ? 'Auralis song' : shortened,
-        ),
-      );
-    });
-    if (result == null || !ready || generation != _imageGeneration) {
+        final source = _completeMedia(downloaded, track.size);
+        if (source == null || !current()) {
+          throw StateError(
+            'The complete song is unavailable. Check Telegram and try again.',
+          );
+        }
+        return write(source);
+      });
+
+      return withPlaybackReleased == null
+          ? downloadAndWrite()
+          : withPlaybackReleased(downloadAndWrite);
+    }, isCurrent: current);
+    if (result == null || !current()) {
       throw StateError(
         'The complete song is unavailable. Check Telegram and try again.',
       );
@@ -946,10 +968,11 @@ class TelegramService extends ChangeNotifier {
       '@type': 'getMessageProperties',
       ...ids,
     });
+    if (!ready || !identical(client, transport)) {
+      throw StateError('The Telegram account changed.');
+    }
     if (properties['can_edit_media'] != true) {
-      throw StateError(
-        'Your account needs permission to edit this Telegram post.',
-      );
+      throw StateError('Telegram does not allow editing the audio in this post.');
     }
     final message = await client.request({'@type': 'getMessage', ...ids});
     if (!ready || !identical(client, transport)) {
@@ -974,9 +997,22 @@ class TelegramService extends ChangeNotifier {
   }
 
   Future<Track> replaceSongMedia(Track track, File audio) async {
+    final client = transport;
+    final path = p.normalize(audio.absolute.path);
+    if (await File(path).length() == 0) {
+      throw StateError(
+        'The prepared song file is empty. Try preparing it again.',
+      );
+    }
+    if (!ready || !identical(client, transport)) {
+      throw StateError('The Telegram account changed.');
+    }
     final original = (await editableSong(track)).message;
+    if (!ready || !identical(client, transport)) {
+      throw StateError('The Telegram account changed.');
+    }
     final content = original['content'] as Json;
-    final local = {'@type': 'inputFileLocal', 'path': audio.path};
+    final local = {'@type': 'inputFileLocal', 'path': path};
     final input = content['@type'] == 'messageAudio'
         ? {
             '@type': 'inputMessageAudio',
@@ -990,12 +1026,15 @@ class TelegramService extends ChangeNotifier {
             'document': local,
             'disable_content_type_detection': true,
           };
-    final changed = await transport.request({
+    final changed = await client.request({
       '@type': 'editMessageMedia',
       'chat_id': original['chat_id'],
       'message_id': original['id'],
       'input_message_content': {...input, 'caption': content['caption']},
     }, timeout: const Duration(minutes: 10));
+    if (!ready || !identical(client, transport)) {
+      throw StateError('The Telegram account changed.');
+    }
     final result = Track.fromMessage(changed, track.source);
     if (result == null) {
       throw StateError(
