@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import 'app_motion.dart';
 import 'app_theme.dart';
 
 Future<T?> showAuralisDialog<T>({
@@ -14,7 +17,7 @@ Future<T?> showAuralisDialog<T>({
     barrierColor:
         theme.dialogTheme.barrierColor ??
         auralisDialogTheme(theme.colorScheme).barrierColor,
-    animationStyle: MediaQuery.disableAnimationsOf(context)
+    animationStyle: AuralisMotion.disabledOf(context)
         ? AnimationStyle.noAnimation
         : null,
     builder: builder,
@@ -111,6 +114,64 @@ class AuralisDialogTitle extends StatelessWidget {
   );
 }
 
+const _optionRadius = BorderRadius.all(Radius.circular(12));
+
+RoundedRectangleBorder auralisOptionShape(
+  ColorScheme colors, {
+  bool selected = false,
+}) => RoundedRectangleBorder(
+  borderRadius: _optionRadius,
+  side: BorderSide(
+    color: selected
+        ? colors.primary.withValues(alpha: .65)
+        : colors.outlineVariant.withValues(alpha: .65),
+  ),
+);
+
+Color auralisOptionColor(ColorScheme colors, {bool selected = false}) =>
+    selected ? colors.primaryContainer : colors.surfaceContainer;
+
+/// The inline version of an option card for compact, persistent selectors.
+class AuralisChoiceChip extends StatelessWidget {
+  const AuralisChoiceChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onSelected;
+
+  static final _noAnimation = ChipAnimationStyle(
+    selectAnimation: AnimationStyle.noAnimation,
+    avatarDrawerAnimation: AnimationStyle.noAnimation,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final shape = auralisOptionShape(colors, selected: selected);
+    final foreground = selected ? colors.onPrimaryContainer : colors.onSurface;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onSelected(),
+      shape: shape,
+      side: shape.side,
+      backgroundColor: auralisOptionColor(colors),
+      selectedColor: auralisOptionColor(colors, selected: true),
+      checkmarkColor: foreground,
+      labelStyle: TextStyle(color: foreground),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      chipAnimationStyle: AuralisMotion.disabledOf(context)
+          ? _noAnimation
+          : null,
+    );
+  }
+}
+
 class AuralisChoiceTile extends StatelessWidget {
   const AuralisChoiceTile({
     super.key,
@@ -130,21 +191,90 @@ class AuralisChoiceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return ListTile(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-      selected: selected,
-      selectedTileColor: colors.primaryContainer,
-      selectedColor: colors.onPrimaryContainer,
-      enabled: enabled,
-      leading: leading,
-      title: title,
-      subtitle: subtitle,
-      trailing: trailing ?? (selected ? const Icon(Icons.check_rounded) : null),
-      onTap: onTap,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final shape = auralisOptionShape(colors, selected: selected);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Material(
+        color: auralisOptionColor(colors, selected: selected),
+        shape: shape,
+        child: ListTile(
+          shape: shape.copyWith(side: BorderSide.none),
+          minTileHeight: 48,
+          minVerticalPadding: 5,
+          minLeadingWidth: 22,
+          horizontalTitleGap: 8,
+          contentPadding: const EdgeInsetsDirectional.symmetric(horizontal: 10),
+          tileColor: Colors.transparent,
+          selectedTileColor: Colors.transparent,
+          textColor: colors.onSurface,
+          iconColor: colors.onSurfaceVariant,
+          titleTextStyle: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+          subtitleTextStyle: theme.textTheme.bodySmall,
+          selected: selected,
+          selectedColor: colors.onPrimaryContainer,
+          enabled: enabled,
+          leading: leading,
+          title: title,
+          subtitle: subtitle,
+          trailing: trailing ?? (selected ? const _AuralisOptionCheck() : null),
+          onTap: onTap,
+        ),
+      ),
     );
   }
+}
+
+/// Short pickers size to their contents. Longer pickers lay out visible rows.
+class AuralisChoiceList extends StatelessWidget {
+  const AuralisChoiceList({
+    super.key,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    if (itemCount <= 6) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (var i = 0; i < itemCount; i++) itemBuilder(context, i)],
+      );
+    }
+    final media = MediaQuery.of(context);
+    return SizedBox(
+      height: ((media.size.height - media.viewInsets.vertical) * .5).clamp(
+        90.0,
+        340.0,
+      ),
+      child: ListView.builder(
+        primary: false,
+        padding: EdgeInsets.zero,
+        itemCount: itemCount,
+        itemBuilder: itemBuilder,
+      ),
+    );
+  }
+}
+
+class _AuralisOptionCheck extends StatelessWidget {
+  const _AuralisOptionCheck();
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Icon(
+      Icons.check_rounded,
+      size: 18,
+      color: Theme.of(context).colorScheme.onPrimaryContainer,
+    ),
+  );
 }
 
 Future<bool?> confirmAuralisAction(
@@ -206,7 +336,12 @@ class AuralisPopupMenu<T> extends StatelessWidget {
     final popup = auralisPopupMenuTheme(theme.colorScheme);
     return PopupMenuButton<T>(
       tooltip: tooltip,
-      itemBuilder: itemBuilder,
+      itemBuilder: (context) {
+        final items = itemBuilder(context);
+        return items.length > 12
+            ? [_AuralisLongMenu<T>(items, width: constraints.maxWidth)]
+            : items;
+      },
       onSelected: onSelected,
       enabled: enabled,
       constraints: constraints,
@@ -216,11 +351,58 @@ class AuralisPopupMenu<T> extends StatelessWidget {
       shadowColor: popup.shadowColor,
       surfaceTintColor: popup.surfaceTintColor,
       menuPadding: popup.menuPadding,
+      requestFocus: true,
+      popUpAnimationStyle: AuralisMotion.disabledOf(context)
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(duration: Duration(milliseconds: 170)),
       position: PopupMenuPosition.under,
       offset: const Offset(0, 6),
       clipBehavior: Clip.antiAlias,
       icon: icon,
       child: child,
+    );
+  }
+}
+
+// Flutter measures each PopupMenuEntry. Give long menus one bounded,
+// lazily-built viewport while keeping the native anchor and route behavior.
+class _AuralisLongMenu<T> extends PopupMenuEntry<T> {
+  const _AuralisLongMenu(this.items, {required this.width});
+
+  final List<PopupMenuEntry<T>> items;
+  final double width;
+
+  @override
+  double get height => 384;
+
+  @override
+  bool represents(T? value) => false;
+
+  @override
+  State<_AuralisLongMenu<T>> createState() => _AuralisLongMenuState<T>();
+}
+
+class _AuralisLongMenuState<T> extends State<_AuralisLongMenu<T>> {
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final availableHeight =
+        media.size.height -
+        math.max(media.viewPadding.top, media.viewInsets.top) -
+        math.max(media.viewPadding.bottom, media.viewInsets.bottom) -
+        28;
+    return SizedBox(
+      width: widget.width,
+      height: availableHeight.clamp(0.0, widget.height),
+      child: ListView.builder(
+        primary: false,
+        padding: EdgeInsets.zero,
+        itemCount: widget.items.length,
+        itemBuilder: (context, index) => Material(
+          type: MaterialType.transparency,
+          child: widget.items[index],
+        ),
+      ),
     );
   }
 }
@@ -235,7 +417,6 @@ class AuralisMenuRow extends StatelessWidget {
     this.trailing,
     this.selected,
     this.enabled = true,
-    this.compact = false,
   });
 
   final String title;
@@ -243,7 +424,7 @@ class AuralisMenuRow extends StatelessWidget {
   final IconData? icon;
   final Widget? trailing;
   final bool? selected;
-  final bool enabled, compact;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -257,69 +438,78 @@ class AuralisMenuRow extends StatelessWidget {
         : colors.onSurface;
     return Semantics(
       selected: selected,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 8 : 10,
-          vertical: compact ? 4 : 8,
-        ),
-        decoration: BoxDecoration(
-          color: active ? colors.primaryContainer : null,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
-          children: [
-            if (selected != null || icon != null) ...[
-              SizedBox.square(
-                dimension: compact ? 22 : 26,
-                child: active || icon != null
-                    ? Icon(
-                        active ? Icons.check_rounded : icon,
-                        size: compact ? 18 : 20,
-                        color: !enabled
-                            ? foreground
-                            : active
-                            ? colors.onPrimaryContainer
-                            : compact
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Ink(
+            decoration: ShapeDecoration(
+              color: auralisOptionColor(colors, selected: active),
+              shape: auralisOptionShape(colors, selected: active),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 42),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                child: Row(
+                  children: [
+                    if (icon != null) ...[
+                      Icon(
+                        icon,
+                        size: 18,
+                        color: enabled && !active
                             ? colors.onSurfaceVariant
-                            : colors.primary,
-                      )
-                    : null,
-              ),
-              const SizedBox(width: 8),
-            ],
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: foreground,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                      height: compact ? 1.2 : null,
-                    ),
-                  ),
-                  if (subtitle case final text?) ...[
-                    SizedBox(height: compact ? 1 : 2),
-                    Text(
-                      text,
-                      maxLines: compact ? null : 2,
-                      overflow: compact ? null : TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: !enabled || active
-                            ? foreground
-                            : colors.onSurfaceVariant,
-                        height: compact ? 1.2 : null,
+                            : foreground,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: foreground,
+                              fontWeight: active
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              height: 1.2,
+                            ),
+                          ),
+                          if (subtitle case final text?) ...[
+                            const SizedBox(height: 1),
+                            Text(
+                              text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: enabled && !active
+                                    ? colors.onSurfaceVariant
+                                    : foreground,
+                                height: 1.2,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
+                    if (selected != null) ...[
+                      const SizedBox(width: 6),
+                      SizedBox.square(
+                        dimension: 18,
+                        child: active ? const _AuralisOptionCheck() : null,
+                      ),
+                    ],
+                    ?trailing,
                   ],
-                ],
+                ),
               ),
             ),
-            ?trailing,
-          ],
+          ),
         ),
       ),
     );
