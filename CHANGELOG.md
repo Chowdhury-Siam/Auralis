@@ -1,5 +1,13 @@
 # Auralis changes
 
+## 0.1.302
+
+- Recognize dotted Telegram uploader tags such as [T4TSA.cc] and use the matched season poster and episode title for those MKV files.
+
+## 0.1.301
+
+- Recover episode titles and AniList posters from unrecognized Telegram uploader tags when the saved series and episode count confirm the match.
+
 ## 0.1.300
 
 - Use the same saved AniList match for the Library series header and episode cards.
