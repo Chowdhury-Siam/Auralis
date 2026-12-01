@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'app_popups.dart';
 import 'channel_metadata.dart';
+import 'video_channel_editions.dart';
 
 class ChannelMetadataHeader extends StatefulWidget {
   const ChannelMetadataHeader({
@@ -15,6 +16,9 @@ class ChannelMetadataHeader extends StatefulWidget {
     this.match,
     this.onPlay,
     this.onSelectionChanged,
+    this.editions = const [],
+    this.edition,
+    this.onEditionSelected,
   });
   final int channelId;
   final String channelName;
@@ -22,6 +26,9 @@ class ChannelMetadataHeader extends StatefulWidget {
   final Future<MetadataMatch>? match;
   final VoidCallback? onPlay;
   final VoidCallback? onSelectionChanged;
+  final List<VideoChannelEdition> editions;
+  final VideoChannelEdition? edition;
+  final ValueChanged<VideoChannelEdition?>? onEditionSelected;
   @override
   State<ChannelMetadataHeader> createState() => _ChannelMetadataHeaderState();
 }
@@ -44,6 +51,7 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   @override
   void didUpdateWidget(ChannelMetadataHeader oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.edition?.key != widget.edition?.key) _expanded = false;
     if (oldWidget.channelId != widget.channelId ||
         oldWidget.channelName != widget.channelName ||
         oldWidget.repository != widget.repository ||
@@ -84,7 +92,8 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
     future: _match,
     builder: (context, snapshot) {
       final data = snapshot.data;
-      final title = data?.selected;
+      final edition = widget.edition;
+      final title = edition == null ? data?.selected : edition.title;
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: ClipRRect(
@@ -119,7 +128,7 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      title?.title ?? widget.channelName,
+                      title?.title ?? edition?.label ?? widget.channelName,
                       key: const ValueKey('channel-metadata-title'),
                       style:
                           (desktop ? theme.headlineMedium : theme.headlineSmall)
@@ -150,6 +159,32 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                 final information = Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (widget.editions.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Wrap(
+                          key: const ValueKey('channel-edition-options'),
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            for (final option in <VideoChannelEdition?>[
+                              null,
+                              ...widget.editions,
+                            ])
+                              ChoiceChip(
+                                label: Text(
+                                  option?.label ?? 'All videos',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                selected: option?.key == edition?.key,
+                                onSelected: (_) =>
+                                    widget.onEditionSelected?.call(option),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
@@ -164,10 +199,12 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                           ),
                         TextButton.icon(
                           key: const ValueKey('channel-metadata-choose'),
-                          onPressed: () => _choose(title),
+                          onPressed: () => _choose(data?.selected),
                           icon: const Icon(Icons.manage_search_rounded),
                           label: Text(
-                            title == null ? 'Identify title' : 'Change title',
+                            data?.selected == null
+                                ? 'Identify title'
+                                : 'Change title',
                           ),
                         ),
                       ],
@@ -179,7 +216,9 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                       )
                     else if (title == null)
                       Text(
-                        data?.failed == true
+                        edition != null
+                            ? 'Catalogue details are unavailable for this edition.'
+                            : data?.failed == true
                             ? 'Title information is unavailable. Your videos are ready to play. Search again when online.'
                             : 'No confident match. Search and select a title to add its details.',
                         style: theme.bodySmall,
