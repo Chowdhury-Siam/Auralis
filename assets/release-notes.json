@@ -1,6 +1,18 @@
 {
-  "current": "0.1.300",
+  "current": "0.1.302",
   "releases": [
+    {
+      "version": "0.1.302",
+      "changes": [
+        "Recognize dotted Telegram uploader tags such as [T4TSA.cc] and use the matched season poster and episode title for those MKV files."
+      ]
+    },
+    {
+      "version": "0.1.301",
+      "changes": [
+        "Recover episode titles and AniList posters from unrecognized Telegram uploader tags when the saved series and episode count confirm the match."
+      ]
+    },
     {
       "version": "0.1.300",
       "changes": [
