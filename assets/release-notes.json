@@ -1,6 +1,19 @@
 {
-  "current": "0.1.322",
+  "current": "0.1.324",
   "releases": [
+    {
+      "version": "0.1.324",
+      "changes": [
+        "Give dropdowns and choice dialogs compact individual cards with an accent and checkmark for the current selection.",
+        "Keep large option lists scrollable and render their cards as needed."
+      ]
+    },
+    {
+      "version": "0.1.323",
+      "changes": [
+        "Redesign the Video Library title picker with a compact source menu, clearer poster cards, and search controls that stay visible while scrolling."
+      ]
+    },
     {
       "version": "0.1.322",
       "changes": [
