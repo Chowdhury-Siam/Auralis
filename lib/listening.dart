@@ -57,6 +57,8 @@ class ListeningStats {
   int get milliseconds =>
       tracks.values.fold(0, (sum, track) => sum + track.milliseconds);
   int get plays => tracks.values.fold(0, (sum, track) => sum + track.plays);
+  int playCount(String id) => tracks[id]?.plays ?? 0;
+
   List<MapEntry<String, ListeningTrack>> get topTracks =>
       tracks.entries.toList()..sort((a, b) {
         final result = b.value.milliseconds.compareTo(a.value.milliseconds);
@@ -71,8 +73,13 @@ class ListeningStats {
             : compareTrackTitles(a.value.title, a.key, b.value.title, b.key);
       });
 
-  List<MapEntry<String, int>> get mostPlayedArtists {
-    final artists = <String, ({String name, int plays})>{};
+  List<MapEntry<String, int>> get mostPlayedArtists =>
+      _rankedArtists(byPlays: true);
+
+  List<MapEntry<String, int>> get topArtists => _rankedArtists(byPlays: false);
+
+  List<MapEntry<String, int>> _rankedArtists({required bool byPlays}) {
+    final artists = <String, ({String name, int value})>{};
     for (final track in tracks.values) {
       final artist = track.artist.trim();
       final name = artist.isEmpty ? 'Unknown artist' : artist;
@@ -80,16 +87,18 @@ class ListeningStats {
       final previous = artists[key];
       artists[key] = (
         name: previous?.name ?? name,
-        plays: (previous?.plays ?? 0) + track.plays,
+        value:
+            (previous?.value ?? 0) +
+            (byPlays ? track.plays : track.milliseconds),
       );
     }
     final keys = artists.keys.toList()
       ..sort((a, b) {
-        final byPlays = artists[b]!.plays.compareTo(artists[a]!.plays);
-        return byPlays != 0 ? byPlays : a.compareTo(b);
+        final order = artists[b]!.value.compareTo(artists[a]!.value);
+        return order != 0 ? order : a.compareTo(b);
       });
     return [
-      for (final key in keys) MapEntry(artists[key]!.name, artists[key]!.plays),
+      for (final key in keys) MapEntry(artists[key]!.name, artists[key]!.value),
     ];
   }
 
@@ -106,24 +115,6 @@ class ListeningStats {
       }
     }
     return best;
-  }
-
-  List<MapEntry<String, int>> get topArtists {
-    final values = <String, int>{};
-    for (final track in tracks.values) {
-      final name = track.artist.trim().isEmpty
-          ? 'Unknown artist'
-          : track.artist.trim();
-      values.update(
-        name,
-        (value) => value + track.milliseconds,
-        ifAbsent: () => track.milliseconds,
-      );
-    }
-    return values.entries.toList()..sort((a, b) {
-      final result = b.value.compareTo(a.value);
-      return result == 0 ? a.key.compareTo(b.key) : result;
-    });
   }
 
   /// Uses local calendar days; each short sample can cross midnight.
@@ -231,6 +222,9 @@ class ListeningStats {
     return result;
   }
 }
+
+String listeningPlayCount(int count) =>
+    '$count ${count == 1 ? 'play' : 'plays'}';
 
 String listeningTime(int milliseconds) {
   final seconds = milliseconds ~/ 1000;
