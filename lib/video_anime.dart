@@ -16,8 +16,10 @@ String _family(String name) => cleanChannelTitle(animeTitleParts(name).name);
 Iterable<String> _names(ChannelTitle title) sync* {
   yield title.title;
   yield* title.aliases;
-  final verifiedName = _verifiedFirstTvSeasons[title.id];
-  if (title.provider == 'AniList' && verifiedName != null) yield verifiedName;
+  final verified = _verifiedFirstTvSeasons[title.id];
+  if (title.provider == 'AniList' && verified != null) {
+    yield verified.romaji;
+  }
 }
 
 bool _sameFamily(
@@ -43,9 +45,20 @@ bool _regular(ChannelTitle title) =>
 bool _special(ChannelTitle title) =>
     const ['OVA', 'OAD', 'SPECIAL', 'TV_SPECIAL'].contains(title.format);
 
-// AniList 20966 is the 2015 TV series. Older saved entries can be missing
-// the romaji alias needed to recognize abbreviated filenames.
-const _verifiedFirstTvSeasons = {'20966': 'Yamada-kun to 7-nin no Majo'};
+// Older AniList matches can be missing the romaji alias. A one-word filename
+// alias needs a verified edition, an explicit season, and an episode in range.
+const _verifiedFirstTvSeasons = {
+  '20966': (
+    romaji: 'Yamada-kun to 7-nin no Majo',
+    shortName: null,
+    episodes: 12,
+  ),
+  '20458': (
+    romaji: 'Mahouka Koukou no Rettousei',
+    shortName: 'mahouka',
+    episodes: 26,
+  ),
+};
 
 AnimeTitleParts _edition(ChannelTitle title) {
   final canonical = animeTitleParts(title.title);
@@ -57,6 +70,27 @@ AnimeTitleParts _edition(ChannelTitle title) {
     season: canonical.season ?? (seasons.length == 1 ? seasons.single : null),
     cour: canonical.cour ?? (cours.length == 1 ? cours.single : null),
   );
+}
+
+AnimeTitleParts animeCatalogueParts(ChannelTitle title) {
+  final parts = _edition(title);
+  final knownFirst =
+      title.provider == 'AniList' &&
+      _regular(title) &&
+      _verifiedFirstTvSeasons.containsKey(title.id);
+  return (
+    name: parts.name,
+    season: parts.season ?? (knownFirst ? 1 : null),
+    cour: parts.cour,
+  );
+}
+
+Iterable<String> animeCatalogueAliases(ChannelTitle title) sync* {
+  yield* _names(title);
+  final shortName = _verifiedFirstTvSeasons[title.id]?.shortName;
+  if (shortName case final alias? when title.provider == 'AniList') {
+    yield alias;
+  }
 }
 
 String _matchingName(ChannelTitle title, String name) {
@@ -82,14 +116,28 @@ AnimeEpisodeQuery? animeEpisodeQuery(
   final channelEdition = channelName == null
       ? null
       : animeTitleParts(channelName);
+  final verified = selected?.provider == 'AniList'
+      ? _verifiedFirstTvSeasons[selected!.id]
+      : null;
+  final hasVerifiedShortName = _family(filename.name) == verified?.shortName;
   final sameChannel =
       selected?.provider == 'AniList' &&
       (filename.name.isEmpty ||
-          _sameFamily(filename.name, selected!, allowShortName: true));
+          (hasVerifiedShortName
+              ? _regular(selected!) &&
+                    filename.season == 1 &&
+                    filename.cour == null &&
+                    !episode.special &&
+                    episode.number > 0 &&
+                    episode.number <= verified!.episodes &&
+                    episode.number <= (selected.episodes ?? verified.episodes)
+              : _sameFamily(filename.name, selected!, allowShortName: true)));
   final query = sameChannel
       ? _matchingName(
           selected!,
-          _sameFamily(filename.name, selected)
+          hasVerifiedShortName
+              ? selected.title
+              : _sameFamily(filename.name, selected)
               ? filename.name
               : channelEdition?.name ?? filename.name,
         )
