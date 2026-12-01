@@ -287,6 +287,7 @@ void main() {
             DateTime.now().subtract(Duration(days: day)),
           );
         }
+        settings.listening.days.values.first.milliseconds -= 1000;
         final before = jsonEncode(settings.listening.toJson());
         final player = PlayerController(
           FakeAudio(),
@@ -307,18 +308,33 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('stats-intro')), findsOneWidget);
         expect(find.byKey(const ValueKey('stats-summary')), findsOneWidget);
+        final datedActivity = find.textContaining(
+          'The timeline shows dated activity',
+        );
+        expect(datedActivity, findsOneWidget);
+        final trackToggle = tester.getTopLeft(find.text('Tracks'));
+        final rankToggle = tester.getTopLeft(find.text('Rank by plays'));
         if (size.width > 1000) {
+          expect(rankToggle.dy, trackToggle.dy);
+          expect(rankToggle.dx, greaterThan(trackToggle.dx));
           await reviewImage(
             tester,
             boundary,
             'listening-stats-refresh-desktop',
           );
+        } else {
+          expect(rankToggle.dy, greaterThan(trackToggle.dy));
         }
         for (final label in ['7 days', '30 days', 'This year', 'All time']) {
           await tapVisible(tester, find.widgetWithText(ChoiceChip, label));
+          expect(
+            datedActivity,
+            label == 'All time' ? findsOneWidget : findsNothing,
+          );
           expect(tester.takeException(), isNull);
         }
         await tapVisible(tester, find.text('Play count'));
+        expect(datedActivity, findsNothing);
         expect(
           tester.widget<ListeningBars>(find.byType(ListeningBars)).plays,
           isTrue,
