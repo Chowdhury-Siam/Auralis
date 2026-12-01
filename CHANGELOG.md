@@ -1,5 +1,32 @@
 # Auralis changes
 
+## 0.1.308
+
+- Add DeepL API Free to the in-app lyrics translators, with the DeepL browser shortcut still available.
+- Manage up to 10 labeled DeepL API Free keys and view account quotas and device usage in Lyrics & translation settings.
+
+## 0.1.307
+
+- Open the DeepL translator directly after copying lyrics.
+- Protect Telegram song downloads while embedding lyrics and show which step failed when an update cannot finish.
+
+## 0.1.306
+
+- Open preloaded Telegram episodes without waiting for unrelated buffer cleanup or stopping the decoder twice.
+- Keep the series poster from flashing during short episode switches.
+
+## 0.1.305
+
+- Give every track in All songs its own compact card on mobile and desktop.
+
+## 0.1.304
+
+- Group the video player's central playback controls in a compact capsule with a clearer play and pause button.
+
+## 0.1.303
+
+- Show the matched AniList poster in the Your channels chips on Video Home.
+
 ## 0.1.302
 
 - Recognize dotted Telegram uploader tags such as [T4TSA.cc] and use the matched season poster and episode title for those MKV files.
