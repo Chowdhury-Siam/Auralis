@@ -214,6 +214,51 @@ void main() {
   });
 
   test(
+    'Mahouka abbreviation is verified only for the 26-episode first season',
+    () async {
+      const name = 'The Irregular at Magic High School';
+      const selected = ChannelTitle(
+        id: '20458',
+        provider: 'AniList',
+        title: name,
+        aliases: ['Mahouka'],
+        format: 'TV',
+        episodes: 26,
+        cover: 'https://example.test/mahouka.webp',
+      );
+      final repository = ChannelMetadataRepository(
+        Directory('unused'),
+        fetch: (_, _) async => fail('A saved first-season match works offline'),
+      );
+      addTearDown(repository.close);
+      for (var number = 1; number <= 26; number++) {
+        final filename =
+            '[Judas] Mahouka S1 - ${number.toString().padLeft(2, '0')}.mkv';
+        expect(parseAnimeEpisode(filename)?.number, number);
+        final query = plan(filename, name, selected);
+        final edition = (name: name, season: 1, cover: selected.cover);
+        expect(identifiedChannelEdition(query), edition);
+        expect(await resolveAnimeEpisodeEdition(repository, query), edition);
+      }
+      for (final filename in [
+        'Mahouka S2 - 01',
+        'Mahouka S1 - 27',
+        'Mahouka S1 Cour 2 - 01',
+        'Mahouka OVA S1 - 01',
+      ]) {
+        expect(
+          identifiedChannelEdition(plan(filename, name, selected)),
+          isNull,
+        );
+      }
+      expect(
+        identifiedChannelEdition(plan('Mahouka S1 - 01', first.title, first)),
+        isNull,
+      );
+    },
+  );
+
+  test(
     'matches numbered seasons and leaves unsupported seasons without artwork',
     () async {
       final catalogue = _Catalogue(related: [second, sequel, ova]);
