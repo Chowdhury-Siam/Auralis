@@ -3,6 +3,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
+import 'app_theme.dart';
 import 'models.dart';
 
 int libraryRowColumns(BuildContext context, double width, int itemCount) =>
@@ -506,6 +507,7 @@ class MusicLibraryRow extends StatelessWidget {
     this.titleKey,
     this.trailing,
     this.active = false,
+    this.separateCard = false,
   });
 
   final String title, subtitle;
@@ -513,18 +515,28 @@ class MusicLibraryRow extends StatelessWidget {
   final VoidCallback onTap;
   final Key? titleKey;
   final Widget? trailing;
-  final bool active;
+  final bool active, separateCard;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: active ? colors.surfaceContainerHigh : Colors.transparent,
+    final rowShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(16),
+    );
+    return Material(
+      color: active
+          ? colors.surfaceContainerHigh
+          : separateCard
+          ? colors.surfaceContainer
+          : Colors.transparent,
+      shape: separateCard
+          ? auralisSurfaceShape(colors, radius: 16, borderOpacity: .65)
+          : rowShape,
+      clipBehavior: separateCard ? Clip.antiAlias : Clip.none,
       child: ListTile(
         dense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: rowShape,
         onTap: onTap,
         leading: SizedBox.square(dimension: 42, child: artwork),
         title: Text(
