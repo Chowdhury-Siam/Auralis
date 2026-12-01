@@ -142,20 +142,13 @@ class VideoSettingsOptions extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final choice in choices)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Material(
-                color: Theme.of(context).colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(16),
-                child: AuralisChoiceTile(
-                  title: Text(choice.label),
-                  subtitle: Text(
-                    choice.selected ? 'Configured' : 'Not configured yet',
-                  ),
-                  trailing: const Icon(Icons.edit_outlined, size: 20),
-                  onTap: () => Navigator.pop(dialog, choice.value),
-                ),
+            AuralisChoiceTile(
+              title: Text(choice.label),
+              subtitle: Text(
+                choice.selected ? 'Configured' : 'Not configured yet',
               ),
+              trailing: const Icon(Icons.edit_outlined, size: 20),
+              onTap: () => Navigator.pop(dialog, choice.value),
             ),
         ],
       ),
