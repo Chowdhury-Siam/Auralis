@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'lyrics.dart';
+import 'lyric_translation_plan.dart';
 import 'lyrics_translation.dart';
 import 'lyrics_added_translation.dart';
 import 'external_links.dart';
@@ -200,6 +201,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
   }
 
   Object? _lastTranslationOptions;
+  (Track, Lyrics, TranslationDirection)? _filteredDeepL;
   Object? _automaticTranslationAttempt;
   Object get _translationOptions => (
     widget.player.settings.automaticTranslation,
@@ -691,6 +693,9 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
   Future<void> _openDeepL() async {
     final source = _lyrics, track = _track;
     if (source == null || track == null || _loading || _openingDeepL) return;
+    final direction = widget.player.settings.translationDirection;
+    final plan = LyricTranslationPlan(source, direction);
+    final offerFiltered = plan.modifiesClipboard && plan.pieces.isNotEmpty;
     final generation = _generation;
     bool active() =>
         mounted &&
@@ -701,10 +706,13 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       context: context,
       builder: (context) => AuralisDialog(
         title: const Text('Translate with DeepL'),
-        content: const Text(
-          'Copy the original lyrics, including available timestamps, and open DeepL in your browser. '
-          'Choose your translation languages and paste the lyrics there. Then use Add translation here '
-          'to paste the result alongside the original.',
+        content: Text(
+          offerFiltered
+              ? 'Copy just the text that needs translation, without timestamps or repeated lines. '
+                    'Choose ${direction.label} in DeepL. Then use Add translation here and keep one line per copied line.'
+              : 'Copy the original lyrics, including available timestamps, and open DeepL in your browser. '
+                    'Choose your translation languages and paste the lyrics there. Then use Add translation here '
+                    'to paste the result alongside the original.',
         ),
         actions: [
           TextButton(
@@ -715,10 +723,20 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
             onPressed: () => Navigator.pop(context, 'add-translation'),
             child: const Text('Add translation'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, 'open'),
-            child: const Text('Copy lyrics & open DeepL'),
-          ),
+          if (offerFiltered) ...[
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'open'),
+              child: const Text('Copy lyrics & open DeepL'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'filtered'),
+              child: const Text('Copy text to translate & open DeepL'),
+            ),
+          ] else
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'open'),
+              child: const Text('Copy lyrics & open DeepL'),
+            ),
         ],
       ),
     );
@@ -729,11 +747,15 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     }
     setState(() => _openingDeepL = true);
     try {
-      final text = source.timestampedText;
+      final filtered = selected == 'filtered';
+      final text = filtered
+          ? plan.pieces.map((piece) => piece.text).join('\n')
+          : source.timestampedText;
       await Clipboard.setData(ClipboardData(text: text));
       if (!active()) return;
       await widget.openLink('https://www.deepl.com/en/translator');
       if (!mounted || !active()) return;
+      _filteredDeepL = filtered ? (track, source, direction) : null;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Lyrics copied. Paste them into DeepL to translate.'),
@@ -779,6 +801,11 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     setState(() => _addingTranslation = true);
     var text = '';
     String? error;
+    final direction = widget.player.settings.translationDirection;
+    final plan = LyricTranslationPlan(source, direction);
+    final offerFiltered = plan.modifiesClipboard && plan.pieces.isNotEmpty;
+    var filtered =
+        offerFiltered && _filteredDeepL == (track, source, direction);
     try {
       final result = await showAuralisDialog<({String text, bool saveSong})>(
         context: context,
@@ -786,8 +813,11 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
           builder: (context, update) {
             void submit(bool saveSong) {
               try {
-                addLyricsTranslation(source, text);
-                Navigator.pop(dialog, (text: text, saveSong: saveSong));
+                final expanded = filtered
+                    ? plan.expandBrowserResult(source, text)
+                    : text;
+                addLyricsTranslation(source, expanded);
+                Navigator.pop(dialog, (text: expanded, saveSong: saveSong));
               } on FormatException catch (failure) {
                 update(() => error = failure.message);
               }
@@ -806,6 +836,19 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                     'Add & save song writes both into a separate audio file’s lyrics metadata.',
                   ),
                   const SizedBox(height: 12),
+                  if (offerFiltered)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: filtered,
+                      title: const Text('Use filtered DeepL result'),
+                      subtitle: Text(
+                        'Match the ${plan.pieces.length} copied lines.',
+                      ),
+                      onChanged: (value) => update(() {
+                        filtered = value == true;
+                        error = null;
+                      }),
+                    ),
                   TextField(
                     key: const ValueKey('lyrics-translation-input'),
                     minLines: 4,
