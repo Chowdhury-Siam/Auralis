@@ -373,17 +373,25 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     bool lookup = true,
   }) {
     final parsed = parseAnimeEpisode(source.title);
-    if (parsed == null) return (title: source.displayTitle(), cover: null);
     final channel = int.tryParse(source.channelId ?? '');
+    final episode =
+        parsed ??
+        (channel == null
+            ? null
+            : parseAnimeEpisode(source.title, unrecognizedUploader: true));
+    if (episode == null) return (title: source.displayTitle(), cover: null);
     if (channel != null && lookup) {
       _savedVideoMetadata(channel, source.telegram?.source);
     }
     final context = _videoMetadata[channel];
     final query = animeEpisodeQuery(
-      parsed,
+      episode,
       source.telegram?.source,
       context?.match,
     );
+    if (parsed == null && !confirmsTaggedAnimeEpisode(episode, query)) {
+      return (title: source.displayTitle(), cover: null);
+    }
     final repository = widget.channelMetadata;
     if (lookup &&
         repository != null &&
@@ -396,21 +404,21 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     final edition =
         _animeEpisodeEditions[query] ??
         (query == null ? null : identifiedChannelEdition(query));
-    final season = parsed.title.season ?? edition?.season;
+    final season = episode.title.season ?? edition?.season;
     final channelName = animeChannelName(source.telegram?.source);
     final name =
         edition?.name ??
-        (parsed.title.name.isNotEmpty
-            ? parsed.title.name
+        (episode.title.name.isNotEmpty
+            ? episode.title.name
             : channelName == null
             ? ''
             : animeTitleParts(channelName).name);
     final label = season != null
         ? name.isEmpty
-              ? animeEpisodeCode(season, parsed.number)
-              : animeEpisodeLabel(name, season, parsed.number)
+              ? animeEpisodeCode(season, episode.number)
+              : animeEpisodeLabel(name, season, episode.number)
         : edition != null
-        ? animeUnnumberedSeasonLabel(edition.name, parsed.number)
+        ? animeUnnumberedSeasonLabel(edition.name, episode.number)
         : source.displayTitle();
     return (title: label, cover: edition?.cover);
   }
