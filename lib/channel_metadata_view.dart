@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_popups.dart';
+import 'app_theme.dart';
 import 'channel_metadata.dart';
+import 'preference_widgets.dart';
 import 'video_channel_editions.dart';
 
 class ChannelMetadataHeader extends StatefulWidget {
@@ -560,9 +562,13 @@ class _TitleSearchState extends State<_TitleSearch> {
   late final _query = TextEditingController(
     text: cleanChannelTitle(widget.initialQuery),
   );
+  final _scroll = ScrollController();
+  // Keep the text field's focus when the keyboard changes how the header scrolls.
+  final _controlsKey = GlobalKey();
   MetadataKind _kind = MetadataKind.any;
   List<ChannelTitle> _rows = [];
   bool _busy = false;
+  bool _searched = false;
   String? _error;
   int _generation = 0;
   @override
@@ -575,25 +581,21 @@ class _TitleSearchState extends State<_TitleSearch> {
   void dispose() {
     _generation++;
     _query.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
   Future<void> _search() async {
     final term = _query.text.trim();
     final generation = ++_generation;
-    if (term.isEmpty) {
-      setState(() {
-        _busy = false;
-        _rows = [];
-        _error = 'Enter a title.';
-      });
-      return;
-    }
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     setState(() {
-      _busy = true;
+      _searched = term.isNotEmpty;
+      _busy = _searched;
       _error = null;
       _rows = [];
     });
+    if (term.isEmpty) return;
     try {
       final rows = await widget.repository.search(term, kind: _kind);
       if (!mounted || generation != _generation) return;
@@ -610,28 +612,9 @@ class _TitleSearchState extends State<_TitleSearch> {
     }
   }
 
-  Future<void> _chooseSource() async {
+  Future<void> _submitSearch() {
     FocusScope.of(context).unfocus();
-    final kind = await showAuralisDialog<MetadataKind>(
-      context: context,
-      builder: (dialog) => AuralisDialog(
-        title: const Text('Search in'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final entry in _sources.entries)
-              AuralisChoiceTile(
-                title: Text(entry.value),
-                selected: entry.key == _kind,
-                onTap: () => Navigator.pop(dialog, entry.key),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || kind == null || kind == _kind) return;
-    _kind = kind;
-    await _search();
+    return _search();
   }
 
   void _showSource(ChannelTitle title) {
@@ -665,98 +648,278 @@ class _TitleSearchState extends State<_TitleSearch> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return AuralisDialog(
-      title: const Text('Find the correct title'),
-      width: 560,
-      maxWidth: 620,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const ValueKey('channel-metadata-query'),
-            controller: _query,
-            textInputAction: TextInputAction.search,
-            onSubmitted: (_) => _search(),
-            onChanged: (_) {
-              setState(() {
-                _generation++;
-                _busy = false;
-                _rows = [];
-                _error = null;
-              });
-            },
-            decoration: InputDecoration(
-              labelText: 'Anime, movie or series',
-              suffixIcon: IconButton(
-                tooltip: 'Search titles',
-                onPressed: _search,
-                icon: const Icon(Icons.search_rounded),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          AuralisChoiceTile(
-            title: const Text('Search in'),
-            subtitle: Text(_sources[_kind]!),
-            trailing: const Icon(Icons.expand_more_rounded),
-            onTap: _chooseSource,
-          ),
-          const SizedBox(height: 8),
-          if (_busy)
-            const Text('Searching titles…')
-          else if (_error != null)
-            Text(_error!)
-          else if (_rows.isEmpty)
-            const Text('No matching titles. Try another name or catalogue.')
-          else
-            for (final (index, row) in _rows.indexed) ...[
-              if (index > 0) const Divider(height: 1),
-              ListTile(
-                key: ValueKey(('metadata-candidate', row.key)),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 2,
-                  vertical: 6,
-                ),
-                leading: SizedBox(
-                  width: 42,
-                  height: 62,
-                  child: MetadataArtwork(
-                    repository: widget.repository,
-                    url: row.cover,
-                    poster: true,
+  Widget _controls(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Material(
+      key: _controlsKey,
+      color: colors.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 10, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 6,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Find a title',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                title: Text(row.title),
-                subtitle: Text(
-                  [
-                    row.provider,
-                    if (row.year != null) '${row.year}',
-                    if (row.format != null) row.format!,
-                    if (row.nativeTitle != null) row.nativeTitle!,
-                    if (row.description.isNotEmpty) row.description,
-                  ].join(' · '),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
+                if (widget.selected case final selected?)
+                  IconButton(
+                    tooltip: 'Metadata source',
+                    onPressed: () => _showSource(selected),
+                    icon: const Icon(Icons.info_outline_rounded),
+                  ),
+                IconButton(
+                  tooltip: 'Close title picker',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded),
                 ),
-                onTap: () => Navigator.pop(context, row),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 4),
+              child: TextField(
+                key: const ValueKey('channel-metadata-query'),
+                controller: _query,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _submitSearch(),
+                onChanged: (_) {
+                  setState(() {
+                    _generation++;
+                    _busy = false;
+                    _searched = false;
+                    _rows = [];
+                    _error = null;
+                  });
+                },
+                decoration: InputDecoration(
+                  hintText: 'Anime, movie or TV series',
+                  filled: true,
+                  fillColor: colors.surfaceContainerHighest,
+                  contentPadding: const EdgeInsetsDirectional.fromSTEB(
+                    14,
+                    10,
+                    4,
+                    10,
+                  ),
+                  border: auralisFieldBorder(),
+                  enabledBorder: auralisFieldBorder(),
+                  focusedBorder: auralisFieldBorder(
+                    side: BorderSide(color: colors.primary),
+                  ),
+                  suffixIcon: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 4),
+                    child: IconButton(
+                      tooltip: 'Search titles',
+                      onPressed: _submitSearch,
+                      icon: const Icon(Icons.search_rounded),
+                    ),
+                  ),
+                ),
               ),
-            ],
-        ],
-      ),
-      actions: [
-        if (widget.selected case final title?)
-          TextButton(
-            onPressed: () => _showSource(title),
-            child: const Text('Metadata source'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+            ),
+            ChoiceMenu<MetadataKind>(
+              title: 'Search in',
+              value: _kind,
+              values: MetadataKind.values,
+              label: (kind) => _sources[kind]!,
+              onSelected: (kind) {
+                if (kind == _kind) return;
+                _kind = kind;
+                _submitSearch();
+              },
+            ),
+          ],
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _emptyResults(BuildContext context) {
+    final message = _busy
+        ? 'Searching titles…'
+        : _error ??
+              (_searched
+                  ? 'No matching titles. Try another name or source.'
+                  : _query.text.trim().isEmpty
+                  ? 'Enter a title to search.'
+                  : 'Press Search to look up this title.');
+    return SliverFillRemaining(
+      hasScrollBody: false,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Semantics(
+            liveRegion: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 12,
+              children: [
+                if (_busy)
+                  const SizedBox.square(
+                    dimension: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Dialog(
+      backgroundColor: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: auralisSurfaceShape(colors),
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      constraints: const BoxConstraints(maxWidth: 560, maxHeight: 572),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final canPin =
+              box.maxHeight >= 180 + MediaQuery.textScalerOf(context).scale(64);
+          final controls = _controls(context);
+          return SizedBox(
+            width: box.maxWidth,
+            height: box.maxHeight,
+            child: CustomScrollView(
+              controller: _scroll,
+              slivers: [
+                if (canPin)
+                  PinnedHeaderSliver(child: controls)
+                else
+                  SliverToBoxAdapter(child: controls),
+                if (_rows.isEmpty)
+                  _emptyResults(context)
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                    sliver: SliverList.separated(
+                      itemCount: _rows.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (context, index) {
+                        final row = _rows[index];
+                        return _TitleResultCard(
+                          key: ValueKey(('metadata-candidate', row.key)),
+                          title: row,
+                          repository: widget.repository,
+                          selected: row.key == widget.selected?.key,
+                          onTap: () => Navigator.pop(context, row),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _TitleResultCard extends StatelessWidget {
+  const _TitleResultCard({
+    super.key,
+    required this.title,
+    required this.repository,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ChannelTitle title;
+  final ChannelMetadataRepository repository;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final foreground = selected ? colors.onPrimaryContainer : colors.onSurface;
+    final detail = selected ? foreground : colors.onSurfaceVariant;
+    return Semantics(
+      selected: selected,
+      child: Material(
+        color: auralisOptionColor(colors, selected: selected),
+        shape: auralisOptionShape(colors, selected: selected),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              spacing: 10,
+              children: [
+                SizedBox(
+                  width: 46,
+                  height: 64,
+                  child: MetadataArtwork(
+                    repository: repository,
+                    url: title.cover,
+                    poster: true,
+                    decodeSize: (64 * MediaQuery.devicePixelRatioOf(context))
+                        .ceil(),
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Text(
+                        title.title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: foreground,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        [
+                          if (title.year case final year?) '$year',
+                          if (title.format case final format?)
+                            format.replaceAll('_', ' '),
+                          title.provider,
+                        ].join(' · '),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: detail,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  selected
+                      ? Icons.check_circle_rounded
+                      : Icons.chevron_right_rounded,
+                  size: 18,
+                  color: detail,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
