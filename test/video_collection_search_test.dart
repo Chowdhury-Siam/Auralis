@@ -132,7 +132,7 @@ void main() {
       }
 
       checkPanel(0);
-      expect(find.byTooltip('Library collection: All videos'), findsNothing);
+      expect(find.byTooltip('Library collection: Library'), findsNothing);
       await select('History');
       checkPanel(1);
       await showRow('Beta episode');
@@ -155,7 +155,7 @@ void main() {
       expect(tester.takeException(), isNull);
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
-      await select('All videos');
+      await select('Library');
       checkPanel(0);
       expect(data.history, hasLength(2));
       expect(data.positions[beta.id], const Duration(seconds: 12));
