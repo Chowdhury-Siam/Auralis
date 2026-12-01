@@ -44,7 +44,7 @@ void main() {
         await tester.pumpAndSettle();
         final collection = mode == AppInterface.music
             ? 'Show All songs'
-            : 'Show All videos';
+            : 'Show Library';
         expect(find.byTooltip(collection).hitTestable(), findsOneWidget);
         expect(
           find.byTooltip('Telegram · Switch to On this device'),
