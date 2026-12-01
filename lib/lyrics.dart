@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'storage.dart';
 import 'lyrics_translation.dart';
+import 'translation_usage.dart';
 import 'deepl_api.dart';
 import 'media_cache.dart';
 import 'lyrics_added_translation.dart';
@@ -187,12 +188,14 @@ class LyricsRepository extends ChangeNotifier {
     this.localCache,
     this.preferences,
     this.deepL,
+    this.usage,
   }) : _createClient = createClient ?? HttpClient.new;
   final HttpClient Function() _createClient;
   final MediaCache Function()? cache;
   final MediaCache? localCache;
   final AppSettings? preferences;
   final DeepLApi? deepL;
+  final TranslationUsage? usage;
   MediaCache? _cacheFor(Track track) =>
       track.localUri == null ? cache?.call() : localCache ?? cache?.call();
   final _translations = <Object, Lyrics>{};
@@ -248,6 +251,7 @@ class LyricsRepository extends ChangeNotifier {
     cache: cache,
     localCache: localCache,
     deepL: deepL,
+    usage: usage,
   );
   // Legacy API name retained; the default direction now auto-detects any language.
   Future<Lyrics> translateJapanese(
@@ -283,7 +287,7 @@ class LyricsRepository extends ChangeNotifier {
               TranslationDirection.japaneseEnglish,
         )
         .then((result) {
-          if (stillNeeded() && identical(cached(track), source)) {
+          if (stillNeeded()) {
             _translations[key] = result;
             if (_translations.length > 32) {
               _translations.remove(_translations.keys.first);
@@ -549,7 +553,8 @@ class LyricsRepository extends ChangeNotifier {
         !_closed &&
         identical(_pending[key], requestId) &&
         _cacheFor(track)?.directory?.path == scope;
-    Lyrics? superseded() => !_closed && _cacheFor(track)?.directory?.path == scope
+    Lyrics? superseded() =>
+        !_closed && _cacheFor(track)?.directory?.path == scope
         ? cached(track)
         : null;
     final signature = {'track_name': title, 'artist_name': artist};
@@ -749,6 +754,7 @@ class LyricsRepository extends ChangeNotifier {
   }
 
   void clearCacheMemory({required bool includeLyrics}) {
+    _translator.invalidate();
     _translations.clear();
     _translationJobs.clear();
     _translationReaders.clear();
