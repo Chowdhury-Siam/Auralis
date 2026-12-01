@@ -20,6 +20,7 @@ import 'android_audio.dart';
 import 'android_updater.dart';
 import 'data_files.dart';
 import 'deepl_api.dart';
+import 'translation_usage.dart';
 import 'local_media.dart';
 import 'player.dart';
 import 'storage.dart';
@@ -60,6 +61,10 @@ Future<void> main() async {
           ? AndroidSecretVault.deepL(File(p.join(root.path, 'deepl.aesgcm')))
           : SecretVault(File(p.join(root.path, 'deepl.dpapi'))),
     );
+    final translationUsage = TranslationUsage(
+      File(p.join(root.path, 'translation-usage.json')),
+    );
+    await translationUsage.load();
     await deepL.load().catchError((Object _) {
       // The other translators remain available if this vault is unreadable.
     });
@@ -140,6 +145,7 @@ Future<void> main() async {
     Future<void> shutdown() => shutdownFuture ??= () async {
       telegram.onAppBackgrounded();
       deepL.dispose();
+      translationUsage.dispose();
       try {
         await player.flushListeningStats();
         await sync.close();
@@ -205,6 +211,7 @@ Future<void> main() async {
         player: player,
         telegram: telegram,
         deepL: deepL,
+        translationUsage: translationUsage,
         channelMetadata: channelMetadata,
         startupWarning: warning,
         updater: updater,
