@@ -34,6 +34,80 @@ class NavigationTelegram extends TelegramService {
 }
 
 void main() {
+  testWidgets('Most played opens at the highest play count every time', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1920, 850);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final tracks = List.generate(
+      48,
+      (i) => Track(
+        id: '$i',
+        title: 'Song ${i.toString().padLeft(2, '0')}',
+        artist: 'Artist',
+        source: 'Music',
+      ),
+    );
+    final settings = MemorySettings()
+      ..reducedMotion = true
+      ..librarySort = LibrarySort.title
+      ..selectedChannels = [const MusicChat(1, 'Music')];
+    final now = DateTime.now();
+    settings.listening.record(tracks[22], 10 * 60000, 121, now);
+    settings.listening.record(tracks[13], 20 * 60000, 71, now);
+    final player = PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy((_) async => {}),
+      settings,
+    );
+    final telegram = NavigationTelegram(tracks);
+    addTearDown(player.shutdown);
+    addTearDown(telegram.shutdown);
+    await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Library'));
+    await tester.pumpAndSettle();
+
+    final list = find.byKey(
+      const PageStorageKey(('music-collection', 'All songs')),
+    );
+    final scrollable = find.descendant(
+      of: list,
+      matching: find.byType(Scrollable),
+    );
+    ScrollPosition position() =>
+        tester.state<ScrollableState>(scrollable).position;
+    Future<void> selectSort(LibrarySort sort) async {
+      await tester.tap(find.byTooltip('Sort Library'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(sort.label));
+      await tester.pumpAndSettle();
+    }
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      position().jumpTo(position().maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(position().pixels, greaterThan(0));
+      await selectSort(LibrarySort.mostPlayed);
+      expect(position().pixels, 0);
+      final first = find.byKey(const ValueKey('track-title-22'));
+      final second = find.byKey(const ValueKey('track-title-13'));
+      expect(tester.getTopLeft(first).dy, tester.getTopLeft(second).dy);
+      expect(
+        tester.getTopLeft(first).dx,
+        lessThan(tester.getTopLeft(second).dx),
+      );
+      expect(find.text('121 plays · Artist · Music'), findsOneWidget);
+      expect(find.text('71 plays · Artist · Music'), findsOneWidget);
+      position().jumpTo(position().maxScrollExtent);
+      await tester.pumpAndSettle();
+      await selectSort(LibrarySort.title);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final style in AppNavigationStyle.values) {
     testWidgets('navigation gaps reveal and scroll the page: ${style.label}', (
       tester,
@@ -274,11 +348,44 @@ void main() {
     final workspaceLeft = tester.getRect(find.byType(AppSidebar)).right;
     final rightEdge = (workspaceLeft + 1920 + 1480) / 2 - 26;
     final hero = tester.getRect(find.byType(DiscoveryHero));
+    final mix = tester.getRect(find.byKey(const ValueKey('home-daily-mix')));
+    final recent = tester.getRect(
+      find.byKey(const ValueKey('home-recent-tracks')),
+    );
     final statsBounds = tester.getRect(
       find.byKey(const ValueKey('home-live-listening-stats')),
     );
-    expect(statsBounds.left, greaterThan(hero.right));
+    expect(hero.right, rightEdge);
+    expect(mix.left, hero.left);
+    expect(mix.top, greaterThan(hero.bottom));
+    expect(mix.top, recent.top);
+    expect(recent.left, greaterThan(mix.right));
+    expect(statsBounds.left, recent.left);
     expect(statsBounds.right, rightEdge);
+    expect(find.text('Shuffle Daily Mix').hitTestable(), findsOneWidget);
+    expect(find.text('Play Daily Mix').hitTestable(), findsOneWidget);
+
+    for (final width in [1179.0, 1180.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-recent-tracks')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    tester.view.physicalSize = const Size(960, 720);
+    await tester.pumpAndSettle();
+    final compactHero = tester.getRect(find.byType(DiscoveryHero));
+    final compactMix = tester.getRect(
+      find.byKey(const ValueKey('home-daily-mix')),
+    );
+    expect(compactHero.left, compactMix.left);
+    expect(compactHero.right, compactMix.right);
+    expect(compactHero.bottom, lessThan(compactMix.top));
+    expect(find.byKey(const ValueKey('home-recent-tracks')), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(1920, 1080);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Browse'));
     await tester.pumpAndSettle();
     final searchButton = find.byTooltip('Search channels');
