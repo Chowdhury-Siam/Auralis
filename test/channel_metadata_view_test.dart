@@ -27,6 +27,7 @@ class FakeMetadata extends ChannelMetadataRepository {
   FakeMetadata() : super(Directory('unused'));
   final requests = <int, Completer<MetadataMatch>>{};
   final searchedKinds = <MetadataKind>[];
+  List<ChannelTitle> results = [title];
   ChannelTitle? selected;
   @override
   Future<MetadataMatch> identify(int id, String name) =>
@@ -40,7 +41,7 @@ class FakeMetadata extends ChannelMetadataRepository {
     MetadataKind kind = MetadataKind.any,
   }) async {
     searchedKinds.add(kind);
-    return [title];
+    return results;
   }
 
   @override
@@ -154,31 +155,44 @@ void main() {
       await tester.ensureVisible(choose);
       await tester.tap(choose);
       await tester.pumpAndSettle();
-      expect(find.text('Find the correct title'), findsOneWidget);
-      final sourcePicker = find.widgetWithText(ListTile, 'Search in');
+      expect(find.text('Find a title'), findsOneWidget);
+      final sourcePicker = find.byTooltip(
+        'Search in: Automatic · AniList first',
+      );
       await tester.ensureVisible(sourcePicker);
       await tester.tap(sourcePicker);
       await tester.pumpAndSettle();
       final automatic = find.widgetWithText(
-        ListTile,
+        AuralisMenuRow,
         'Automatic · AniList first',
       );
-      expect(tester.widget<ListTile>(automatic.last).selected, isTrue);
-      final films = find.widgetWithText(ListTile, 'Films · Wikipedia');
+      expect(tester.widget<AuralisMenuRow>(automatic).selected, isTrue);
+      final films = find.widgetWithText(AuralisMenuRow, 'Films · Wikipedia');
       await tester.ensureVisible(films);
       await tester.tap(films);
       await tester.pumpAndSettle();
       expect(repository.searchedKinds, [MetadataKind.any, MetadataKind.film]);
-      expect(
-        find.widgetWithText(ListTile, 'Films · Wikipedia'),
-        findsOneWidget,
-      );
+      expect(find.byTooltip('Search in: Films · Wikipedia'), findsOneWidget);
       if (scale == 1) {
-        await tester.tap(find.text('Metadata source'));
+        await tester.tap(find.byTooltip('Metadata source'));
         await tester.pumpAndSettle();
         expect(find.text('Source: AniList'), findsOneWidget);
         await tester.tap(find.widgetWithText(TextButton, 'Close'));
         await tester.pumpAndSettle();
+      } else {
+        final query = find.byKey(const ValueKey('channel-metadata-query'));
+        await tester.enterText(query, 'A new title');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 298);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(query.hitTestable(), findsOneWidget);
+        expect(find.byTooltip('Search titles').hitTestable(), findsOneWidget);
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        expect(repository.searchedKinds.last, MetadataKind.film);
+        expect(repository.searchedKinds.length, 3);
       }
       final candidate = find.byKey(
         const ValueKey(('metadata-candidate', 'AniList:12')),
@@ -187,10 +201,72 @@ void main() {
       await tester.tap(candidate);
       await tester.pumpAndSettle();
       expect(repository.selected, title);
-      expect(find.text('Find the correct title'), findsNothing);
+      expect(find.text('Find a title'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'title picker keeps search controls visible while results scroll',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final repository = FakeMetadata();
+      addTearDown(repository.close);
+      final results = [
+        title,
+        for (var i = 0; i < 15; i++)
+          ChannelTitle(id: 'result-$i', provider: 'AniList', title: 'Title $i'),
+      ];
+      repository.results = results;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChannelMetadataHeader(
+              channelId: -1,
+              channelName: 'Channel name',
+              repository: repository,
+            ),
+          ),
+        ),
+      );
+      repository.requests[-1]!.complete(const MetadataMatch(selected: title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('channel-metadata-choose')));
+      await tester.pumpAndSettle();
+
+      final current = find.byKey(ValueKey(('metadata-candidate', title.key)));
+      expect(
+        find.descendant(
+          of: current,
+          matching: find.byIcon(Icons.check_circle_rounded),
+        ),
+        findsOneWidget,
+      );
+      final last = find.byKey(
+        ValueKey(('metadata-candidate', results.last.key)),
+      );
+      final query = find.byKey(const ValueKey('channel-metadata-query'));
+      final queryTop = tester.getTopLeft(query);
+      expect(last, findsNothing);
+      await tester.scrollUntilVisible(
+        last,
+        160,
+        scrollable: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(query.hitTestable()), queryTop);
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      expect(repository.selected, results.last);
+    },
+  );
 
   testWidgets('desktop banner blends across its edge at 125% scaling', (
     tester,
