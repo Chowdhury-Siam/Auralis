@@ -52,7 +52,7 @@ class TelegramStreamProxy {
   final Future<void> Function(int fileId)? cancelPreload;
   static const _videoWindow = 8 * 1024 * 1024;
   final Future<void> Function(int fileId)? releaseAudio;
-  Future<void>? _cleanup;
+  final _fileCleanups = <int, Future<void>>{};
   HttpServer? _server;
   Future<void>? _starting;
   Future<void>? _interruption;
@@ -98,7 +98,14 @@ class TelegramStreamProxy {
     } else {
       unawaited(preload(null));
     }
-    await _stopDownloads();
+    final cleanup = _stopDownloads();
+    // Video has a separate disk cache, and cleanup for an unrelated TDLib
+    // file does not need to hold up the first read of the new episode.
+    if (videoCache == null) {
+      await cleanup;
+    } else {
+      await _fileCleanups[track.fileId];
+    }
     if (_closing || generation != _sourceGeneration) {
       throw StateError('Playback request superseded');
     }
@@ -155,18 +162,19 @@ class TelegramStreamProxy {
     final cacheKey = _preloadCacheKey;
     final generation = ++_preloadGeneration;
     final pending = _preloadWork;
+    final cleanup = release == null
+        ? null
+        : _releaseBuffer(release, after: pending);
     bool current(int fileId) =>
         generation == _preloadGeneration && !_closing && !isStreaming(fileId);
     late final Future<void> work;
     work =
         () async {
           await pending;
-          if (release != null &&
-              !isStreaming(release) &&
-              !isPreloading(release)) {
-            await _releaseFile(release);
-          }
+          await cleanup;
           if (id == null || !current(id)) return;
+          await _fileCleanups[id];
+          if (!current(id)) return;
           try {
             if (_preloadPaused) {
               if (cancelPreload case final cancel?) {
@@ -544,22 +552,23 @@ class TelegramStreamProxy {
     final files = _tracks.values.map((t) => t.fileId).whereType<int>().toSet();
     _tracks.clear();
     _cancelRanges();
-    // New sources wait for earlier cleanup, including a quick replay of the
-    // same file. A late delete must never remove a new playback buffer.
-    late final Future<void> cleanup;
-    cleanup = (_cleanup ?? Future<void>.value())
-        .then((_) async {
-          for (final id in files) {
-            if (!isPreloading(id)) await _releaseFile(id);
-          }
-        })
-        .whenComplete(() {
-          // Keep only pending work. Retaining a completed future also retains its
-          // originating zone, which may already have stopped running during tests.
-          if (identical(_cleanup, cleanup)) _cleanup = null;
-        });
-    return _cleanup = cleanup;
+    for (final id in files) {
+      if (!isPreloading(id)) _releaseBuffer(id);
+    }
+    return Future.wait<void>(_fileCleanups.values);
   }
+
+  Future<void> _releaseBuffer(int id, {Future<void>? after}) =>
+      _fileCleanups[id] ??= _releaseBufferAfter(id, after);
+
+  Future<void> _releaseBufferAfter(int id, Future<void>? after) =>
+      (after ?? Future<void>.value())
+          .then((_) async {
+            if (!isStreaming(id) && !isPreloading(id)) await _releaseFile(id);
+          })
+          .whenComplete(() {
+            _fileCleanups.remove(id);
+          });
 
   Future<void> _releaseFile(int id) async {
     if (releaseAudio case final release?) {
