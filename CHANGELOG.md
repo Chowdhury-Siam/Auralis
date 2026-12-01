@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.322
+
+- Choose seasons, movies, and other videos from a compact dropdown in the Video Library.
+
 ## 0.1.321
 
 - Label the movie selector Movie, with numbers when several movies are available.
