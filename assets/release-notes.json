@@ -1,6 +1,22 @@
 {
-  "current": "0.1.308",
+  "current": "0.1.310",
   "releases": [
+    {
+      "version": "0.1.310",
+      "changes": [
+        "Give Music Home a full-width mix banner, clearer playback buttons, and aligned Daily Mix, recent tracks, and listening stats on desktop.",
+        "Reuse the daily shuffle until the date or library changes, and decode Home cover art at the size it needs for the screen.",
+        "Fix the Windows test for updating lyrics in an existing Telegram post by checking the native file path."
+      ]
+    },
+    {
+      "version": "0.1.309",
+      "changes": [
+        "Place the track and artist ranking controls side by side in wide Listening stats layouts and give them room to wrap on smaller screens.",
+        "Start Library’s Most played sort at the top and show each song’s recorded play count.",
+        "Group artist names consistently across both rankings and clarify when the dated timeline differs from the all-time totals."
+      ]
+    },
     {
       "version": "0.1.308",
       "changes": [
