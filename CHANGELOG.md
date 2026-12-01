@@ -1,5 +1,16 @@
 # Auralis changes
 
+## 0.1.312
+
+- Use the same individual song cards across All songs, artist pages, Favorites, playlists, and Recently played in Music Library.
+
+## 0.1.311
+
+- Keep lyrics already in the target language and send only the text that needs translation to Google Translate, MyMemory, and DeepL API.
+- Reuse repeated lines and cached translations, resume incomplete work, and preserve lyric timestamps.
+- Copy only text that needs translation to DeepL in the browser and match the pasted result to the original lyrics.
+- Show submitted characters and successful translations for each provider and DeepL API key.
+
 ## 0.1.310
 
 - Give Music Home a full-width mix banner, clearer playback buttons, and aligned Daily Mix, recent tracks, and listening stats on desktop.
