@@ -737,12 +737,30 @@ void main() {
         await fixture.native.seek(const Duration(seconds: 6));
         await tester.pumpAndSettle();
         expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
+        var stops = 0;
+        fixture.native.beforeStop = () => stops++;
+        fixture.native.startOnOpen = false;
+        final preview = find.byKey(const ValueKey('video-opening-preview'));
         await tester.tap(find.byTooltip('Next video'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 750));
         expect(fixture.native.opened.last.uri, 'http://127.0.0.1/video/32');
+        expect(stops, 0);
+        expect(preview, findsNothing);
+        fixture.native.startPlayback();
+        await tester.pumpAndSettle();
+        expect(preview, findsNothing);
         await fixture.native.seek(const Duration(seconds: 3));
         await tester.pumpAndSettle();
         expect(fixture.proxy.preloads.last, (33, const Duration(minutes: 2)));
+
+        await tester.tap(find.byTooltip('Previous video'));
+        await tester.pump();
+        expect(preview, findsNothing);
+        await tester.pump(const Duration(milliseconds: 900));
+        expect(preview, findsOneWidget);
+        fixture.native.startPlayback();
+        await tester.pumpAndSettle();
+        expect(preview, findsNothing);
       } finally {
         await fixture.close(tester);
       }
@@ -2341,6 +2359,18 @@ void main() {
         expect(native.properties['slang'], 'en,eng,english');
 
         final pauseButton = find.byTooltip('Pause video');
+        final transport = find.byKey(const ValueKey('video-transport'));
+        final previous = find.byTooltip('Previous video');
+        final next = find.byTooltip('Next video');
+        for (final button in [previous, pauseButton, next]) {
+          expect(
+            find.descendant(of: transport, matching: button),
+            findsOneWidget,
+          );
+          expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
+          expect(tester.getCenter(button).dy, tester.getCenter(transport).dy);
+        }
+        expect(tester.getCenter(pauseButton), tester.getCenter(transport));
         final spinner = find.byWidgetPredicate(
           (widget) =>
               widget is CircularProgressIndicator &&
