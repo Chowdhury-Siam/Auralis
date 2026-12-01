@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:auralis/app.dart';
+import 'package:auralis/library_widgets.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
@@ -77,12 +78,27 @@ void main() {
       await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
       await tester.pumpAndSettle();
 
-      void checkRows() {
+      void checkRows({bool cards = false}) {
         var count = 0;
         for (final track in tracks) {
           final title = find.byKey(ValueKey('track-title-${track.id}'));
           if (title.evaluate().isEmpty) continue;
           final row = find.ancestor(of: title, matching: find.byType(ListTile));
+          if (cards) {
+            final song = find.ancestor(
+              of: row,
+              matching: find.byType(MusicLibraryRow),
+            );
+            final material = tester.widget<Material>(
+              find.descendant(of: song, matching: find.byType(Material)).first,
+            );
+            final colors = Theme.of(tester.element(song)).colorScheme;
+            expect(material.color, colors.surfaceContainer);
+            expect(
+              (material.shape! as RoundedRectangleBorder).side,
+              isNot(BorderSide.none),
+            );
+          }
           final tile = tester.widget<ListTile>(row);
           expect(tile.onTap, isNotNull);
           expect(tile.trailing, isA<IconButton>());
@@ -144,7 +160,7 @@ void main() {
       await tester.tap(find.byTooltip('Library').first);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Search Library'), findsOneWidget);
-      checkRows();
+      checkRows(cards: true);
       await tapVisible(actions);
       await tapVisible(find.byKey(const ValueKey('media-action-next')));
       expect(player.queue, [tracks.first, tracks.first]);
