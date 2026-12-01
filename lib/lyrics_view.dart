@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart' show Wakelock;
 
 import 'app_popups.dart';
-import 'preference_widgets.dart';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -207,6 +206,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     widget.player.settings.translationFirst,
     widget.player.settings.translationFallback,
     widget.player.settings.translationDirection,
+    widget.repository.selectedDeepLKeyId,
   );
 
   void _repositoryChanged() {
@@ -643,9 +643,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                 content: Text(
                   'Translate with ${widget.player.settings.translationFirst.label}'
                   '${widget.player.settings.translationFallback == null ? '' : ', then ${widget.player.settings.translationFallback!.label}'}. '
-                  'Lyric text is sent to these services. No API key is needed. '
-                  'MyMemory has a daily limit. Translations are cached on this device; '
-                  'machine translation may miss a song’s meaning.',
+                  'Lyric text is sent to these services. Translations are cached on this device.',
                 ),
                 actions: [
                   TextButton(
@@ -699,48 +697,29 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         generation == _generation &&
         identical(source, _lyrics) &&
         identical(track, widget.player.current);
-    var direction = 'auto/en';
     final selected = await showAuralisDialog<String>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) => AuralisDialog(
-          title: const Text('Translate with DeepL'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Copy the original lyrics, including available timestamps, and open DeepL in your browser. '
-                'Paste the lyrics there to translate. Then use Add translation here to paste the result '
-                'alongside the original and optionally save both in the song metadata. No API key is needed.',
-              ),
-              const SizedBox(height: 16),
-              PreferenceChoice<String>(
-                title: 'Translation direction',
-                value: direction,
-                values: const ['auto/en', 'en/ja'],
-                label: (value) => value == 'auto/en'
-                    ? 'Any language → English'
-                    : 'English → Japanese',
-                onSelected: (value) => update(() => direction = value),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, 'add-translation'),
-              child: const Text('Add translation'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, direction),
-              child: const Text('Copy lyrics & open DeepL'),
-            ),
-          ],
+      builder: (context) => AuralisDialog(
+        title: const Text('Translate with DeepL'),
+        content: const Text(
+          'Copy the original lyrics, including available timestamps, and open DeepL in your browser. '
+          'Choose your translation languages and paste the lyrics there. Then use Add translation here '
+          'to paste the result alongside the original.',
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'add-translation'),
+            child: const Text('Add translation'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'open'),
+            child: const Text('Copy lyrics & open DeepL'),
+          ),
+        ],
       ),
     );
     if (selected == null || !active()) return;
@@ -753,10 +732,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       final text = source.timestampedText;
       await Clipboard.setData(ClipboardData(text: text));
       if (!active()) return;
-      final url = selected == 'en/ja'
-          ? 'https://www.deepl.com/en/translator/l/en/ja'
-          : 'https://www.deepl.com/en/translator/l/auto/en';
-      await widget.openLink(url);
+      await widget.openLink('https://www.deepl.com/en/translator');
       if (!mounted || !active()) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
