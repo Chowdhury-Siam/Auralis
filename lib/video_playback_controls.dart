@@ -71,9 +71,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   _DragMode? _drag;
   String? _feedback;
   IconData? _feedbackIcon;
-  static const _playButtonSize = 64.0;
+  static const _playButtonSize = 56.0;
   static const _skipButtonSize = 48.0;
-  static const _transportGap = 12.0;
+  static const _transportPadding = 4.0;
+  static const _transportHeight = _playButtonSize + 2 * _transportPadding;
   DateTime? _lastZoomUpdate;
   VideoSkipSegment? _lastSegment;
   bool _skippingSegment = false;
@@ -810,41 +811,76 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     );
   }
 
-  Widget _transport() => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      _button(
-        'Previous video',
-        Icons.skip_previous_rounded,
-        session._index > 0 ? () => session._step(-1) : null,
-        size: _skipButtonSize,
-      ),
-      const SizedBox(width: _transportGap),
-      _button(
-        _playing ? 'Pause video' : 'Play video',
-        _buffering
-            ? null
-            : _playing
-            ? Icons.pause_rounded
-            : Icons.play_arrow_rounded,
-        session._loading || session._error != null
-            ? null
-            : session._togglePlayback,
-        selected: true,
-        size: _playButtonSize,
-      ),
-      const SizedBox(width: _transportGap),
-      _button(
-        'Next video',
-        Icons.skip_next_rounded,
+  Widget _transport() {
+    Widget stepButton(String label, IconData icon, int step, bool enabled) =>
+        IconButton(
+          tooltip: label,
+          onPressed: enabled
+              ? () => unawaited(_perform(() => session._step(step)))
+              : null,
+          style: IconButton.styleFrom(
+            foregroundColor: Colors.white,
+            disabledForegroundColor: Colors.white38,
+            fixedSize: const Size.square(_skipButtonSize),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+          ),
+          icon: Icon(icon, size: 24),
+        );
+    final transparent = session._data.transparentControls;
+    final canGoNext =
         session._index + 1 < session._queue.length ||
-                (session._shuffle && session._queue.length > 1)
-            ? () => session._step(1)
-            : null,
-        size: _skipButtonSize,
+        (session._shuffle && session._queue.length > 1);
+    return Material(
+      key: const ValueKey('video-transport'),
+      color: transparent ? Colors.transparent : const Color(0xD91B1920),
+      shape: StadiumBorder(
+        side: transparent
+            ? BorderSide.none
+            : const BorderSide(color: Colors.white24),
       ),
-    ],
-  );
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 8,
+          vertical: _transportPadding,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            stepButton(
+              'Previous video',
+              Icons.skip_previous_rounded,
+              -1,
+              session._index > 0,
+            ),
+            IconButton.filled(
+              tooltip: _playing ? 'Pause video' : 'Play video',
+              onPressed: session._loading || session._error != null
+                  ? null
+                  : () => unawaited(_perform(session._togglePlayback)),
+              style: IconButton.styleFrom(
+                backgroundColor: colors.primary,
+                disabledBackgroundColor: colors.primary,
+                foregroundColor: colors.onPrimary,
+                fixedSize: const Size.square(_playButtonSize),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.standard,
+              ),
+              icon: _buffering
+                  ? const SizedBox.shrink()
+                  : Icon(
+                      _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 32,
+                    ),
+            ),
+            stepButton('Next video', Icons.skip_next_rounded, 1, canGoNext),
+          ],
+        ),
+      ),
+    );
+  }
 
   List<Widget> _zone(VideoControlZone zone, bool wide) => [
     for (final control in session._data.controls(zone, wide: wide))
@@ -1146,7 +1182,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     final top = math.max(64.0, MediaQuery.paddingOf(context).top + 54);
     // The band above the central controls also leaves the drawer and skip
     // prompt clear. Fit the meter into that band on short landscape screens.
-    final height = viewport.height / 2 - top - _playButtonSize / 2 - 6;
+    final height = viewport.height / 2 - top - _transportHeight / 2 - 6;
     if (height < 28) return const SizedBox.shrink();
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
@@ -1554,11 +1590,14 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                     ),
                   ),
                 if (_buffering)
-                  const IgnorePointer(
+                  IgnorePointer(
                     child: Center(
                       child: SizedBox.square(
                         dimension: 28,
                         child: CircularProgressIndicator(
+                          color: _visible && !session._locked
+                              ? colors.onPrimary
+                              : null,
                           strokeWidth: 3,
                           semanticsLabel: 'Loading video',
                         ),
