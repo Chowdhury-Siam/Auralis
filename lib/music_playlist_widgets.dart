@@ -355,6 +355,7 @@ class PlaylistCardMenu extends StatelessWidget {
       itemBuilder: (_) => [
         const PopupMenuItem(
           value: 'photo',
+          padding: EdgeInsets.zero,
           child: AuralisMenuRow(
             title: 'Change playlist photo',
             icon: Icons.add_photo_alternate_outlined,
@@ -363,6 +364,7 @@ class PlaylistCardMenu extends StatelessWidget {
         if (hasPhoto)
           const PopupMenuItem(
             value: 'reset',
+            padding: EdgeInsets.zero,
             child: AuralisMenuRow(
               title: 'Reset photo',
               icon: Icons.restart_alt_rounded,
@@ -370,10 +372,12 @@ class PlaylistCardMenu extends StatelessWidget {
           ),
         const PopupMenuItem(
           value: 'rename',
+          padding: EdgeInsets.zero,
           child: AuralisMenuRow(title: 'Rename', icon: Icons.edit_outlined),
         ),
         const PopupMenuItem(
           value: 'remove',
+          padding: EdgeInsets.zero,
           child: AuralisMenuRow(
             title: 'Remove',
             icon: Icons.delete_outline_rounded,
