@@ -1002,12 +1002,14 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
           title: title,
           subtitle: subtitle,
           enabled: enabled,
-          compact: true,
           trailing: alternate
               ? IconButton(
                   tooltip: 'Search by song name or artist',
                   onPressed: openAlternate,
-                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(40, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   icon: const Icon(Icons.tune_rounded, size: 18),
                 )
               : null,
