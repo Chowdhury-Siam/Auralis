@@ -21,7 +21,7 @@ enum LocalMediaView {
   albums('Albums'),
   artists('Artists'),
   genres('Genres'),
-  videos('All videos'),
+  videos('Library'),
   history('History'),
   favorites('Favorites'),
   folders('Folders');
