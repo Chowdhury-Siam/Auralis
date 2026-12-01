@@ -28,7 +28,7 @@ class ChannelMetadataHeader extends StatefulWidget {
   final VoidCallback? onSelectionChanged;
   final List<VideoChannelEdition> editions;
   final VideoChannelEdition? edition;
-  final ValueChanged<VideoChannelEdition?>? onEditionSelected;
+  final ValueChanged<VideoChannelEdition>? onEditionSelected;
   @override
   State<ChannelMetadataHeader> createState() => _ChannelMetadataHeaderState();
 }
@@ -167,17 +167,14 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                           spacing: 8,
                           runSpacing: 6,
                           children: [
-                            for (final option in <VideoChannelEdition?>[
-                              null,
-                              ...widget.editions,
-                            ])
+                            for (final option in widget.editions)
                               ChoiceChip(
                                 label: Text(
-                                  option?.label ?? 'All videos',
+                                  option.label,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                selected: option?.key == edition?.key,
+                                selected: option.key == edition?.key,
                                 onSelected: (_) =>
                                     widget.onEditionSelected?.call(option),
                               ),
