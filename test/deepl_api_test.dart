@@ -5,6 +5,7 @@ import 'package:auralis/app.dart';
 import 'package:auralis/deepl_api.dart';
 import 'package:auralis/lyrics.dart';
 import 'package:auralis/lyrics_translation.dart';
+import 'package:auralis/media_cache.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
@@ -108,7 +109,12 @@ void main() {
       'show_billed_characters': true,
     });
     expect(api.keys.map((key) => key.deviceCharacters), [0, 3]);
-    expect(api.keys.map((key) => key.quota!.used), [1600, 10800]);
+    expect(api.keys.last.counts, (
+      submittedCharacters: 4,
+      requests: 1,
+      translatedSegments: 1,
+    ));
+    expect(api.keys.map((key) => key.quota!.used), [1600, 10803]);
     await api.refreshUsage();
     expect(api.keys.map((key) => key.quota!.used), [1800, 11000]);
     expect(
@@ -123,8 +129,123 @@ void main() {
     expect(restarted.selectedId, workId);
     expect(restarted.keys.map((key) => key.label), ['Personal', 'Project']);
     expect(restarted.keys.map((key) => key.deviceCharacters), [0, 3]);
+    expect(restarted.keys.last.counts, api.keys.last.counts);
     await restarted.remove(workId);
     expect(restarted.selectedId, personalId);
+  });
+
+  test(
+    'DeepL skips target text and protects English even in the context field',
+    () async {
+      final client = DeepLClient([
+        usage(0),
+        translations(['In my dreams', 'I will be there']),
+      ]);
+      final api = DeepLApi(MemoryVault(), createClient: () => client);
+      addTearDown(api.dispose);
+      await api.add('Personal', personal);
+      final translator = LyricsTranslator(deepL: api);
+      addTearDown(translator.close);
+      final source = Lyrics.parse(
+        '[00:01]夢の中で Never give up! そばにいる\n[00:02]I will always love you',
+      );
+      final result = await translator.translate(
+        track,
+        source,
+        active: () => true,
+        first: TranslationSource.deepL,
+        fallback: null,
+      );
+      final body = client.calls.singleWhere((call) => call.post).request.json;
+      expect(body['text'], ['夢の中で', 'そばにいる']);
+      final context = body['context'] as String;
+      expect(context, contains('夢の中で'));
+      expect(context, isNot(contains('Never give up')));
+      expect(context, isNot(contains('I will always love you')));
+      expect(
+        result.lines.first.text,
+        endsWith('In my dreams Never give up! I will be there'),
+      );
+      expect(result.lines.last.text, 'I will always love you');
+      final billed = '夢の中でそばにいる'.runes.length;
+      expect(api.keys.single.deviceCharacters, billed);
+      expect(
+        api.keys.single.counts.submittedCharacters,
+        billed + context.runes.length,
+      );
+      expect(api.keys.single.counts.translatedSegments, 2);
+    },
+  );
+
+  test(
+    'known quota and HTTP 429 stop new DeepL requests for the active key',
+    () async {
+      final client = DeepLClient([
+        usage(0, limit: 2),
+        usage(0, limit: 100),
+        Response([], statusCode: 429),
+        translations(['Translated']),
+      ]);
+      final api = DeepLApi(MemoryVault(), createClient: () => client);
+      addTearDown(api.dispose);
+      await api.add('Small', personal);
+      await api.add('Project', work);
+      Future<List<String>> translate(List<String> text) => api.translate(
+        text,
+        TranslationDirection.japaneseEnglish,
+        active: () => true,
+      );
+      final failure = throwsA(isA<DeepLApiFailure>());
+      await expectLater(translate(['三文字']), failure);
+      expect(client.calls.length, 2);
+      await expectLater(translate(['歌']), failure);
+      await expectLater(translate(['夢']), failure);
+      expect(client.calls.length, 3);
+      expect(api.keys.first.counts.requests, 1);
+      expect(api.keys.first.counts.submittedCharacters, 1);
+      expect(api.keys.first.counts.translatedSegments, 0);
+      await api.select(api.keys.last.id);
+      expect(await translate(['夢']), ['Translated']);
+      expect(api.keys.last.counts.translatedSegments, 1);
+    },
+  );
+
+  test('partial results survive a provider failure and retry sends only the remaining line', () async {
+    final cache = MediaCache(
+      await Directory.systemTemp.createTemp('auralis-partial-'),
+    );
+    addTearDown(() => cache.directory!.delete(recursive: true));
+    final lyrics = Lyrics.parse(
+      [for (var i = 0; i < 51; i++) '[00:${i.toString().padLeft(2, '0')}]歌$i']
+          .join('\n'),
+    );
+    final client = DeepLClient([
+      usage(0),
+      translations([for (var i = 0; i < 50; i++) 'Song $i']),
+      Response([], statusCode: 503),
+      translations(['Song 50']),
+    ]);
+    final api = DeepLApi(MemoryVault(), createClient: () => client);
+    addTearDown(api.dispose);
+    final translator = LyricsTranslator(deepL: api, cache: () => cache);
+    addTearDown(translator.close);
+    await api.add('Personal', personal);
+    Future<Lyrics> translate() => translator.translate(
+      track,
+      lyrics,
+      active: () => true,
+      first: TranslationSource.deepL,
+      fallback: null,
+    );
+    await expectLater(translate(), throwsA(isA<TranslationFailure>()));
+    final result = await translate();
+    expect(result.lines.last.text, '歌50\nSong 50');
+    expect(
+      client.calls
+          .where((call) => call.post)
+          .map((call) => (call.request.json['text'] as List).length),
+      [50, 1, 1],
+    );
   });
 
   test(
