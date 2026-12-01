@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:auralis/lyrics.dart';
+import 'package:auralis/lyric_translation_plan.dart';
+import 'package:auralis/translation_usage.dart';
 import 'package:auralis/lyrics_translation.dart';
 import 'package:auralis/media_cache.dart';
 import 'package:auralis/models.dart';
@@ -53,7 +55,153 @@ class PendingTranslation extends Client {
 }
 
 void main() {
-  for (final provider in [TranslationSource.google, TranslationSource.myMemory]) {
+  test('filters target lines and phrases while retaining lyric structure', () async {
+    final source = const Lyrics('', [
+      LyricLine(Duration(seconds: 1), '君の声が聞こえる'),
+      LyricLine(Duration(seconds: 2), '  I will always love you!  '),
+      LyricLine(Duration(seconds: 3), '夢の中で会いたい, Never give up!'),
+      LyricLine(Duration(seconds: 4), ''),
+      LyricLine(Duration(seconds: 5), '[Chorus]'),
+      LyricLine(Duration(seconds: 6), '[00:06.002] ♪'),
+      LyricLine(Duration(seconds: 7), '君の声が聞こえる\nNever give up!'),
+      LyricLine(Duration(seconds: 8), 'Kimi no koe ga kikoeru'),
+    ]);
+    const query = '君の声が聞こえる\n夢の中で会いたい,\nKimi no koe ga kikoeru';
+    final client = Client([
+      google(
+        'I hear your voice\nI want to see you in my dreams,\nI can hear you',
+      ),
+    ]);
+    final dir = await Directory.systemTemp.createTemp(
+      'auralis-translation-usage-',
+    );
+    final usage = TranslationUsage(File('${dir.path}/usage.json'));
+    final translator = LyricsTranslator(
+      createClient: () => client,
+      usage: usage,
+    );
+    addTearDown(() async {
+      translator.close();
+      usage.dispose();
+      await dir.delete(recursive: true);
+    });
+    final result = await translator.translate(
+      track,
+      source,
+      active: () => true,
+    );
+    expect(client.requests.single.queryParameters['q'], query);
+    expect(
+      result.lines.map((line) => line.time),
+      source.lines.map((line) => line.time),
+    );
+    expect(result.lines.map((line) => line.text), [
+      '君の声が聞こえる\nI hear your voice',
+      source.lines[1].text,
+      '${source.lines[2].text}\nI want to see you in my dreams, Never give up!',
+      '',
+      '[Chorus]',
+      '[00:06.002] ♪',
+      '君の声が聞こえる\nI hear your voice\nNever give up!',
+      'Kimi no koe ga kikoeru\nI can hear you',
+    ]);
+    final restarted = TranslationUsage(usage.file);
+    addTearDown(restarted.dispose);
+    await restarted.load();
+    expect(restarted[TranslationSource.google], (
+      submittedCharacters: query.runes.length,
+      requests: 1,
+      translatedSegments: 3,
+    ));
+    expect(restarted[TranslationSource.myMemory], emptyTranslationCounts);
+  });
+
+  test(
+    'Japanese-target plans preserve Japanese and protect it in mixed lines',
+    () async {
+      final source = Lyrics.parse(
+        '[00:01]こんにちは\n[00:02]君へ Hello!\n[00:03]Good morning',
+      );
+      final client = Client([google('やあ！\nおはよう')]);
+      final translator = LyricsTranslator(createClient: () => client);
+      addTearDown(translator.close);
+      final result = await translator.translate(
+        track,
+        source,
+        direction: TranslationDirection.englishJapanese,
+        active: () => true,
+      );
+      expect(
+        client.requests.single.queryParameters['q'],
+        'Hello!\nGood morning',
+      );
+      expect(result.lines[0].text, 'こんにちは');
+      expect(result.lines[1].text, '君へ Hello!\n君へ やあ！');
+    },
+  );
+
+  test(
+    'identical simultaneous work shares the request across active readers',
+    () async {
+      final client = PendingTranslation();
+      final translator = LyricsTranslator(createClient: () => client);
+      addTearDown(translator.close);
+      final source = Lyrics.parse('[00:01]明日も歩きます。\n[00:02]Never give up');
+      var firstActive = true;
+      final first = translator.translate(
+        track,
+        source,
+        active: () => firstActive,
+      );
+      final second = translator.translate(
+        track,
+        Lyrics.parse(source.timestampedText),
+        active: () => true,
+      );
+      firstActive = false;
+      client.pending.complete(Request(google('I will walk again tomorrow.')));
+      final results = await Future.wait([first, second]);
+      expect(results.first.plain, results.last.plain);
+      expect(client.requests.single.queryParameters['q'], '明日も歩きます。');
+    },
+  );
+
+  test(
+    'browser filtered copy restores skipped lines and repeated timestamps',
+    () {
+      final source = Lyrics.parse(
+        '[00:01]夢を見た\n[00:03]Keep me in your memories\n[00:05]夢を見た\n[00:07]',
+      );
+      final plan = LyricTranslationPlan(
+        source,
+        TranslationDirection.japaneseEnglish,
+      );
+      expect(plan.pieces.map((piece) => piece.text), ['夢を見た']);
+      expect(plan.modifiesClipboard, isTrue);
+      final expanded = Lyrics.parse(
+        plan.expandBrowserResult(source, 'I had a dream.'),
+      );
+      expect(
+        expanded.lines.map((line) => line.time),
+        source.lines.map((line) => line.time),
+      );
+      expect(expanded.lines.map((line) => line.text), [
+        'I had a dream.',
+        'Keep me in your memories',
+        'I had a dream.',
+        '',
+      ]);
+      expect(
+        () => plan.expandBrowserResult(source, 'Two\nlines'),
+        throwsFormatException,
+      );
+    },
+  );
+
+  for (final provider in [
+    TranslationSource.google,
+    TranslationSource.myMemory,
+  ]) {
     for (final (language, words) in [
       ('Spanish', 'Hola mundo'),
       ('French', 'Bonjour le monde'),
@@ -114,20 +262,17 @@ void main() {
     'English-only auto-detection does not duplicate original lyrics',
     () async {
       final source = Lyrics.parse('[00:01]Good morning\n[00:02]Good night');
-      final client = Client([google('Good morning\nGood night')]);
+      final client = Client([]);
       final translator = LyricsTranslator(createClient: () => client);
       addTearDown(translator.close);
-      expect(
-        LyricsTranslator.supports(source),
-        isTrue,
-        reason: 'ASCII alone cannot distinguish English from other languages',
-      );
+      expect(LyricsTranslator.supports(source), isFalse);
       final translated = await translator.translate(
         track,
         source,
         active: () => true,
       );
-      expect(translated.plain, source.plain);
+      expect(translated, same(source));
+      expect(client.requests, isEmpty);
       expect(source.lines.first.text, 'Good morning');
     },
   );
@@ -195,11 +340,50 @@ void main() {
     },
   );
 
+  test('existing valid translations are reused without showing old target rewrites', () async {
+    final disk = MediaCache(
+      await Directory.systemTemp.createTemp('auralis-legacy-smart-'),
+    );
+    addTearDown(() => disk.directory!.delete(recursive: true));
+    final source = Lyrics.parse('[00:01]星が落ちる\n[00:02]Never give up');
+    final fingerprint = sha256.convert(
+      utf8.encode(
+        jsonEncode([
+          'free-auto-en-v2',
+          source.plain,
+          for (final line in source.lines)
+            [line.time.inMilliseconds, line.text],
+        ]),
+      ),
+    );
+    await disk.write(
+      track,
+      'translation-en-$fingerprint',
+      utf8.encode(jsonEncode(['A star falls', 'Do not surrender'])),
+    );
+    final client = Client([]);
+    final translator = LyricsTranslator(
+      createClient: () => client,
+      cache: () => disk,
+    );
+    addTearDown(translator.close);
+    final translated = await translator.translate(
+      track,
+      source,
+      active: () => true,
+    );
+    expect(translated.lines.map((line) => line.text), [
+      '星が落ちる\nA star falls',
+      'Never give up',
+    ]);
+    expect(client.requests, isEmpty);
+  });
+
   test('bilingual lyrics keep timestamps, breaks, English and deduplicated choruses; restart is offline', () async {
     final dir = await Directory.systemTemp.createTemp('auralis-translation-');
     var disk = MediaCache(Directory('${dir.path}/alice'));
     final client = Client([
-      google('It is sunny today.\nI will walk tomorrow.\nGood night'),
+      google('It is sunny today.\nI will walk tomorrow.'),
     ]);
     final translator = LyricsTranslator(
       createClient: () => client,
@@ -225,10 +409,7 @@ void main() {
     expect(result.lines[4].text, 'Good night');
     expect(japanese.lines.first.text, '今日は晴れです。');
     expect(client.requests.single.host, 'translate.googleapis.com');
-    expect(
-      client.requests.single.queryParameters['q'],
-      '今日は晴れです。\n明日も歩きます。\nGood night',
-    );
+    expect(client.requests.single.queryParameters['q'], '今日は晴れです。\n明日も歩きます。');
     expect(client.requests.single.queryParameters['sl'], 'auto');
     expect(client.requests.single.queryParameters['tl'], 'en');
     expect(client.requests.single.queryParameters.keys.toSet(), {
@@ -296,9 +477,7 @@ void main() {
     '429 falls back to documented no-key API and decodes entities',
     () async {
       final googleClient = Client([Response([], statusCode: 429)]);
-      final fallback = Client([
-        myMemory('It&#39;s sunny.\nWalk &amp; smile.\nGood night'),
-      ]);
+      final fallback = Client([myMemory('It&#39;s sunny.\nWalk &amp; smile.')]);
       final clients = [googleClient, fallback];
       final translator = LyricsTranslator(
         createClient: () => clients.removeAt(0),
@@ -325,9 +504,9 @@ void main() {
   test('quota failures never cache an error or replace originals', () async {
     final dir = await Directory.systemTemp.createTemp('auralis-quota-');
     final clients = [
-      Client([Response([], statusCode: 429)]),
+      Client([Response([], statusCode: 503)]),
       Client([myMemory('LIMIT', quota: true)]),
-      Client([google('First\nSecond\nGood night')]),
+      Client([google('First\nSecond')]),
     ];
     final translator = LyricsTranslator(
       createClient: () => clients.removeAt(0),
