@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:auralis/app.dart';
 import 'package:auralis/deepl_api.dart';
+import 'package:auralis/deepl_settings_view.dart';
 import 'package:auralis/lyrics.dart';
 import 'package:auralis/lyrics_translation.dart';
 import 'package:auralis/media_cache.dart';
@@ -357,6 +358,7 @@ void main() {
       await tester.ensureVisible(find.text('DeepL API keys'));
       await tester.tap(find.text('DeepL API keys'));
       await tester.pumpAndSettle();
+      expect(find.text('Add your first API key'), findsOneWidget);
       await tester.tap(find.text('Add key'));
       await tester.pumpAndSettle();
       final fields = find.byType(TextField);
@@ -380,6 +382,77 @@ void main() {
       );
       await tester.pumpWidget(const SizedBox.shrink());
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DeepL settings center their cards and keep key switching and removal reachable',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final http = DeepLClient([
+        usage(800),
+        usage(2400),
+        usage(900),
+        usage(2500),
+      ]);
+      final api = DeepLApi(MemoryVault(), createClient: () => http);
+      addTearDown(api.dispose);
+      await api.add('Personal', personal);
+      await api.add('Project', work);
+      final personalId = api.keys.first.id;
+      final projectId = api.keys.last.id;
+      await tester.pumpWidget(MaterialApp(home: DeepLSettingsView(api: api)));
+      await tester.pumpAndSettle();
+      final header = tester.getRect(
+        find.byKey(const ValueKey('deepl-page-header')),
+      );
+      expect(header.center.dx, 640);
+      expect(header.width, lessThan(960));
+      final personalCard = find.byKey(ValueKey(('deepl-key-card', personalId)));
+      final account = find.descendant(
+        of: personalCard,
+        matching: find.text('Account quota'),
+      );
+      final device = find.descendant(
+        of: personalCard,
+        matching: find.text('Usage on this device'),
+      );
+      expect(tester.getTopLeft(account).dy, tester.getTopLeft(device).dy);
+      expect(
+        tester.getTopLeft(account).dx,
+        lessThan(tester.getTopLeft(device).dx),
+      );
+
+      final useKey = find.widgetWithText(FilledButton, 'Use key');
+      await Scrollable.ensureVisible(tester.element(useKey), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(useKey);
+      await tester.pumpAndSettle();
+      expect(api.selectedId, projectId);
+      final remove = find.byTooltip('Remove Personal');
+      await Scrollable.ensureVisible(tester.element(remove), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove key'));
+      await tester.pumpAndSettle();
+      expect(api.keys.map((key) => key.id), [projectId]);
+
+      tester.view.physicalSize = const Size(340, 510);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      await tester.pumpAndSettle();
+      final stackedDevice = find.text('Usage on this device');
+      await tester.scrollUntilVisible(stackedDevice, 180);
+      expect(
+        tester.getTopLeft(stackedDevice).dy,
+        greaterThan(tester.getTopLeft(find.text('Account quota')).dy),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 }
