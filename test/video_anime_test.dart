@@ -95,15 +95,17 @@ void main() {
       'S02E12.mkv': (2, 12),
       'Yamada Kun 01[T4TSA cc].mkv': (null, 1),
       'Yamada Kun 10[T4TSA cc].mkv': (null, 10),
+      'Yamada Kun 01[T4TSA.cc].mkv': (null, 1),
+      'Yamada Kun 10[T4TSA.cc].mkv': (null, 10),
       'Yamada Kun 09［T4TSA cc\u200b］.mkv': (null, 9),
       'Episode 12': (null, 12),
       'Ep12': (null, 12),
       '12': (null, 12),
     };
     for (final example in examples.entries) {
-      final parsed = parseAnimeEpisode(example.key)!;
+      final parsed = parseAnimeEpisode(example.key);
       expect(
-        (parsed.title.season, parsed.number),
+        (parsed?.title.season, parsed?.number),
         example.value,
         reason: example.key,
       );
@@ -114,6 +116,7 @@ void main() {
     expect(parseAnimeEpisode('Blade Runner - 2049'), isNull);
     expect(parseAnimeEpisode('Mob Psycho 100'), isNull);
     expect(formatVideoTitle('Yamada Kun 09［T4TSA cc\u200b］'), 'Yamada Kun 09');
+    expect(formatVideoTitle('Yamada Kun 01[T4TSA.cc].mkv'), 'Yamada Kun 01');
   });
 
   test('verified first season expands abbreviated names and preserves matched aliases', () async {
@@ -159,7 +162,7 @@ void main() {
       addTearDown(repository.close);
       for (var episode = 1; episode <= 12; episode++) {
         final padded = episode.toString().padLeft(2, '0');
-        final query = plan('Yamada Kun $padded[T4TSA cc].mkv', name, selected);
+        final query = plan('Yamada Kun $padded[T4TSA.cc].mkv', name, selected);
         expect(identifiedChannelEdition(query), (
           name: name,
           season: 1,
@@ -174,6 +177,26 @@ void main() {
       expect(lookups, 0);
       expect(identifiedChannelEdition(plan('S02E10', name, selected)), isNull);
       expect(identifiedChannelEdition(plan('S00E01', name, selected)), isNull);
+
+      bool confirmed(String filename, MetadataMatch? match) {
+        final episode = parseAnimeEpisode(filename, unrecognizedUploader: true);
+        if (episode == null) return false;
+        final query = animeEpisodeQuery(episode, name, match);
+        return confirmsTaggedAnimeEpisode(episode, query);
+      }
+
+      const match = MetadataMatch(selected: selected);
+      const ambiguousTag = 'Yamada Kun 10[T4TSA c\u0441].mkv';
+      expect(parseAnimeEpisode(ambiguousTag), isNull);
+      expect(confirmed(ambiguousTag, match), isTrue);
+      expect(confirmed('Yamada Kun 09〔T4TSA CC〕.mkv', match), isTrue);
+      expect(confirmed(ambiguousTag, null), isFalse);
+      expect(confirmed('Yamada Kun 13[T4TSA c\u0441].mkv', match), isFalse);
+      expect(confirmed('Different Show 10[T4TSA c\u0441].mkv', match), isFalse);
+      expect(confirmed('Yamada Kun 09[OVA].mkv', match), isFalse);
+      expect(confirmed('Yamada Kun 09[10v2].mkv', match), isFalse);
+      expect(confirmed('Yamada Kun 09[Season_2].mkv', match), isFalse);
+      expect(confirmed('Yamada Kun S02E09[T4TSA c\u0441].mkv', match), isFalse);
     },
   );
 
