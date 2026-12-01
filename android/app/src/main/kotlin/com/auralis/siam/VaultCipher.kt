@@ -9,8 +9,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Version byte + fresh 12-byte IV + AES-GCM ciphertext/tag. Never reset a lost key silently. */
-class VaultCipher {
-    private val alias = "auralis.credentials.v1"
+class VaultCipher(private val alias: String = "auralis.credentials.v1") {
     @Synchronized private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
