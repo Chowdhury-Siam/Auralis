@@ -12,6 +12,7 @@ import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/storage.dart';
 import 'package:auralis/telegram/td_transport.dart';
+import 'package:auralis/video_playback.dart';
 import 'package:auralis/video_playback_data.dart';
 import 'package:auralis/video_library.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
@@ -30,6 +31,7 @@ class _BrowseMetadata extends ChannelMetadataRepository {
     this.withBanner = false,
     this.waitForMatch,
     this.savedTitle,
+    this.editions,
   }) : super(Directory('unused'));
 
   static const posterUrl = 'https://example.test/series-poster.png';
@@ -37,6 +39,7 @@ class _BrowseMetadata extends ChannelMetadataRepository {
   final bool withBanner;
   final Future<void>? waitForMatch;
   final ChannelTitle? savedTitle;
+  final AnimeEditions? editions;
   final lookups = <int>[];
 
   @override
@@ -67,6 +70,7 @@ class _BrowseMetadata extends ChannelMetadataRepository {
 
   @override
   Future<AnimeEditions?> animeEditions(ChannelTitle title) async =>
+      editions ??
       const AnimeEditions(
         hasPrequel: false,
         related: [
@@ -621,48 +625,237 @@ void main() {
     expect(find.text(cleanTitle), findsNWidgets(2));
   });
 
+  for (final (name, title, firstTitle, caption, rawTitle, savedTitle) in const [
+    (
+      'Yamada-kun to 7-nin no Majo',
+      ChannelTitle(
+        id: '20966',
+        provider: 'AniList',
+        title: 'Yamada and the Seven Witches',
+        format: 'TV',
+        episodes: 12,
+        cover: 'https://example.test/yamada.png',
+      ),
+      'Yamada Kun 01[T4TSA.cc]',
+      'Yamada Kun - 01.mkv',
+      'Yamada Kun 10[T4TSA.cc]',
+      'Yamada Kun 10[T4TSA cc]',
+    ),
+    (
+      'The Irregular at Magic High School',
+      ChannelTitle(
+        id: '20458',
+        provider: 'AniList',
+        title: 'The Irregular at Magic High School',
+        format: 'TV',
+        episodes: 26,
+        cover: 'https://example.test/mahouka.png',
+      ),
+      '[Judas] Mahouka S1 - 01',
+      '[Judas] Mahouka S1 - 01.mkv',
+      '[Judas] Mahouka S1 - 10',
+      '[Judas] Mahouka S1 - 10',
+    ),
+  ]) {
+    testWidgets(
+      '${title.title} episodes and the channel chip reuse the cached AniList poster',
+      (tester) async {
+        final phone = defaultTargetPlatform == TargetPlatform.android;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = phone
+            ? const Size(410, 920)
+            : const Size(1100, 1000);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        final selected = MusicChat(-100123, name);
+        final poster = title.cover;
+        final metadata = _BrowseMetadata(selected.id, savedTitle: title);
+        final tenth = post(91, '$rawTitle.mkv', document: true);
+        final first = post(92, '$firstTitle.mkv', document: true);
+        for (final message in [first, tenth]) {
+          final content = message['content'] as Json;
+          (content['document'] as Json)['mime_type'] =
+              'application/octet-stream';
+        }
+        (first['content'] as Json)['caption'] = {'text': caption};
+        final td = FakeTd()
+          ..onRequest = (request) async =>
+              request['@type'] == 'searchChatMessages'
+              ? {
+                  'messages': [
+                    if (request['filter']?['@type'] ==
+                        'searchMessagesFilterDocument') ...[
+                      tenth,
+                      first,
+                    ],
+                  ],
+                  'next_from_message_id': 0,
+                }
+              : null;
+        final telegram = _ThumbnailTelegram(td, Future.value(null))
+          ..state = 'authorizationStateReady';
+        final saved = VideoSource.restore({
+          'message': '${selected.id}:91',
+          'title': savedTitle,
+          'channel': name,
+        })!;
+        final watched = VideoSource.telegram(
+          Track.fromVideoMessage(first, name)!,
+        );
+        final settings = MemorySettings()
+          ..defaultInterface = AppInterface.video
+          ..selectedChannels = [selected]
+          ..videoChannelId = selected.id;
+        settings.videoPlayback
+          ..setWatched(watched, true)
+          ..recordVideo(saved)
+          ..remember(
+            saved.id,
+            const Duration(seconds: 20),
+            const Duration(seconds: 90),
+          );
+        final player = PlayerController(
+          FakeAudio(),
+          TelegramStreamProxy(telegram.request),
+          settings,
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox());
+          await player.shutdown();
+          await telegram.shutdown();
+          metadata.close();
+        });
+        await tester.pumpWidget(
+          AuralisApp(
+            player: player,
+            telegram: telegram,
+            channelMetadata: metadata,
+          ),
+        );
+        await tester.pumpAndSettle();
+        void expectPoster(Finder card) {
+          final art = find.descendant(
+            of: card,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is MetadataArtwork && widget.url == poster,
+            ),
+          );
+          expect(
+            find.descendant(of: art, matching: find.byType(Image)),
+            findsWidgets,
+          );
+        }
+
+        void expectEpisode(Finder card, String episode) {
+          expect(
+            find.descendant(of: card, matching: find.text('$name - $episode')),
+            findsOneWidget,
+          );
+          expectPoster(card);
+        }
+
+        expectEpisode(find.byKey(const ValueKey('video-home-hero')), 'S01E10');
+        final channelLabel = find.text(name);
+        expect(channelLabel, findsOneWidget);
+        expectPoster(
+          find.ancestor(of: channelLabel, matching: find.byType(InkWell)).first,
+        );
+        await tester.tap(find.byTooltip('Library'));
+        await tester.pumpAndSettle();
+        expect(find.text(title.title), findsOneWidget);
+        final firstRow = find.byKey(ValueKey('${selected.id}:92'));
+        final tenthRow = find.byKey(ValueKey('${selected.id}:91'));
+        await tester.ensureVisible(tenthRow);
+        await tester.pumpAndSettle();
+        expectEpisode(firstRow, 'S01E01');
+        expectEpisode(tenthRow, 'S01E10');
+        expect(
+          find.descendant(
+            of: firstRow,
+            matching: find.textContaining('Watched'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip('Video actions for $name - S01E01'));
+        await tester.pumpAndSettle();
+        expectEpisode(find.byType(phone ? BottomSheet : Dialog), 'S01E01');
+        await tester.tap(find.byTooltip('Close actions'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Show History'));
+        await tester.pumpAndSettle();
+        expectEpisode(find.byKey(ValueKey(saved.id)), 'S01E10');
+        expect(
+          settings.videoPlayback.history[saved.id]?.source.title,
+          savedTitle,
+        );
+        expect(
+          settings.videoPlayback.positions[saved.id],
+          const Duration(seconds: 20),
+        );
+        expect(telegram.episodeThumbnailRequests, isEmpty);
+      },
+      variant: TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.windows,
+      }),
+    );
+  }
+
   testWidgets(
-    'Yamada episodes and the Home channel chip reuse the cached AniList poster',
+    'Video Library switches edition details, rows, artwork and Start queue',
     (tester) async {
-      final phone = defaultTargetPlatform == TargetPlatform.android;
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = phone
-          ? const Size(410, 920)
-          : const Size(1100, 1000);
+      tester.view.physicalSize = const Size(1440, 1000);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
-
-      const name = 'Yamada-kun to 7-nin no Majo';
-      const selected = MusicChat(-100123, name);
-      const poster = 'https://example.test/yamada.png';
+      const first = ChannelTitle(
+        id: '20458',
+        provider: 'AniList',
+        title: 'The Irregular at Magic High School',
+        format: 'TV',
+        episodes: 26,
+        description: 'First season synopsis.',
+        cover: 'https://example.test/season-one.png',
+      );
+      const second = ChannelTitle(
+        id: '2',
+        provider: 'AniList',
+        title: 'Visitor Arc',
+        format: 'TV',
+        description: 'Second season synopsis.',
+        cover: 'https://example.test/season-two.png',
+        banner: 'https://example.test/season-two-banner.png',
+      );
+      const movie = ChannelTitle(
+        id: '3',
+        provider: 'AniList',
+        title: 'The Movie: Starfall',
+        format: 'MOVIE',
+        minutes: 96,
+        description: 'Film synopsis.',
+        cover: 'https://example.test/movie.png',
+      );
       final metadata = _BrowseMetadata(
-        selected.id,
-        savedTitle: const ChannelTitle(
-          id: '20966',
-          provider: 'AniList',
-          title: 'Yamada and the Seven Witches',
-          format: 'TV',
-          episodes: 12,
-          cover: poster,
+        channel.id,
+        savedTitle: first,
+        editions: const AnimeEditions(
+          hasPrequel: false,
+          related: [second, movie],
+          sequels: ['2'],
         ),
       );
-      const rawTitle = 'Yamada Kun 10[T4TSA.cc]';
-      final tenth = post(91, '$rawTitle.mkv', document: true);
-      final first = post(92, 'Yamada Kun 01[T4TSA.cc].mkv', document: true);
-      for (final message in [first, tenth]) {
-        final content = message['content'] as Json;
-        (content['document'] as Json)['mime_type'] = 'application/octet-stream';
-      }
-      (first['content'] as Json)['caption'] = {'text': 'Yamada Kun - 01.mkv'};
       final td = FakeTd()
         ..onRequest = (request) async =>
             request['@type'] == 'searchChatMessages'
             ? {
                 'messages': [
                   if (request['filter']?['@type'] ==
-                      'searchMessagesFilterDocument') ...[
-                    tenth,
-                    first,
+                      'searchMessagesFilterVideo') ...[
+                    post(31, 'Mahouka S01E01.mp4'),
+                    post(32, 'Mahouka S02E01.mp4'),
+                    post(33, 'Mahouka S02E02.mp4'),
+                    post(34, 'The Movie - Starfall.mp4'),
                   ],
                 ],
                 'next_from_message_id': 0,
@@ -670,27 +863,11 @@ void main() {
             : null;
       final telegram = _ThumbnailTelegram(td, Future.value(null))
         ..state = 'authorizationStateReady';
-      const savedTitle = 'Yamada Kun 10[T4TSA cc]';
-      final saved = VideoSource.restore({
-        'message': '${selected.id}:91',
-        'title': savedTitle,
-        'channel': name,
-      })!;
-      final watched = VideoSource.telegram(
-        Track.fromVideoMessage(first, name)!,
-      );
       final settings = MemorySettings()
+        ..reducedMotion = true
         ..defaultInterface = AppInterface.video
-        ..selectedChannels = [selected]
-        ..videoChannelId = selected.id;
-      settings.videoPlayback
-        ..setWatched(watched, true)
-        ..recordVideo(saved)
-        ..remember(
-          saved.id,
-          const Duration(seconds: 20),
-          const Duration(seconds: 90),
-        );
+        ..selectedChannels = [MusicChat(channel.id, first.title)]
+        ..videoChannelId = channel.id;
       final player = PlayerController(
         FakeAudio(),
         TelegramStreamProxy(telegram.request),
@@ -710,68 +887,57 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      void expectPoster(Finder card) {
-        final art = find.descendant(
-          of: card,
-          matching: find.byWidgetPredicate(
-            (widget) => widget is MetadataArtwork && widget.url == poster,
-          ),
-        );
-        expect(
-          find.descendant(of: art, matching: find.byType(Image)),
-          findsWidgets,
-        );
-      }
-
-      void expectEpisode(Finder card, String episode) {
-        expect(
-          find.descendant(of: card, matching: find.text('$name - $episode')),
-          findsOneWidget,
-        );
-        expectPoster(card);
-      }
-
-      expectEpisode(find.byKey(const ValueKey('video-home-hero')), 'S01E10');
-      final channelLabel = find.text(name);
-      expect(channelLabel, findsOneWidget);
-      expectPoster(
-        find.ancestor(of: channelLabel, matching: find.byType(InkWell)).first,
-      );
       await tester.tap(find.byTooltip('Library'));
       await tester.pumpAndSettle();
-      expect(find.text('Yamada and the Seven Witches'), findsOneWidget);
-      final firstRow = find.byKey(ValueKey('${selected.id}:92'));
-      final tenthRow = find.byKey(ValueKey('${selected.id}:91'));
-      await tester.ensureVisible(tenthRow);
-      await tester.pumpAndSettle();
-      expectEpisode(firstRow, 'S01E01');
-      expectEpisode(tenthRow, 'S01E10');
+
+      Finder row(int id) => find.byKey(ValueKey('${channel.id}:$id'));
+      Finder option(String label) => find.widgetWithText(ChoiceChip, label);
+      Future<void> pick(String label) async {
+        final chip = option(label);
+        await tester.ensureVisible(chip);
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
+      }
+
+      expect(find.text(first.description), findsOneWidget);
+      await pick('Season 2');
+      expect(find.text(second.description), findsOneWidget);
+      expect(find.text(first.description), findsNothing);
+      expect(row(31), findsNothing);
+      expect(row(32), findsOneWidget);
+      expect(row(33), findsOneWidget);
+      expect(row(34), findsNothing);
       expect(
-        find.descendant(of: firstRow, matching: find.textContaining('Watched')),
+        find.descendant(
+          of: row(32),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is MetadataArtwork && widget.url == second.cover,
+          ),
+        ),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Video actions for $name - S01E01'));
-      await tester.pumpAndSettle();
-      expectEpisode(find.byType(phone ? BottomSheet : Dialog), 'S01E01');
-      await tester.tap(find.byTooltip('Close actions'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Show History'));
-      await tester.pumpAndSettle();
-      expectEpisode(find.byKey(ValueKey(saved.id)), 'S01E10');
-      expect(
-        settings.videoPlayback.history[saved.id]?.source.title,
-        savedTitle,
-      );
-      expect(
-        settings.videoPlayback.positions[saved.id],
-        const Duration(seconds: 20),
-      );
-      expect(telegram.episodeThumbnailRequests, isEmpty);
+
+      await pick('Movie · The Movie: Starfall');
+      expect(find.text(movie.description), findsOneWidget);
+      expect(find.text('96 min'), findsOneWidget);
+      expect(row(34), findsOneWidget);
+      expect(row(32), findsNothing);
+      await pick('All videos');
+      expect(row(31), findsOneWidget);
+      expect(find.text(first.description), findsOneWidget);
+
+      await pick('Season 2');
+      await tester.tap(find.byKey(const ValueKey('channel-metadata-play')));
+      await tester.pump();
+      await tester.pump();
+      final playback = tester.widget<VideoPlayback>(find.byType(VideoPlayback));
+      expect(playback.sources.map((source) => source.telegram?.id), [
+        '${channel.id}:32',
+        '${channel.id}:33',
+      ]);
+      expect(tester.takeException(), isNull);
     },
-    variant: TargetPlatformVariant({
-      TargetPlatform.android,
-      TargetPlatform.windows,
-    }),
   );
 
   testWidgets(
