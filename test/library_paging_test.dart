@@ -186,7 +186,7 @@ void main() {
         );
         final title = find.byKey(const ValueKey('page-title'));
         final labels = video
-            ? ['All videos', 'History']
+            ? ['Library', 'History']
             : [
                 'All songs',
                 'Artists',
