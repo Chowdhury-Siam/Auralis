@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/channel_metadata_view.dart';
+import 'package:auralis/video_channel_editions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +53,47 @@ class FakeMetadata extends ChannelMetadataRepository {
 }
 
 void main() {
+  testWidgets('uses numbered Movie chips when a channel has multiple movies', (
+    tester,
+  ) async {
+    final repository = FakeMetadata();
+    addTearDown(repository.close);
+    const first = VideoChannelEdition(
+      key: 'first movie',
+      label: 'Movie · First film title',
+      isMovie: true,
+    );
+    const second = VideoChannelEdition(
+      key: 'second movie',
+      label: 'Movie · Second film title',
+      isMovie: true,
+    );
+    VideoChannelEdition? chosen;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChannelMetadataHeader(
+            channelId: -1,
+            channelName: 'Channel name',
+            repository: repository,
+            editions: const [first, second],
+            edition: first,
+            onEditionSelected: (edition) => chosen = edition,
+          ),
+        ),
+      ),
+    );
+    repository.requests[-1]!.complete(const MetadataMatch());
+    await tester.pumpAndSettle();
+
+    final firstChip = find.widgetWithText(ChoiceChip, 'Movie 1');
+    final secondChip = find.widgetWithText(ChoiceChip, 'Movie 2');
+    expect(tester.widget<ChoiceChip>(firstChip).selected, isTrue);
+    expect(find.byTooltip(second.label), findsOneWidget);
+    await tester.tap(secondChip);
+    expect(chosen, second);
+  });
+
   for (final (size, scale) in [
     (const Size(390, 844), 1.0),
     (const Size(1280, 800), 1.0),
