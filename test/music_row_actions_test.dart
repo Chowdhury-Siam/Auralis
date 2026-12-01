@@ -65,6 +65,10 @@ void main() {
       final settings = MemorySettings()
         ..reducedMotion = true
         ..automaticLyrics = false
+        ..favoriteIds = {tracks.first.id}
+        ..playlists = {
+          'Test mix': [tracks.last.id],
+        }
         ..selectedChannels = [const MusicChat(1, 'Music')];
       final audio = FakeAudio();
       final player = PlayerController(
@@ -165,7 +169,36 @@ void main() {
       await tapVisible(find.byKey(const ValueKey('media-action-next')));
       expect(player.queue, [tracks.first, tracks.first]);
       expect(audio.playing, isFalse);
-      checkRows();
+      checkRows(cards: true);
+      await tapVisible(find.byTooltip('Show Artists'));
+      await tapVisible(find.text('Artist'));
+      expect(find.byTooltip('Back to artists'), findsOneWidget);
+      checkRows(cards: true);
+      await tapVisible(find.byTooltip('Show Favorites'));
+      expect(
+        find.byKey(ValueKey('track-title-${tracks.first.id}')),
+        findsOneWidget,
+      );
+      checkRows(cards: true);
+      await tapVisible(find.byTooltip('Show Playlists'));
+      final playlist = find.text('Test mix');
+      await tester.scrollUntilVisible(
+        playlist,
+        180,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const PageStorageKey('music-playlists')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tapVisible(playlist);
+      expect(find.byTooltip('Back to playlists'), findsOneWidget);
+      expect(
+        find.byKey(ValueKey('track-title-${tracks.last.id}')),
+        findsOneWidget,
+      );
+      checkRows(cards: true);
       expect(tester.takeException(), isNull);
       settings.recentIds = tracks.map((track) => track.id).toList();
       player.refreshSettings();
@@ -174,7 +207,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Clear history'), findsNothing);
       expect(settings.recentIds, tracks.map((track) => track.id).toList());
-      checkRows();
+      checkRows(cards: true);
       await tester.tap(find.byTooltip('Search Library'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), tracks.first.title);
