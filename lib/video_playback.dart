@@ -178,7 +178,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
   final _watchClock = Stopwatch()..start();
   (Duration, Duration)? _watchSample;
   bool _countedVideoPlay = false, _watchingDirty = false;
-  Timer? _startupTimeout, _foregroundCheck;
+  Timer? _startupTimeout, _foregroundCheck, _episodePreviewDelay;
   Future<void>? _lifecyclePause;
   bool _resumePlaying = false, _recovering = false, _openingShouldPlay = false;
   bool _waitingForVideo = true;
@@ -513,6 +513,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     if (!_canPlay || _error != null) return;
     _saveProgress();
     _startupTimeout?.cancel();
+    _episodePreviewDelay?.cancel();
     _waitingForVideo = false;
     _error = message;
     _loading = false;
@@ -545,6 +546,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     Duration? position,
     bool? play,
     bool refreshReference = false,
+    bool switchingEpisode = false,
   }) {
     if (_opening || !_canPlay) return Future<void>.value();
     _foregroundCheck?.cancel();
@@ -553,6 +555,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
       position: position,
       play: play ?? _data.autoplay,
       refreshReference: refreshReference,
+      switchingEpisode: switchingEpisode,
     );
   }
 
@@ -561,6 +564,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     required Duration? position,
     required bool play,
     required bool refreshReference,
+    required bool switchingEpisode,
   }) async {
     _opening = _loading = true;
     _watchSample = null;
@@ -584,6 +588,10 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _skipStart = _autoSkipEnd = null;
     _secondarySubtitle = 'no';
     _waitingForVideo = true;
+    _episodePreviewDelay?.cancel();
+    _episodePreviewDelay = switchingEpisode
+        ? Timer(const Duration(milliseconds: 900), _changed)
+        : null;
     _armVideoStartupTimeout();
     _changed();
     unawaited(_applyOrientation());
@@ -738,8 +746,12 @@ class _VideoPlaybackState extends State<VideoPlayback>
           await _setOption(entry.key, entry.value);
         }
       } else {
-        widget.proxy.endVideoReads();
-        await _player!.stop();
+        // The native open already stops the old file. Keep the explicit stop
+        // for recovery and when releasing an external audio descriptor.
+        if (!switchingEpisode || _externalAudio.isNotEmpty) {
+          widget.proxy.endVideoReads();
+          await _player!.stop();
+        }
         _externalAudio.clear();
         if (_cropped) {
           await _native.command(['vf', 'remove', '@auralis-crop']);
@@ -839,6 +851,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     if (!_waitingForVideo) return;
     _waitingForVideo = false;
     _startupTimeout?.cancel();
+    _episodePreviewDelay?.cancel();
     _changed();
     unawaited(_applyOrientation());
   }
@@ -989,13 +1002,18 @@ class _VideoPlaybackState extends State<VideoPlayback>
       return;
     }
     _saveProgress();
+    final switchingEpisode =
+        !_waitingForVideo &&
+        _error == null &&
+        track != null &&
+        _source.telegram != null;
     _index = index;
     _refreshedReference = false;
     _countedVideoPlay = false;
     _usingOfflineVideo = false;
     _preloadCandidate = null;
     _shuffleNext = null;
-    await _open();
+    await _open(switchingEpisode: switchingEpisode);
   }
 
   int get _nextIndex {
@@ -1450,6 +1468,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _checkpoint?.cancel();
     _foregroundCheck?.cancel();
     _startupTimeout?.cancel();
+    _episodePreviewDelay?.cancel();
     _sleepTimer?.cancel();
     _thermalTimer?.cancel();
     widget.music.audio.removeListener(_musicChanged);
@@ -1569,7 +1588,11 @@ class _VideoPlaybackState extends State<VideoPlayback>
       const VideoEpisodePlaceholder();
 
   Widget _openingPreview() {
-    if (!_waitingForVideo || _error != null) return const SizedBox.shrink();
+    if (!_waitingForVideo ||
+        _error != null ||
+        _episodePreviewDelay?.isActive == true) {
+      return const SizedBox.shrink();
+    }
     return IgnorePointer(
       key: const ValueKey('video-opening-preview'),
       child: _episodeArtwork(_source, decodeSize: 480),
