@@ -42,6 +42,7 @@ import 'player_origin_snapshot.dart';
 import 'data_files.dart';
 import 'deepl_api.dart';
 import 'deepl_settings_view.dart';
+import 'translation_usage.dart';
 import 'stats_view.dart';
 import 'listening.dart';
 import 'sync/controller.dart';
@@ -68,6 +69,7 @@ class AuralisApp extends StatefulWidget {
     required this.player,
     required this.telegram,
     this.deepL,
+    this.translationUsage,
     this.startupWarning,
     this.channelMetadata,
     this.sync,
@@ -79,6 +81,7 @@ class AuralisApp extends StatefulWidget {
   final PlayerController player;
   final TelegramService telegram;
   final DeepLApi? deepL;
+  final TranslationUsage? translationUsage;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
   final SyncController? sync;
@@ -249,6 +252,7 @@ class _AuralisAppState extends State<AuralisApp> {
             player: widget.player,
             telegram: widget.telegram,
             deepL: widget.deepL,
+            translationUsage: widget.translationUsage,
             startupWarning: widget.startupWarning,
             updater: widget.updater,
             sync: widget.sync,
@@ -268,6 +272,7 @@ class PlayerShell extends StatefulWidget {
     required this.player,
     required this.telegram,
     this.deepL,
+    this.translationUsage,
     this.startupWarning,
     this.channelMetadata,
     this.sync,
@@ -280,6 +285,7 @@ class PlayerShell extends StatefulWidget {
   final PlayerController player;
   final TelegramService telegram;
   final DeepLApi? deepL;
+  final TranslationUsage? translationUsage;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
   final SyncController? sync;
@@ -384,6 +390,7 @@ class _PlayerShellState extends State<PlayerShell>
       localCache: _localLyricsCache,
       preferences: player.settings,
       deepL: widget.deepL,
+      usage: widget.translationUsage,
     );
     library = ChannelLibrary(telegram, player.settings);
     _shellUpdates = Listenable.merge([player.viewChanges, telegram, library]);
@@ -2637,7 +2644,6 @@ class _PlayerShellState extends State<PlayerShell>
     return _trackList(
       _visibleTracks(tracks, sort: sort),
       key: PageStorageKey(('music-collection', scope)),
-      separateCards: scope == 'All songs',
       showPlayCount: sort == LibrarySort.mostPlayed,
     );
   }
@@ -2661,7 +2667,6 @@ class _PlayerShellState extends State<PlayerShell>
   Widget _trackList(
     List<Track> visible, {
     Key? key,
-    required bool separateCards,
     required bool showPlayCount,
   }) {
     if (visible.isEmpty) {
@@ -2689,7 +2694,7 @@ class _PlayerShellState extends State<PlayerShell>
             itemBuilder: (i) => _trackTile(
               visible[i],
               onPlay: () => player.play(visible[i], from: visible),
-              separateCard: separateCards,
+              separateCard: true,
               playCount: showPlayCount
                   ? player.settings.listening.playCount(visible[i].id)
                   : null,
@@ -3881,6 +3886,30 @@ class _PlayerShellState extends State<PlayerShell>
           (v) => _savePreferences(() => prefs.translationFallback = v),
           allowNone: true,
         ),
+        if (widget.translationUsage case final usage?)
+          ListenableBuilder(
+            listenable: usage,
+            builder: (context, _) {
+              final format = MaterialLocalizations.of(context).formatDecimal;
+              return Column(
+                children: [
+                  for (final provider in [
+                    TranslationSource.google,
+                    TranslationSource.myMemory,
+                  ])
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${provider.label} usage on this device'),
+                      subtitle: Text(
+                        '${format(usage[provider].submittedCharacters)} characters submitted · '
+                        '${format(usage[provider].requests)} requests · '
+                        '${format(usage[provider].translatedSegments)} translated segments',
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         if (widget.deepL case final deepL?)
           ListTile(
             contentPadding: EdgeInsets.zero,
