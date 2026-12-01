@@ -1,6 +1,12 @@
 {
-  "current": "0.1.321",
+  "current": "0.1.322",
   "releases": [
+    {
+      "version": "0.1.322",
+      "changes": [
+        "Choose seasons, movies, and other videos from a compact dropdown in the Video Library."
+      ]
+    },
     {
       "version": "0.1.321",
       "changes": [
