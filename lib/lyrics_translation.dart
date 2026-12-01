@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'deepl_api.dart';
 import 'lyrics.dart';
 import 'media_cache.dart';
 import 'models.dart';
@@ -22,11 +23,13 @@ class LyricsTranslator {
     HttpClient Function()? createClient,
     this.cache,
     this.localCache,
+    this.deepL,
   })
     : _createClient = createClient ?? HttpClient.new;
   final HttpClient Function() _createClient;
   final MediaCache Function()? cache;
   final MediaCache? localCache;
+  final DeepLApi? deepL;
   final _clients = <HttpClient>{};
   bool _closed = false;
   static final _japanese = RegExp(r'[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]');
@@ -117,9 +120,14 @@ class LyricsTranslator {
         'No lyrics in the selected source language to translate.',
       );
     }
+    final providers = [
+      first,
+      if (fallback != null && fallback != first) fallback,
+    ];
     if (parts.length > 500 ||
         parts.fold<int>(0, (n, s) => n + s.length) > 20000 ||
-        parts.any((s) => utf8.encode(s).length > 480)) {
+        (!providers.contains(TranslationSource.deepL) &&
+            parts.any((s) => utf8.encode(s).length > 480))) {
       throw const TranslationFailure(
         'These lyrics are too long for the free translator.',
       );
@@ -130,38 +138,89 @@ class LyricsTranslator {
     final batches = <List<String>>[];
     var batch = <String>[];
     for (final part in parts) {
-      if (utf8.encode([...batch, part].join('\n')).length > 480) {
+      if (batch.isNotEmpty &&
+          utf8.encode([...batch, part].join('\n')).length > 480) {
         batches.add(batch);
         batch = [];
       }
       batch.add(part);
     }
     if (batch.isNotEmpty) batches.add(batch);
-    final providers = [
-      first,
-      if (fallback != null && fallback != first) fallback,
-    ];
     final unavailable = <TranslationSource>{};
+    TranslationFailure? deepLFailure;
     for (final batch in batches) {
       check();
+      var pending = batch
+          .where((line) => !translated.containsKey(line))
+          .toList();
+      if (pending.isEmpty) continue;
       List<String>? output;
       for (final provider in providers) {
         if (unavailable.contains(provider)) continue;
+        if (provider == TranslationSource.deepL) {
+          try {
+            final api = deepL;
+            if (api == null) {
+              throw const DeepLApiFailure(
+                'Add a DeepL API Free key in Lyrics & translation settings.',
+              );
+            }
+            final remaining = parts
+                .where((line) => !translated.containsKey(line))
+                .toList();
+            for (
+              var offset = 0;
+              offset < remaining.length;
+              offset += DeepLApi.maxTexts
+            ) {
+              final group = remaining
+                  .skip(offset)
+                  .take(DeepLApi.maxTexts)
+                  .toList();
+              check();
+              final result = await api.translate(
+                group,
+                direction,
+                active: () {
+                  check();
+                  return true;
+                },
+              );
+              check();
+              for (var i = 0; i < group.length; i++) {
+                translated[group[i]] = result[i];
+              }
+            }
+          } on DeepLApiFailure catch (error) {
+            check();
+            deepLFailure = TranslationFailure(error.message);
+            unavailable.add(provider);
+          }
+          pending = batch
+              .where((line) => !translated.containsKey(line))
+              .toList();
+          if (pending.isEmpty) break;
+          continue;
+        }
+        if (provider == TranslationSource.myMemory &&
+            utf8.encode(pending.join('\n')).length > 480) {
+          continue;
+        }
         try {
-          final result = await _translateBatch(batch, provider, direction);
+          final result = await _translateBatch(pending, provider, direction);
           check();
           if (result == null) {
             unavailable.add(provider);
             continue;
           }
-          output = _aligned(result, batch.length);
-          if (output == null && batch.length > 1) {
+          output = _aligned(result, pending.length);
+          if (output == null && pending.length > 1) {
             // Providers can merge lines even when every phrase translated.
             // Reissue by line so repeated choruses and timestamps stay aligned.
             final lines = <String>[];
-            for (var i = 0; i < batch.length; i += 3) {
+            for (var i = 0; i < pending.length; i += 3) {
               final group = await Future.wait(
-                batch
+                pending
                     .skip(i)
                     .take(3)
                     .map(
@@ -169,7 +228,7 @@ class LyricsTranslator {
                         [line],
                         provider,
                         direction,
-                        japaneseContext: batch.any(_kana.hasMatch),
+                        japaneseContext: pending.any(_kana.hasMatch),
                       ),
                     ),
               );
@@ -183,7 +242,7 @@ class LyricsTranslator {
                 ),
               );
             }
-            if (lines.length == batch.length &&
+            if (lines.length == pending.length &&
                 lines.every((line) => line.length <= 16000)) {
               output = lines;
             }
@@ -194,13 +253,15 @@ class LyricsTranslator {
         }
         if (output != null) break;
       }
+      if (pending.isEmpty) continue;
       if (output == null) {
-        throw const TranslationFailure(
-          'Translation services could not finish this song. Try again later or switch translators in Settings.',
-        );
+        throw deepLFailure ??
+            const TranslationFailure(
+              'Translation services could not finish this song. Try again later or switch translators in Settings.',
+            );
       }
-      for (var i = 0; i < batch.length; i++) {
-        translated[batch[i]] = output[i];
+      for (var i = 0; i < pending.length; i++) {
+        translated[pending[i]] = output[i];
       }
       if (batches.length > 1) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -215,7 +276,9 @@ class LyricsTranslator {
     if (encoded.length > 2 * 1024 * 1024) {
       throw const TranslationFailure('The translation is too large.');
     }
-    await disk?.write(track, kind, encoded);
+    if (deepLFailure == null || first != TranslationSource.deepL) {
+      await disk?.write(track, kind, encoded);
+    }
     check();
     return _bilingual(source, rows, result);
   }
