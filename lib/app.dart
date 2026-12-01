@@ -25,6 +25,7 @@ import 'local_media.dart';
 import 'lyrics.dart';
 import 'lyrics_view.dart';
 import 'player.dart';
+import 'telegram/td_transport.dart' show TdException;
 import 'telegram/telegram_service.dart';
 import 'telegram/phone_login.dart';
 import 'telegram/channel_library.dart';
@@ -39,6 +40,8 @@ import 'wave_seek_bar.dart';
 import 'now_playing_effects.dart';
 import 'player_origin_snapshot.dart';
 import 'data_files.dart';
+import 'deepl_api.dart';
+import 'deepl_settings_view.dart';
 import 'stats_view.dart';
 import 'listening.dart';
 import 'sync/controller.dart';
@@ -64,6 +67,7 @@ class AuralisApp extends StatefulWidget {
     super.key,
     required this.player,
     required this.telegram,
+    this.deepL,
     this.startupWarning,
     this.channelMetadata,
     this.sync,
@@ -74,6 +78,7 @@ class AuralisApp extends StatefulWidget {
   });
   final PlayerController player;
   final TelegramService telegram;
+  final DeepLApi? deepL;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
   final SyncController? sync;
@@ -243,6 +248,7 @@ class _AuralisAppState extends State<AuralisApp> {
             channelMetadata: widget.channelMetadata,
             player: widget.player,
             telegram: widget.telegram,
+            deepL: widget.deepL,
             startupWarning: widget.startupWarning,
             updater: widget.updater,
             sync: widget.sync,
@@ -261,6 +267,7 @@ class PlayerShell extends StatefulWidget {
     super.key,
     required this.player,
     required this.telegram,
+    this.deepL,
     this.startupWarning,
     this.channelMetadata,
     this.sync,
@@ -272,6 +279,7 @@ class PlayerShell extends StatefulWidget {
   });
   final PlayerController player;
   final TelegramService telegram;
+  final DeepLApi? deepL;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
   final SyncController? sync;
@@ -372,6 +380,7 @@ class _PlayerShellState extends State<PlayerShell>
       cache: () => telegram.mediaCache,
       localCache: _localLyricsCache,
       preferences: player.settings,
+      deepL: widget.deepL,
     );
     library = ChannelLibrary(telegram, player.settings);
     _shellUpdates = Listenable.merge([player.viewChanges, telegram, library]);
@@ -490,6 +499,7 @@ class _PlayerShellState extends State<PlayerShell>
       settings.translationFirst,
       settings.translationFallback,
       settings.translationDirection,
+      lyrics.selectedDeepLKeyId,
     );
     if (lyricKey != _lyricRequest) {
       _lyricRequest = lyricKey;
@@ -1337,6 +1347,7 @@ class _PlayerShellState extends State<PlayerShell>
     if (_savingTaggedSong) return;
     _savingTaggedSong = true;
     Directory? temporary;
+    var uploading = false;
     final scope = telegram.mediaCache.directory?.path;
     bool active() =>
         mounted &&
@@ -1361,14 +1372,18 @@ class _PlayerShellState extends State<PlayerShell>
       temporary = await (await getTemporaryDirectory()).createTemp(
         'auralis-song-',
       );
-      final folder = temporary;
-      Future<File> prepare() =>
-          telegram.songWithLyrics(track, value, folder, name: fileName);
-      final file = await telegram.hasCompleteSong(track)
-          ? await prepare()
-          : await player.withAudioReleased(track, prepare);
+      final file = await telegram.songWithLyrics(
+        track,
+        value,
+        temporary,
+        name: fileName,
+        withPlaybackReleased: (prepare) =>
+            player.withAudioReleased(track, prepare),
+      );
       if (!active()) return;
       if (publish) {
+        uploading = true;
+        _notice('Uploading the song to Telegram…');
         final updated = await telegram.replaceSongMedia(track, file);
         if (!active()) return;
         await lyrics.save(updated, value);
@@ -1388,15 +1403,31 @@ class _PlayerShellState extends State<PlayerShell>
         await widget.dataFiles.saveAudio(file, path);
         _notice('Saved song with embedded lyrics.');
       }
+    } on TdException catch (error) {
+      final stage = uploading ? 'update the post' : 'prepare the song';
+      final reason = RegExp(r'^[A-Z][A-Z0-9_]{2,63}$').hasMatch(error.message)
+          ? '${error.code}: ${error.message}'
+          : '${error.code}';
+      _notice('Telegram could not $stage ($reason).');
+    } on TimeoutException {
+      _notice(
+        uploading
+            ? 'Telegram took too long to confirm the update. Refresh the Library before trying again.'
+            : 'Telegram took too long to provide the song. Check your connection and try again.',
+      );
+    } on FileSystemException {
+      _notice(
+        'Could not access the song file. Check available storage and try again.',
+      );
     } on FormatException catch (error) {
       _notice(error.message);
     } on StateError catch (error) {
       _notice(error.message);
     } catch (_) {
       _notice(
-        publish
-            ? 'Could not update the Telegram song. Check the post and your connection.'
-            : 'Could not save the song. Check your connection and available storage.',
+        uploading
+            ? 'Could not finish the Telegram update. Refresh the Library before trying again.'
+            : 'Could not prepare or save the song. Try again.',
       );
     } finally {
       _savingTaggedSong = false;
@@ -2588,6 +2619,7 @@ class _PlayerShellState extends State<PlayerShell>
         preserveOrder: scope == 'Recently played' || scope == 'Playlists',
       ),
       key: PageStorageKey(('music-collection', scope)),
+      separateCards: scope == 'All songs',
     );
   }
 
@@ -2609,7 +2641,11 @@ class _PlayerShellState extends State<PlayerShell>
     return visible;
   }
 
-  Widget _trackList(List<Track> visible, {Key? key}) {
+  Widget _trackList(
+    List<Track> visible, {
+    Key? key,
+    required bool separateCards,
+  }) {
     if (visible.isEmpty) {
       return _empty(
         Icons.search_off_rounded,
@@ -2635,6 +2671,7 @@ class _PlayerShellState extends State<PlayerShell>
             itemBuilder: (i) => _trackTile(
               visible[i],
               onPlay: () => player.play(visible[i], from: visible),
+              separateCard: separateCards,
             ),
           ),
         );
@@ -2642,12 +2679,17 @@ class _PlayerShellState extends State<PlayerShell>
     );
   }
 
-  Widget _trackTile(Track track, {required VoidCallback onPlay}) {
+  Widget _trackTile(
+    Track track, {
+    required VoidCallback onPlay,
+    bool separateCard = false,
+  }) {
     final active = player.current?.id == track.id;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: EdgeInsets.only(bottom: separateCard ? 6 : 4),
       child: MusicLibraryRow(
         active: active,
+        separateCard: separateCard,
         onTap: onPlay,
         artwork: Artwork(
           seed: track.title,
@@ -3813,6 +3855,25 @@ class _PlayerShellState extends State<PlayerShell>
           (v) => _savePreferences(() => prefs.translationFallback = v),
           allowNone: true,
         ),
+        if (widget.deepL case final deepL?)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const PreferenceIcon(Icons.key_rounded),
+            title: const Text('DeepL API keys'),
+            subtitle: const Text('Manage keys and check account usage'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () async {
+              final previous = deepL.selectedId;
+              await Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => DeepLSettingsView(api: deepL),
+                ),
+              );
+              if (mounted && previous != deepL.selectedId) {
+                player.refreshSettings();
+              }
+            },
+          ),
       ],
     );
   }
