@@ -73,7 +73,10 @@ final _joinedNumber = RegExp(
 final _paddedNumber = RegExp(r'^0\d{1,3}(?:v\d+)?$', caseSensitive: false);
 final _episodeRange = RegExp(r'^[-–—~+&/]\s*(?:e\s*)?\d', caseSensitive: false);
 final _subtitleSeparator = RegExp(r'^[-–—|·:：]');
-final _uploader = RegExp(r'^@?[a-z0-9_]{3,24}\s+cc$', caseSensitive: false);
+final _uploader = RegExp(
+  r'^@?[a-z0-9_]{3,24}(?:\s+|\.)cc$',
+  caseSensitive: false,
+);
 final _displayFormatting = RegExp(
   r'[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]',
 );
@@ -281,6 +284,17 @@ final _extraLabel = RegExp(
   r'^(?:ova|oad|special|recap|ncop|nced)$',
   caseSensitive: false,
 );
+final _trailingReleaseTag = RegExp(
+  r'\s*(?:\[([^\[\]]+)\]|【([^【】]+)】|〔([^〔〕]+)〕|⟦([^⟦⟧]+)⟧)$',
+);
+final _possibleUploader = RegExp(
+  r'^@?[\p{L}\p{N}_.-]{3,32}(?:[\s_-]+[\p{L}]{1,4})?$',
+  unicode: true,
+);
+final _editionTag = RegExp(
+  r'\b(?:season|part|cour|episode|ova|oad|ona|specials?|movie|film|bonus|recap|trailer|preview|ncop|nced|vol(?:ume)?|disc|disk)\b',
+  caseSensitive: false,
+);
 
 /// Only explicit catalogue labels count as a season or cour. Numbers in a
 /// title and release-season fields are not television season numbers.
@@ -311,18 +325,50 @@ typedef AnimeEpisodeNumber = ({
   bool special,
 });
 
-final _episodes = <String, AnimeEpisodeNumber?>{};
+final _episodes = <(String, bool), AnimeEpisodeNumber?>{};
 
-AnimeEpisodeNumber? parseAnimeEpisode(String filename) {
-  if (_episodes.containsKey(filename)) return _episodes[filename];
+/// Analyze a possible unrecognized uploader tag only when the caller can
+/// confirm the candidate against the channel's identified anime edition.
+AnimeEpisodeNumber? parseAnimeEpisode(
+  String filename, {
+  bool unrecognizedUploader = false,
+}) {
+  final key = (filename, unrecognizedUploader);
+  if (_episodes.containsKey(key)) return _episodes[key];
   if (_episodes.length >= 4096) _episodes.remove(_episodes.keys.first);
   final stem = _filenameForDisplay(filename);
+  if (unrecognizedUploader) {
+    return _episodes[key] = _parseTaggedEpisodeCandidate(stem);
+  }
   final uploaderTagged = _brackets
       .allMatches(stem)
       .any((match) => match[1] != null && _uploader.hasMatch(match[1]!.trim()));
-  return _episodes[filename] = _parseAnimeEpisode(
+  return _episodes[key] = _parseAnimeEpisode(
     _cleanEpisodeStem(stem),
     uploaderTagged: uploaderTagged,
+  );
+}
+
+AnimeEpisodeNumber? _parseTaggedEpisodeCandidate(String stem) {
+  final cleaned = _stripReleaseTags(stem);
+  final trailing = _trailingReleaseTag.firstMatch(cleaned);
+  if (trailing == null) return null;
+  final tag = (trailing[1] ?? trailing[2] ?? trailing[3] ?? trailing[4]!)
+      .trim();
+  final normalizedTag = tag.replaceAll(RegExp(r'[\u200c\u200d]'), '');
+  final edition = animeTitleParts(normalizedTag);
+  if (!_possibleUploader.hasMatch(normalizedTag) ||
+      !_letter.hasMatch(normalizedTag) ||
+      _bareEpisode.hasMatch(normalizedTag) ||
+      _editionTag.hasMatch(normalizedTag.replaceAll('_', ' ')) ||
+      _explicitEpisode.hasMatch(normalizedTag) ||
+      edition.season != null ||
+      edition.cour != null) {
+    return null;
+  }
+  return _parseAnimeEpisode(
+    _cleanEpisodeStem(cleaned.substring(0, trailing.start).trimRight()),
+    uploaderTagged: true,
   );
 }
 
