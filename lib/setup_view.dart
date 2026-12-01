@@ -497,7 +497,7 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
           }),
         ),
         const Text(
-          'The other provider is the fallback. Customize or disable fallbacks in Settings → Lyrics & artwork → Lyrics & translation.',
+          'Manage DeepL API keys and fallback order in Settings → Lyrics & artwork → Lyrics & translation.',
           textAlign: TextAlign.center,
         ),
       ],
