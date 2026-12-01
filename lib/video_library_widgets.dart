@@ -155,8 +155,8 @@ class _VideoHistoryDate extends StatelessWidget {
   }
 }
 
-class _VideoHistoryRow extends StatelessWidget {
-  const _VideoHistoryRow({
+class _VideoHistoryCard extends StatelessWidget {
+  const _VideoHistoryCard({
     super.key,
     required this.entry,
     required this.runtime,
@@ -208,19 +208,22 @@ class _VideoHistoryRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final poster = artwork ?? const VideoEpisodePlaceholder();
-    return Material(
-      color: Colors.transparent,
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      color: colors.surfaceContainerLow,
+      elevation: 0,
+      shape: auralisSurfaceShape(colors, radius: 18, borderOpacity: .35),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         onLongPress: () => onActions(displayTitle),
         onSecondaryTap: () => onActions(displayTitle),
-        borderRadius: BorderRadius.circular(8),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Row(
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(10),
                 child: SizedBox(width: 52, height: 78, child: poster),
               ),
               const SizedBox(width: 12),
@@ -234,7 +237,7 @@ class _VideoHistoryRow extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleSmall
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                          ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 4),
                     if (runtime > Duration.zero || lookupDuration == null)
