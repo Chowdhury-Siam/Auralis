@@ -87,6 +87,22 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   Widget _art(String? url, {bool poster = false}) =>
       MetadataArtwork(repository: widget.repository, url: url, poster: poster);
 
+  Widget _editionChip(VideoChannelEdition option, List<String> movieKeys) {
+    final label = switch (movieKeys.length) {
+      _ when !option.isMovie => option.label,
+      1 => 'Movie',
+      _ => 'Movie ${movieKeys.indexOf(option.key) + 1}',
+    };
+    final chip = ChoiceChip(
+      label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+      selected: option.key == widget.edition?.key,
+      onSelected: (_) => widget.onEditionSelected?.call(option),
+    );
+    return option.isMovie && movieKeys.length > 1
+        ? Tooltip(message: option.title?.title ?? option.label, child: chip)
+        : chip;
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<MetadataMatch>(
     future: _match,
@@ -94,6 +110,10 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
       final data = snapshot.data;
       final edition = widget.edition;
       final title = edition == null ? data?.selected : edition.title;
+      final movieKeys = [
+        for (final option in widget.editions)
+          if (option.isMovie) option.key,
+      ];
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: ClipRRect(
@@ -168,16 +188,7 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                           runSpacing: 6,
                           children: [
                             for (final option in widget.editions)
-                              ChoiceChip(
-                                label: Text(
-                                  option.label,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                selected: option.key == edition?.key,
-                                onSelected: (_) =>
-                                    widget.onEditionSelected?.call(option),
-                              ),
+                              _editionChip(option, movieKeys),
                           ],
                         ),
                       ),
