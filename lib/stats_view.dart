@@ -469,6 +469,8 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
   Widget _timeline(List<ListeningPoint> points) {
     int amount(ListeningPoint point) =>
         _chartPlays ? point.day.plays : point.day.milliseconds;
+    final datedTotal = points.fold<int>(0, (sum, point) => sum + amount(point));
+    final allTimeTotal = _chartPlays ? _stats.plays : _stats.milliseconds;
     ListeningPoint? peak;
     for (final point in points) {
       if (amount(point) > (peak == null ? 0 : amount(peak))) peak = point;
@@ -530,6 +532,15 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
                     ),
                   ),
                 ],
+              ),
+            ),
+          ],
+          if (_range == _StatsRange.all && datedTotal != allTimeTotal) ...[
+            const SizedBox(height: 10),
+            Text(
+              'The timeline shows dated activity. All-time totals can sync separately.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ],
@@ -605,24 +616,26 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
 
   Widget _ranking(List<MapEntry<String, ListeningTrack>> tracksByTime) {
     final colors = Theme.of(context).colorScheme;
-    String plays(int count) => '$count ${count == 1 ? 'play' : 'plays'}';
+    int trackValue(ListeningTrack track) =>
+        _rankByTime ? track.milliseconds : track.plays;
     final rows = _showArtists
         ? [
             for (final artist
                 in (_rankByTime ? _stats.topArtists : _stats.mostPlayedArtists)
                     .take(10))
-              (artist.key, '', artist.value),
+              if (artist.value > 0) (artist.key, '', artist.value),
           ]
         : [
             for (final track
                 in (_rankByTime ? tracksByTime : _stats.mostPlayedTracks).take(
                   10,
                 ))
-              (
-                track.value.title,
-                '${track.value.artist} · ${_rankByTime ? plays(track.value.plays) : listeningTime(track.value.milliseconds)}',
-                _rankByTime ? track.value.milliseconds : track.value.plays,
-              ),
+              if (trackValue(track.value) > 0)
+                (
+                  track.value.title,
+                  '${track.value.artist} · ${_rankByTime ? listeningPlayCount(track.value.plays) : listeningTime(track.value.milliseconds)}',
+                  trackValue(track.value),
+                ),
           ];
     return StatsPanel(
       child: Column(
@@ -634,39 +647,56 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
                 ? 'All-time ranking by listening time'
                 : 'All-time ranking by play count',
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
           Wrap(
-            key: const ValueKey('stats-ranking-tabs'),
-            spacing: 6,
+            spacing: 16,
+            runSpacing: 8,
             children: [
-              ChoiceChip(
-                label: const Text('Tracks'),
-                selected: !_showArtists,
-                onSelected: (_) => setState(() => _showArtists = false),
+              Wrap(
+                key: const ValueKey('stats-ranking-tabs'),
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Tracks'),
+                    selected: !_showArtists,
+                    onSelected: (_) => setState(() => _showArtists = false),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Artists'),
+                    selected: _showArtists,
+                    onSelected: (_) => setState(() => _showArtists = true),
+                  ),
+                ],
               ),
-              ChoiceChip(
-                label: const Text('Artists'),
-                selected: _showArtists,
-                onSelected: (_) => setState(() => _showArtists = true),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Rank by plays'),
+                    selected: !_rankByTime,
+                    onSelected: (_) => setState(() => _rankByTime = false),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Rank by time'),
+                    selected: _rankByTime,
+                    onSelected: (_) => setState(() => _rankByTime = true),
+                  ),
+                ],
               ),
             ],
           ),
-          Wrap(
-            spacing: 6,
-            children: [
-              ChoiceChip(
-                label: const Text('Rank by plays'),
-                selected: !_rankByTime,
-                onSelected: (_) => setState(() => _rankByTime = false),
+          const SizedBox(height: 10),
+          if (rows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                _rankByTime
+                    ? 'No listening time recorded yet.'
+                    : 'No qualified plays recorded yet.',
               ),
-              ChoiceChip(
-                label: const Text('Rank by time'),
-                selected: _rankByTime,
-                onSelected: (_) => setState(() => _rankByTime = true),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
+            ),
           for (final (index, (name, detail, value)) in rows.indexed)
             Padding(
               padding: const EdgeInsets.only(top: 8, bottom: 4),
@@ -723,7 +753,9 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: Text(
-                              _rankByTime ? listeningTime(value) : plays(value),
+                              _rankByTime
+                                  ? listeningTime(value)
+                                  : listeningPlayCount(value),
                               textAlign: TextAlign.end,
                             ),
                           ),
