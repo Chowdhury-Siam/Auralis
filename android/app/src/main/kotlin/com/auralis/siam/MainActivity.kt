@@ -13,6 +13,7 @@ import java.util.concurrent.Executors
 class MainActivity : AudioServiceActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val vault = VaultCipher()
+    private val deepLVault = VaultCipher("auralis.deepl.v1")
     private val updates by lazy { AndroidUpdateInstaller(this, io) }
     private val setup by lazy { DeviceSetup(this) }
     private var pending: MethodChannel.Result? = null
@@ -53,10 +54,15 @@ class MainActivity : AudioServiceActivity() {
                 }
                 "installUpdate" -> updates.install(call, result)
                 "resetCredentialKey" -> work(result) { vault.reset(); null }
-                "encrypt", "decrypt" -> work(result) {
+                "resetDeepLCredentialKey" -> work(result) { deepLVault.reset(); null }
+                "encrypt", "decrypt", "encryptDeepL", "decryptDeepL" -> work(result) {
                     val bytes = call.arguments as ByteArray
-                    try { if (call.method == "encrypt") vault.encrypt(bytes) else vault.decrypt(bytes) }
-                    finally { bytes.fill(0) }
+                    val cipher = if (call.method.endsWith("DeepL")) deepLVault else vault
+                    try {
+                        if (call.method.startsWith("encrypt")) cipher.encrypt(bytes) else cipher.decrypt(bytes)
+                    } finally {
+                        bytes.fill(0)
+                    }
                 }
                 "createDocument", "openDocument" -> {
                     if (pending != null) result.error("busy", "A file picker is already open.", null)
