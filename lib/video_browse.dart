@@ -1,9 +1,11 @@
 part of 'telegram_video_view.dart';
 
 extension _VideoBrowse on _TelegramVideoViewState {
-  ({List<MusicChat> channels, bool checking}) _matchingChannels(String query) {
+  ({List<MusicChat> channels, bool checking}) _matchingChannels(
+    String query, {
+    int? folderId,
+  }) {
     if (!_ready) return (channels: const [], checking: false);
-    final folderId = _browseFolderId;
     return matchingBrowseChannels(
       _channels.where(
         (channel) =>
@@ -18,7 +20,10 @@ extension _VideoBrowse on _TelegramVideoViewState {
 
   Widget _channelSearch(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
-    final (:channels, :checking) = _matchingChannels(query);
+    final (:channels, :checking) = _matchingChannels(
+      query,
+      folderId: _browseFolderId,
+    );
     final padding = EdgeInsets.only(bottom: _bottomPadding(context));
     final showHeader = MediaQuery.viewInsetsOf(this.context).bottom == 0;
     final folders = _telegram.chatFolders;
@@ -45,6 +50,7 @@ extension _VideoBrowse on _TelegramVideoViewState {
             onSubmitted: (text) {
               final (:channels, :checking) = _matchingChannels(
                 text.trim().toLowerCase(),
+                folderId: _browseFolderId,
               );
               if (!checking && channels.length == 1) {
                 _chooseChannel(channels.single);
@@ -233,7 +239,6 @@ extension _VideoBrowse on _TelegramVideoViewState {
     }
     if (!mounted) return;
     _updateBrowse(() {
-      _videoSources.remove(channel.id);
       _videoCounts.remove(channel.id);
       if (_library?.channel.id == channel.id) {
         _library = null;
