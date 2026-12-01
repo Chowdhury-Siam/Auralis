@@ -1,0 +1,320 @@
+import 'lyrics.dart';
+import 'models.dart';
+
+// Classify conservatively: a missed match can still be translated, while an
+// incorrect match can silently leave a foreign lyric untranslated.
+final _letters = RegExp(r'\p{L}', unicode: true);
+final _latinWord = RegExp(r"[A-Za-z]+(?:['’][A-Za-z]+)*");
+final _latinPhrase = RegExp(
+  r"[A-Za-z]+(?:['’][A-Za-z]+)*(?:[ \t]+[A-Za-z]+(?:['’][A-Za-z]+)*)*[!?.,:;…]*",
+);
+final _japanese = RegExp(
+  r'[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}々ー]',
+  unicode: true,
+);
+final _stamps = RegExp(
+  r'\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>',
+);
+final _annotation = RegExp(
+  r'^\s*(?:\[[a-z]+:.*\]|\[(?:intro|outro|chorus|verse|bridge|interlude|instrumental|refrain|hook|pre-chorus)(?:[ \t]+\d+)?\])\s*$',
+  caseSensitive: false,
+);
+final _edge = RegExp(r'^\s+|\s+$');
+final _adjoiningLatinLetter = RegExp(r'\p{Script=Latin}|\p{M}', unicode: true);
+final _decorative = RegExp(r'^[\s\p{P}\p{S}0-9ーｰ]+$', unicode: true);
+final _foreignMarks = RegExp(r'[¿¡\p{M}]', unicode: true);
+
+final _englishGrammar =
+    '''
+a an the i you he she it we they me my your his her our their us them this that
+these those who what when where why how to is am are was were be been being
+will shall would should could can may might must do does did don't doesn't didn't
+isn't aren't wasn't weren't ain't i'm you're he's she's it's we're they're i'll
+you'll we'll i'd you'd i've you've we've haven't hasn't hadn't can't couldn't
+won't wouldn't let let's and or but if then so because with without from for of
+in on at by as about into than too not no yes all any some each every just gonna
+wanna gotta
+'''
+        .split(RegExp(r'\s+'))
+        .toSet();
+
+final _englishWords =
+    '''
+always again alone alive alright away after before above below across along
+anything anymore anyone anywhere another ahead back bad beat beautiful believe
+better big blue body break breathe bright broken bring burn call care carry
+catch change chase close cold come coming crazy cry dancing dark darkness dawn
+day days dead deep desire die down dream dreams dreaming each easy end endless
+enough escape ever everything eyes face fall falling far fast fear feel feeling
+fight find fire fly forever forget forgiven free freedom friend friends found
+game get gift give giving go going gone good goodbye great grow happy hard hear
+heart hearts heaven hell hello hey here hero hide high hold home hope hurt keep
+kind kiss know last late laugh lay leave left life light like listen little
+live living lonely long look lose loss lost loud love lovely lover loving lucky
+make maybe mean meet memories memory mind miss moment moon more morning move
+much music name near need never new next nice night nights nothing now oh old
+once one only open over pain paradise peace people place please power promise
+rain ready real reason remember rest return right rise road rock roll run running
+sad safe save say saying sea see seeing shine shooting show side silence sing
+singing sky sleep slow smile snow somebody someday someone something sometimes
+somewhere song songs soul sound speak stand star stars stay step still stop
+storm strong summer sun sunshine sweet take talk tears tell thank thanks there
+thing think through time times today together tomorrow tonight touch true truth
+try under until up wake walk walking want warm watch water way well whatever
+whenever while whole wide wild wind wish within wonder wonderful word words
+world wrong yeah year yesterday yet young yourself
+baby darling lightning thunder miracles extraordinary melodies melody echo echoes
+silhouette shadows shadow rainbow colours colors brave dancing dance moonlight
+sunrise sunset heartbeat english lyrics original freedom promises fallin
+closer stronger harder forevermore awake secret secrets goodbye softly silently
+'''
+        .split(RegExp(r'\s+'))
+        .toSet();
+
+final _romanizedJapanese =
+    '''
+aishiteru anata arigatou arigato ashita boku bokura daijoubu daisuki demo desu
+doko doushite eien ganbatte gomen hajimete hajimari hikari hitori itsuka jibun
+kanashii kaze kimi kirei kiseki kokoro konbanwa konnichiwa kotoba kurai madamada
+mou namae nande nani negai nemurenai nihon ningen omoi omou onegai oshiete
+owari sayonara sekai shiawase shinjite shiranai shizuka sora subete suki sumimasen
+tada takaramono tasukete teganai tokidoki tomodachi tomoni tsuki utsukushii utau
+wakaranai wakatta wasurenai watashi watashitachi yami yoake yoru yume zutto kikoeru koe genki ichido aitai
+'''
+        .split(RegExp(r'\s+'))
+        .toSet();
+
+const _foreignWords = {
+  'amor',
+  'amore',
+  'hola',
+  'bonjour',
+  'bonsoir',
+  'mundo',
+  'monde',
+  'guten',
+  'morgen',
+  'ciao',
+  'grazie',
+  'merci',
+  'siento',
+  'bailar',
+  'besame',
+  'amour',
+  "t'aime",
+  "c'est",
+  'aime',
+  'ailleurs',
+  'immer',
+  'heute',
+};
+
+bool _english(String text) {
+  if (_foreignMarks.hasMatch(text)) return false;
+  final words = _latinWord
+      .allMatches(text.toLowerCase().replaceAll('’', "'"))
+      .map((match) => match[0]!)
+      .toList();
+  if (words.isEmpty ||
+      words.any(
+        (word) =>
+            _romanizedJapanese.contains(word) || _foreignWords.contains(word),
+      )) {
+    return false;
+  }
+  final remainder = text.replaceAll(_latinWord, '');
+  if (_letters.hasMatch(remainder)) return false;
+  bool known(String word) =>
+      _englishGrammar.contains(word) || _englishWords.contains(word);
+  if (words.every(known)) return true;
+  final signals = words.where(_englishGrammar.contains).length;
+  final recognizable = words.where(known).length;
+  // Let context identify unfamiliar English nouns and slang in a phrase.
+  return signals >= 2 && recognizable * 2 >= words.length;
+}
+
+typedef LyricPiece = ({String text, String? context, String? mixedLine});
+
+class LyricTranslationPlan {
+  factory LyricTranslationPlan(Lyrics source, TranslationDirection direction) =>
+      (_plans[source] ??= {}).putIfAbsent(
+        direction,
+        () => LyricTranslationPlan._(source, direction),
+      );
+
+  static final _plans =
+      Expando<Map<TranslationDirection, LyricTranslationPlan>>();
+
+  LyricTranslationPlan._(Lyrics source, this.direction)
+    : rows = source.lines.isEmpty
+          ? source.plain.split('\n')
+          : source.lines.map((line) => line.text).toList() {
+    for (final row in rows) {
+      final lines = <List<({String literal, LyricPiece? piece})>>[];
+      _plan.add(lines);
+      for (final line in row.split('\n')) {
+        final parts = _line(line);
+        lines.add(parts);
+        for (final part in parts) {
+          if (part.piece case final piece?) _pieces.add(piece);
+        }
+      }
+    }
+  }
+
+  final TranslationDirection direction;
+  final List<String> rows;
+  final _pieces = <LyricPiece>{};
+  final _plan = <List<List<({String literal, LyricPiece? piece})>>>[];
+  Iterable<LyricPiece> get pieces => _pieces;
+  bool get modifiesClipboard =>
+      _pieces.length != rows.length ||
+      !_pieces
+          .map((piece) => piece.text)
+          .indexed
+          .every((entry) => rows[entry.$1] == entry.$2);
+
+  List<({String literal, LyricPiece? piece})> _line(String original) {
+    final line = original.replaceAll(_stamps, '');
+    if (_annotation.hasMatch(line) ||
+        !_letters.hasMatch(line) ||
+        _decorative.hasMatch(line) ||
+        direction.target == 'en' && _english(line)) {
+      return [(literal: original, piece: null)];
+    }
+    final protected = direction.target == 'en'
+        ? _latinPhrase.allMatches(line).where((match) {
+            // Don't protect the ASCII prefix of a word such as cafés.
+            final before = line.substring(0, match.start);
+            final after = line.substring(match.end);
+
+            return !(after.isNotEmpty &&
+                    _adjoiningLatinLetter.hasMatch(after[0])) &&
+                !(before.isNotEmpty &&
+                    _adjoiningLatinLetter.hasMatch(
+                      before[before.length - 1],
+                    )) &&
+                _english(match[0]!);
+          }).toList()
+        : _japanese.allMatches(line).toList();
+    final parts = <({String literal, LyricPiece? piece})>[];
+    final gaps = <String>[
+      for (var i = 0; i <= protected.length; i++)
+        line.substring(
+          i == 0 ? 0 : protected[i - 1].end,
+          i == protected.length ? line.length : protected[i].start,
+        ),
+    ];
+    // DeepL can use the remaining source fragments as context without sending
+    // any protected target-language wording.
+    final context = gaps
+        .where(_letters.hasMatch)
+        .map((gap) => gap.trim())
+        .join('\n');
+    for (var i = 0; i < gaps.length; i++) {
+      final gap = gaps[i];
+      final core = gap.trim();
+      if (_letters.hasMatch(core) &&
+          (direction.source == 'auto' || _latinWord.hasMatch(core))) {
+        final start = gap.indexOf(core);
+        parts.add((literal: gap.substring(0, start), piece: null));
+        parts.add((
+          literal: '',
+          piece: (
+            text: core,
+            context: protected.isEmpty || core == context ? null : context,
+            mixedLine: protected.isEmpty ? null : line,
+          ),
+        ));
+        parts.add((literal: gap.substring(start + core.length), piece: null));
+      } else {
+        parts.add((literal: gap, piece: null));
+      }
+      if (i < protected.length) {
+        parts.add((literal: protected[i][0]!, piece: null));
+      }
+    }
+    return parts;
+  }
+
+  List<String> assemble(Map<LyricPiece, String> translations) => [
+    for (final (index, lines) in _plan.indexed)
+      if (!lines.any((parts) => parts.any((part) => part.piece != null)))
+        ''
+      else
+        [
+          for (final (lineIndex, parts) in lines.indexed)
+            if (!parts.any((part) => part.piece != null))
+              rows[index].split('\n')[lineIndex]
+            else
+              _render(parts, translations),
+        ].join('\n'),
+  ];
+
+  String _render(
+    List<({String literal, LyricPiece? piece})> parts,
+    Map<LyricPiece, String> translations,
+  ) {
+    final output = StringBuffer();
+    String last = '';
+    for (final part in parts) {
+      final text = part.piece == null
+          ? part.literal
+          : translations[part.piece]!;
+      if (text.isEmpty) continue;
+      if (direction.target == 'en' &&
+          last.isNotEmpty &&
+          _latinWord.hasMatch(last[last.length - 1]) &&
+          _latinWord.hasMatch(text[0])) {
+        output.write(' ');
+      }
+      output.write(text);
+      last = text;
+    }
+    return output.toString().replaceAll(_edge, '');
+  }
+
+  // Existing complete, whole-line caches remain reusable. For an old mixed
+  // line, only a new segmented translation can guarantee the protected text.
+  List<String>? useLegacy(List<String> saved) {
+    if (saved.length != rows.length) return null;
+    final result = <String>[];
+    for (final (index, lines) in _plan.indexed) {
+      final work = lines.expand((parts) => parts).where((p) => p.piece != null);
+      if (work.isEmpty) {
+        result.add('');
+      } else if (lines.length == 1 &&
+          work.length == 1 &&
+          work.first.piece!.text == rows[index] &&
+          saved[index].trim().isNotEmpty) {
+        result.add(saved[index]);
+      } else {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  String expandBrowserResult(Lyrics source, String pasted) {
+    final result = pasted
+        .split(RegExp(r'\r\n?|\n'))
+        .where((line) => line.trim().isNotEmpty)
+        .toList();
+    if (result.length != pieces.length) {
+      throw FormatException(
+        'Keep one translated line for each of the ${pieces.length} copied lines.',
+      );
+    }
+    final translated = assemble({
+      for (final (index, piece) in pieces.indexed) piece: result[index].trim(),
+    });
+    final complete = [
+      for (final (index, row) in rows.indexed)
+        translated[index].isEmpty ? row : translated[index],
+    ];
+    return Lyrics(complete.join('\n'), [
+      for (final (index, line) in source.lines.indexed)
+        LyricLine(line.time, complete[index]),
+    ]).timestampedText;
+  }
+}
