@@ -25,14 +25,7 @@ extension _VideoHome on _TelegramVideoViewState {
         .where((entry) => entry.source.id != resume?.source.id)
         .take(5)
         .map((entry) => entry.source);
-    final channels = [
-      if (library != null) library.channel,
-      ..._channels.where(
-        (channel) =>
-            _videoSources.contains(channel.id) &&
-            channel.id != library?.channel.id,
-      ),
-    ].take(5);
+    final channels = _matchingChannels('').channels;
 
     final spotlight = _VideoSpotlight(
       key: const ValueKey('video-home-hero'),
@@ -48,25 +41,25 @@ extension _VideoHome on _TelegramVideoViewState {
           ? _showChannelSearch
           : widget.onConnect,
     );
-    Widget channelShelf({bool vertical = false}) => _VideoHomeShelf(
-      title: 'Your channels',
-      cardWidth: 208,
-      vertical: vertical,
-      action: TextButton(
-        onPressed: _showChannelSearch,
-        child: const Text('All channels'),
-      ),
-      children: [
-        for (final channel in channels)
-          _homeChannel(channel, selected: channel.id == library?.channel.id),
-      ],
-    );
     return LayoutBuilder(
       builder: (context, box) {
         final desktop =
             box.maxWidth >= 980 &&
             channels.isNotEmpty &&
             MediaQuery.textScalerOf(context).scale(16) <= 24;
+        final channelShelf = _VideoHomeShelf(
+          title: 'Your channels',
+          action: TextButton(
+            onPressed: () => _showChannelSearch(resetFilters: true),
+            child: const Text('All channels'),
+          ),
+          child: _homeChannelList(
+            context,
+            channels,
+            vertical: desktop,
+            cardWidth: math.min(208, box.maxWidth * .79),
+          ),
+        );
         return ListView(
           key: const PageStorageKey('video-home-scroll'),
           padding: EdgeInsets.only(bottom: _bottomPadding(context)),
@@ -74,15 +67,19 @@ extension _VideoHome on _TelegramVideoViewState {
             const HomeWordmark(),
             const SizedBox(height: 14),
             if (desktop)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 20,
+              Stack(
                 children: [
-                  Expanded(child: spotlight),
-                  SizedBox(
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 320),
+                    child: spotlight,
+                  ),
+                  PositionedDirectional(
                     key: const ValueKey('video-home-channel-rail'),
+                    top: 0,
+                    bottom: 0,
+                    end: 0,
                     width: 300,
-                    child: channelShelf(vertical: true),
+                    child: channelShelf,
                   ),
                 ],
               )
@@ -92,16 +89,17 @@ extension _VideoHome on _TelegramVideoViewState {
               const SizedBox(height: 26),
               _VideoHomeShelf(
                 title: 'Recently opened',
-                cardWidth: 225,
-                children: [
-                  for (final source in recentSources)
-                    _homeRecentCard(source, data),
-                ],
+                child: _VideoHomeRecentCards(
+                  children: [
+                    for (final source in recentSources)
+                      _homeRecentCard(source, data),
+                  ],
+                ),
               ),
             ],
             if (!desktop && channels.isNotEmpty) ...[
               const SizedBox(height: 26),
-              channelShelf(),
+              channelShelf,
             ] else if (channels.isEmpty && featured != null && _ready) ...[
               const SizedBox(height: 14),
               Align(
@@ -134,6 +132,39 @@ extension _VideoHome on _TelegramVideoViewState {
     return _launchPlayer([source], 0);
   }
 
+  Widget _homeChannelList(
+    BuildContext context,
+    List<MusicChat> channels, {
+    required bool vertical,
+    required double cardWidth,
+  }) {
+    final list = ListView.separated(
+      key: PageStorageKey(('video-home-channel-list', vertical)),
+      primary: false,
+      scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
+      padding: EdgeInsets.zero,
+      itemCount: channels.length,
+      separatorBuilder: (_, _) =>
+          SizedBox(height: vertical ? 8 : null, width: vertical ? null : 12),
+      itemBuilder: (_, index) {
+        final channel = channels[index];
+        final card = _homeChannel(
+          channel,
+          selected: channel.id == _library?.channel.id,
+        );
+        return vertical ? card : SizedBox(width: cardWidth, child: card);
+      },
+    );
+    if (vertical) return Expanded(child: list);
+    final title = Theme.of(context).textTheme.titleSmall;
+    final fontSize = MediaQuery.textScalerOf(context)
+        .scale(title?.fontSize ?? 14);
+    return SizedBox(
+      height: 22 + math.max(40, fontSize * (title?.height ?? 1.5) * 2),
+      child: list,
+    );
+  }
+
   Widget _homeChannel(MusicChat channel, {required bool selected}) {
     _savedVideoMetadata(channel.id, channel.title);
     final repository = widget.channelMetadata;
@@ -153,6 +184,7 @@ extension _VideoHome on _TelegramVideoViewState {
           )
         : fallback;
     return Builder(
+      key: ValueKey(('home-channel', channel.id)),
       builder: (context) {
         final theme = Theme.of(context);
         final colors = theme.colorScheme;
@@ -631,16 +663,12 @@ class _VideoResumeProgress extends StatelessWidget {
 class _VideoHomeShelf extends StatelessWidget {
   const _VideoHomeShelf({
     required this.title,
-    required this.cardWidth,
-    required this.children,
+    required this.child,
     this.action,
-    this.vertical = false,
   });
 
   final String title;
-  final double cardWidth;
-  final bool vertical;
-  final List<Widget> children;
+  final Widget child;
   final Widget? action;
 
   @override
@@ -668,36 +696,36 @@ class _VideoHomeShelf extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            const gap = 12.0;
-            if (vertical) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 8,
-                children: children,
-              );
-            }
-            final wide = constraints.maxWidth >= 680;
-            final width = math.min(cardWidth, constraints.maxWidth * .79);
-            final items = [
-              for (final child in children)
-                SizedBox(width: width, child: child),
-            ];
-            return wide
-                ? Wrap(spacing: gap, runSpacing: gap, children: items)
-                : SingleChildScrollView(
-                    key: PageStorageKey(title),
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      spacing: gap,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: items,
-                    ),
-                  );
-          },
-        ),
+        child,
       ],
     );
   }
+}
+
+class _VideoHomeRecentCards extends StatelessWidget {
+  const _VideoHomeRecentCards({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      const gap = 12.0;
+      final width = math.min(225.0, constraints.maxWidth * .79);
+      final items = [
+        for (final child in children) SizedBox(width: width, child: child),
+      ];
+      return constraints.maxWidth >= 680
+          ? Wrap(spacing: gap, runSpacing: gap, children: items)
+          : SingleChildScrollView(
+              key: const PageStorageKey('Recently opened'),
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                spacing: gap,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: items,
+              ),
+            );
+    },
+  );
 }
