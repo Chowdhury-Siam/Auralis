@@ -7,8 +7,11 @@ import 'package:crypto/crypto.dart';
 
 import 'deepl_api.dart';
 import 'lyrics.dart';
+import 'lyrics_added_translation.dart';
+import 'lyric_translation_plan.dart';
 import 'media_cache.dart';
 import 'models.dart';
+import 'translation_usage.dart';
 
 class TranslationFailure implements Exception {
   const TranslationFailure(this.message);
@@ -24,31 +27,29 @@ class LyricsTranslator {
     this.cache,
     this.localCache,
     this.deepL,
-  })
-    : _createClient = createClient ?? HttpClient.new;
+    this.usage,
+  }) : _createClient = createClient ?? HttpClient.new;
   final HttpClient Function() _createClient;
   final MediaCache Function()? cache;
   final MediaCache? localCache;
   final DeepLApi? deepL;
+  final TranslationUsage? usage;
   final _clients = <HttpClient>{};
+  final _jobs =
+      <Object, ({Set<bool Function()> readers, Future<Lyrics> result})>{};
   bool _closed = false;
+  int _generation = 0;
+  final _unavailableUntil = <TranslationSource, DateTime>{};
   static final _japanese = RegExp(r'[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]');
   static final _kana = RegExp(r'[\u3040-\u30ff\uff66-\uff9f]');
-  static final _english = RegExp(r'[A-Za-z]');
-  static final _letters = RegExp(r'\p{L}', unicode: true);
-  static bool _needsTranslation(String text, TranslationDirection direction) =>
-      direction == TranslationDirection.japaneseEnglish
-      // ASCII-only French, Spanish, etc. cannot be ruled out as English locally.
-      // Let the provider detect the language; identical output is not duplicated.
-      ? _letters.hasMatch(text)
-      : _english.hasMatch(text) && !_japanese.hasMatch(text);
+  static const _cacheLimit = 2 * 1024 * 1024;
+
   static bool supports(
     Lyrics lyrics, {
     TranslationDirection direction = TranslationDirection.japaneseEnglish,
   }) =>
       !lyrics.instrumental &&
-      (_needsTranslation(lyrics.plain, direction) ||
-          lyrics.lines.any((line) => _needsTranslation(line.text, direction)));
+      LyricTranslationPlan(lyrics, direction).pieces.isNotEmpty;
 
   Future<Lyrics> translate(
     Track track,
@@ -58,13 +59,49 @@ class LyricsTranslator {
     TranslationSource? fallback = TranslationSource.myMemory,
     TranslationDirection direction = TranslationDirection.japaneseEnglish,
   }) async {
-    final elapsed = Stopwatch()..start();
+    if (_closed || !active()) {
+      throw const TranslationFailure('Translation cancelled.');
+    }
+    if (source.instrumental) {
+      throw const TranslationFailure('There are no lyrics to translate.');
+    }
     MediaCache? cacheForTrack() =>
         track.localUri == null ? cache?.call() : localCache ?? cache?.call();
     final disk = cacheForTrack();
-    final scope = disk?.directory?.path;
+    final scope = disk?.directory?.absolute.path;
+    final plan = LyricTranslationPlan(source, direction);
+    if (plan.pieces.isEmpty) {
+      if (plan.rows.any(
+        (row) => RegExp(r'\p{L}', unicode: true).hasMatch(row),
+      )) {
+        return source;
+      }
+      throw const TranslationFailure(
+        'No lyrics in the selected source language to translate.',
+      );
+    }
+    final config = [first.name, fallback?.name, direction.name];
+    final key = (
+      scope,
+      disk?.key(track) ?? track.id,
+      _fingerprint('smart-v1', config, source),
+      source.online,
+      source.embedded,
+      source.imported,
+      source.provider,
+    );
+    if (_jobs[key] case final pending?) {
+      pending.readers.add(active);
+      return pending.result;
+    }
+    final readers = {active};
+    final generation = _generation;
+    final elapsed = Stopwatch()..start();
     void check() {
-      if (_closed || !active() || cacheForTrack()?.directory?.path != scope) {
+      if (_closed ||
+          generation != _generation ||
+          !readers.any((reader) => reader()) ||
+          cacheForTrack()?.directory?.absolute.path != scope) {
         throw const TranslationFailure('Translation cancelled.');
       }
       if (elapsed.elapsed > const Duration(seconds: 90)) {
@@ -74,213 +111,283 @@ class LyricsTranslator {
       }
     }
 
-    check();
-    final rows = source.lines.isEmpty
-        ? source.plain.split('\n')
-        : source.lines.map((line) => line.text).toList();
-    final fingerprint = sha256
-        .convert(
-          utf8.encode(
-            jsonEncode([
-              direction == TranslationDirection.japaneseEnglish
-                  ? 'free-auto-en-v2'
-                  : 'free-en-ja-v1',
-              if (first != TranslationSource.google ||
-                  fallback != TranslationSource.myMemory)
-                [first.name, fallback?.name],
-              source.plain,
-              for (final line in source.lines)
-                [line.time.inMilliseconds, line.text],
-            ]),
-          ),
-        )
-        .toString();
+    late final Future<Lyrics> job;
+    job =
+        _translateSong(
+          track,
+          source,
+          plan,
+          disk,
+          key.$3,
+          first,
+          fallback,
+          check,
+        ).whenComplete(() {
+          if (identical(_jobs[key]?.result, job)) _jobs.remove(key);
+        });
+    _jobs[key] = (readers: readers, result: job);
+    return job;
+  }
+
+  static String _fingerprint(
+    String version,
+    List<Object?> config,
+    Lyrics source,
+  ) => sha256
+      .convert(
+        utf8.encode(
+          jsonEncode([
+            version,
+            ...config,
+            source.plain,
+            for (final line in source.lines)
+              [line.time.inMilliseconds, line.text],
+          ]),
+        ),
+      )
+      .toString();
+
+  Future<Lyrics> _translateSong(
+    Track track,
+    Lyrics source,
+    LyricTranslationPlan plan,
+    MediaCache? disk,
+    String fingerprint,
+    TranslationSource first,
+    TranslationSource? fallback,
+    void Function() check,
+  ) async {
+    final direction = plan.direction;
+    final parts = plan.pieces.toList();
     final kind = 'translation-${direction.target}-$fingerprint';
-    final bytes = await disk?.read(track, kind, 2 * 1024 * 1024);
-    check();
-    if (bytes != null) {
+    final translated = <LyricPiece, String>{};
+
+    Future<List<Object?>?> read(String name, int length) async {
+      final bytes = await disk?.read(track, name, _cacheLimit);
+      check();
+      if (bytes == null) return null;
       try {
         final saved = jsonDecode(utf8.decode(bytes));
         if (saved is List &&
-            saved.length == rows.length &&
-            saved.every((v) => v is String && v.length <= 16000)) {
-          return _bilingual(source, rows, saved.cast<String>());
+            saved.length == length &&
+            saved.every(
+              (value) =>
+                  value == null || value is String && value.length <= 16000,
+            )) {
+          return saved;
         }
       } catch (_) {
-        // A damaged cache is retried online without changing the original.
+        // A damaged cache is retried without changing the original.
+      }
+      return null;
+    }
+
+    final saved = await read(kind, parts.length);
+    if (saved != null) {
+      for (final (index, value) in saved.indexed) {
+        if (value is String && value.trim().isNotEmpty) {
+          translated[parts[index]] = value;
+        }
+      }
+    } else if (disk != null) {
+      final legacy = _fingerprint(
+        direction.target == 'en' ? 'free-auto-en-v2' : 'free-en-ja-v1',
+        [
+          if (first != TranslationSource.google ||
+              fallback != TranslationSource.myMemory)
+            [first.name, fallback?.name],
+        ],
+        source,
+      );
+      final previous = await read(
+        'translation-${direction.target}-$legacy',
+        plan.rows.length,
+      );
+      if (previous != null && previous.every((value) => value is String)) {
+        final aligned = plan.useLegacy(previous.cast<String>());
+        if (aligned != null) return _bilingual(source, plan.rows, aligned);
       }
     }
-    final parts = rows
-        .expand((row) => row.split('\n'))
-        .toSet()
-        .where((row) => _needsTranslation(row, direction))
-        .toList();
-    if (parts.isEmpty) {
-      throw const TranslationFailure(
-        'No lyrics in the selected source language to translate.',
-      );
-    }
+
     final providers = [
       first,
       if (fallback != null && fallback != first) fallback,
     ];
     if (parts.length > 500 ||
-        parts.fold<int>(0, (n, s) => n + s.length) > 20000 ||
-        (!providers.contains(TranslationSource.deepL) &&
-            parts.any((s) => utf8.encode(s).length > 480))) {
+        parts.fold<int>(0, (n, piece) => n + piece.text.length) > 20000) {
       throw const TranslationFailure(
-        'These lyrics are too long for the free translator.',
+        'These lyrics are too long for the translator.',
       );
     }
-    final translated = <String, String>{};
-    // Keep each request below MyMemory's documented 500-byte limit. Deduplicate
-    // repeated choruses, and preserve alignment rather than guessing timestamps.
-    final batches = <List<String>>[];
-    var batch = <String>[];
-    for (final part in parts) {
-      if (batch.isNotEmpty &&
-          utf8.encode([...batch, part].join('\n')).length > 480) {
-        batches.add(batch);
-        batch = [];
-      }
-      batch.add(part);
-    }
-    if (batch.isNotEmpty) batches.add(batch);
-    final unavailable = <TranslationSource>{};
-    TranslationFailure? deepLFailure;
-    for (final batch in batches) {
-      check();
-      var pending = batch
-          .where((line) => !translated.containsKey(line))
-          .toList();
-      if (pending.isEmpty) continue;
-      List<String>? output;
+    final initialCount = translated.length;
+    TranslationFailure? providerFailure;
+    try {
       for (final provider in providers) {
-        if (unavailable.contains(provider)) continue;
-        if (provider == TranslationSource.deepL) {
-          try {
+        final pending = parts
+            .where((piece) => !translated.containsKey(piece))
+            .toList();
+        if (pending.isEmpty) break;
+        try {
+          if (provider == TranslationSource.deepL) {
             final api = deepL;
             if (api == null) {
               throw const DeepLApiFailure(
                 'Add a DeepL API Free key in Lyrics & translation settings.',
               );
             }
-            final remaining = parts
-                .where((line) => !translated.containsKey(line))
-                .toList();
-            for (
-              var offset = 0;
-              offset < remaining.length;
-              offset += DeepLApi.maxTexts
-            ) {
-              final group = remaining
-                  .skip(offset)
-                  .take(DeepLApi.maxTexts)
-                  .toList();
+            await api.load();
+            final keyId = api.selectedId;
+            for (final batch in _batches(pending, provider)) {
               check();
+              final context = _deepLContext(batch, parts);
               final result = await api.translate(
-                group,
+                batch.map((piece) => piece.text).toList(),
                 direction,
+                keyId: keyId,
+                context: context,
                 active: () {
                   check();
                   return true;
                 },
               );
               check();
-              for (var i = 0; i < group.length; i++) {
-                translated[group[i]] = result[i];
+              for (final (i, piece) in batch.indexed) {
+                translated[piece] = result[i];
               }
             }
-          } on DeepLApiFailure catch (error) {
-            check();
-            deepLFailure = TranslationFailure(error.message);
-            unavailable.add(provider);
-          }
-          pending = batch
-              .where((line) => !translated.containsKey(line))
-              .toList();
-          if (pending.isEmpty) break;
-          continue;
-        }
-        if (provider == TranslationSource.myMemory &&
-            utf8.encode(pending.join('\n')).length > 480) {
-          continue;
-        }
-        try {
-          final result = await _translateBatch(pending, provider, direction);
-          check();
-          if (result == null) {
-            unavailable.add(provider);
-            continue;
-          }
-          output = _aligned(result, pending.length);
-          if (output == null && pending.length > 1) {
-            // Providers can merge lines even when every phrase translated.
-            // Reissue by line so repeated choruses and timestamps stay aligned.
-            final lines = <String>[];
-            for (var i = 0; i < pending.length; i += 3) {
-              final group = await Future.wait(
-                pending
-                    .skip(i)
-                    .take(3)
-                    .map(
-                      (line) => _translateBatch(
-                        [line],
-                        provider,
-                        direction,
-                        japaneseContext: pending.any(_kana.hasMatch),
-                      ),
-                    ),
-              );
+          } else {
+            for (final batch in _batches(pending, provider)) {
               check();
-              if (group.any((line) => line == null || line.trim().isEmpty)) {
-                break;
+              final lines = batch.map((piece) => piece.text).toList();
+              final result = await _translateBatch(lines, provider, direction);
+              check();
+              if (result == null) {
+                throw const TranslationFailure(
+                  'The translator returned an incomplete response.',
+                );
               }
-              lines.addAll(
-                group.cast<String>().map(
-                  (line) => line.trim().replaceAll(RegExp(r'[\r\n]+'), ' '),
-                ),
-              );
-            }
-            if (lines.length == pending.length &&
-                lines.every((line) => line.length <= 16000)) {
-              output = lines;
+              final aligned = _aligned(result, lines.length);
+              if (aligned != null) {
+                for (final (i, piece) in batch.indexed) {
+                  translated[piece] = aligned[i];
+                }
+                continue;
+              }
+              if (batch.length == 1 &&
+                  result.trim().isNotEmpty &&
+                  result.length <= 16000) {
+                translated[batch.single] = result.trim().replaceAll(
+                  RegExp(r'[\r\n]+'),
+                  ' ',
+                );
+                continue;
+              }
+              // A provider may merge multiple lyric lines. Retry by line
+              // rather than shifting a translation to the wrong timestamp.
+              if (batch.length > 1) {
+                final japaneseContext = lines.any(_kana.hasMatch);
+                for (final piece in batch) {
+                  check();
+                  final line = await _translateBatch(
+                    [piece.text],
+                    provider,
+                    direction,
+                    japaneseContext: japaneseContext,
+                  );
+                  check();
+                  if (line == null ||
+                      line.trim().isEmpty ||
+                      line.length > 16000) {
+                    break;
+                  }
+                  translated[piece] = line.trim().replaceAll(
+                    RegExp(r'[\r\n]+'),
+                    ' ',
+                  );
+                }
+              }
+              if (batch.any((piece) => !translated.containsKey(piece))) {
+                throw const TranslationFailure(
+                  'The translator could not align the lyric lines.',
+                );
+              }
             }
           }
-        } catch (_) {
+        } on DeepLApiFailure catch (error) {
           check();
-          unavailable.add(provider);
+          providerFailure = TranslationFailure(error.message);
+        } on TranslationFailure catch (error) {
+          check();
+          providerFailure ??= error;
         }
-        if (output != null) break;
       }
-      if (pending.isEmpty) continue;
-      if (output == null) {
-        throw deepLFailure ??
-            const TranslationFailure(
-              'Translation services could not finish this song. Try again later or switch translators in Settings.',
-            );
-      }
-      for (var i = 0; i < pending.length; i++) {
-        translated[pending[i]] = output[i];
-      }
-      if (batches.length > 1) {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
+    } finally {
+      if (translated.length > initialCount && disk != null) {
+        check();
+        final bytes = utf8.encode(
+          jsonEncode([for (final piece in parts) translated[piece]]),
+        );
+        if (bytes.length <= _cacheLimit) await disk.write(track, kind, bytes);
       }
     }
     check();
-    final result = [
-      for (final row in rows)
-        row.split('\n').map((part) => translated[part] ?? '').join('\n').trim(),
-    ];
-    final encoded = utf8.encode(jsonEncode(result));
-    if (encoded.length > 2 * 1024 * 1024) {
-      throw const TranslationFailure('The translation is too large.');
+    if (parts.any((piece) => !translated.containsKey(piece))) {
+      throw providerFailure ??
+          const TranslationFailure(
+            'Translation services could not finish this song. Try again later or switch translators in Settings.',
+          );
     }
-    if (deepLFailure == null || first != TranslationSource.deepL) {
-      await disk?.write(track, kind, encoded);
+    return _bilingual(source, plan.rows, plan.assemble(translated));
+  }
+
+  static Iterable<List<LyricPiece>> _batches(
+    List<LyricPiece> pending,
+    TranslationSource provider,
+  ) sync* {
+    var batch = <LyricPiece>[];
+    var size = 0;
+    for (final piece in pending) {
+      final bytes = switch (provider) {
+        TranslationSource.deepL => utf8.encode(jsonEncode(piece.text)).length,
+        TranslationSource.google => Uri.encodeQueryComponent(piece.text).length,
+        TranslationSource.myMemory => utf8.encode(piece.text).length,
+      };
+      final limit = switch (provider) {
+        TranslationSource.deepL => 112 * 1024,
+        TranslationSource.google => 5800,
+        TranslationSource.myMemory => 480,
+      };
+      if (bytes > limit) continue; // Another configured provider can take it.
+      if (batch.isNotEmpty &&
+          (batch.length == DeepLApi.maxTexts || size + bytes + 3 > limit)) {
+        yield batch;
+        batch = [];
+        size = 0;
+      }
+      batch.add(piece);
+      size += bytes + 3;
     }
-    check();
-    return _bilingual(source, rows, result);
+    if (batch.isNotEmpty) yield batch;
+  }
+
+  static String? _deepLContext(List<LyricPiece> batch, List<LyricPiece> song) {
+    final context = <String>{for (final piece in batch) ?piece.context};
+    // DeepL translates each text independently. Include adjacent source text
+    // as context for a small group, excluding target-language lines entirely.
+    if (batch.length > 1) {
+      final start = song.indexOf(batch.first);
+      final end = song.indexOf(batch.last);
+      for (final piece in song.sublist(
+        start > 0 ? start - 1 : start,
+        end + 1 < song.length ? end + 2 : end + 1,
+      )) {
+        context.add(piece.text);
+      }
+    }
+    final result = context.join('\n');
+    return result.isEmpty
+        ? null
+        : String.fromCharCodes(result.runes.take(1200));
   }
 
   Future<String?> _translateBatch(
@@ -289,45 +396,83 @@ class LyricsTranslator {
     TranslationDirection direction, {
     bool japaneseContext = false,
   }) async {
-    final text = lines.join('\n');
-    if (provider == TranslationSource.google) {
-      final data = await _request(
-        Uri.https('translate.googleapis.com', '/translate_a/single', {
-          'client': 'gtx',
-          'sl': direction.source,
-          'tl': direction.target,
-          'dt': 't',
-          'q': text,
-        }),
+    if (_unavailableUntil[provider]?.isAfter(DateTime.now()) == true) {
+      throw TranslationFailure(
+        '${provider.label} is temporarily rate limited. Try again shortly.',
       );
-      if (data is! List || data.isEmpty || data[0] is! List) return null;
-      final segments = data[0] as List;
-      if (!segments.every((v) => v is List && v.isNotEmpty && v[0] is String)) {
-        return null;
-      }
-      return segments.map((v) => v[0] as String).join();
     }
+    final text = lines.join('\n');
     final source = direction.source != 'auto'
         ? direction.source
         : _kana.hasMatch(text) || (japaneseContext && _japanese.hasMatch(text))
         ? 'ja'
         : 'autodetect';
-    final data = await _request(
-      Uri.https('api.mymemory.translated.net', '/get', {
-        'q': text,
-        'langpair': '$source|${direction.target}',
-        'mt': '1',
-      }),
-    );
-    if (data is! Map ||
-        data['quotaFinished'] == true ||
-        '${data['responseStatus']}' != '200') {
-      return null;
+    final google = provider == TranslationSource.google;
+    final uri = google
+        ? Uri.https('translate.googleapis.com', '/translate_a/single', {
+            'client': 'gtx',
+            'sl': direction.source,
+            'tl': direction.target,
+            'dt': 't',
+            'q': text,
+          })
+        : Uri.https('api.mymemory.translated.net', '/get', {
+            'q': text,
+            'langpair': '$source|${direction.target}',
+            'mt': '1',
+          });
+    var submitted = false;
+    String? result;
+    try {
+      final data = await _request(
+        uri,
+        onSubmit: () => submitted = true,
+        onStatus: (status) {
+          if (status == 429) {
+            _unavailableUntil[provider] = DateTime.now().add(
+              const Duration(seconds: 30),
+            );
+          }
+        },
+      );
+      if (google) {
+        if (data is! List || data.isEmpty || data[0] is! List) return null;
+        final segments = data[0] as List;
+        if (!segments.every(
+          (v) => v is List && v.isNotEmpty && v[0] is String,
+        )) {
+          return null;
+        }
+        return result = segments.map((v) => v[0] as String).join();
+      }
+      if (data is! Map) return null;
+      if (data['quotaFinished'] == true) {
+        _unavailableUntil[provider] = DateTime.now().add(
+          const Duration(minutes: 5),
+        );
+        return null;
+      }
+      if ('${data['responseStatus']}' != '200') return null;
+      final payload = data['responseData'];
+      if (payload is! Map || payload['translatedText'] is! String) return null;
+      return result = _decodeEntities(payload['translatedText'] as String);
+    } finally {
+      if (submitted) {
+        final output = result;
+        await usage?.record(
+          provider,
+          characters: text.runes.length,
+          segments:
+              output != null &&
+                  (_aligned(output, lines.length) != null ||
+                      lines.length == 1 &&
+                          output.trim().isNotEmpty &&
+                          output.length <= 16000)
+              ? lines.length
+              : 0,
+        );
+      }
     }
-    final result = data['responseData'];
-    return result is Map && result['translatedText'] is String
-        ? _decodeEntities(result['translatedText'] as String)
-        : null;
   }
 
   static List<String>? _aligned(String text, int count) {
@@ -370,9 +515,7 @@ class LyricsTranslator {
   ) {
     final combined = [
       for (var i = 0; i < rows.length; i++)
-        translated[i].isEmpty || translated[i] == rows[i]
-            ? rows[i]
-            : '${rows[i]}\n${translated[i]}',
+        combineBilingualLyricRow(rows[i], translated[i]),
     ];
     return Lyrics(
       combined.join('\n'),
@@ -383,19 +526,27 @@ class LyricsTranslator {
       online: source.online,
       embedded: source.embedded,
       imported: source.imported,
+      provider: source.provider,
     );
   }
 
-  Future<dynamic> _request(Uri uri) async {
-    final client = _createClient();
-    _clients.add(client);
-    client.connectionTimeout = const Duration(seconds: 8);
+  Future<dynamic> _request(
+    Uri uri, {
+    required void Function() onSubmit,
+    required void Function(int) onStatus,
+  }) async {
+    HttpClient? client;
     try {
+      final connection = client = _createClient();
+      _clients.add(connection);
+      connection.connectionTimeout = const Duration(seconds: 8);
       return await (() async {
-        final request = await client.getUrl(uri);
+        final request = await connection.getUrl(uri);
         request.followRedirects = false;
         request.headers.set('Accept', 'application/json');
+        onSubmit();
         final response = await request.close();
+        onStatus(response.statusCode);
         if (response.statusCode != 200) {
           throw const TranslationFailure(
             'The free translator is busy. Try again later.',
@@ -420,12 +571,18 @@ class LyricsTranslator {
       );
     } finally {
       _clients.remove(client);
-      client.close(force: true);
+      client?.close(force: true);
     }
+  }
+
+  void invalidate() {
+    _generation++;
+    _jobs.clear();
   }
 
   void close() {
     _closed = true;
+    invalidate();
     for (final client in _clients) {
       client.close(force: true);
     }
