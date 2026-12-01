@@ -200,6 +200,11 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
             Text(
               '${format(key.deviceCharacters)} characters used by Auralis on this device',
             ),
+            Text(
+              '${format(key.counts.submittedCharacters)} characters submitted · '
+              '${format(key.counts.requests)} requests · '
+              '${format(key.counts.translatedSegments)} translated segments',
+            ),
             if (key.refreshError != null) ...[
               const SizedBox(height: 4),
               Text(
