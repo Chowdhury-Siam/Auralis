@@ -1,5 +1,14 @@
 # Auralis changes
 
+## 0.1.321
+
+- Label the movie selector Movie, with numbers when several movies are available.
+- Give each Video History entry its own card.
+
+## 0.1.320
+
+- Use compact Video labels for movie choices in the Library while keeping full titles in the details panel.
+
 ## 0.1.319
 
 - Recognize more anime release filenames and match movies, specials, and other editions across related seasons automatically.
