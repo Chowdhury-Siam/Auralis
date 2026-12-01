@@ -178,7 +178,8 @@ enum LyricsSource {
 
 enum TranslationSource {
   google('Google Translate'),
-  myMemory('MyMemory');
+  myMemory('MyMemory'),
+  deepL('DeepL API Free');
 
   const TranslationSource(this.label);
   final String label;
