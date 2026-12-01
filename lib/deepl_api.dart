@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import 'models.dart';
 import 'storage.dart';
+import 'translation_usage.dart';
 
 class DeepLApiFailure implements Exception {
   const DeepLApiFailure(this.message);
@@ -18,6 +19,7 @@ typedef DeepLKeyUsage = ({
   String id,
   String label,
   int deviceCharacters,
+  TranslationCounts counts,
   DeepLQuota? quota,
   String? refreshError,
 });
@@ -27,6 +29,7 @@ typedef _Credential = ({
   String label,
   String secret,
   int deviceCharacters,
+  TranslationCounts counts,
 });
 
 /// DeepL API Free credentials and usage are kept outside synced settings.
@@ -45,6 +48,8 @@ class DeepLApi extends ChangeNotifier {
   List<_Credential> _credentials = [];
   Future<void>? _loading;
   Future<void> _writes = Future.value();
+  Future<void> _translations = Future.value();
+  final _rateLimited = <String, DateTime>{};
   String? _selectedId;
   bool _loaded = false, _closed = false;
 
@@ -55,6 +60,7 @@ class DeepLApi extends ChangeNotifier {
         id: key.id,
         label: key.label,
         deviceCharacters: key.deviceCharacters,
+        counts: key.counts,
         quota: _quota[key.id],
         refreshError: _refreshErrors[key.id],
       ),
@@ -88,6 +94,7 @@ class DeepLApi extends ChangeNotifier {
           label: label,
           secret: secret,
           deviceCharacters: count,
+          counts: translationCountsFromJson(entry['counts']),
         ));
       }
       final selected = data['selected'] as String?;
@@ -132,6 +139,7 @@ class DeepLApi extends ChangeNotifier {
         label: label,
         secret: secret,
         deviceCharacters: 0,
+        counts: emptyTranslationCounts,
       );
       await _save([..._credentials, key], _selectedId ?? key.id);
       _quota[key.id] = usage;
@@ -152,6 +160,7 @@ class DeepLApi extends ChangeNotifier {
     );
     _quota.remove(id);
     _refreshErrors.remove(id);
+    _rateLimited.remove(id);
   });
 
   Future<void> _write(Future<void> Function() operation) {
@@ -177,6 +186,7 @@ class DeepLApi extends ChangeNotifier {
               'label': key.label,
               'secret': key.secret,
               'deviceCharacters': key.deviceCharacters,
+              'counts': translationCountsToJson(key.counts),
             },
         ],
       });
@@ -189,7 +199,9 @@ class DeepLApi extends ChangeNotifier {
     _selectedId = selected;
   }
 
-  Future<void> refreshUsage() async {
+  Future<void> refreshUsage() => _queueRequest(_refreshUsage);
+
+  Future<void> _refreshUsage() async {
     await load();
     await Future.wait(
       _credentials.map((key) async {
@@ -224,83 +236,179 @@ class DeepLApi extends ChangeNotifier {
     List<String> lines,
     TranslationDirection direction, {
     required bool Function() active,
+    String? context,
+    String? keyId,
+  }) => _queueRequest(
+    () => _translate(
+      lines,
+      direction,
+      active: active,
+      context: context,
+      keyId: keyId,
+    ),
+  );
+
+  Future<T> _queueRequest<T>(Future<T> Function() work) {
+    final pending = _translations.then((_) => work());
+    _translations = pending.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return pending;
+  }
+
+  Future<List<String>> _translate(
+    List<String> lines,
+    TranslationDirection direction, {
+    required bool Function() active,
+    String? context,
+    String? keyId,
   }) async {
     if (lines.isEmpty || lines.length > maxTexts) {
       throw const DeepLApiFailure(
-        'DeepL accepts up to 50 lyric lines per request.',
+        'DeepL accepts up to 50 lyric segments per request.',
       );
     }
     await load();
     if (_closed || !active()) {
       throw const DeepLApiFailure('Translation cancelled.');
     }
-    final key = _credentials.where((key) => key.id == _selectedId).firstOrNull;
+    final id = keyId ?? _selectedId;
+    final key = _credentials.where((key) => key.id == id).firstOrNull;
     if (key == null) {
       throw const DeepLApiFailure(
-        'Add a DeepL API Free key in Lyrics & translation settings.',
+        'Select a DeepL API Free key in Lyrics & translation settings.',
       );
     }
-    final result = await _request(
-      '/v2/translate',
-      key.secret,
-      body: {
+    if (_rateLimited[key.id]?.isAfter(DateTime.now()) == true) {
+      throw const DeepLApiFailure(
+        'DeepL is receiving too many requests. Try again shortly.',
+      );
+    }
+    final textCharacters = lines.fold<int>(
+      0,
+      (total, line) => total + line.runes.length,
+    );
+    final quota = _quota[key.id];
+    if (quota != null && textCharacters > quota.limit - quota.used) {
+      throw const DeepLApiFailure(
+        'This DeepL request exceeds the remaining account quota.',
+      );
+    }
+    final body = utf8.encode(
+      jsonEncode({
         'text': lines,
         'target_lang': direction.target == 'en' ? 'EN-US' : 'JA',
         if (direction.source != 'auto')
           'source_lang': direction.source.toUpperCase(),
+        if (context != null && context.isNotEmpty) 'context': context,
         'show_billed_characters': true,
-      },
+      }),
     );
-    final entries = result['translations'];
-    if (entries is! List || entries.length != lines.length) {
-      throw const DeepLApiFailure('DeepL returned an incomplete translation.');
+    if (body.length > 128 * 1024) {
+      throw const DeepLApiFailure(
+        'These lyrics exceed the DeepL request size limit.',
+      );
     }
+
     final translations = <String>[];
-    var characters = 0;
-    for (var i = 0; i < entries.length; i++) {
-      final entry = entries[i];
-      final text = entry is Map ? entry['text'] : null;
-      if (text is! String || text.trim().isEmpty || text.length > 16000) {
-        throw const DeepLApiFailure('DeepL returned an invalid lyric line.');
+    var submitted = false, billedCharacters = 0, successful = false;
+    try {
+      final result = await _request(
+        '/v2/translate',
+        key.secret,
+        body: body,
+        onSubmit: () => submitted = true,
+        onStatus: (status) {
+          if (status == 429) {
+            _rateLimited[key.id] = DateTime.now().add(
+              const Duration(seconds: 30),
+            );
+          } else if (status == 456) {
+            if (_quota[key.id] case final previous?) {
+              _quota[key.id] = (used: previous.limit, limit: previous.limit);
+            }
+          }
+        },
+      );
+      final entries = result['translations'];
+      if (entries is! List || entries.length != lines.length) {
+        throw const DeepLApiFailure(
+          'DeepL returned an incomplete translation.',
+        );
       }
-      translations.add(text.trim().replaceAll(RegExp(r'[\r\n]+'), ' '));
-      final billed = (entry as Map)['billed_characters'];
-      characters += billed is int && billed >= 0
-          ? billed
-          : lines[i].runes.length;
-    }
-    if (!_closed) {
-      try {
-        await _write(() async {
-          if (!_credentials.any((current) => current.id == key.id)) return;
-          await _save([
-            for (final current in _credentials)
-              if (current.id == key.id)
-                (
-                  id: current.id,
-                  label: current.label,
-                  secret: current.secret,
-                  deviceCharacters: current.deviceCharacters + characters,
-                )
-              else
-                current,
-          ], _selectedId);
-        });
-      } on DeepLApiFailure {
-        // An unavailable vault must not send the same lyrics to another service.
-        if (!_closed && _credentials.any((current) => current.id == key.id)) {
-          _refreshErrors[key.id] = 'Could not save the local usage count.';
-          notifyListeners();
+      for (var i = 0; i < entries.length; i++) {
+        final entry = entries[i];
+        final text = entry is Map ? entry['text'] : null;
+        if (text is! String || text.trim().isEmpty || text.length > 16000) {
+          throw const DeepLApiFailure('DeepL returned an invalid lyric line.');
+        }
+        translations.add(text.trim().replaceAll(RegExp(r'[\r\n]+'), ' '));
+        final billed = (entry as Map)['billed_characters'];
+        billedCharacters += billed is int && billed >= 0
+            ? billed
+            : lines[i].runes.length;
+      }
+      successful = true;
+      return translations;
+    } finally {
+      if (submitted && !_closed) {
+        try {
+          await _write(() async {
+            final current = _credentials
+                .where((current) => current.id == key.id)
+                .firstOrNull;
+            if (current == null) return;
+            if (successful) {
+              if (_quota[key.id] case final previous?) {
+                _quota[key.id] = (
+                  used: previous.used + billedCharacters,
+                  limit: previous.limit,
+                );
+              }
+            }
+            await _save([
+              for (final entry in _credentials)
+                if (entry.id == key.id)
+                  (
+                    id: entry.id,
+                    label: entry.label,
+                    secret: entry.secret,
+                    deviceCharacters:
+                        entry.deviceCharacters +
+                        (successful ? billedCharacters : 0),
+                    counts: (
+                      submittedCharacters:
+                          entry.counts.submittedCharacters +
+                          textCharacters +
+                          (context?.runes.length ?? 0),
+                      requests: entry.counts.requests + 1,
+                      translatedSegments:
+                          entry.counts.translatedSegments +
+                          (successful ? translations.length : 0),
+                    ),
+                  )
+                else
+                  entry,
+            ], _selectedId);
+          });
+        } on DeepLApiFailure {
+          // A vault failure should not resend lyrics to a fallback service.
+          if (!_closed && _credentials.any((current) => current.id == key.id)) {
+            _refreshErrors[key.id] = 'Could not save the local usage count.';
+            notifyListeners();
+          }
         }
       }
     }
-    return translations;
   }
 
   Future<Map<String, dynamic>> _request(
     String path,
     String secret, {
-    Map<String, Object>? body,
+    List<int>? body,
+    void Function()? onSubmit,
+    void Function(int)? onStatus,
   }) async {
     HttpClient? client;
     try {
@@ -320,12 +428,13 @@ class DeepLApi extends ChangeNotifier {
         );
         request.headers.set(HttpHeaders.acceptHeader, 'application/json');
         if (body != null) {
-          final bytes = utf8.encode(jsonEncode(body));
           request.headers.contentType = ContentType.json;
-          request.contentLength = bytes.length;
-          request.add(bytes);
+          request.contentLength = body.length;
+          request.add(body);
         }
+        onSubmit?.call();
         final response = await request.close();
+        onStatus?.call(response.statusCode);
         if (response.statusCode != 200) {
           throw DeepLApiFailure(switch (response.statusCode) {
             401 || 403 => 'DeepL rejected this API Free key.',
