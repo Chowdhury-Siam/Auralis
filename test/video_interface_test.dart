@@ -642,16 +642,21 @@ void main() {
           cover: poster,
         ),
       );
-      const rawTitle = 'Yamada Kun 10[T4TSA c\u2063c]';
-      final tenth = post(91, '$rawTitle.mkv');
-      final first = post(92, 'Yamada Kun 01[T4TSA cc].mkv');
+      const rawTitle = 'Yamada Kun 10[T4TSA.cc]';
+      final tenth = post(91, '$rawTitle.mkv', document: true);
+      final first = post(92, 'Yamada Kun 01[T4TSA.cc].mkv', document: true);
+      for (final message in [first, tenth]) {
+        final content = message['content'] as Json;
+        (content['document'] as Json)['mime_type'] = 'application/octet-stream';
+      }
+      (first['content'] as Json)['caption'] = {'text': 'Yamada Kun - 01.mkv'};
       final td = FakeTd()
         ..onRequest = (request) async =>
             request['@type'] == 'searchChatMessages'
             ? {
                 'messages': [
                   if (request['filter']?['@type'] ==
-                      'searchMessagesFilterVideo') ...[
+                      'searchMessagesFilterDocument') ...[
                     tenth,
                     first,
                   ],
@@ -719,6 +724,11 @@ void main() {
       expect(find.text('Yamada and the Seven Witches'), findsOneWidget);
       expectEpisode(find.byKey(ValueKey('${selected.id}:92')), 'S01E01');
       expectEpisode(find.byKey(ValueKey('${selected.id}:91')), 'S01E10');
+      await tester.tap(find.byTooltip('Video actions for $name - S01E01'));
+      await tester.pumpAndSettle();
+      expectEpisode(find.byType(Dialog), 'S01E01');
+      await tester.tap(find.byTooltip('Close actions'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Show History'));
       await tester.pumpAndSettle();
       expectEpisode(find.byKey(ValueKey(saved.id)), 'S01E10');
