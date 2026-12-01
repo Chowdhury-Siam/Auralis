@@ -250,32 +250,34 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
   }
 
   Future<void> _switch() async {
+    final accounts = sync.savedAccounts;
+    final currentIdentity = sync.account?.identity;
     final selected = await showAuralisDialog<String>(
       context: context,
       builder: (c) => AuralisDialog(
         title: const Text('Switch account'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final user in sync.savedAccounts)
-              AuralisChoiceTile(
-                selected: user.identity == sync.account?.identity,
-                leading: const Icon(Icons.person_rounded),
-                title: Text(user.username),
-                subtitle: Text(
-                  '${Uri.parse(user.url).host}${user.expired ? ' · Sign in again' : ''}',
-                ),
-                onTap: () => Navigator.pop(c, user.identity),
-                trailing: user.identity == sync.account?.identity
-                    ? null
-                    : IconButton(
-                        tooltip: 'Forget saved account',
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () =>
-                            Navigator.pop(c, 'forget:${user.identity}'),
-                      ),
+        content: AuralisChoiceList(
+          itemCount: accounts.length,
+          itemBuilder: (context, index) {
+            final user = accounts[index];
+            final active = user.identity == currentIdentity;
+            return AuralisChoiceTile(
+              selected: active,
+              leading: const Icon(Icons.person_rounded, size: 20),
+              title: Text(user.username),
+              subtitle: Text(
+                '${Uri.parse(user.url).host}${user.expired ? ' · Sign in again' : ''}',
               ),
-          ],
+              onTap: () => Navigator.pop(c, user.identity),
+              trailing: active
+                  ? null
+                  : IconButton(
+                      tooltip: 'Forget saved account',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.pop(c, 'forget:${user.identity}'),
+                    ),
+            );
+          },
         ),
         actions: [
           TextButton(
