@@ -30,38 +30,98 @@ String? _format(String? format) => switch (format) {
   'SPECIAL' || 'TV_SPECIAL' => 'Special',
   _ => null,
 };
+const _formatWord = r'movie|film|ova|oad|ona|specials?|sp|recap';
 final _formatTag = RegExp(
-  r'\b(movie|film|ova|oad|ona|specials?|recap)\b(?=\s*(?:$|[0-9)#\]:–—-]))',
+  '\\b($_formatWord)(?=\\s*(?:\$|[0-9)#\\]:–—-]))',
   caseSensitive: false,
 );
 final _trailingFormat = RegExp(
-  r'[\s:–—\-\[(]+(?:movie|film|ova|oad|ona|special|recap)[\s\])]*$',
+  '[\\s:–—\\-\\[(]+(?:the\\s+)?(?:$_formatWord)(?:\\s*#?\\s*\\d{1,3})?[\\s\\])]*\$',
   caseSensitive: false,
 );
 final _extraNumber = RegExp(
-  r'\b(movie|film|ova|oad|ona|specials?)\s*#?\s*0*(\d{1,2})\b',
+  '\\b(?:$_formatWord)\\s*#?\\s*0*(\\d{1,3})\\b',
   caseSensitive: false,
 );
 final _leadingFormat = RegExp(
-  r'^\s*[\[(]?(?:movie|film|ova|oad|ona|special|recap)[\])]?\s*[-:–—]\s*',
+  '^\\s*(?:[\\[(]?(?:the\\s+)?(?:$_formatWord)[\\])]?\\s*[-:–—]|'
+  'gekijouban\\b|劇場版)\\s*',
   caseSensitive: false,
+);
+final _theatricalTitle = RegExp(
+  r'^\s*(?:gekijouban\b|劇場版)',
+  caseSensitive: false,
+);
+final _extraTag = RegExp(
+  r'\b(?:ncop|nced|op|ed|pv|cm|trailer|preview|creditless|bonus)'
+  r'\s*\d{0,3}(?=\s*(?:$|[)\]:–—-]))',
+  caseSensitive: false,
+);
+final _releaseYear = RegExp(
+  r'\s+(?:\((?:19|20)\d{2}\)|\[(?:19|20)\d{2}\]|(?:19|20)\d{2})$',
+);
+final _leadingGroup = RegExp(
+  r'^\[[^\[\]]+\]\s*(?=[\p{L}\p{N}])',
+  unicode: true,
 );
 
 String? _fileFormat(String name) {
+  if (_theatricalTitle.hasMatch(name.replaceFirst(_leadingGroup, ''))) {
+    return 'Movie';
+  }
   return switch (_formatTag.firstMatch(name)?[1]?.toLowerCase()) {
     'movie' || 'film' => 'Movie',
     'ova' || 'oad' => 'OVA',
     'ona' => 'ONA',
-    'special' || 'specials' || 'recap' => 'Special',
-    _ => null,
+    'special' || 'specials' || 'sp' || 'recap' => 'Special',
+    _ => _extraTag.hasMatch(name) ? 'Extras' : null,
   };
+}
+
+String? _editionFormat(String cleaned, AnimeEpisodeNumber? episode) {
+  if (episode != null && (episode.title.season ?? 0) > 0 && !episode.special) {
+    return _fileFormat(episode.title.name);
+  }
+  return _fileFormat(cleaned);
 }
 
 String _name(String value) => cleanChannelTitle(animeTitleParts(value).name);
 
-bool _exactName(String name, ChannelTitle title) =>
-    name.isNotEmpty &&
-    animeCatalogueAliases(title).any((candidate) => _name(candidate) == name);
+String _editionName(String value) => value
+    .replaceFirst(_leadingFormat, '')
+    .replaceFirst(_releaseYear, '')
+    .replaceFirst(_trailingFormat, '')
+    .replaceFirst(_releaseYear, '');
+
+Set<String> _editionNames(String value) {
+  final untagged = value.replaceFirst(_leadingGroup, '');
+  return {
+    _name(value),
+    _name(_editionName(value)),
+    _name(_editionName(untagged)),
+  }..remove('');
+}
+
+/// Plausible named editions can be attached to a different season in AniList.
+bool needsNamedVideoEdition(
+  Track video,
+  MusicChat channel,
+  ChannelTitle? base,
+) {
+  final cleaned = formatVideoTitle(video.title);
+  final episode = parseAnimeEpisode(video.title);
+  final format = _editionFormat(cleaned, episode);
+  if (format == 'Extras') return false;
+  if (format != null) return true;
+  if (episode != null || animeTitleParts(cleaned).season != null) {
+    return false;
+  }
+  if (video.duration >= const Duration(minutes: 40)) return true;
+  final name = _name(cleaned);
+  return [channel.title, if (base != null) ...animeCatalogueAliases(base)]
+      .map(_name)
+      .any((prefix) => prefix.length >= 5 && name.startsWith('$prefix '));
+}
 
 String _seasonLabel(int season, int? cour) =>
     'Season $season${cour == null ? '' : ' · Part $cour'}';
@@ -127,6 +187,8 @@ Future<Map<String, AnimeEditions>> loadVideoChannelEditions(
   ChannelMetadataRepository repository,
   ChannelTitle base,
   Set<int> seasons, {
+  required MusicChat channel,
+  Iterable<Track> namedEditions = const [],
   required bool Function() active,
 }) async {
   final titles = {base.id: base};
@@ -142,9 +204,18 @@ Future<Map<String, AnimeEditions>> loadVideoChannelEditions(
     for (final entry in related.related) {
       titles.putIfAbsent(entry.id, () => entry);
     }
-    if (seasons
-        .difference(_seasonNumbers(titles, results).values.toSet())
-        .isEmpty) {
+    final haveSeasons = _seasonNumbers(titles, results).values.toSet();
+    if (haveSeasons.containsAll(seasons) &&
+        (namedEditions.isEmpty ||
+            groupVideoChannelEditions(
+                      channel,
+                      namedEditions,
+                      MetadataMatch(selected: base),
+                      results,
+                    ).byVideo.values
+                    .where((edition) => edition.title != null)
+                    .length ==
+                namedEditions.length)) {
       break;
     }
     for (final id in [...related.prequels, ...related.sequels]) {
@@ -156,20 +227,64 @@ Future<Map<String, AnimeEditions>> loadVideoChannelEditions(
   return results;
 }
 
+/// Exact title matching also works for films and specials outside the channel's
+/// known catalogue relations. Search each cleaned name once, within a budget.
+Future<List<ChannelTitle>> searchNamedVideoEditions(
+  ChannelMetadataRepository repository,
+  Iterable<Track> videos, {
+  required bool Function() active,
+}) async {
+  final titles = <String, ChannelTitle>{};
+  final searched = <String>{};
+  for (final video in videos) {
+    if (!active() || searched.length >= 6) break;
+    final cleaned = formatVideoTitle(video.title);
+    final name = _editionName(cleaned.replaceFirst(_leadingGroup, ''));
+    final query = _name(name);
+    final format = _fileFormat(cleaned);
+    if (query.length < 4 ||
+        _fileFormat(query) != null && !query.contains(' ')) {
+      continue;
+    }
+    if (!searched.add(query)) continue;
+    List<ChannelTitle> found;
+    try {
+      found = await repository.search(name, kind: MetadataKind.anime);
+    } catch (_) {
+      continue;
+    }
+    final matches = {
+      for (final title in found)
+        if (_format(title.format) != null &&
+            (format == null || _format(title.format) == format) &&
+            animeCatalogueAliases(title).expand(_editionNames).contains(query))
+          title.key: title,
+    };
+    if (matches.length == 1) titles.addAll(matches);
+  }
+  return titles.values.toList();
+}
+
 VideoEditionGroups groupVideoChannelEditions(
   MusicChat channel,
   Iterable<Track> videos,
   MetadataMatch? match,
-  Map<String, AnimeEditions> relations,
-) {
+  Map<String, AnimeEditions> relations, {
+  Iterable<ChannelTitle> additionalTitles = const [],
+}) {
   final base = match?.selected;
   final titles = <String, ChannelTitle>{
+    for (final title in additionalTitles) title.id: title,
     ?base?.id: ?base,
     for (final result in relations.values)
       for (final title in result.related)
         if (title.id != base?.id) title.id: title,
   };
   final seasons = _seasonNumbers(titles, relations);
+  final catalogueNames = {
+    for (final title in titles.values)
+      title.id: animeCatalogueAliases(title).expand(_editionNames).toSet(),
+  };
   final matchingNames = <String>{
     _name(channel.title),
     if (base != null) ...animeCatalogueAliases(base).map(_name),
@@ -180,31 +295,28 @@ VideoEditionGroups groupVideoChannelEditions(
   for (final video in videos) {
     final episode = parseAnimeEpisode(video.title);
     final cleaned = formatVideoTitle(video.title);
-    final parts = episode?.title ?? animeTitleParts(cleaned);
+    final parts =
+        episode?.title ??
+        animeEpisodeRangeTitle(cleaned) ??
+        animeTitleParts(cleaned);
+    final names = _editionNames(parts.name);
     final name = _name(parts.name);
-    final normalized = _name(
-      parts.name
-          .replaceFirst(_leadingFormat, '')
-          .replaceFirst(_trailingFormat, ''),
-    );
+    final normalized = _name(_editionName(parts.name));
     final isKnownSeries =
         name.isEmpty ||
-        matchingNames.contains(name) ||
-        matchingNames.contains(normalized) ||
+        names.any(matchingNames.contains) ||
         (episode != null &&
             animeEpisodeQuery(episode, channel.title, match)?.selected != null);
-    final explicitFormat = _fileFormat(cleaned);
+    final explicitFormat = _editionFormat(cleaned, episode);
     final season = parts.season;
     final cour = parts.cour;
     final number = episode?.number;
-    final extraNumber = _extraNumber.firstMatch(
-      explicitFormat == 'Movie' ? cleaned : parts.name,
-    )?[2];
+    final extraNumber = _extraNumber.firstMatch(cleaned)?[1];
 
     bool numberFits(ChannelTitle title) =>
         number == null || title.episodes == null || number <= title.episodes!;
     bool nameMatches(ChannelTitle title) =>
-        _exactName(name, title) || _exactName(normalized, title);
+        names.any(catalogueNames[title.id]!.contains);
 
     ChannelTitle? selected;
     final exact = titles.values.where((title) {
@@ -289,7 +401,7 @@ VideoEditionGroups groupVideoChannelEditions(
               _name(formatLabel) == normalized ||
               _name(selectedFormat) == normalized
           ? formatLabel
-          : '$selectedFormat · ${parts.name}';
+          : '$formatLabel · ${parts.name}';
     } else if (episode != null && isKnownSeries) {
       key = 'episodes';
       label = 'Episodes';
