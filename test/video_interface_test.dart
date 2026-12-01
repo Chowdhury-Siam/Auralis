@@ -31,7 +31,7 @@ class _BrowseMetadata extends ChannelMetadataRepository {
     this.withBanner = false,
     this.waitForMatch,
     this.savedTitle,
-    this.editions,
+    this.editions = const {},
   }) : super(Directory('unused'));
 
   static const posterUrl = 'https://example.test/series-poster.png';
@@ -39,7 +39,7 @@ class _BrowseMetadata extends ChannelMetadataRepository {
   final bool withBanner;
   final Future<void>? waitForMatch;
   final ChannelTitle? savedTitle;
-  final AnimeEditions? editions;
+  final Map<String, AnimeEditions> editions;
   final lookups = <int>[];
 
   @override
@@ -70,7 +70,7 @@ class _BrowseMetadata extends ChannelMetadataRepository {
 
   @override
   Future<AnimeEditions?> animeEditions(ChannelTitle title) async =>
-      editions ??
+      editions[title.id] ??
       const AnimeEditions(
         hasPrequel: false,
         related: [
@@ -471,6 +471,147 @@ void main() {
     );
   }
 
+  testWidgets('Desktop Video Home shares Browse channels in a bounded list', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1920, 1080);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final channels = [
+      for (var i = 1; i <= 14; i++)
+        MusicChat(channel.id - i, 'Channel ${i.toString().padLeft(2, '0')}'),
+    ];
+    const empty = MusicChat(-100200, 'Channel 00 without videos');
+    const hidden = MusicChat(-100201, 'Channel 00 hidden');
+    final td = FakeTd()
+      ..onRequest = (request) async {
+        final id = request['chat_id'];
+        if (request['@type'] != 'searchChatMessages') return null;
+        return {
+          'messages': [
+            if (id != empty.id &&
+                request['filter']?['@type'] == 'searchMessagesFilterVideo')
+              {...post(30, 'Video from $id.mp4'), 'chat_id': id},
+          ],
+          'next_from_message_id': 0,
+        };
+      };
+    final directory = Directory.systemTemp.createTempSync('auralis-home-');
+    final telegram = TelegramService(directory, MemoryVault(), transport: td);
+    final settings = MemorySettings()
+      ..reducedMotion = true
+      ..defaultInterface = AppInterface.video
+      ..selectedChannels = [...channels, empty, hidden];
+    settings.hiddenVideoChannelIds.add(hidden.id);
+    final recent = VideoSource.telegram(
+      Track.fromVideoMessage(post(40, 'Previous video.mp4'), channel.title)!,
+    );
+    settings.videoPlayback.recordVideo(recent);
+    settings.videoPlayback.remember(
+      recent.id,
+      const Duration(seconds: 25),
+      recent.duration,
+    );
+    final player = PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy(telegram.request),
+      settings,
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await player.shutdown();
+      await telegram.shutdown();
+      directory.deleteSync(recursive: true);
+    });
+    await tester.runAsync(() async {
+      await telegram.start(
+        apiId: 12345,
+        apiHash: 'abcdef0123456789abcdef0123456789',
+      );
+      td.auth('authorizationStateReady');
+      await telegram.refreshChats();
+    });
+    td.events.add({
+      '@type': 'updateNewChat',
+      'chat': {
+        'id': empty.id,
+        'title': empty.title,
+        'type': {'@type': 'chatTypeSupergroup', 'is_channel': true},
+      },
+    });
+    await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
+    await tester.pumpAndSettle();
+
+    final hero = find.byKey(const ValueKey('video-home-hero'));
+    final list = find.byKey(
+      const PageStorageKey(('video-home-channel-list', true)),
+    );
+    final rail = find.byKey(const ValueKey('video-home-channel-rail'));
+    final scrollable = find.descendant(
+      of: list,
+      matching: find.byType(Scrollable),
+    );
+    Finder card(MusicChat channel) =>
+        find.byKey(ValueKey(('home-channel', channel.id)));
+    expect(tester.getRect(rail).bottom, tester.getRect(hero).bottom);
+    expect(tester.getRect(rail).top, tester.getRect(hero).top);
+    expect(card(channels.first).hitTestable(), findsOneWidget);
+    expect(card(hidden), findsNothing);
+    expect(card(empty), findsNothing);
+    expect(card(channels.last).hitTestable(), findsNothing);
+    final heroBounds = tester.getRect(hero);
+    await tester.scrollUntilVisible(
+      card(channels.last),
+      225,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(card(channels.last).hitTestable(), findsOneWidget);
+    expect(tester.getRect(hero), heroBounds);
+    expect(tester.getRect(list).bottom, heroBounds.bottom);
+
+    await tester.tap(find.text('All channels'));
+    await tester.pumpAndSettle();
+    expect(find.text('14 video channels'), findsOneWidget);
+    await tester.tap(find.byTooltip('Search channels'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), channels.first.title);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Home').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All channels'));
+    await tester.pumpAndSettle();
+    expect(find.text('14 video channels'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Home').first);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      card(channels.last),
+      225,
+      scrollable: scrollable,
+    );
+    await tester.tap(card(channels.last));
+    await tester.pumpAndSettle();
+    expect(settings.videoChannelId, channels.last.id);
+    expect(find.byKey(ValueKey('${channels.last.id}:30')), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Home').first);
+    await tester.pumpAndSettle();
+    td.events.add({
+      '@type': 'updateNewMessage',
+      'message': {...post(31, 'First video.mp4'), 'chat_id': empty.id},
+    });
+    await tester.pumpAndSettle();
+    tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(card(empty).hitTestable(), findsOneWidget);
+    await tester.tap(find.text('All channels'));
+    await tester.pumpAndSettle();
+    expect(find.text('15 video channels'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'Recently opened uses the corresponding AniList season and a neutral fallback',
     (tester) async {
@@ -590,21 +731,20 @@ void main() {
 
     await tester.tap(find.byTooltip('Library'));
     await tester.pumpAndSettle();
+    expect(find.text(unresolvedTitle), findsOneWidget);
+    expect(find.text('Bleach - 01'), findsNothing);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Other videos'));
+    await tester.pumpAndSettle();
     expect(find.text('Bleach - 01'), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.text('Bleach - 01')).dy,
-      lessThan(tester.getTopLeft(find.text(unresolvedTitle)).dy),
-    );
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Season 1'));
+    await tester.pumpAndSettle();
     match.complete();
     await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(find.text(cleanTitle)).dy,
       lessThan(tester.getTopLeft(find.text('Archive series - S01E10')).dy),
     );
-    expect(
-      tester.getTopLeft(find.text(cleanTitle)).dy,
-      lessThan(tester.getTopLeft(find.text('Bleach - 01')).dy),
-    );
+    expect(find.text('Bleach - 01'), findsNothing);
     await tester.tap(find.byTooltip('Show History'));
     await tester.pumpAndSettle();
     final row = find.byKey(ValueKey(source.id));
@@ -830,20 +970,32 @@ void main() {
       const movie = ChannelTitle(
         id: '3',
         provider: 'AniList',
-        title: 'The Movie: Starfall',
+        title: 'The Girl Who Summons the Stars',
+        aliases: ['Mahouka Koukou no Rettousei: Hoshi wo Yobu Shoujo'],
         format: 'MOVIE',
         minutes: 96,
         description: 'Film synopsis.',
         cover: 'https://example.test/movie.png',
       );
+      const special = ChannelTitle(
+        id: '4',
+        provider: 'AniList',
+        title: 'Reminiscence Arc',
+        aliases: ['Mahouka Koukou no Rettousei: Tsuioku-hen'],
+        format: 'SPECIAL',
+        description: 'Special synopsis.',
+      );
       final metadata = _BrowseMetadata(
         channel.id,
         savedTitle: first,
-        editions: const AnimeEditions(
-          hasPrequel: false,
-          related: [second, movie],
-          sequels: ['2'],
-        ),
+        editions: const {
+          '20458': AnimeEditions(
+            hasPrequel: false,
+            related: [second],
+            sequels: ['2'],
+          ),
+          '2': AnimeEditions(hasPrequel: true, related: [movie, special]),
+        },
       );
       final td = FakeTd()
         ..onRequest = (request) async =>
@@ -855,7 +1007,20 @@ void main() {
                     post(31, 'Mahouka S01E01.mp4'),
                     post(32, 'Mahouka S02E01.mp4'),
                     post(33, 'Mahouka S02E02.mp4'),
-                    post(34, 'The Movie - Starfall.mp4'),
+                    post(35, 'Behind the scenes.mp4'),
+                  ],
+                  if (request['filter']?['@type'] ==
+                      'searchMessagesFilterDocument') ...[
+                    post(
+                      34,
+                      'Mahouka.Koukou.no.Rettousei-Hoshi.wo.Yobu.Shoujo.Movie1080p BDRip.10.bits.DD.x265-EMBER.mkv',
+                      document: true,
+                    ),
+                    post(
+                      36,
+                      'Mahouka.Koukou.no.Rettousei-Tsuioku-hen.1080p.Dual.Audio.BDRip.10.bits.DD.x265-EMBER.mkv',
+                      document: true,
+                    ),
                   ],
                 ],
                 'next_from_message_id': 0,
@@ -900,7 +1065,12 @@ void main() {
         expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
       }
 
+      expect(option('All videos'), findsNothing);
+      expect(tester.widget<ChoiceChip>(option('Season 1')).selected, isTrue);
       expect(find.text(first.description), findsOneWidget);
+      expect(row(31), findsOneWidget);
+      expect(row(32), findsNothing);
+      expect(row(35), findsNothing);
       await pick('Season 2');
       expect(find.text(second.description), findsOneWidget);
       expect(find.text(first.description), findsNothing);
@@ -918,12 +1088,19 @@ void main() {
         findsOneWidget,
       );
 
-      await pick('Movie · The Movie: Starfall');
+      await pick('Movie · The Girl Who Summons the Stars');
       expect(find.text(movie.description), findsOneWidget);
       expect(find.text('96 min'), findsOneWidget);
       expect(row(34), findsOneWidget);
       expect(row(32), findsNothing);
-      await pick('All videos');
+      await pick('Special · Reminiscence Arc');
+      expect(find.text(special.description), findsOneWidget);
+      expect(row(36), findsOneWidget);
+      expect(row(34), findsNothing);
+      await pick('Other videos');
+      expect(row(35), findsOneWidget);
+      expect(row(34), findsNothing);
+      await pick('Season 1');
       expect(row(31), findsOneWidget);
       expect(find.text(first.description), findsOneWidget);
 
@@ -1666,7 +1843,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Trailer'), findsOneWidget);
-      expect(find.byTooltip('Show All videos').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Show Library').hitTestable(), findsOneWidget);
       expect(find.byTooltip('Library options'), findsNothing);
       expect(find.byTooltip('Refresh videos'), findsNothing);
       final panel = find.byKey(const ValueKey(('video-library-panel', 0)));
@@ -1680,7 +1857,7 @@ void main() {
       final title = find.byKey(const ValueKey('page-title'));
       final tabs = tester.getRect(indicator);
       expect(find.byType(LibraryLayout), findsOneWidget);
-      expect(tester.widget<Text>(title).data, 'All videos');
+      expect(tester.widget<Text>(title).data, 'Library');
       expect(tester.getRect(title).bottom, lessThan(tabs.top));
       expect(tabs.left, greaterThan(tester.getRect(panel).left));
       expect(tester.getRect(panel).top, greaterThan(tabs.bottom));
