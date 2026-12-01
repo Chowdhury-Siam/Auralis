@@ -1,5 +1,17 @@
 # Auralis changes
 
+## 0.1.310
+
+- Give Music Home a full-width mix banner, clearer playback buttons, and aligned Daily Mix, recent tracks, and listening stats on desktop.
+- Reuse the daily shuffle until the date or library changes, and decode Home cover art at the size it needs for the screen.
+- Fix the Windows test for updating lyrics in an existing Telegram post by checking the native file path.
+
+## 0.1.309
+
+- Place the track and artist ranking controls side by side in wide Listening stats layouts and give them room to wrap on smaller screens.
+- Start Library’s Most played sort at the top and show each song’s recorded play count.
+- Group artist names consistently across both rankings and clarify when the dated timeline differs from the all-time totals.
+
 ## 0.1.308
 
 - Add DeepL API Free to the in-app lyrics translators, with the DeepL browser shortcut still available.
