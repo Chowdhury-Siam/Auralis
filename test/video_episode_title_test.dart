@@ -24,11 +24,39 @@ void main() {
       '[Neko-Encodes] 葬送のフリーレン [S1E2]（1080p）.mkv': '葬送のフリーレン - S01E02',
       'Black Clover [001] [720p].mkv': 'Black Clover - 01',
       'Black Clover - 01 5.1 [CRC32:12345678].mkv': 'Black Clover - 01',
+      'Mahouka.Koukou.no.Rettousei-Hoshi.wo.Yobu.Shoujo.Movie1080p BDRip.10.bits.DD.x265-EMBER.mkv':
+          'Mahouka Koukou no Rettousei-Hoshi wo Yobu Shoujo Movie',
+      'Mahouka.Koukou.no.Rettousei-Tsuioku-hen.1080p.Dual.Audio.BDRip.10.bits.DD.x265-EMBER.mkv':
+          'Mahouka Koukou no Rettousei-Tsuioku-hen',
+      'Frieren.Beyond.Journeys.End.S02E01.1080p.CR.WEB-DL.MULTi.AAC2.0.H.264-VARYG.mkv':
+          'Frieren Beyond Journeys End - S02E01',
+      'Show.2x03.720p.WEB-DL.x264-GROUP.mkv': 'Show - S02E03',
+      '葬送のフリーレン 第08話 [1920x1080 HEVC].mkv': '葬送のフリーレン - 08',
     };
     for (final MapEntry(key: original, value: expected) in examples.entries) {
       expect(formatVideoTitle(original), expected, reason: original);
     }
   });
+
+  test(
+    'edition grouping keeps a multi-episode title without choosing episode one',
+    () {
+      const filename = 'Show.S02E03-E04.1080p.WEB-DL.x265-GROUP.mkv';
+      expect(formatVideoTitle(filename), 'Show S02E03-E04');
+      expect(parseAnimeEpisode(filename), isNull);
+      expect(animeEpisodeRangeTitle(formatVideoTitle(filename)), (
+        name: 'Show',
+        season: 2,
+        cour: null,
+      ));
+      expect(animeEpisodeRangeTitle('Show S01E12-S02E01'), isNull);
+      expect(animeEpisodeRangeTitle('Show Season 2 - 03-04'), (
+        name: 'Show',
+        season: 2,
+        cour: null,
+      ));
+    },
+  );
 
   test('uses a reliable series only when the filename needs one', () {
     const short = 'S03E01-Double Seven (1) [AC52A009].mkv';
