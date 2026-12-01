@@ -1,6 +1,19 @@
 {
-  "current": "0.1.319",
+  "current": "0.1.321",
   "releases": [
+    {
+      "version": "0.1.321",
+      "changes": [
+        "Label the movie selector Movie, with numbers when several movies are available.",
+        "Give each Video History entry its own card."
+      ]
+    },
+    {
+      "version": "0.1.320",
+      "changes": [
+        "Use compact Video labels for movie choices in the Library while keeping full titles in the details panel."
+      ]
+    },
     {
       "version": "0.1.319",
       "changes": [
