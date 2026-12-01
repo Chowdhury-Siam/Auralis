@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_motion.dart';
 import 'app_popups.dart';
 import 'models.dart';
 
@@ -83,6 +84,9 @@ Future<String?> showMediaItemSheet({
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
+    sheetAnimationStyle: AuralisMotion.disabledOf(context)
+        ? AnimationStyle.noAnimation
+        : null,
     useSafeArea: true,
     showDragHandle: true,
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
@@ -250,30 +254,37 @@ class _MediaItemSheetState extends State<_MediaItemSheet> {
                           child: FilledButton.icon(
                             key: ValueKey('media-action-${action.id}'),
                             style: FilledButton.styleFrom(
+                              side: auralisOptionShape(
+                                colors,
+                                selected: action.selected,
+                              ).side,
                               backgroundColor: action.destructive
                                   ? colors.errorContainer
-                                  : action.primary || action.selected
-                                  ? colors.primaryContainer
-                                  : colors.secondaryContainer,
+                                  : auralisOptionColor(
+                                      colors,
+                                      selected:
+                                          action.primary || action.selected,
+                                    ),
                               foregroundColor: action.destructive
                                   ? colors.onErrorContainer
                                   : action.primary || action.selected
                                   ? colors.onPrimaryContainer
-                                  : colors.onSecondaryContainer,
+                                  : colors.onSurface,
                               minimumSize: const Size(0, 64),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
                                 vertical: 16,
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(24),
-                              ),
+                              shape: auralisOptionShape(colors),
                             ),
                             onPressed: () => Navigator.pop(context, action.id),
                             icon: Icon(action.icon, size: 22),
-                            label: Text(
-                              action.label,
-                              textAlign: TextAlign.center,
+                            label: Semantics(
+                              selected: action.selected ? true : null,
+                              child: Text(
+                                action.label,
+                                textAlign: TextAlign.center,
+                              ),
                             ),
                           ),
                         ),
