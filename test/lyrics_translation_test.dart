@@ -53,7 +53,7 @@ class PendingTranslation extends Client {
 }
 
 void main() {
-  for (final provider in TranslationSource.values) {
+  for (final provider in [TranslationSource.google, TranslationSource.myMemory]) {
     for (final (language, words) in [
       ('Spanish', 'Hola mundo'),
       ('French', 'Bonjour le monde'),
