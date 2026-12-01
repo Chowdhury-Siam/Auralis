@@ -87,20 +87,77 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   Widget _art(String? url, {bool poster = false}) =>
       MetadataArtwork(repository: widget.repository, url: url, poster: poster);
 
-  Widget _editionChip(VideoChannelEdition option, List<String> movieKeys) {
-    final label = switch (movieKeys.length) {
+  Widget _editionMenu(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final selected = widget.editions
+        .where((option) => option.key == widget.edition?.key)
+        .firstOrNull;
+    final movieKeys = [
+      for (final option in widget.editions)
+        if (option.isMovie) option.key,
+    ];
+    String label(VideoChannelEdition option) => switch (movieKeys.length) {
       _ when !option.isMovie => option.label,
       1 => 'Movie',
       _ => 'Movie ${movieKeys.indexOf(option.key) + 1}',
     };
-    final chip = ChoiceChip(
-      label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
-      selected: option.key == widget.edition?.key,
-      onSelected: (_) => widget.onEditionSelected?.call(option),
+    final currentLabel = selected == null ? 'Choose edition' : label(selected);
+
+    return Material(
+      color: colors.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: AuralisPopupMenu<VideoChannelEdition>(
+        key: const ValueKey('channel-edition-select'),
+        tooltip: selected == null
+            ? currentLabel
+            : 'Select edition · $currentLabel',
+        enabled: widget.onEditionSelected != null,
+        onSelected: (option) => widget.onEditionSelected?.call(option),
+        itemBuilder: (_) => [
+          for (final option in widget.editions)
+            PopupMenuItem(
+              value: option,
+              padding: EdgeInsets.zero,
+              child: AuralisMenuRow(
+                title: label(option),
+                subtitle: option.isMovie && movieKeys.length > 1
+                    ? option.title?.title ?? option.label
+                    : null,
+                selected: option.key == selected?.key,
+              ),
+            ),
+        ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                Flexible(
+                  child: Text(
+                    currentLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                ),
+                Icon(
+                  Icons.expand_more_rounded,
+                  size: 20,
+                  color: colors.primary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
-    return option.isMovie && movieKeys.length > 1
-        ? Tooltip(message: option.title?.title ?? option.label, child: chip)
-        : chip;
   }
 
   @override
@@ -110,10 +167,6 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
       final data = snapshot.data;
       final edition = widget.edition;
       final title = edition == null ? data?.selected : edition.title;
-      final movieKeys = [
-        for (final option in widget.editions)
-          if (option.isMovie) option.key,
-      ];
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: ClipRRect(
@@ -179,20 +232,11 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                 final information = Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (widget.editions.isNotEmpty) ...[
+                    if (widget.editions.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: Wrap(
-                          key: const ValueKey('channel-edition-options'),
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            for (final option in widget.editions)
-                              _editionChip(option, movieKeys),
-                          ],
-                        ),
+                        child: _editionMenu(context),
                       ),
-                    ],
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
