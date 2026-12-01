@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:auralis/app_popups.dart';
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/channel_metadata_view.dart';
 import 'package:auralis/video_channel_editions.dart';
@@ -53,7 +54,7 @@ class FakeMetadata extends ChannelMetadataRepository {
 }
 
 void main() {
-  testWidgets('uses numbered Movie chips when a channel has multiple movies', (
+  testWidgets('shows numbered movies and full titles in the edition menu', (
     tester,
   ) async {
     final repository = FakeMetadata();
@@ -86,12 +87,22 @@ void main() {
     repository.requests[-1]!.complete(const MetadataMatch());
     await tester.pumpAndSettle();
 
-    final firstChip = find.widgetWithText(ChoiceChip, 'Movie 1');
-    final secondChip = find.widgetWithText(ChoiceChip, 'Movie 2');
-    expect(tester.widget<ChoiceChip>(firstChip).selected, isTrue);
-    expect(find.byTooltip(second.label), findsOneWidget);
-    await tester.tap(secondChip);
+    final selector = find.byKey(const ValueKey('channel-edition-select'));
+    final firstRow = find.widgetWithText(AuralisMenuRow, 'Movie 1');
+    final secondRow = find.widgetWithText(AuralisMenuRow, 'Movie 2');
+    expect(
+      find.descendant(of: selector, matching: find.text('Movie 1')),
+      findsOneWidget,
+    );
+    expect(secondRow, findsNothing);
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    expect(tester.widget<AuralisMenuRow>(firstRow).selected, isTrue);
+    expect(tester.widget<AuralisMenuRow>(secondRow).subtitle, second.label);
+    await tester.tap(secondRow);
+    await tester.pumpAndSettle();
     expect(chosen, second);
+    expect(secondRow, findsNothing);
   });
 
   for (final (size, scale) in [
