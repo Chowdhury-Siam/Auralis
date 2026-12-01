@@ -66,8 +66,10 @@ class _VideoResults {
   LibrarySort? sortOrder;
   MetadataMatch? editionMatch;
   Map<String, AnimeEditions> editionRelations = const {};
+  List<ChannelTitle> editionTitles = const [];
   VideoEditionGroups? editionGroups;
-  Set<int>? requestedSeasons;
+  VideoEditionGroups? checkedEditions;
+  ({Set<int> seasons, Set<String> names})? editionRequest;
   String? editionAnchor;
 
   List<Track> sortedVideos(
@@ -114,7 +116,6 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   final _search = TextEditingController();
   final _browseSearchFocus = FocusNode();
   bool _browseSearchOpen = false;
-  final _videoSources = <int>{};
   final _videoCounts = <int, int>{};
   final _videoMetadata =
       <int, ({Future<MetadataMatch> future, MetadataMatch? match})>{};
@@ -242,7 +243,6 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         _browseFolderId = null;
         _browseFolderLoad = null;
         _search.clear();
-        _videoSources.clear();
         _videoCounts.clear();
         _videoMetadata.clear();
         _resetEpisodeEditions();
@@ -261,7 +261,6 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   void _onVideoPost(({int chatId, Track video}) post) {
     if (!mounted || !_ready) return;
     final library = _library;
-    final known = _videoSources.contains(post.chatId);
     final showPost =
         library != null &&
         library.channel.id == post.chatId &&
@@ -269,9 +268,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     final invalidateCount =
         library?.channel.id != post.chatId &&
         _videoCounts.containsKey(post.chatId);
-    if (known && !showPost && !invalidateCount) return;
+    if (!showPost && !invalidateCount) return;
     setState(() {
-      _videoSources.add(post.chatId);
       if (invalidateCount) _videoCounts.remove(post.chatId);
       if (showPost) _addVideos(library, [post.video]);
     });
@@ -384,8 +382,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   void _setEditionMatch(_VideoResults results, MetadataMatch? match) {
     results.editionMatch = match;
     results.editionRelations = const {};
+    results.editionTitles = const [];
     results.editionGroups = null;
-    results.requestedSeasons = null;
+    results.editionRequest = null;
   }
 
   VideoEditionGroups _editions(_VideoResults results) =>
@@ -394,6 +393,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         results.videos.values,
         results.editionMatch,
         results.editionRelations,
+        additionalTitles: results.editionTitles,
       );
 
   void _ensureEditionMetadata(
@@ -401,42 +401,75 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     VideoEditionGroups groups,
   ) {
     final repository = widget.channelMetadata;
-    final base = results.editionMatch?.selected;
-    if (repository == null ||
-        base == null ||
-        base.provider != 'AniList' ||
-        results.videos.length < 2 ||
-        results.loading) {
+    final match = results.editionMatch;
+    if (repository == null || match == null || results.loading) {
       return;
     }
-    final seasons = groups.editions
-        .map((edition) => edition.season)
-        .whereType<int>()
-        .toSet();
-    if (results.requestedSeasons?.containsAll(seasons) == true) return;
-    results.requestedSeasons = seasons;
+    if (groups == results.checkedEditions) return;
+    results.checkedEditions = groups;
+    final base = match.selected;
+    final seasons = base?.provider == 'AniList' && results.videos.length > 1
+        ? groups.editions
+              .map((edition) => edition.season)
+              .whereType<int>()
+              .toSet()
+        : <int>{};
+    final named = [
+      for (final video in results.videos.values)
+        if (groups.byVideo[video.id]?.title == null &&
+            needsNamedVideoEdition(video, results.channel, base))
+          video,
+    ];
+    final names = named.map((video) => formatVideoTitle(video.title)).toSet();
+    final loadRelations =
+        base?.provider == 'AniList' &&
+        (results.videos.length > 1 || names.isNotEmpty);
+    if (!loadRelations && names.isEmpty) return;
+    final previous = results.editionRequest;
+    if (previous != null &&
+        previous.seasons.containsAll(seasons) &&
+        previous.names.containsAll(names)) {
+      return;
+    }
+    final request = (seasons: seasons, names: names);
+    results.editionRequest = request;
+    bool active() =>
+        mounted &&
+        identical(_library, results) &&
+        identical(results.editionRequest, request);
     unawaited(() async {
-      Map<String, AnimeEditions> relations;
+      var relations = results.editionRelations;
       try {
-        relations = await loadVideoChannelEditions(
-          repository,
-          base,
-          seasons,
-          active: () =>
-              mounted &&
-              identical(_library, results) &&
-              identical(results.requestedSeasons, seasons),
-        );
+        if (loadRelations) {
+          relations = {
+            ...relations,
+            ...await loadVideoChannelEditions(
+              repository,
+              base!,
+              seasons,
+              channel: results.channel,
+              namedEditions: named,
+              active: active,
+            ),
+          };
+        }
       } catch (_) {
-        return;
+        // Exact title search can still run if the relation lookup failed.
       }
-      if (!mounted ||
-          !identical(_library, results) ||
-          !identical(results.requestedSeasons, seasons) ||
-          relations.isEmpty) {
-        return;
+      if (!active()) return;
+      if (relations.isNotEmpty) {
+        results.editionRelations = relations;
+        results.editionGroups = null;
+        _episodePresentationChanged();
       }
-      results.editionRelations = relations;
+      final found = _editions(results).byVideo;
+      final standalone = await searchNamedVideoEditions(
+        repository,
+        named.where((video) => found[video.id]?.title == null),
+        active: active,
+      );
+      if (!active() || standalone.isEmpty) return;
+      results.editionTitles = [...results.editionTitles, ...standalone];
       results.editionGroups = null;
       _episodePresentationChanged();
     }());
@@ -615,7 +648,6 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       }
       results.sorted = null;
       results.editionGroups = null;
-      _videoSources.add(results.channel.id);
     }
     if (_videoCounts.containsKey(results.channel.id) && !results.hasMore) {
       _videoCounts[results.channel.id] = results.videos.length;
@@ -898,9 +930,15 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     setState(() => _tab = tab);
   }
 
-  void _showChannelSearch() {
+  void _showChannelSearch({bool resetFilters = false}) {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
+      if (resetFilters) {
+        _search.clear();
+        _browseSearchOpen = false;
+        _browseFolderId = null;
+        _browseFolderLoad = null;
+      }
       _showSearchChannel = false;
       _tab = 1;
     });
@@ -976,7 +1014,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
           child: ListenableBuilder(
             listenable: Listenable.merge([_telegram, widget.music.viewChanges]),
             builder: (context, _) => switch (_tab) {
-              0 => _home(context),
+              0 => ListenableBuilder(
+                listenable: _telegram.browseMediaChanges,
+                builder: (context, _) => _home(context),
+              ),
               1 when !_showSearchChannel || _library == null =>
                 ListenableBuilder(
                   listenable: _telegram.browseMediaChanges,
@@ -1212,16 +1253,34 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     if (_tab == 2 && _libraryCollection == 0 && groups != null) {
       _ensureEditionMetadata(results!, groups);
     }
-    final selectedEdition = groups?.byVideo[results?.editionAnchor];
+    final repository = widget.channelMetadata;
+    final otherEdition =
+        groups != null &&
+            groups.editions.isNotEmpty &&
+            groups.byVideo.length < allVideos.length
+        ? const VideoChannelEdition(key: 'other', label: 'Other videos')
+        : null;
+    final options = [...?groups?.editions, ?otherEdition];
+    VideoChannelEdition? videoEdition(String? id) =>
+        groups?.byVideo[id] ??
+        (results?.videos.containsKey(id) == true ? otherEdition : null);
+
+    final showOptions = repository != null && options.length > 1;
+    final selectedEdition = showOptions
+        ? videoEdition(results?.editionAnchor) ?? options.first
+        : options.length == 1 &&
+              options.single.title != null &&
+              options.single.title?.key != results?.editionMatch?.selected?.key
+        ? options.single
+        : null;
     final videos = selectedEdition == null
         ? allVideos
         : [
             for (final video in allVideos)
-              if (groups!.byVideo[video.id]?.key == selectedEdition.key) video,
+              if (videoEdition(video.id)?.key == selectedEdition.key) video,
           ];
     final loading = results?.loading ?? false;
     final failed = results?.failed ?? false;
-    final repository = widget.channelMetadata;
     final list = LibraryRefresh(
       onRefresh: _refresh,
       child: LayoutBuilder(
@@ -1242,24 +1301,15 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     channelName: results.channel.title,
                     repository: repository,
                     match: results.metadata,
-                    editions:
-                        groups != null &&
-                            (groups.editions.length > 1 ||
-                                groups.editions.isNotEmpty &&
-                                    groups.byVideo.length < allVideos.length)
-                        ? groups.editions
-                        : const [],
+                    editions: showOptions ? options : const [],
                     edition: selectedEdition,
                     onEditionSelected: (edition) => setState(() {
-                      results.editionAnchor = edition == null
-                          ? null
-                          : allVideos
-                                .firstWhere(
-                                  (video) =>
-                                      groups!.byVideo[video.id]?.key ==
-                                      edition.key,
-                                )
-                                .id;
+                      results.editionAnchor = allVideos
+                          .firstWhere(
+                            (video) =>
+                                videoEdition(video.id)?.key == edition.key,
+                          )
+                          .id;
                     }),
                     onSelectionChanged: () => setState(() {
                       results.editionAnchor = null;
