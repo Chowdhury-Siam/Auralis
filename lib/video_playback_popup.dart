@@ -14,7 +14,7 @@ Future<T?> _showPlaybackSheet<T>({
     maxWidth: 620,
     maxHeight: MediaQuery.sizeOf(context).height * .9,
   ),
-  sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+  sheetAnimationStyle: AuralisMotion.disabledOf(context)
       ? AnimationStyle.noAnimation
       : null,
   builder: (context) => SafeArea(top: false, child: builder(context)),
@@ -195,38 +195,20 @@ class _VideoMenuRow extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Material(
-        color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(14),
-        child: AuralisChoiceTile(
-          title: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: detail == null
-              ? null
-              : Text(detail!, maxLines: 2, overflow: TextOverflow.ellipsis),
-          leading: Icon(icon, size: 21),
-          selected: selected ?? false,
-          trailing:
-              trailing ??
-              Icon(
-                switch (selected) {
-                  true => Icons.check_circle_outline_rounded,
-                  false => Icons.radio_button_unchecked_rounded,
-                  null => Icons.chevron_right_rounded,
-                },
-                size: 19,
-                color: selected == true
-                    ? colors.onPrimaryContainer
-                    : colors.onSurfaceVariant,
-              ),
-          onTap: onTap,
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AuralisChoiceTile(
+    title: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+    subtitle: detail == null
+        ? null
+        : Text(detail!, maxLines: 2, overflow: TextOverflow.ellipsis),
+    leading: Icon(icon, size: 20),
+    selected: selected ?? false,
+    trailing:
+        trailing ??
+        (selected == null
+            ? const Icon(Icons.chevron_right_rounded, size: 18)
+            : null),
+    onTap: onTap,
+  );
 }
 
 class _VideoSectionLabel extends StatelessWidget {
