@@ -1,5 +1,14 @@
 # Auralis changes
 
+## 0.1.324
+
+- Give dropdowns and choice dialogs compact individual cards with an accent and checkmark for the current selection.
+- Keep large option lists scrollable and render their cards as needed.
+
+## 0.1.323
+
+- Redesign the Video Library title picker with a compact source menu, clearer poster cards, and search controls that stay visible while scrolling.
+
 ## 0.1.322
 
 - Choose seasons, movies, and other videos from a compact dropdown in the Video Library.
