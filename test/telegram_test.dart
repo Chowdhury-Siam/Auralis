@@ -1,13 +1,151 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:auralis/lyrics.dart';
+import 'package:auralis/models.dart';
+import 'package:auralis/telegram/embedded_cover.dart';
 import 'package:auralis/telegram/td_transport.dart';
 import 'package:auralis/telegram/telegram_service.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
 
 void main() {
+  test(
+    'updating lyrics protects the full FLAC download and edits the same post',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('auralis-song-update-');
+      addTearDown(() => dir.delete(recursive: true));
+      final td = FakeTd();
+      final service = TelegramService(dir, MemoryVault(), transport: td);
+      addTearDown(service.shutdown);
+      service.state = 'authorizationStateReady';
+      final audio = List<int>.generate(1024, (index) => index % 251);
+      final source = await File('${dir.path}/source.flac').writeAsBytes([
+        ...'fLaC'.codeUnits,
+        128,
+        0,
+        0,
+        34,
+        ...List.filled(34, 0),
+        ...audio,
+      ]);
+      final caption = {
+        '@type': 'formattedText',
+        'text': 'Original caption',
+        'entities': <Json>[],
+      };
+      Json message(int fileId) => {
+        '@type': 'message',
+        'chat_id': -100,
+        'id': 42,
+        'content': {
+          '@type': 'messageAudio',
+          'caption': caption,
+          'audio': {
+            'file_name': 'Song.flac',
+            'title': 'Song',
+            'performer': 'Artist',
+            'mime_type': 'audio/flac',
+            'duration': 90,
+            'audio': {'id': fileId, 'size': source.lengthSync()},
+          },
+        },
+      };
+      final track = Track.fromMessage(message(7), 'Channel')!;
+      final lyrics = Lyrics.parse('[00:00]Original\n[00:01]Translation');
+      var streaming = true, preloading = false;
+      service.isStreaming = (_) => streaming;
+      service.isPreloading = (_) => preloading;
+      td.onRequest = (request) async {
+        switch (request['@type']) {
+          case 'getMessageProperties':
+            return {'can_edit_media': true};
+          case 'getMessage':
+            return message(7);
+          case 'getFile':
+            return {
+              'local': {'is_downloading_completed': false},
+            };
+          case 'getFileDownloadedPrefixSize':
+            return {'size': 0};
+          case 'downloadFile':
+            expect(streaming, isFalse);
+            expect(request['priority'], 16);
+            expect(request['offset'], 0);
+            expect(request['limit'], 0);
+            expect(await service.embeddedLyrics(track), isNull);
+            preloading = true;
+            expect(
+              await service.request({
+                '@type': 'downloadFile',
+                'file_id': 7,
+                'priority': 2,
+              }),
+              isEmpty,
+            );
+            await service.request({
+              '@type': 'cancelDownloadFile',
+              'file_id': 7,
+            });
+            expect(
+              td.requests.where((r) => r['@type'] == 'cancelDownloadFile'),
+              isEmpty,
+            );
+            preloading = false;
+            return {
+              'local': {'path': source.path, 'is_downloading_completed': true},
+            };
+          case 'editMessageMedia':
+            return message(8);
+        }
+        return null;
+      };
+
+      final original = await service.editableSong(track);
+      final prepared = await service.songWithLyrics(
+        track,
+        lyrics,
+        dir,
+        name: original.fileName,
+        withPlaybackReleased: (write) async {
+          streaming = false;
+          try {
+            return await write();
+          } finally {
+            streaming = true;
+          }
+        },
+      );
+      final tagged = await prepared.readAsBytes();
+      expect(tagged.sublist(tagged.length - audio.length), audio);
+      expect(
+        await readEmbeddedLyrics(
+          (offset, count) async => tagged.sublist(offset, offset + count),
+          tagged.length,
+        ),
+        lyrics.timestampedText,
+      );
+      final updated = await service.replaceSongMedia(track, prepared);
+      expect(updated.id, track.id);
+      expect(updated.fileId, 8);
+      expect(td.requests.where((r) => r['@type'] == 'downloadFile'), hasLength(1));
+      final edit = td.requests.singleWhere(
+        (r) => r['@type'] == 'editMessageMedia',
+      );
+      expect(edit['chat_id'], -100);
+      expect(edit['message_id'], 42);
+      expect(edit['input_message_content'], {
+        '@type': 'inputMessageAudio',
+        'audio': {'@type': 'inputFileLocal', 'path': prepared.absolute.path},
+        'duration': 90,
+        'title': 'Song',
+        'performer': 'Artist',
+        'caption': caption,
+      });
+    },
+  );
+
   test(
     'startup clears TDLib media before playback',
     () async {
