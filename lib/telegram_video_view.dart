@@ -21,6 +21,7 @@ import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
 import 'video_playback.dart';
 import 'video_anime.dart';
+import 'video_channel_editions.dart';
 import 'video_episode_title.dart';
 import 'video_playback_data.dart';
 import 'video_files.dart';
@@ -63,6 +64,11 @@ class _VideoResults {
   final cursors = <bool, int>{false: 0, true: 0};
   List<Track>? sorted;
   LibrarySort? sortOrder;
+  MetadataMatch? editionMatch;
+  Map<String, AnimeEditions> editionRelations = const {};
+  VideoEditionGroups? editionGroups;
+  Set<int>? requestedSeasons;
+  String? editionAnchor;
 
   List<Track> sortedVideos(
     VideoPlaybackData data,
@@ -194,6 +200,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       _resetEpisodeEditions();
       if (_library case final results?) {
         results.sorted = null;
+        _setEditionMatch(results, null);
         results.metadata = _readVideoMetadata(
           results.channel.id,
           widget.channelMetadata?.identify(
@@ -285,6 +292,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         widget.channelMetadata?.identify(channel.id, channel.title),
       ),
     );
+    if (_library?.channel.id == channel.id) {
+      results.editionAnchor = _library?.editionAnchor;
+    }
     setState(() {
       _library = results;
     });
@@ -320,6 +330,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         return;
       }
       _videoMetadata[channel] = (future: future, match: match);
+      if (_library case final results? when results.channel.id == channel) {
+        _setEditionMatch(results, match);
+      }
       _episodePresentationChanged();
     }());
     return future;
@@ -368,11 +381,91 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     (source) => _episodePresentation(source, lookup: false).title,
   );
 
+  void _setEditionMatch(_VideoResults results, MetadataMatch? match) {
+    results.editionMatch = match;
+    results.editionRelations = const {};
+    results.editionGroups = null;
+    results.requestedSeasons = null;
+  }
+
+  VideoEditionGroups _editions(_VideoResults results) =>
+      results.editionGroups ??= groupVideoChannelEditions(
+        results.channel,
+        results.videos.values,
+        results.editionMatch,
+        results.editionRelations,
+      );
+
+  void _ensureEditionMetadata(
+    _VideoResults results,
+    VideoEditionGroups groups,
+  ) {
+    final repository = widget.channelMetadata;
+    final base = results.editionMatch?.selected;
+    if (repository == null ||
+        base == null ||
+        base.provider != 'AniList' ||
+        results.videos.length < 2 ||
+        results.loading) {
+      return;
+    }
+    final seasons = groups.editions
+        .map((edition) => edition.season)
+        .whereType<int>()
+        .toSet();
+    if (results.requestedSeasons?.containsAll(seasons) == true) return;
+    results.requestedSeasons = seasons;
+    unawaited(() async {
+      Map<String, AnimeEditions> relations;
+      try {
+        relations = await loadVideoChannelEditions(
+          repository,
+          base,
+          seasons,
+          active: () =>
+              mounted &&
+              identical(_library, results) &&
+              identical(results.requestedSeasons, seasons),
+        );
+      } catch (_) {
+        return;
+      }
+      if (!mounted ||
+          !identical(_library, results) ||
+          !identical(results.requestedSeasons, seasons) ||
+          relations.isEmpty) {
+        return;
+      }
+      results.editionRelations = relations;
+      results.editionGroups = null;
+      _episodePresentationChanged();
+    }());
+  }
+
   ({String title, String? cover}) _episodePresentation(
     VideoSource source, {
     bool lookup = true,
   }) {
     final parsed = parseAnimeEpisode(source.title);
+    final library = _library;
+    final grouped = library == null
+        ? null
+        : _editions(library).byVideo[source.telegram?.id];
+    if (grouped?.title case final title?
+        when title.id != library?.editionMatch?.selected?.id) {
+      final season = grouped!.season ?? parsed?.title.season;
+      final name = parsed == null
+          ? title.title
+          : animeCatalogueParts(title).name;
+      return (
+        title: parsed == null || title.format == 'MOVIE'
+            ? name
+            : season == null
+            ? animeUnnumberedSeasonLabel(name, parsed.number)
+            : animeEpisodeLabel(name, season, parsed.number),
+        cover: title.cover,
+      );
+    }
     final channel = int.tryParse(source.channelId ?? '');
     final episode =
         parsed ??
@@ -521,6 +614,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         results.latest = video;
       }
       results.sorted = null;
+      results.editionGroups = null;
       _videoSources.add(results.channel.id);
     }
     if (_videoCounts.containsKey(results.channel.id) && !results.hasMore) {
@@ -639,7 +733,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     onPressed: () => _toggleWatched(episode),
   );
 
-  Widget _videoActions(Track video, String title) => IconButton.filledTonal(
+  Widget _videoActions(
+    Track video,
+    String title, {
+    List<Track>? editionVideos,
+  }) => IconButton.filledTonal(
     tooltip: 'Video actions for $title',
     icon: const Icon(Icons.more_vert_rounded, size: 20),
     onPressed: () async {
@@ -657,7 +755,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       if (!mounted || action == null) return;
       switch (action) {
         case 'play':
-          await _play(video);
+          await _play(video, editionVideos: editionVideos);
         case 'watched':
           _toggleWatched(video);
       }
@@ -669,12 +767,14 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       _ready ||
       _telegram.offline.contains(source.telegram!.id, video: true);
 
-  Future<void> _play(Track video) async {
+  Future<void> _play(Track video, {List<Track>? editionVideos}) async {
     if (!_ready) return;
     final library = _library;
-    final videos = library != null && library.videos.containsKey(video.id)
-        ? _sortedVideos(library)
-        : [video];
+    final videos =
+        editionVideos ??
+        (library != null && library.videos.containsKey(video.id)
+            ? _sortedVideos(library)
+            : [video]);
     await _launchPlayer(
       videos.map(VideoSource.telegram).toList(),
       videos.indexWhere((item) => item.id == video.id),
@@ -1105,7 +1205,20 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     final decodeSize = videoRowDecodeSize(context);
     final searching = _tab == 1;
     final results = _library;
-    final videos = results == null ? const <Track>[] : _sortedVideos(results);
+    final allVideos = results == null
+        ? const <Track>[]
+        : _sortedVideos(results);
+    final groups = !searching && results != null ? _editions(results) : null;
+    if (_tab == 2 && _libraryCollection == 0 && groups != null) {
+      _ensureEditionMetadata(results!, groups);
+    }
+    final selectedEdition = groups?.byVideo[results?.editionAnchor];
+    final videos = selectedEdition == null
+        ? allVideos
+        : [
+            for (final video in allVideos)
+              if (groups!.byVideo[video.id]?.key == selectedEdition.key) video,
+          ];
     final loading = results?.loading ?? false;
     final failed = results?.failed ?? false;
     final repository = widget.channelMetadata;
@@ -1129,7 +1242,27 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     channelName: results.channel.title,
                     repository: repository,
                     match: results.metadata,
+                    editions:
+                        groups != null &&
+                            (groups.editions.length > 1 ||
+                                groups.editions.isNotEmpty &&
+                                    groups.byVideo.length < allVideos.length)
+                        ? groups.editions
+                        : const [],
+                    edition: selectedEdition,
+                    onEditionSelected: (edition) => setState(() {
+                      results.editionAnchor = edition == null
+                          ? null
+                          : allVideos
+                                .firstWhere(
+                                  (video) =>
+                                      groups!.byVideo[video.id]?.key ==
+                                      edition.key,
+                                )
+                                .id;
+                    }),
                     onSelectionChanged: () => setState(() {
+                      results.editionAnchor = null;
                       results.metadata = _readVideoMetadata(
                         results.channel.id,
                         repository.identifySaved(results.channel.id),
@@ -1137,7 +1270,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     }),
                     onPlay: videos.isEmpty
                         ? null
-                        : () => unawaited(_play(videos.first)),
+                        : () => unawaited(
+                            _play(videos.first, editionVideos: videos),
+                          ),
                   ),
                 ),
               if (videos.isEmpty && !loading)
@@ -1204,10 +1339,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _watchButton(video, watched),
-                          _videoActions(video, title),
+                          _videoActions(video, title, editionVideos: videos),
                         ],
                       ),
-                      onTap: () => unawaited(_play(video)),
+                      onTap: () =>
+                          unawaited(_play(video, editionVideos: videos)),
                     );
                   },
                 ),
