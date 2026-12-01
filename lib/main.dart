@@ -19,6 +19,7 @@ import 'app_theme.dart';
 import 'android_audio.dart';
 import 'android_updater.dart';
 import 'data_files.dart';
+import 'deepl_api.dart';
 import 'local_media.dart';
 import 'player.dart';
 import 'storage.dart';
@@ -54,6 +55,14 @@ Future<void> main() async {
       Directory(p.join(root.path, 'telegram')),
       vault,
     );
+    final deepL = DeepLApi(
+      Platform.isAndroid
+          ? AndroidSecretVault.deepL(File(p.join(root.path, 'deepl.aesgcm')))
+          : SecretVault(File(p.join(root.path, 'deepl.dpapi'))),
+    );
+    await deepL.load().catchError((Object _) {
+      // The other translators remain available if this vault is unreadable.
+    });
     await telegram.offline.load();
     final session = Platform.isAndroid ? await AudioSession.instance : null;
     await session?.configure(const AudioSessionConfiguration.music());
@@ -130,6 +139,7 @@ Future<void> main() async {
     Future<void>? shutdownFuture;
     Future<void> shutdown() => shutdownFuture ??= () async {
       telegram.onAppBackgrounded();
+      deepL.dispose();
       try {
         await player.flushListeningStats();
         await sync.close();
@@ -194,6 +204,7 @@ Future<void> main() async {
       AuralisApp(
         player: player,
         telegram: telegram,
+        deepL: deepL,
         channelMetadata: channelMetadata,
         startupWarning: warning,
         updater: updater,
