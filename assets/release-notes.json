@@ -1,6 +1,36 @@
 {
-  "current": "0.1.314",
+  "current": "0.1.319",
   "releases": [
+    {
+      "version": "0.1.319",
+      "changes": [
+        "Recognize more anime release filenames and match movies, specials, and other editions across related seasons automatically."
+      ]
+    },
+    {
+      "version": "0.1.318",
+      "changes": [
+        "Show every channel from Video Browse on Home. The desktop list scrolls within the height of the featured card."
+      ]
+    },
+    {
+      "version": "0.1.317",
+      "changes": [
+        "Rename the All videos collection in Video mode to Library."
+      ]
+    },
+    {
+      "version": "0.1.316",
+      "changes": [
+        "Open the first season or edition by default in the Video Library selector. Show an Other videos option for files without a recognized edition."
+      ]
+    },
+    {
+      "version": "0.1.315",
+      "changes": [
+        "Redesign DeepL API key settings with a centered layout, a clear setup action, and separate account quota and device usage sections."
+      ]
+    },
     {
       "version": "0.1.314",
       "changes": [
