@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
@@ -14,14 +15,19 @@ class ChannelLibrary extends ChangeNotifier {
 
   final TelegramService telegram;
   final AppSettings settings;
-  final List<Track> tracks = [];
+  final _tracks = <Track>[];
+  late final List<Track> tracks = UnmodifiableListView(_tracks);
+  final _tracksById = <String, Track>{};
   final _trackCounts = <int, int>{};
 
   bool loading = false, saving = false, _disposed = false, _ready;
   bool _refreshAfterSave = false;
   int _generation = 0;
+  int _trackRevision = 0;
   String? error;
 
+  Track? trackById(String id) => _tracksById[id];
+  int get trackRevision => _trackRevision;
   int? trackCount(int channelId) => _trackCounts[channelId];
 
   bool selected(int id) => settings.musicChannels.any((c) => c.id == id);
@@ -96,7 +102,7 @@ class ChannelLibrary extends ChangeNotifier {
     } else {
       ++_generation;
       loading = false;
-      tracks.clear();
+      _clearTracks();
       _trackCounts.clear();
       error = null;
       notifyListeners();
@@ -104,6 +110,13 @@ class ChannelLibrary extends ChangeNotifier {
   }
 
   Future<void> refresh() => _refresh();
+
+  void _clearTracks() {
+    if (_tracks.isEmpty) return;
+    _tracks.clear();
+    _tracksById.clear();
+    _trackRevision++;
+  }
 
   Future<void> _refresh({String? selectionError}) async {
     if (_disposed) return;
@@ -114,14 +127,13 @@ class ChannelLibrary extends ChangeNotifier {
     }
     _refreshAfterSave = false;
     final generation = ++_generation;
-    tracks.clear();
+    _clearTracks();
     _trackCounts.clear();
     error = selectionError;
     final channels = settings.musicChannels.toList();
     loading = telegram.ready && channels.isNotEmpty;
     notifyListeners();
     if (!loading) return;
-    final ids = <String>{};
     for (final selected in channels) {
       final start = tracks.length;
       try {
@@ -139,7 +151,13 @@ class ChannelLibrary extends ChangeNotifier {
               documents: documents,
             );
             if (_disposed || generation != _generation) return;
-            tracks.addAll(page.tracks.where((t) => ids.add(t.id)));
+            final before = tracks.length;
+            for (final track in page.tracks) {
+              if (_tracksById.containsKey(track.id)) continue;
+              _tracksById[track.id] = track;
+              _tracks.add(track);
+            }
+            if (tracks.length != before) _trackRevision++;
             notifyListeners();
             cursor = page.nextMessageId;
             if (cursor != 0 && !cursors.add(cursor)) {
