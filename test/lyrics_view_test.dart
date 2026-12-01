@@ -760,6 +760,61 @@ void main() {
     },
   );
 
+  testWidgets('filtered DeepL browser copy restores the original timed rows', (
+    tester,
+  ) async {
+    final player = controller();
+    final source = Lyrics.parse(
+      '[00:01]夢を見た\n[00:02]Never give up!\n[00:04]夢を見た',
+    );
+    final repository = LyricsRepository()..save(song, source);
+    String? copied;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    addTearDown(player.shutdown);
+    addTearDown(repository.close);
+    await tester.pumpWidget(view(player, repository, openLink: (_) async {}));
+    await tester.pumpAndSettle();
+    await chooseTranslation(tester, 'Translate with DeepL');
+    final filtered = find.text('Copy text to translate & open DeepL');
+    await tester.ensureVisible(filtered);
+    await tester.tap(filtered);
+    await tester.pumpAndSettle();
+    expect(copied, '夢を見た');
+    await chooseTranslation(tester, 'Add translation');
+    expect(
+      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+      isTrue,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('lyrics-translation-input')),
+      'I had a dream.',
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Add translation'));
+    await tester.pumpAndSettle();
+    final translated = repository.addedTranslation(song, source)!;
+    expect(
+      translated.lines.map((line) => line.time),
+      source.lines.map((line) => line.time),
+    );
+    expect(translated.lines.map((line) => line.text), [
+      '夢を見た\nI had a dream.',
+      'Never give up!',
+      '夢を見た\nI had a dream.',
+    ]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('DeepL browser launch failure keeps lyrics and allows retry', (
     tester,
   ) async {
