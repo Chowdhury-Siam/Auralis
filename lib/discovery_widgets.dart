@@ -332,13 +332,15 @@ class DiscoveryHero extends StatelessWidget {
     super.key,
     required this.tracks,
     required this.artwork,
+    this.desktop = false,
     this.title = 'Your Mix',
     this.emptyIcon = Icons.graphic_eq_rounded,
     required this.description,
     required this.action,
   });
   final List<Track> tracks;
-  final Widget Function(Track) artwork;
+  final Widget Function(Track, int decodeWidth) artwork;
+  final bool desktop;
   final String title;
   final IconData emptyIcon;
   final String description;
@@ -353,14 +355,30 @@ class DiscoveryHero extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (context, box) {
-          final wide = box.maxWidth >= 620;
+          final wide =
+              box.maxWidth >= 620 &&
+              MediaQuery.textScalerOf(context).scale(16) <= 24;
+          final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+          final shortDesktop =
+              desktop && MediaQuery.sizeOf(context).height < 850;
+          final double mainCoverSize = shortDesktop
+              ? 128
+              : (desktop ? 156 : (wide ? 142 : 102));
+          final double otherCoverSize = shortDesktop
+              ? 72
+              : (desktop ? 88 : (wide ? 78 : 52));
+          int decodeWidth(double size) =>
+              ((size * pixelRatio / 64).ceil() * 64).clamp(96, 640);
           final title = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (desktop) ...[const HomeWordmark(), const SizedBox(height: 8)],
               Text(
                 this.title,
                 style: TextStyle(
-                  fontSize: wide ? 64 : 49,
+                  fontSize: desktop
+                      ? (shortDesktop ? 48 : 60)
+                      : (wide ? 64 : 49),
                   height: 1.02,
                   letterSpacing: -2,
                   fontWeight: FontWeight.w800,
@@ -374,7 +392,14 @@ class DiscoveryHero extends StatelessWidget {
             ],
           );
           final intro = Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+            padding: desktop
+                ? EdgeInsets.fromLTRB(
+                    28,
+                    shortDesktop ? 16 : 24,
+                    24,
+                    shortDesktop ? 16 : 24,
+                  )
+                : const EdgeInsets.fromLTRB(20, 20, 20, 12),
             child: tracks.isNotEmpty && !wide
                 ? Row(
                     children: [
@@ -390,8 +415,10 @@ class DiscoveryHero extends StatelessWidget {
           );
           final collage = ExcludeSemantics(
             child: SizedBox(
-              width: wide ? math.min(420.0, box.maxWidth * .46) : box.maxWidth,
-              height: wide ? 205 : 128,
+              width: wide
+                  ? math.min(desktop ? 530.0 : 420.0, box.maxWidth * .48)
+                  : box.maxWidth,
+              height: desktop ? (shortDesktop ? 174 : 210) : (wide ? 205 : 128),
               child: Stack(
                 alignment: Alignment.center,
                 children: [
@@ -414,10 +441,13 @@ class DiscoveryHero extends StatelessWidget {
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(i == 0 ? 30 : 20),
                           child: SizedBox.square(
-                            dimension: i == 0
-                                ? (wide ? 142 : 102)
-                                : (wide ? 78 : 52),
-                            child: artwork(tracks[i]),
+                            dimension: i == 0 ? mainCoverSize : otherCoverSize,
+                            child: artwork(
+                              tracks[i],
+                              decodeWidth(
+                                i == 0 ? mainCoverSize : otherCoverSize,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -426,7 +456,7 @@ class DiscoveryHero extends StatelessWidget {
               ),
             ),
           );
-          return wide
+          final content = wide
               ? Row(
                   children: [
                     Expanded(child: intro),
@@ -437,6 +467,23 @@ class DiscoveryHero extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [intro, collage],
                 );
+          if (!desktop) return content;
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: AlignmentDirectional.centerStart,
+                end: AlignmentDirectional.centerEnd,
+                colors: [
+                  colors.surfaceContainerHigh,
+                  Color.alphaBlend(
+                    colors.primary.withValues(alpha: .18),
+                    colors.surfaceContainerHigh,
+                  ),
+                ],
+              ),
+            ),
+            child: content,
+          );
         },
       ),
     );
