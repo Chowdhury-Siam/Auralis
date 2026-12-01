@@ -1,5 +1,25 @@
 # Auralis changes
 
+## 0.1.319
+
+- Recognize more anime release filenames and match movies, specials, and other editions across related seasons automatically.
+
+## 0.1.318
+
+- Show every channel from Video Browse on Home. The desktop list scrolls within the height of the featured card.
+
+## 0.1.317
+
+- Rename the All videos collection in Video mode to Library.
+
+## 0.1.316
+
+- Open the first season or edition by default in the Video Library selector. Show an Other videos option for files without a recognized edition.
+
+## 0.1.315
+
+- Redesign DeepL API key settings with a centered layout, a clear setup action, and separate account quota and device usage sections.
+
 ## 0.1.314
 
 - Choose a season, movie, OVA, ONA, or special from the Video Library information panel when a channel contains multiple editions.
