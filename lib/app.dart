@@ -20,6 +20,7 @@ import 'media_item_sheet.dart';
 import 'offline_media_actions.dart';
 import 'music_playlist_widgets.dart';
 import 'playlist_photos.dart';
+import 'library_search_cache.dart';
 import 'library_widgets.dart';
 import 'local_media.dart';
 import 'lyrics.dart';
@@ -342,6 +343,12 @@ class _PlayerShellState extends State<PlayerShell>
   })?
   _cacheReport;
   final search = TextEditingController();
+  final _musicSearch = LibrarySearchCache<Track>(
+    (track) => '${track.title} ${track.artist} ${track.source}'.toLowerCase(),
+  );
+  Timer? _librarySearchTimer;
+  String _searchText = '', _libraryQuery = '';
+  String get _musicQuery => _libraryQuery.trim().toLowerCase();
   final _discoveryFocus = FocusNode(), _librarySearchFocus = FocusNode();
   bool _browseSearchOpen = false, _librarySearchOpen = false;
   SettingsSection? _settingsSection;
@@ -454,6 +461,7 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   void _prepareMedia() {
+    if (library.tracks.isEmpty) _musicSearch.clear();
     if (!mounted) return;
     if (_queueUndoNotice case final notice? when player.queue.isNotEmpty) {
       _queueUndoNotice = null;
@@ -613,7 +621,19 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    final text = search.text;
+    if (!mounted || text == _searchText) return;
+    _searchText = text;
+    _librarySearchTimer?.cancel();
+    if (destination == _Page.library &&
+        text.trim().isNotEmpty &&
+        library.tracks.length >= 1500) {
+      _librarySearchTimer = Timer(const Duration(milliseconds: 100), () {
+        if (mounted) setState(() => _libraryQuery = text);
+      });
+    } else {
+      setState(() => _libraryQuery = text);
+    }
   }
 
   void _navigate(
@@ -710,6 +730,7 @@ class _PlayerShellState extends State<PlayerShell>
     ++_artworkGeneration;
     ++_lyricGeneration;
     _volumeTimer?.cancel();
+    _librarySearchTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_volumeKey);
     player.viewChanges.removeListener(_prepareMedia);
     telegram.removeListener(_prepareMedia);
@@ -2227,13 +2248,10 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   Widget _playlists() {
-    final entries = player.settings.playlists.entries
-        .where(
-          (entry) =>
-              entry.key.toLowerCase().contains(search.text.toLowerCase()),
-        )
-        .toList();
-    final byId = {for (final track in library.tracks) track.id: track};
+    final filter = _libraryQuery.toLowerCase();
+    final entries = player.settings.playlists.entries.where(
+      (entry) => entry.key.toLowerCase().contains(filter),
+    );
     return MusicPlaylistsView(
       playlists: [
         for (final entry in entries)
@@ -2245,13 +2263,10 @@ class _PlayerShellState extends State<PlayerShell>
               player.settings.musicPhotoScope,
               entry.key,
             ),
-            tracks: [
-              for (final id in entry.value)
-                if (byId[id] case final Track track) track,
-            ],
+            tracks: _tracksForIds(entry.value),
           ),
       ],
-      searching: search.text.isNotEmpty,
+      searching: _libraryQuery.isNotEmpty,
       bottomPadding: _dockPadding,
       actionsBuilder: (playlist) => PlaylistCardMenu(
         name: playlist.name,
@@ -2646,23 +2661,32 @@ class _PlayerShellState extends State<PlayerShell>
     }
     final sort = _usesMusicSort(scope) ? player.settings.librarySort : null;
     return _trackList(
-      _visibleTracks(tracks, sort: sort),
+      _visibleTracks(tracks, scope: scope, sort: sort),
       key: PageStorageKey(('music-collection', scope)),
       showPlayCount: sort == LibrarySort.mostPlayed,
     );
   }
 
-  List<Track> _visibleTracks(List<Track> tracks, {LibrarySort? sort}) {
-    final filter = search.text.trim().toLowerCase();
-    final visible = tracks
-        .where(
-          (t) => '${t.title} ${t.artist} ${t.source}'.toLowerCase().contains(
-            filter,
-          ),
-        )
-        .toList();
+  List<Track> _visibleTracks(
+    List<Track> tracks, {
+    required String scope,
+    LibrarySort? sort,
+  }) {
+    final stats = player.settings.listening;
+    final playCount = stats.playCount;
+    if (scope == 'All songs' && sort != null) {
+      return _musicSearch.select(
+        tracks,
+        revision: library.trackRevision,
+        order: sort == LibrarySort.mostPlayed
+            ? (sort, stats, player.playCountRevision)
+            : sort,
+        compare: (a, b) => sort.compare(a, b, playCount: playCount),
+        query: _musicQuery,
+      );
+    }
+    final visible = _musicSearch.filter(tracks, _musicQuery).toList();
     if (sort != null) {
-      final playCount = player.settings.listening.playCount;
       visible.sort((a, b) => sort.compare(a, b, playCount: playCount));
     }
     return visible;
@@ -4658,15 +4682,12 @@ class _RecordPainter extends CustomPainter {
         ).createShader(rect),
     );
     final center = Offset(size.width * .62, size.height * .57);
+    final groove = Paint()
+      ..color = colors.shadow.withValues(alpha: .13)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.width * .012;
     for (var i = 1; i < 11; i++) {
-      canvas.drawCircle(
-        center,
-        size.width * (.08 + i * .034),
-        Paint()
-          ..color = colors.shadow.withValues(alpha: .13)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = size.width * .012,
-      );
+      canvas.drawCircle(center, size.width * (.08 + i * .034), groove);
     }
     canvas.drawCircle(
       center,
