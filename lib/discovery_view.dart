@@ -656,7 +656,7 @@ extension _DiscoveryPages on _PlayerShellState {
   }
 
   Widget _musicArtists(List<Track> tracks) {
-    final query = search.text.trim().toLowerCase();
+    final query = _musicQuery;
     final sort = player.settings.librarySort;
     final playCount = player.settings.listening.playCount;
     final artists = <String, ({String name, int? rank, int songCount})>{};
