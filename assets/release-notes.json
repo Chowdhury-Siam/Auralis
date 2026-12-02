@@ -1,6 +1,18 @@
 {
-  "current": "0.1.335",
+  "current": "0.1.337",
   "releases": [
+    {
+      "version": "0.1.337",
+      "changes": [
+        "Start fetching missing opening bytes during Telegram episode handoff so the decoder can reuse the transfer when it opens the next episode."
+      ]
+    },
+    {
+      "version": "0.1.336",
+      "changes": [
+        "Remove the full-width background behind the bottom video player controls."
+      ]
+    },
     {
       "version": "0.1.335",
       "changes": [
