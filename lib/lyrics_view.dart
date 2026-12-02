@@ -697,6 +697,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     if (source == null || track == null || _loading || _openingDeepL) return;
     final direction = widget.player.settings.translationDirection;
     final plan = LyricTranslationPlan(source, direction);
+    if (plan.hasPairedRows && plan.pieces.isEmpty) return;
     final offerFiltered = plan.modifiesClipboard && plan.pieces.isNotEmpty;
     final generation = _generation;
     bool active() =>
@@ -726,10 +727,11 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
             child: const Text('Add translation'),
           ),
           if (offerFiltered) ...[
-            TextButton(
-              onPressed: () => Navigator.pop(context, 'open'),
-              child: const Text('Copy lyrics & open DeepL'),
-            ),
+            if (!plan.hasPairedRows)
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'open'),
+                child: const Text('Copy lyrics & open DeepL'),
+              ),
             FilledButton(
               onPressed: () => Navigator.pop(context, 'filtered'),
               child: const Text('Copy text to translate & open DeepL'),
@@ -1033,49 +1035,60 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     ),
   );
 
-  List<PopupMenuEntry<String>> _translationActions() => [
-    _menuAction(
-      value: 'translate',
-      enabled:
-          !_loading &&
-          !_translating &&
-          !_openingDeepL &&
-          _lyrics != null &&
-          LyricsTranslator.supports(
-            _lyrics!,
-            direction: widget.player.settings.translationDirection,
-          ),
-      icon: Icons.translate_rounded,
-      title: _showTranslation ? 'Show original lyrics' : 'Translate in Auralis',
-      subtitle:
-          '${widget.player.settings.translationDirection.label} · ${widget.player.settings.translationFirst.label}',
-    ),
-    _menuAction(
-      value: 'add-translation',
-      enabled:
-          !_loading &&
-          !_addingTranslation &&
-          _lyrics != null &&
-          !_lyrics!.instrumental &&
-          _lyrics!.plain.trim().isNotEmpty,
-      icon: Icons.playlist_add_rounded,
-      title: 'Add translation',
-      subtitle: 'Paste translated lyrics alongside the original.',
-    ),
-    _menuAction(
-      value: 'deepl',
-      enabled:
-          !_loading &&
-          !_translating &&
-          !_openingDeepL &&
-          _lyrics != null &&
-          !_lyrics!.instrumental &&
-          _lyrics!.plain.trim().isNotEmpty,
-      icon: Icons.open_in_new_rounded,
-      title: 'Translate with DeepL',
-      subtitle: 'Copy lyrics with timestamps to your browser.',
-    ),
-  ];
+  List<PopupMenuEntry<String>> _translationActions() {
+    final source = _lyrics;
+    final plan = source == null || source.instrumental
+        ? null
+        : LyricTranslationPlan(
+            source,
+            widget.player.settings.translationDirection,
+          );
+    final canTranslate = plan?.pieces.isNotEmpty ?? false;
+    final alreadyTranslated = plan?.hasPairedRows == true && !canTranslate;
+    return [
+      _menuAction(
+        value: 'translate',
+        enabled:
+            !_loading &&
+            !_translating &&
+            !_openingDeepL &&
+            (canTranslate || _translation != null),
+        icon: Icons.translate_rounded,
+        title: _showTranslation
+            ? 'Show original lyrics'
+            : alreadyTranslated
+            ? 'Translation already included'
+            : 'Translate in Auralis',
+        subtitle:
+            '${widget.player.settings.translationDirection.label} · ${widget.player.settings.translationFirst.label}',
+      ),
+      _menuAction(
+        value: 'add-translation',
+        enabled:
+            !_loading &&
+            !_addingTranslation &&
+            _lyrics != null &&
+            !_lyrics!.instrumental &&
+            _lyrics!.plain.trim().isNotEmpty,
+        icon: Icons.playlist_add_rounded,
+        title: 'Add translation',
+        subtitle: 'Paste translated lyrics alongside the original.',
+      ),
+      _menuAction(
+        value: 'deepl',
+        enabled:
+            !_loading &&
+            !_translating &&
+            !_openingDeepL &&
+            plan != null &&
+            source!.plain.trim().isNotEmpty &&
+            !alreadyTranslated,
+        icon: Icons.open_in_new_rounded,
+        title: 'Translate with DeepL',
+        subtitle: 'Copy lyrics with timestamps to your browser.',
+      ),
+    ];
+  }
 
   Widget _options() => AuralisPopupMenu<String>(
     tooltip: 'Lyrics options',
