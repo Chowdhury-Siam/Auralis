@@ -903,13 +903,13 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     );
   }
 
-  Widget _drawerLauncher(bool wide) => _chrome(
+  Widget _drawerLauncher({required bool showLabel}) => _chrome(
     const ValueKey('video-drawer-launcher'),
     _button(
       'Open controls drawer',
       Icons.tune_rounded,
       () => session._controlsDrawer(context, widget.video),
-      value: wide ? 'Controls' : null,
+      value: showLabel ? 'Controls' : null,
     ),
     padding: const EdgeInsets.all(3),
   );
@@ -1423,7 +1423,11 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     );
   }
 
-  Widget _overlay(bool wide, double horizontalInset) {
+  Widget _overlay(
+    bool wide,
+    double horizontalInset, {
+    required bool short,
+  }) {
     final shown = _visible && !session._locked && session._error == null;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
@@ -1505,7 +1509,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                     minimum: EdgeInsets.symmetric(horizontal: horizontalInset),
                     child: Align(
                       alignment: AlignmentDirectional.centerEnd,
-                      child: _drawerLauncher(wide),
+                      child: _drawerLauncher(showLabel: wide && !short),
                     ),
                   ),
                   SafeArea(
@@ -1619,6 +1623,9 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                         _overlay(
                           box.maxWidth - insets.horizontal >= 640,
                           inset,
+                          // Keep the labeled launcher out of the swipe area
+                          // on short landscape screens.
+                          short: box.maxHeight < 460,
                         ),
                         if (_feedback case final String text)
                           IgnorePointer(
