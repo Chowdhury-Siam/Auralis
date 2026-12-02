@@ -123,15 +123,18 @@
     status.textContent = 'This visualizer is unavailable. Return to Lyrics or try another mode.';
     send({type:'error', message:String(error && error.message || error).slice(0,300)});
   }
-  function fft() {
-    let mean = 0;
-    for (let i=0;i<1024;i++) mean += signal[i];
-    mean /= 1024;
-    for (let i=0;i<1024;i++) {
-      real[reversed[i]] = (signal[i]-mean) * hann[i];
-      imag[i] = 0;
+  function fft(mean) {
+    // Bit reversal is its own inverse. The first butterfly has a unit
+    // twiddle and zero imaginary inputs, so write it straight from the signal.
+    imag.fill(0);
+    for (let i=0;i<1024;i+=2) {
+      const left=reversed[i], right=reversed[i+1];
+      const a=(signal[left]-mean)*hann[left];
+      const b=(signal[right]-mean)*hann[right];
+      real[i]=a+b;
+      real[i+1]=a-b;
     }
-    for (let size=2;size<=1024;size*=2) {
+    for (let size=4;size<=1024;size*=2) {
       const half=size/2, stride=1024/size;
       for (let start=0;start<1024;start+=size) for (let j=0;j<half;j++) {
         const twiddle=j*stride, c=cosine[twiddle], s=sine[twiddle];
@@ -166,7 +169,6 @@
       bandRms[i]=Math.sqrt(bandRms[i]);
       flux[i]/=bandMagnitude[i]+.02;
     }
-    return mean;
   }
   function react(time,mean) {
     let energy=0;
@@ -803,18 +805,34 @@
       // Only Butterchurn's pinned waveform API needs unsigned 8-bit samples.
       const animated=options.mode==='visualizer';
       const sampleStep=rate/44100;
-      for (let i=0;i<1024;i++) {
-        const source=count-1-(1023-i)*sampleStep;
-        const index=Math.round(source);
-        const sample=source<0?0:stride===4
-          ?captureView.getFloat32(index*4,true):(bytes.charCodeAt(index)-128)/128;
-        const value=gain>0 && Number.isFinite(sample)?sample/gain:0;
-        signal[i]=Math.max(-1,Math.min(1,value));
-        if (animated) waveform[i]=Math.min(255,Math.round(128+signal[i]*128));
+      let sum=0;
+      if (stride===1 && rate===44100 && gain===1 && count>=1024) {
+        // Android commonly provides an as-played 8-bit 44.1 kHz waveform.
+        // Byte samples are already bounded, and need no resampling or gain.
+        const start=count-1024;
+        for (let i=0;i<1024;i++) {
+          const byte=bytes.charCodeAt(start+i);
+          const value=(byte-128)/128;
+          signal[i]=value;
+          sum+=value;
+          if (animated) waveform[i]=byte;
+        }
+      } else {
+        for (let i=0;i<1024;i++) {
+          const source=count-1-(1023-i)*sampleStep;
+          const index=Math.round(source);
+          const sample=source<0?0:stride===4
+            ?captureView.getFloat32(index*4,true):(bytes.charCodeAt(index)-128)/128;
+          const value=gain>0 && Number.isFinite(sample)?sample/gain:0;
+          signal[i]=Math.max(-1,Math.min(1,value));
+          sum+=signal[i];
+          if (animated) waveform[i]=Math.min(255,Math.round(128+signal[i]*128));
+        }
       }
       audioRevision++;
       silent=false;
-      const mean=fft();
+      const mean=sum/1024;
+      fft(mean);
       if (animated) react(time,mean);
       lastAudio=time;
     },
