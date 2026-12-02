@@ -1,6 +1,12 @@
 {
-  "current": "0.1.325",
+  "current": "0.1.326",
   "releases": [
+    {
+      "version": "0.1.326",
+      "changes": [
+        "Use compact playlist rows with smaller covers and inline actions in Music Library."
+      ]
+    },
     {
       "version": "0.1.325",
       "changes": [
