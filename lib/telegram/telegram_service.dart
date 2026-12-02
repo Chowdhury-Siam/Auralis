@@ -369,15 +369,18 @@ class TelegramService extends ChangeNotifier {
     _coverSlot = null;
   }
 
-  Future<_Cover?> _inspectCover(Uint8List bytes) async {
+  static const _minimumCoverEdge = 64;
+
+  Future<_Cover?> _inspectCover(Uint8List bytes, {bool allowTiny = false}) async {
     if (!isCoverImage(bytes)) return null;
     try {
       final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
       try {
         final descriptor = await ui.ImageDescriptor.encoded(buffer);
         try {
-          if (descriptor.width <= 0 ||
-              descriptor.height <= 0 ||
+          final shortEdge = min(descriptor.width, descriptor.height);
+          // Older caches can contain Telegram's tiny minithumbnail in `art`.
+          if (shortEdge < (allowTiny ? 1 : _minimumCoverEdge) ||
               descriptor.width * descriptor.height > 16777216) {
             return null;
           }
@@ -387,10 +390,7 @@ class TelegramService extends ChangeNotifier {
           try {
             final frame = await codec.getNextFrame();
             frame.image.dispose();
-            return (
-              bytes: bytes,
-              shortEdge: min(descriptor.width, descriptor.height),
-            );
+            return (bytes: bytes, shortEdge: shortEdge);
           } finally {
             codec.dispose();
           }
@@ -557,6 +557,14 @@ class TelegramService extends ChangeNotifier {
     var metadataJob = false;
     bool active() => ready && generation == _imageGeneration;
     final disk = mediaCache;
+
+    void showWhileLoading(_Cover cover) {
+      if (active() && _covers.containsKey(id) && _coverBytes[id] == null) {
+        _coverBytes[id] = cover.bytes;
+        _notifyCover(generation);
+      }
+    }
+
     try {
       final saved = await _savedCover(track, disk);
       if (!active()) return null;
@@ -564,10 +572,7 @@ class TelegramService extends ChangeNotifier {
       if (result != null) {
         checked = saved!.checked;
         if (checked) return result.bytes;
-        if (_covers.containsKey(id) && _coverBytes[id] == null) {
-          _coverBytes[id] = result.bytes;
-          _notifyCover(generation);
-        }
+        showWhileLoading(result);
       }
       // Saved covers can display immediately while quality checks share
       // the same bounded Telegram metadata workers.
@@ -584,7 +589,7 @@ class TelegramService extends ChangeNotifier {
         try {
           final bytes = await image(fileId);
           if (bytes == null || !active()) return null;
-          return await _inspectCover(bytes);
+          return await _inspectCover(bytes, allowTiny: true);
         } catch (_) {
           return null;
         }
@@ -592,8 +597,10 @@ class TelegramService extends ChangeNotifier {
 
       final thumb = await thumbnail();
       if (thumb != null &&
+          thumb.shortEdge >= _minimumCoverEdge &&
           (result == null || thumb.shortEdge > result.shortEdge)) {
         result = thumb;
+        showWhileLoading(thumb);
       }
       var embeddedChecked = track.size <= 0;
       if (track.size > 0 &&
@@ -623,10 +630,6 @@ class TelegramService extends ChangeNotifier {
         } catch (_) {
           // Keep the usable thumbnail if Telegram cannot read the audio tag.
         }
-      }
-      final preview = track.coverPreview;
-      if (result == null && preview != null) {
-        result = await _inspectCover(preview);
       }
       if (!active()) return null;
       if (result != null) {
@@ -1022,15 +1025,22 @@ class TelegramService extends ChangeNotifier {
     final input = content['@type'] == 'messageAudio'
         ? {
             '@type': 'inputMessageAudio',
-            'audio': local,
-            'duration': track.duration.inSeconds,
-            'title': content['audio']?['title'] ?? '',
-            'performer': content['audio']?['performer'] ?? '',
+            'audio': {
+              '@type': 'inputAudio',
+              'audio': local,
+              'duration':
+                  content['audio']?['duration'] ?? track.duration.inSeconds,
+              'title': content['audio']?['title'] ?? '',
+              'performer': content['audio']?['performer'] ?? '',
+            },
           }
         : {
             '@type': 'inputMessageDocument',
-            'document': local,
-            'disable_content_type_detection': true,
+            'document': {
+              '@type': 'inputDocument',
+              'document': local,
+              'disable_content_type_detection': true,
+            },
           };
     final changed = await client.request({
       '@type': 'editMessageMedia',
