@@ -1,6 +1,31 @@
 {
-  "current": "0.1.326",
+  "current": "0.1.330",
   "releases": [
+    {
+      "version": "0.1.330",
+      "changes": [
+        "Keep the video Controls drawer focused on speed, skip segments, repeat, sleep timer, and Android picture-in-picture."
+      ]
+    },
+    {
+      "version": "0.1.329",
+      "changes": [
+        "Open Chapters and bookmarks from the video title. Press and hold the title to add a bookmark."
+      ]
+    },
+    {
+      "version": "0.1.328",
+      "changes": [
+        "Redesign the video player’s top bar, playback dock, and side launcher with grouped controls and a clearer timeline."
+      ]
+    },
+    {
+      "version": "0.1.327",
+      "changes": [
+        "Show placeholder artwork for video editions and titles when their poster is missing or unavailable.",
+        "Remove more filename release tags, including shorthand source, audio, subtitle, and resolution labels, from video display titles."
+      ]
+    },
     {
       "version": "0.1.326",
       "changes": [
