@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.331
+
+- Keep the side launcher compact in short video players so it leaves room for brightness and volume gestures.
+- Show the current edition’s poster or placeholder when switching titles and keep missing banners visually neutral.
+
 ## 0.1.330
 
 - Keep the video Controls drawer focused on speed, skip segments, repeat, sleep timer, and Android picture-in-picture.
