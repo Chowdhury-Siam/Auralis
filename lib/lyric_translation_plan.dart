@@ -67,6 +67,7 @@ baby darling lightning thunder miracles extraordinary melodies melody echo echoe
 silhouette shadows shadow rainbow colours colors brave dancing dance moonlight
 sunrise sunset heartbeat english lyrics original freedom promises fallin
 closer stronger harder forevermore awake secret secrets goodbye softly silently
+cute sorry myself ourselves yours mine own best cherish unreasonable things
 '''
         .split(RegExp(r'\s+'))
         .toSet();
@@ -125,12 +126,17 @@ bool _english(String text) {
   final remainder = text.replaceAll(_latinWord, '');
   if (_letters.hasMatch(remainder)) return false;
   bool known(String word) =>
-      _englishGrammar.contains(word) || _englishWords.contains(word);
+      _englishGrammar.contains(word) ||
+      _englishWords.contains(word) ||
+      (word.length > 3 &&
+          word.endsWith('s') &&
+          _englishWords.contains(word.substring(0, word.length - 1)));
   if (words.every(known)) return true;
   final signals = words.where(_englishGrammar.contains).length;
   final recognizable = words.where(known).length;
   // Let context identify unfamiliar English nouns and slang in a phrase.
-  return signals >= 2 && recognizable * 2 >= words.length;
+  return signals >= 2 && recognizable * 2 >= words.length ||
+      signals == 1 && recognizable >= 3 && recognizable == words.length - 1;
 }
 
 typedef LyricPiece = ({String text, String? context, String? mixedLine});
@@ -149,11 +155,15 @@ class LyricTranslationPlan {
     : rows = source.lines.isEmpty
           ? source.plain.split('\n')
           : source.lines.map((line) => line.text).toList() {
-    for (final row in rows) {
+    final paired = _pairedRows(source);
+    hasPairedRows = paired.isNotEmpty;
+    for (final (index, row) in rows.indexed) {
       final lines = <List<({String literal, LyricPiece? piece})>>[];
       _plan.add(lines);
       for (final line in row.split('\n')) {
-        final parts = _line(line);
+        final parts = paired.contains(index)
+            ? [(literal: line, piece: null)]
+            : _line(line);
         lines.add(parts);
         for (final part in parts) {
           if (part.piece case final piece?) _pieces.add(piece);
@@ -164,6 +174,7 @@ class LyricTranslationPlan {
 
   final TranslationDirection direction;
   final List<String> rows;
+  late final bool hasPairedRows;
   final _pieces = <LyricPiece>{};
   final _plan = <List<List<({String literal, LyricPiece? piece})>>>[];
   Iterable<LyricPiece> get pieces => _pieces;
@@ -173,6 +184,50 @@ class LyricTranslationPlan {
           .map((piece) => piece.text)
           .indexed
           .every((entry) => rows[entry.$1] == entry.$2);
+
+  Set<int> _pairedRows(Lyrics source) {
+    bool targetLine(String line) => direction.target == 'en'
+        ? _english(line)
+        : _japanese.hasMatch(line) && !_latinWord.hasMatch(line);
+    bool sourceLine(String line) =>
+        !targetLine(line) && _line(line).any((part) => part.piece != null);
+
+    if (source.lines.isNotEmpty) {
+      // Auralis writes an original line and its translation at the same time.
+      final paired = <int>{};
+      for (final (index, row) in rows.indexed) {
+        if (!row.contains('\n')) continue;
+        final lines = row.split('\n');
+        if (lines.any(targetLine) && lines.any(sourceLine)) paired.add(index);
+      }
+      // One isolated bilingual cue in online lyrics can be an ad-lib.
+      return source.embedded || source.imported || paired.length >= 2
+          ? paired
+          : const {};
+    }
+
+    // Untimed exports alternate languages. A lone English lyric in a song
+    // is insufficient evidence that the preceding line has a translation.
+    final nonempty = [
+      for (final (index, row) in rows.indexed)
+        if (row.trim().isNotEmpty) index,
+    ];
+    final paired = <int>{};
+    var previous = -3;
+    for (var i = 0; i + 1 < nonempty.length; i++) {
+      if (!targetLine(rows[nonempty[i + 1]]) ||
+          !sourceLine(rows[nonempty[i]])) {
+        continue;
+      }
+      if (previous == i - 2) {
+        paired.add(nonempty[previous]);
+        paired.add(nonempty[i]);
+      }
+      if (source.embedded && nonempty.length == 2) paired.add(nonempty[i]);
+      previous = i;
+    }
+    return paired;
+  }
 
   List<({String literal, LyricPiece? piece})> _line(String original) {
     final line = original.replaceAll(_stamps, '');
