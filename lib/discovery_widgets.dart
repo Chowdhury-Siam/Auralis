@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'app_popups.dart';
 import 'app_theme.dart';
 import 'app_motion.dart';
 import 'models.dart';
@@ -268,6 +269,7 @@ class InlineSearchField extends StatelessWidget {
         children: [
           Expanded(
             child: TextField(
+              contextMenuBuilder: auralisTextContextMenu,
               key: fieldKey,
               controller: controller,
               focusNode: focusNode,
