@@ -1,5 +1,11 @@
 # Auralis changes
 
+## 0.1.339
+
+- Unify app dialogs with centered layouts, artwork-themed surfaces and shared motion across Music and Video.
+- Give media actions, video controls, metadata pickers, backup actions and text selection menus consistent option cards.
+- Keep dialog actions reachable when the keyboard is open or the window is small, and prevent overlapping dialogs without delaying the selected action.
+
 ## 0.1.338
 
 - Keep tiny Telegram previews out of the main Now Playing and Lyrics covers, and show available artwork while the app checks for a sharper embedded cover.
