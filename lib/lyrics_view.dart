@@ -406,6 +406,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 12),
                 TextField(
+                  contextMenuBuilder: auralisTextContextMenu,
                   onChanged: (value) => text = value,
                   minLines: 4,
                   maxLines: 9,
@@ -513,6 +514,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                           children: [
                             Expanded(
                               child: TextFormField(
+                                contextMenuBuilder: auralisTextContextMenu,
                                 key: ValueKey('lyrics-search-${by.name}'),
                                 initialValue: query,
                                 textInputAction: TextInputAction.search,
@@ -837,19 +839,25 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 12),
                   if (offerFiltered)
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: filtered,
-                      title: const Text('Use filtered DeepL result'),
-                      subtitle: Text(
-                        'Match the ${plan.pieces.length} copied lines.',
+                    AuralisOptionCard(
+                      selected: filtered,
+                      child: CheckboxListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                        ),
+                        value: filtered,
+                        title: const Text('Use filtered DeepL result'),
+                        subtitle: Text(
+                          'Match the ${plan.pieces.length} copied lines.',
+                        ),
+                        onChanged: (value) => update(() {
+                          filtered = value == true;
+                          error = null;
+                        }),
                       ),
-                      onChanged: (value) => update(() {
-                        filtered = value == true;
-                        error = null;
-                      }),
                     ),
                   TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
                     key: const ValueKey('lyrics-translation-input'),
                     minLines: 4,
                     maxLines: 8,
@@ -939,8 +947,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         builder: (dialog) => StatefulBuilder(
           builder: (context, update) => AuralisDialog(
             title: const Text('Lyrics metadata'),
-            content: SwitchListTile(
-              contentPadding: EdgeInsets.zero,
+            content: AuralisSwitchTile(
               title: const Text('Include translation'),
               subtitle: const Text(
                 'Keep original and translated lines together in the audio file.',
@@ -1234,6 +1241,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       child: Center(
         child: SelectableText(
           lyrics.plain,
+          contextMenuBuilder: auralisTextContextMenu,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: wide ? 24 : 20,
