@@ -249,6 +249,7 @@ class _RecordingVideoProxy extends TelegramStreamProxy {
   _RecordingVideoProxy() : super((_) async => {});
 
   final preloads = <(int?, Duration?)>[];
+  final warmedStarts = <int?>[];
 
   @override
   Future<void> preload(Track? track, {Duration? duration}) {
@@ -257,8 +258,10 @@ class _RecordingVideoProxy extends TelegramStreamProxy {
   }
 
   @override
-  Future<Uri> uri(Track track) async =>
-      Uri.parse('http://127.0.0.1/video/${track.fileId}');
+  Future<Uri> uri(Track track, {bool warmStart = false}) async {
+    if (warmStart) warmedStarts.add(track.fileId);
+    return Uri.parse('http://127.0.0.1/video/${track.fileId}');
+  }
 
   VoidCallback? onStop;
   int interruptions = 0;
@@ -899,14 +902,18 @@ void main() {
         fixture.native.beforeStop = () => stops++;
         fixture.native.startOnOpen = false;
         final preview = find.byKey(const ValueKey('video-opening-preview'));
-        await tester.tap(find.byTooltip('Next video'));
+        fixture.native.complete();
+        await tester.idle();
         await tester.pump(const Duration(milliseconds: 750));
         expect(fixture.native.opened.last.uri, 'http://127.0.0.1/video/32');
+        expect(fixture.proxy.warmedStarts, [32]);
         expect(stops, 0);
         expect(preview, findsNothing);
         fixture.native.startPlayback();
         await tester.pumpAndSettle();
         expect(preview, findsNothing);
+        _expectVideoControls(findsNothing);
+        await _tapVideoSurface(tester);
         await fixture.native.seek(const Duration(seconds: 3));
         await tester.pumpAndSettle();
         expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
@@ -923,6 +930,7 @@ void main() {
 
         await tester.tap(find.byTooltip('Previous video'));
         await tester.pump();
+        expect(fixture.proxy.warmedStarts, [32]);
         expect(preview, findsNothing);
         await tester.pump(const Duration(milliseconds: 900));
         expect(preview, findsOneWidget);
@@ -1540,7 +1548,7 @@ void main() {
 
   for (final pixelRatio in [1.0, 2.0]) {
     testWidgets(
-      'video bars span the viewport and safe areas, independent of picture at DPR $pixelRatio',
+      'video controls span the viewport and safe areas at DPR $pixelRatio',
       (tester) async {
         final fixture = _SkipVideoFixture();
         try {
@@ -1582,7 +1590,11 @@ void main() {
               ),
             );
             expect(backing(top), findsNothing);
-            expect(backing(bottom), findsOneWidget);
+            expect(backing(bottom), findsNothing);
+            expect(
+              find.descendant(of: bottom, matching: find.byType(Divider)),
+              findsNothing,
+            );
             expect(backing(drawer), findsOneWidget);
             final bounds = Rect.fromLTRB(
               leftSafe > 10 ? leftSafe : 10,
