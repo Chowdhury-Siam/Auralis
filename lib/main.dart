@@ -21,6 +21,7 @@ import 'android_updater.dart';
 import 'data_files.dart';
 import 'deepl_api.dart';
 import 'translation_usage.dart';
+import 'frame_profile.dart';
 import 'local_media.dart';
 import 'player.dart';
 import 'storage.dart';
@@ -32,7 +33,11 @@ import 'sync/controller.dart';
 import 'visualizer_licenses.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  final startup = const bool.fromEnvironment('AURALIS_PROFILE_FRAMES')
+      ? (Stopwatch()..start())
+      : null;
+  final binding = WidgetsFlutterBinding.ensureInitialized();
+  if (startup != null) startFrameProfile(binding, startup);
   registerVisualizerLicenses();
   RandomAccessFile? lock;
   try {
@@ -64,13 +69,17 @@ Future<void> main() async {
     final translationUsage = TranslationUsage(
       File(p.join(root.path, 'translation-usage.json')),
     );
-    await translationUsage.load();
-    await deepL.load().catchError((Object _) {
-      // The other translators remain available if this vault is unreadable.
-    });
-    await telegram.offline.load();
-    final session = Platform.isAndroid ? await AudioSession.instance : null;
-    await session?.configure(const AudioSessionConfiguration.music());
+    final (package, session, _) = await (
+      PackageInfo.fromPlatform(),
+      _configureAudioSession(),
+      Future.wait([
+        translationUsage.load(),
+        deepL.load().catchError((Object _) {
+          // The other translators remain available if this vault is unreadable.
+        }),
+        telegram.offline.load(),
+      ]),
+    ).wait;
     final audio = MpvBackend(session: session);
     await audio.volume(settings.volume);
     final player = PlayerController(
@@ -119,7 +128,6 @@ Future<void> main() async {
         session.becomingNoisyEventStream,
       );
     }
-    final package = await PackageInfo.fromPlatform();
     final syncVault = Platform.isAndroid
         ? AndroidSecretVault(File(p.join(root.path, 'sync-credentials.aesgcm')))
         : SecretVault(File(p.join(root.path, 'sync-credentials.dpapi')));
@@ -261,6 +269,13 @@ Future<void> main() async {
       ),
     );
   }
+}
+
+Future<AudioSession?> _configureAudioSession() async {
+  if (!Platform.isAndroid) return null;
+  final session = await AudioSession.instance;
+  await session.configure(const AudioSessionConfiguration.music());
+  return session;
 }
 
 Future<bool> exitForUpdate(Future<void> Function() shutdown) async {
