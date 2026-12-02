@@ -71,6 +71,40 @@ class _VideoResults {
   VideoEditionGroups? checkedEditions;
   ({Set<int> seasons, Set<String> names})? editionRequest;
   String? editionAnchor;
+  ({
+    List<Track> sorted,
+    VideoEditionGroups groups,
+    String key,
+    List<Track> videos,
+  })?
+  _editionSelection;
+
+  List<Track> videosForEdition(
+    List<Track> sorted,
+    VideoEditionGroups groups,
+    String key,
+    String? ungroupedKey,
+  ) {
+    final cached = _editionSelection;
+    if (cached != null &&
+        identical(cached.sorted, sorted) &&
+        cached.groups == groups &&
+        cached.key == key) {
+      return cached.videos;
+    }
+    final selected = List<Track>.unmodifiable(
+      sorted.where(
+        (video) => (groups.byVideo[video.id]?.key ?? ungroupedKey) == key,
+      ),
+    );
+    _editionSelection = (
+      sorted: sorted,
+      groups: groups,
+      key: key,
+      videos: selected,
+    );
+    return selected;
+  }
 
   List<Track> sortedVideos(
     VideoPlaybackData data,
@@ -575,8 +609,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   String _displayTitle(VideoSource source) =>
       _episodePresentation(source).title;
 
-  Widget _episodeArtwork(VideoSource source, {int? decodeSize}) {
-    final cover = _episodePresentation(source).cover;
+  Widget _episodeArtwork(VideoSource source, {int? decodeSize}) =>
+      _episodeCover(_episodePresentation(source).cover, decodeSize: decodeSize);
+
+  Widget _episodeCover(String? cover, {int? decodeSize}) {
     final repository = widget.channelMetadata;
     const placeholder = VideoEpisodePlaceholder();
     if (cover == null || repository == null) return placeholder;
@@ -1275,10 +1311,12 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         : null;
     final videos = selectedEdition == null
         ? allVideos
-        : [
-            for (final video in allVideos)
-              if (videoEdition(video.id)?.key == selectedEdition.key) video,
-          ];
+        : results!.videosForEdition(
+            allVideos,
+            groups!,
+            selectedEdition.key,
+            otherEdition?.key,
+          );
     final loading = results?.loading ?? false;
     final failed = results?.failed ?? false;
     final list = LibraryRefresh(
@@ -1360,9 +1398,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     final watched = _isWatched(video);
                     final status = _episodeStatus(video, watched);
                     final source = VideoSource.telegram(video);
-                    final title = _displayTitle(source);
-                    final artwork = _episodeArtwork(
-                      source,
+                    final (:title, :cover) = _episodePresentation(source);
+                    final artwork = _episodeCover(
+                      cover,
                       decodeSize: decodeSize,
                     );
                     return VideoLibraryRow(
