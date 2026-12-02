@@ -209,6 +209,96 @@ void main() {
     },
   );
 
+  test(
+    'automatic fallback checks Japanese catalogs for the same recording',
+    () async {
+      const track = Track(
+        id: 'japanese-fallback',
+        title: '可愛くてごめん',
+        artist: 'HoneyWorks, Chuutan',
+        source: 'Songs',
+        duration: Duration(seconds: 219),
+      );
+      final right = {
+        'title': '可愛くてごめん (feat. かぴ)',
+        'artist': 'HoneyWorks',
+        'duration': '03:39',
+      };
+      final client = Client([
+        Response([], statusCode: 404),
+        jsonResponse([]),
+        Response([], statusCode: 404),
+        jsonResponse({
+          'metadata': right,
+          'primary': {
+            ...right,
+            'artist': 'Different artist',
+            'plain': 'Wrong artist',
+          },
+          'tracks': [
+            {...right, 'duration': 199, 'plain': 'Different recording'},
+            {...right, 'plain': 'Available as plain text'},
+            {
+              ...right,
+              'upstreamProvider': 'PetitLyrics',
+              'syncLevel': 'word',
+              'timed': [
+                {'start': 1550, 'text': '次の行'},
+                {'start': 725, 'text': '最初の行'},
+                {'start': -1, 'text': 'Invalid timestamp'},
+              ],
+            },
+          ],
+        }),
+      ]);
+      final repository = LyricsRepository(
+        preferences: AppSettings(File('unused'))..automaticTranslation = false,
+        createClient: () => client,
+      );
+      addTearDown(repository.close);
+      final result = await repository.prepare(track, active: () => true);
+      expect(client.requests.map((uri) => uri.host), [
+        'lrclib.net',
+        'lrclib.net',
+        'api.lyrics.ovh',
+        'api.liriqo-alfarrizi.my.id',
+      ]);
+      expect(client.requests.last.queryParameters, {
+        'title': track.title,
+        'artist': track.artist,
+        'duration': '219',
+        'fast': '1',
+      });
+      expect(result!.provider, 'PetitLyrics via LiriQo');
+      expect(result.plain, '最初の行\n次の行');
+      expect(result.lines.map((line) => line.time.inMilliseconds), [725, 1550]);
+      expect(await repository.find(track), same(result));
+      expect(client.requests, hasLength(4));
+    },
+  );
+
+  test(
+    'Japanese catalogs can be primary without making duplicate requests',
+    () async {
+      final client = Client([
+        jsonResponse({'primary': null, 'tracks': []}),
+        jsonResponse({'lyrics': 'Available from the fallback'}),
+      ]);
+      final repository = LyricsRepository(
+        preferences: AppSettings(File('unused'))
+          ..lyricsFirst = LyricsSource.japaneseCatalogs
+          ..lyricsFallback = LyricsSource.lyricsOvh,
+        createClient: () => client,
+      );
+      addTearDown(repository.close);
+      expect((await repository.find(song))!.provider, 'lyrics.ovh');
+      expect(client.requests.map((uri) => uri.host), [
+        'api.liriqo-alfarrizi.my.id',
+        'api.lyrics.ovh',
+      ]);
+    },
+  );
+
   test('missing, empty, invalid, oversized and failed first sources fall through to lyrics.ovh', () async {
     for (final first in [
       Response([], statusCode: 404),
