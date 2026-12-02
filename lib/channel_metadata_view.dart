@@ -87,8 +87,14 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
     widget.onSelectionChanged?.call();
   }
 
-  Widget _art(String? url, {bool poster = false}) =>
-      MetadataArtwork(repository: widget.repository, url: url, poster: poster);
+  Widget _art(String? url, {bool poster = false}) => MetadataArtwork(
+    repository: widget.repository,
+    url: url,
+    poster: poster,
+    fallback: poster
+        ? null
+        : ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHigh),
+  );
 
   Widget _editionMenu(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -514,25 +520,35 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
   Widget build(BuildContext context) {
     final decodeSize = widget.decodeSize;
     final fallback = widget.fallback ?? const VideoEpisodePlaceholder();
+    final file = _file;
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.poster ? 12 : 0),
-      child: FutureBuilder<File?>(
-        future: _file,
-        builder: (_, snapshot) => snapshot.data == null
-            ? fallback
-            : Image(
-                image: ResizeImage(
-                  FileImage(snapshot.data!),
-                  width: decodeSize ?? (widget.poster ? 360 : 1400),
-                  height: decodeSize,
-                  policy: decodeSize == null
-                      ? ResizeImagePolicy.exact
-                      : ResizeImagePolicy.fit,
-                ),
-                fit: widget.fit,
-                errorBuilder: (_, _, _) => fallback,
-              ),
-      ),
+      child: file == null
+          ? fallback
+          : FutureBuilder<File?>(
+              future: file,
+              builder: (_, snapshot) {
+                // A FutureBuilder can keep the previous result while a new
+                // URL loads. Display artwork only for the current request.
+                final image = snapshot.data;
+                if (snapshot.connectionState != ConnectionState.done ||
+                    image == null) {
+                  return fallback;
+                }
+                return Image(
+                  image: ResizeImage(
+                    FileImage(image),
+                    width: decodeSize ?? (widget.poster ? 360 : 1400),
+                    height: decodeSize,
+                    policy: decodeSize == null
+                        ? ResizeImagePolicy.exact
+                        : ResizeImagePolicy.fit,
+                  ),
+                  fit: widget.fit,
+                  errorBuilder: (_, _, _) => fallback,
+                );
+              },
+            ),
     );
   }
 }
