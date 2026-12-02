@@ -534,9 +534,11 @@ void main() {
           final items = find.byType(PopupMenuItem<int>);
           expect(
             items,
-            findsNWidgets(
-              title == 'First translator' ? TranslationSource.values.length : 2,
-            ),
+            findsNWidgets(switch (title) {
+              'First translator' => TranslationSource.values.length,
+              'First lyric source' => LyricsSource.values.length,
+              _ => TranslationDirection.values.length,
+            }),
           );
           final material = find
               .ancestor(of: items.first, matching: find.byType(Material))
@@ -596,6 +598,10 @@ void main() {
           settings.translationDirection,
           TranslationDirection.englishJapanese,
         );
+        await open('First lyric source');
+        await tester.tap(find.text(LyricsSource.japaneseCatalogs.label).last);
+        await tester.pumpAndSettle();
+        expect(settings.lyricsFirst, LyricsSource.japaneseCatalogs);
         await open('First lyric source');
         await tester.tap(find.text(LyricsSource.lyricsOvh.label).last);
         await tester.pumpAndSettle();
