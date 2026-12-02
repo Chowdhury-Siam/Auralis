@@ -128,7 +128,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
   Future<void> _speedPanel(BuildContext context) async {
     final player = _player!;
     var rate = player.state.rate.clamp(.25, 4.0);
-    await _showPlaybackSheet<void>(
+    await showAuralisDialog<void>(
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
@@ -148,7 +148,6 @@ extension _PlaybackPanels on _VideoPlaybackState {
             title: 'Playback speed',
             icon: Icons.speed_rounded,
             width: 520,
-            embedded: true,
             content: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -208,9 +207,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
                       ),
                   ],
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
+                AuralisSwitchTile(
                   title: const Text('Audio pitch correction'),
                   value: _data.audioPitchCorrection,
                   onChanged: (enabled) async {
@@ -302,13 +299,12 @@ extension _PlaybackPanels on _VideoPlaybackState {
           ('audio-delay', 'Delay (seconds)', -5, 5, 0),
           ('balance', 'Left / right balance', -1, 1, 0),
         ]);
-    final selected = await _showPlaybackSheet<_PanelAction>(
+    final selected = await showAuralisDialog<_PanelAction>(
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) => _VideoPanel(
           title: 'Audio tracks',
           icon: Icons.headphones_rounded,
-          embedded: true,
           width: 520,
           content: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -370,8 +366,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
                   'lavfi=[acompressor]',
                 ),
               ])
-                SwitchListTile(
-                  dense: true,
+                AuralisSwitchTile(
                   title: Text(label),
                   value: _activeAudioFilters.contains(id),
                   onChanged: (enabled) async {
@@ -496,7 +491,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
     final player = _player!;
     final playerContext = context;
     var showOptions = false;
-    final selected = await _showPlaybackSheet<_PanelAction>(
+    final selected = await showAuralisDialog<_PanelAction>(
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
@@ -509,7 +504,6 @@ extension _PlaybackPanels on _VideoPlaybackState {
                 ? 'Choose a subtitle track for this video.'
                 : 'Your subtitle track choice is saved for this channel.',
             icon: Icons.subtitles_outlined,
-            embedded: true,
             width: 520,
             onBack: showOptions
                 ? () => update(() => showOptions = false)
@@ -692,8 +686,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
                 ],
               for (final (id, label, yes, no) in options)
                 if (toggles[id] case final bool enabled)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
+                  AuralisSwitchTile(
                     title: Text(label),
                     value: enabled,
                     onChanged: (next) {
@@ -780,7 +773,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
       );
 
   Future<void> _queuePanel(BuildContext context) async {
-    final source = await _showPlaybackSheet<VideoSource>(
+    final source = await showAuralisDialog<VideoSource>(
       context: context,
       builder: (dialog) => ListenableBuilder(
         listenable: Listenable.merge([_changes, widget.episodeChanges]),
@@ -788,7 +781,6 @@ extension _PlaybackPanels on _VideoPlaybackState {
           title: 'Queue',
           detail: '${_queue.length} ${_queue.length == 1 ? 'video' : 'videos'}',
           width: 560,
-          embedded: true,
           maxHeight: 480,
           scrollable: false,
           content: _queueGrid
@@ -815,15 +807,8 @@ extension _PlaybackPanels on _VideoPlaybackState {
                     return Padding(
                       key: ValueKey(entry.id),
                       padding: const EdgeInsets.only(bottom: 4),
-                      child: Material(
-                        color: current
-                            ? Color.alphaBlend(
-                                colors.primary.withValues(alpha: .16),
-                                colors.surfaceContainer,
-                              )
-                            : colors.surfaceContainer,
-                        borderRadius: BorderRadius.circular(12),
-                        clipBehavior: Clip.antiAlias,
+                      child: AuralisOptionCard(
+                        selected: current,
                         child: ListTile(
                           dense: true,
                           minTileHeight: 50,
@@ -998,13 +983,8 @@ extension _PlaybackPanels on _VideoPlaybackState {
     itemBuilder: (context, index) {
       final entry = _queue[index];
       final details = _queueVideoDetails(entry);
-      final colors = Theme.of(context).colorScheme;
-      return Material(
-        color: index == _index
-            ? colors.secondaryContainer
-            : colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(12),
-        clipBehavior: Clip.antiAlias,
+      return AuralisOptionCard(
+        selected: index == _index,
         child: InkWell(
           onTap: () => Navigator.pop(dialog, entry),
           child: Padding(
@@ -1155,6 +1135,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
       builder: (dialog) => AuralisDialog(
         title: Text(existing == null ? 'Add bookmark' : 'Rename bookmark'),
         content: TextFormField(
+          contextMenuBuilder: auralisTextContextMenu,
           initialValue: name,
           autofocus: true,
           maxLength: 80,
@@ -1409,6 +1390,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
                             Flexible(
                               child: SelectableText(
                                 value,
+                                contextMenuBuilder: auralisTextContextMenu,
                                 textAlign: TextAlign.end,
                                 style: Theme.of(context).textTheme.bodyMedium,
                               ),
@@ -1506,6 +1488,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextField(
+                  contextMenuBuilder: auralisTextContextMenu,
                   autocorrect: false,
                   enableSuggestions: false,
                   style: const TextStyle(fontFamily: 'monospace', height: 1.5),
@@ -1531,6 +1514,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: SelectableText(
                           entry,
+                          contextMenuBuilder: auralisTextContextMenu,
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(fontFamily: 'monospace', height: 1.5),
                         ),
@@ -1731,86 +1715,25 @@ extension _PlaybackPanels on _VideoPlaybackState {
         for (final item in group.items)
           if (item.drawerShortcut) item,
     ];
-    final reducedMotion = AuralisMotion.disabledOf(context);
-    final action = await showGeneralDialog<_PanelAction>(
+    final action = await showAuralisDialog<_PanelAction>(
       context: context,
-      barrierDismissible: true,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: Colors.black38,
-      transitionDuration: reducedMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 210),
-      transitionBuilder: (context, animation, _, child) => SlideTransition(
-        position: animation.drive(
-          Tween(
-            begin: const Offset(1, 0),
-            end: Offset.zero,
-          ).chain(CurveTween(curve: Curves.easeOutCubic)),
-        ),
-        textDirection: Directionality.of(context),
-        child: child,
-      ),
-      pageBuilder: (dialog, _, _) => SafeArea(
-        minimum: const EdgeInsets.all(8),
-        child: Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: _VideoPanel(
-            title: 'Controls drawer',
-            width: 396,
-            maxHeight: MediaQuery.sizeOf(dialog).height - 16,
-            embedded: true,
-            scrollable: false,
-            content: GridView.builder(
-              key: const ValueKey('video-controls-drawer'),
-              shrinkWrap: true,
-              padding: EdgeInsets.zero,
-              primary: false,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                mainAxisExtent: math.max(
-                  76.0,
-                  38 + MediaQuery.textScalerOf(dialog).scale(12) * 2.6,
-                ),
-                mainAxisSpacing: 6,
-                crossAxisSpacing: 6,
+      builder: (dialog) => _VideoPanel(
+        title: 'Controls drawer',
+        icon: Icons.tune_rounded,
+        width: 396,
+        content: Column(
+          key: const ValueKey('video-controls-drawer'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final item in controls)
+              AuralisChoiceTile(
+                title: Text(item.label),
+                subtitle: item.detail == null ? null : Text(item.detail!),
+                leading: Icon(item.icon, size: 18),
+                selected: item.selected ?? false,
+                onTap: () => Navigator.pop(dialog, item.value),
               ),
-              itemCount: controls.length,
-              itemBuilder: (context, index) {
-                final item = controls[index];
-                final colors = Theme.of(context).colorScheme;
-                final selected = item.selected == true;
-                return Material(
-                  color: auralisOptionColor(colors, selected: selected),
-                  shape: auralisOptionShape(colors, selected: selected),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => Navigator.pop(dialog, item.value),
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            selected ? Icons.check_rounded : item.icon,
-                            size: 20,
-                            color: selected ? colors.onPrimaryContainer : null,
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            item.label,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.labelMedium,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
+          ],
         ),
       ),
     );
@@ -1825,7 +1748,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
     final groups = _videoControlGroups(context, video);
     final fullscreen = isFullscreen(context);
     _VideoMenuGroup? page;
-    final action = await _showPlaybackSheet<_PanelAction>(
+    final action = await showAuralisDialog<_PanelAction>(
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
@@ -1835,7 +1758,6 @@ extension _PlaybackPanels on _VideoPlaybackState {
           void select(_PanelAction action) => Navigator.pop(dialog, action);
           return _VideoPanel(
             title: group?.title ?? 'More',
-            embedded: true,
             icon: group?.icon ?? Icons.tune_rounded,
             detail: group?.detail,
             width: 540,
@@ -1891,17 +1813,17 @@ extension _PlaybackPanels on _VideoPlaybackState {
                         (
                           'Sleep timer',
                           Icons.timer_outlined,
-                          () => _sleepPanel(context),
+                          () => _sleepPanel(playerContext),
                         ),
                         (
                           'Video processing',
                           Icons.tune_rounded,
-                          () => _videoFilterPanel(context),
+                          () => _videoFilterPanel(playerContext),
                         ),
                         (
                           'Playback information',
                           Icons.monitor_heart_outlined,
-                          () => _infoPanel(context),
+                          () => _infoPanel(playerContext),
                         ),
                       ])
                         ActionChip(
@@ -1926,7 +1848,8 @@ extension _PlaybackPanels on _VideoPlaybackState {
                     label: 'Video settings',
                     detail: 'Player options and playback diagnostics',
                     icon: Icons.settings_outlined,
-                    onTap: () => select(() => _videoSettingsPanel(context)),
+                    onTap: () =>
+                        select(() => _videoSettingsPanel(playerContext)),
                   ),
                 ] else
                   for (final item in group.items) item.row(select),
