@@ -175,6 +175,87 @@ void main() {
     );
   });
 
+  test('cleans duplicate English versions embedded at the same timestamp', () {
+    final source = Lyrics.parse(
+      '[00:35]お決まりのハーフツイン巻いて\n'
+      '[00:35]With the usual half-up, half-down twisted buns,\n'
+      '[00:35]with my signature half-twisted buns,\n'
+      '[00:35]with my signature half- twisted buns,\n'
+      '[00:37]幸せだもん！\n'
+      "[00:37]I'm happy anyway!\n"
+      '[00:37]I’m happy anyway!\n'
+      "[00:37]I'm happy anyway!\n"
+      '[00:39]明日も歩く\n'
+      '[00:39]We can wait here.\n'
+      '[00:39]The road goes on.\n'
+      '[00:41]まだ訳していない',
+      embedded: true,
+    );
+    expect(source.lines.map((cue) => cue.text), [
+      'お決まりのハーフツイン巻いて\nwith my signature half- twisted buns,',
+      "幸せだもん！\nI'm happy anyway!",
+      '明日も歩く\nWe can wait here.\nThe road goes on.',
+      'まだ訳していない',
+    ]);
+    expect(
+      source.plain.split("\n").where((line) => line.contains('happy anyway')),
+      hasLength(1),
+    );
+    expect(LyricsTranslator.supportsAutomatic(source), isFalse);
+    final plan = LyricTranslationPlan(
+      source,
+      TranslationDirection.japaneseEnglish,
+    );
+    expect(plan.pieces.map((item) => item.text), ['まだ訳していない']);
+  });
+
+  test('edited marker survives the audio tag and lyrics cache without sending lyrics', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'auralis-edited-lyrics-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final disk = MediaCache(directory);
+    final tags = Lyrics.parse('[00:01]今日は晴れです。').editedTagText;
+    final edited = Lyrics.parse(tags, embedded: true);
+    expect(edited.edited, isTrue);
+    expect(edited.timestampedText, isNot(contains('[auralis:edited]')));
+    expect(LyricsTranslator.supports(edited), isTrue);
+    expect(LyricsTranslator.supportsAutomatic(edited), isFalse);
+
+    var calls = 0;
+    final repo = LyricsRepository(
+      cache: () => disk,
+      preferences: AppSettings(File('unused'))..automaticTranslation = true,
+      createClient: () {
+        calls++;
+        return Client([]);
+      },
+    );
+    expect(
+      await repo.prepare(
+        track,
+        active: () => true,
+        loadEmbedded: (_) async => edited,
+      ),
+      same(edited),
+    );
+    await MediaCache.drain(directory);
+    repo.close();
+
+    final restored = LyricsRepository(
+      cache: () => disk,
+      createClient: () {
+        calls++;
+        return Client([]);
+      },
+    );
+    addTearDown(restored.close);
+    final cached = await restored.prepare(track, active: () => true);
+    expect(cached!.edited, isTrue);
+    expect(cached.plain, '今日は晴れです。');
+    expect(calls, 0);
+  });
+
   test('filters target lines and phrases while retaining lyric structure', () async {
     final source = const Lyrics('', [
       LyricLine(Duration(seconds: 1), '君の声が聞こえる'),
