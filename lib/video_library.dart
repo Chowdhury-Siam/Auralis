@@ -46,6 +46,7 @@ class VideoRuntimeLabel extends StatelessWidget {
       if (detail) {
         return SelectableText(
           loading ? 'Reading duration…' : videoDurationText(value),
+          contextMenuBuilder: auralisTextContextMenu,
         );
       }
       final time = value > Duration.zero ? videoDurationText(value) : '—:—';
