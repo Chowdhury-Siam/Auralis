@@ -1,6 +1,7 @@
+import 'dart:io';
 import 'dart:math';
 
-import '../lib/library_search_cache.dart';
+import 'package:auralis/library_search_cache.dart';
 
 class Song {
   Song(this.id, this.title, this.artist, this.source);
@@ -64,7 +65,7 @@ void main() {
     }
     for (final (index, times) in runs.indexed) {
       times.sort();
-      print(
+      stdout.writeln(
         '$scenario ${index == 0 ? 'baseline' : 'current'}: '
         'median ${times[4].toStringAsFixed(2)} µs/query, '
         'slowest trial mean ${times.last.toStringAsFixed(2)} µs/query',
@@ -74,5 +75,5 @@ void main() {
 
   benchmark('Warm list, unchanged filter', [''], 200);
   benchmark('Warm list, changing filter', queries, 200);
-  print('checksum=$checksum');
+  stdout.writeln('checksum=$checksum');
 }
