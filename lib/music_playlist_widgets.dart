@@ -1,13 +1,12 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
-import 'app_theme.dart';
 import 'app_motion.dart';
+import 'app_popups.dart';
+import 'app_theme.dart';
 import 'discovery_widgets.dart';
+import 'library_widgets.dart';
 import 'models.dart';
 import 'playlist_photos.dart';
-import 'app_popups.dart';
 
 class MusicPlaylistPreview {
   const MusicPlaylistPreview({
@@ -53,66 +52,15 @@ class MusicPlaylistsView extends StatelessWidget {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
           sliver: SliverToBoxAdapter(
-            child: DiscoveryCard(
+            child: Align(
               key: const ValueKey('music-playlists-header'),
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  final intro = Row(
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: colors.primaryContainer,
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Icon(
-                            Icons.playlist_play_rounded,
-                            color: colors.onPrimaryContainer,
-                            size: 28,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Made for your music',
-                              style: Theme.of(context).textTheme.titleLarge
-                                  ?.copyWith(fontWeight: FontWeight.w800),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Keep your favorite songs together.',
-                              style: TextStyle(color: colors.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                  final create = FilledButton.tonalIcon(
-                    onPressed: onCreate,
-                    icon: const Icon(Icons.add_rounded),
-                    label: const Text('Create playlist'),
-                  );
-                  return box.maxWidth >= 560
-                      ? Row(
-                          children: [
-                            Expanded(child: intro),
-                            const SizedBox(width: 20),
-                            create,
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [intro, const SizedBox(height: 16), create],
-                        );
-                },
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton.tonalIcon(
+                onPressed: onCreate,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Create playlist'),
               ),
             ),
           ),
@@ -123,30 +71,37 @@ class MusicPlaylistsView extends StatelessWidget {
             sliver: SliverToBoxAdapter(
               child: DiscoveryCard(
                 key: const ValueKey('music-playlists-empty'),
-                padding: const EdgeInsets.all(28),
-                child: Column(
+                padding: const EdgeInsets.all(12),
+                child: Row(
                   children: [
                     Icon(
                       searching
                           ? Icons.search_off_rounded
                           : Icons.queue_music_rounded,
-                      size: 42,
                       color: colors.primary,
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      searching
-                          ? 'No playlists found'
-                          : 'Your playlists live here',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      searching ? 'Try another name or clear your search.' : 'Create a playlist, then add music using a track’s actions.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: colors.onSurfaceVariant),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            searching
+                                ? 'No playlists found'
+                                : 'Your playlists live here',
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            searching
+                                ? 'Try another name or clear your search.'
+                                : 'Create a playlist, then add music using a track’s actions.',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: colors.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -158,28 +113,29 @@ class MusicPlaylistsView extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 4),
             sliver: SliverLayoutBuilder(
               builder: (context, box) {
-                final extra = math.max(
-                  0.0,
-                  MediaQuery.textScalerOf(context).scale(16) - 16,
+                final columns = libraryRowColumns(
+                  context,
+                  box.crossAxisExtent,
+                  playlists.length,
                 );
-                final columns = ((box.crossAxisExtent + 14) / (260 + extra * 4))
-                    .floor()
-                    .clamp(1, 3);
-                return SliverGrid.builder(
-                  itemCount: playlists.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisSpacing: 14,
-                    crossAxisSpacing: 14,
-                    mainAxisExtent: 260 + extra * 6,
-                  ),
-                  itemBuilder: (context, index) => MusicPlaylistCard(
-                    key: ValueKey(('music-playlist', playlists[index].name)),
-                    playlist: playlists[index],
-                    artwork: artwork,
-                    onTap: () => onOpen(playlists[index].name),
-                    cover: coverBuilder?.call(playlists[index]),
-                    actions: actionsBuilder?.call(playlists[index]),
+                return SliverList.separated(
+                  itemCount: (playlists.length + columns - 1) ~/ columns,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                  itemBuilder: (context, row) => libraryRowGroup(
+                    row: row,
+                    columns: columns,
+                    itemCount: playlists.length,
+                    itemBuilder: (index) {
+                      final playlist = playlists[index];
+                      return MusicPlaylistCard(
+                        key: ValueKey(('music-playlist', playlist.name)),
+                        playlist: playlist,
+                        artwork: artwork,
+                        onTap: () => onOpen(playlist.name),
+                        cover: coverBuilder?.call(playlist),
+                        actions: actionsBuilder?.call(playlist),
+                      );
+                    },
                   ),
                 );
               },
@@ -208,12 +164,13 @@ class MusicPlaylistCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final covers = playlist.tracks.take(4).map(artwork).toList();
     Widget coverColumn(List<Widget> children) => Column(
       children: [for (final child in children) Expanded(child: child)],
     );
-    final cover = covers.isEmpty
+    final fallback = covers.isEmpty
         ? DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -225,7 +182,7 @@ class MusicPlaylistCard extends StatelessWidget {
             child: Center(
               child: Icon(
                 Icons.queue_music_rounded,
-                size: 56,
+                size: 24,
                 color: colors.onPrimaryContainer,
               ),
             ),
@@ -246,70 +203,62 @@ class MusicPlaylistCard extends StatelessWidget {
                 ),
             ],
           );
+    final subtitle = theme.textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
     return AuralisPressFeedback(
       builder: (context, states) => Material(
-        color: colors.surfaceContainerLow,
-        shape: auralisSurfaceShape(colors, borderOpacity: .35),
+        color: colors.surfaceContainer,
+        shape: auralisSurfaceShape(colors, radius: 16, borderOpacity: .65),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           statesController: states,
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 6, 6),
+            child: Row(
               children: [
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: ExcludeSemantics(
-                          child: PlaylistPhoto(
-                            token: playlist.photo,
-                            fallback: this.cover ?? cover,
-                          ),
-                        ),
+                SizedBox.square(
+                  dimension: 44,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: ExcludeSemantics(
+                      child: PlaylistPhoto(
+                        token: playlist.photo,
+                        fallback: cover ?? fallback,
                       ),
-                      if (actions != null)
-                        PositionedDirectional(top: 6, end: 6, child: actions!),
-                    ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
                         playlist.name,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium
+                        style: theme.textTheme.titleSmall
                             ?.copyWith(fontWeight: FontWeight.w700),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Icon(Icons.chevron_right_rounded, color: colors.primary),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  playlist.songCount == 0
-                      ? 'No songs yet'
-                      : '${playlist.songCount} ${playlist.songCount == 1 ? 'song' : 'songs'}',
-                  style: TextStyle(color: colors.onSurfaceVariant),
-                ),
-                if (playlist.tracks.length < playlist.songCount) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    '${playlist.tracks.length} available in Library',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: colors.onSurfaceVariant),
+                      Text(
+                        playlist.songCount == 0
+                            ? 'No songs yet'
+                            : '${playlist.songCount} ${playlist.songCount == 1 ? 'song' : 'songs'}',
+                        style: subtitle,
+                      ),
+                      if (playlist.tracks.length < playlist.songCount)
+                        Text(
+                          '${playlist.tracks.length} available in Library',
+                          style: subtitle,
+                        ),
+                    ],
                   ),
-                ],
+                ),
+                const SizedBox(width: 4),
+                actions ??
+                    Icon(Icons.chevron_right_rounded, color: colors.primary),
               ],
             ),
           ),
