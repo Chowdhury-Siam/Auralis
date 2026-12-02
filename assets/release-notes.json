@@ -1,6 +1,13 @@
 {
-  "current": "0.1.337",
+  "current": "0.1.338",
   "releases": [
+    {
+      "version": "0.1.338",
+      "changes": [
+        "Keep tiny Telegram previews out of the main Now Playing and Lyrics covers, and show available artwork while the app checks for a sharper embedded cover.",
+        "Fix the Telegram request used to update an existing song post with embedded lyrics."
+      ]
+    },
     {
       "version": "0.1.337",
       "changes": [
