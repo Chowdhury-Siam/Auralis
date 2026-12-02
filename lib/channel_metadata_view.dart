@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
 import 'app_popups.dart';
@@ -647,6 +648,7 @@ class _TitleSearchState extends State<_TitleSearch> {
             if (title.provider == 'AniList')
               'Title information and artwork from AniList.',
           ].join('\n\n'),
+          contextMenuBuilder: auralisTextContextMenu,
         ),
         actions: [
           if (title.url case final url?)
@@ -664,45 +666,20 @@ class _TitleSearchState extends State<_TitleSearch> {
   }
 
   Widget _controls(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final colors = Theme.of(context).colorScheme;
     return Material(
       key: _controlsKey,
-      color: colors.surfaceContainerLow,
+      color: colors.surfaceContainerHigh,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 6, 10, 10),
+        padding: const EdgeInsets.only(bottom: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 6,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Find a title',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (widget.selected case final selected?)
-                  IconButton(
-                    tooltip: 'Metadata source',
-                    onPressed: () => _showSource(selected),
-                    icon: const Icon(Icons.info_outline_rounded),
-                  ),
-                IconButton(
-                  tooltip: 'Close title picker',
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
             Padding(
               padding: const EdgeInsetsDirectional.only(end: 4),
               child: TextField(
+                contextMenuBuilder: auralisTextContextMenu,
                 key: const ValueKey('channel-metadata-query'),
                 controller: _query,
                 textInputAction: TextInputAction.search,
@@ -768,8 +745,7 @@ class _TitleSearchState extends State<_TitleSearch> {
                   : _query.text.trim().isEmpty
                   ? 'Enter a title to search.'
                   : 'Press Search to look up this title.');
-    return SliverFillRemaining(
-      hasScrollBody: false,
+    return SliverToBoxAdapter(
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -801,51 +777,55 @@ class _TitleSearchState extends State<_TitleSearch> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Dialog(
-      backgroundColor: colors.surface,
-      surfaceTintColor: Colors.transparent,
-      shape: auralisSurfaceShape(colors),
-      clipBehavior: Clip.antiAlias,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      constraints: const BoxConstraints(maxWidth: 560, maxHeight: 572),
-      child: LayoutBuilder(
+    return AuralisDialog(
+      title: AuralisDialogTitle(
+        'Find a title',
+        leading: const AuralisDialogIcon(Icons.manage_search_rounded),
+        actions: [
+          if (widget.selected case final selected?)
+            IconButton(
+              tooltip: 'Metadata source',
+              onPressed: () => _showSource(selected),
+              icon: const Icon(Icons.info_outline_rounded, size: 18),
+            ),
+          const AuralisDialogClose(tooltip: 'Close title picker'),
+        ],
+      ),
+      width: 540,
+      maxHeight: 580,
+      scrollable: false,
+      content: LayoutBuilder(
         builder: (context, box) {
           final canPin =
-              box.maxHeight >= 180 + MediaQuery.textScalerOf(context).scale(64);
+              box.maxHeight >= 150 + MediaQuery.textScalerOf(context).scale(44);
           final controls = _controls(context);
-          return SizedBox(
-            width: box.maxWidth,
-            height: box.maxHeight,
-            child: CustomScrollView(
-              controller: _scroll,
-              slivers: [
-                if (canPin)
-                  PinnedHeaderSliver(child: controls)
-                else
-                  SliverToBoxAdapter(child: controls),
-                if (_rows.isEmpty)
-                  _emptyResults(context)
-                else
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
-                    sliver: SliverList.separated(
-                      itemCount: _rows.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 6),
-                      itemBuilder: (context, index) {
-                        final row = _rows[index];
-                        return _TitleResultCard(
-                          key: ValueKey(('metadata-candidate', row.key)),
-                          title: row,
-                          repository: widget.repository,
-                          selected: row.key == widget.selected?.key,
-                          onTap: () => Navigator.pop(context, row),
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            ),
+          return CustomScrollView(
+            controller: _scroll,
+            primary: false,
+            shrinkWrap: true,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(80),
+            slivers: [
+              if (canPin)
+                PinnedHeaderSliver(child: controls)
+              else
+                SliverToBoxAdapter(child: controls),
+              if (_rows.isEmpty)
+                _emptyResults(context)
+              else
+                SliverList.builder(
+                  itemCount: _rows.length,
+                  itemBuilder: (context, index) {
+                    final row = _rows[index];
+                    return _TitleResultCard(
+                      key: ValueKey(('metadata-candidate', row.key)),
+                      title: row,
+                      repository: widget.repository,
+                      selected: row.key == widget.selected?.key,
+                      onTap: () => Navigator.pop(context, row),
+                    );
+                  },
+                ),
+            ],
           );
         },
       ),
@@ -875,10 +855,8 @@ class _TitleResultCard extends StatelessWidget {
     final detail = selected ? foreground : colors.onSurfaceVariant;
     return Semantics(
       selected: selected,
-      child: Material(
-        color: auralisOptionColor(colors, selected: selected),
-        shape: auralisOptionShape(colors, selected: selected),
-        clipBehavior: Clip.antiAlias,
+      child: AuralisOptionCard(
+        selected: selected,
         child: InkWell(
           onTap: onTap,
           child: Padding(
