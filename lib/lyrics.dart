@@ -456,6 +456,7 @@ class LyricsRepository extends ChangeNotifier {
   String _key(Track track) => jsonEncode([
     _cacheFor(track)?.directory?.path,
     track.id,
+    track.size,
     track.title,
     track.artist,
     track.duration.inSeconds,
