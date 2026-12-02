@@ -24,6 +24,8 @@ class ChannelLibrary extends ChangeNotifier {
   bool _refreshAfterSave = false;
   int _generation = 0;
   int _trackRevision = 0;
+  ({int generation, List<(int, String)> channels, Future<void> done})?
+  _activeRefresh;
   String? error;
 
   Track? trackById(String id) => _tracksById[id];
@@ -118,19 +120,45 @@ class ChannelLibrary extends ChangeNotifier {
     _trackRevision++;
   }
 
-  Future<void> _refresh({String? selectionError}) async {
-    if (_disposed) return;
+  Future<void> _refresh({String? selectionError}) {
+    if (_disposed) return Future<void>.value();
     if (saving) {
       // Reconnect and sync can request a refresh while selection is saving.
       _refreshAfterSave = true;
-      return;
+      return Future<void>.value();
     }
     _refreshAfterSave = false;
+    final channels = settings.musicChannels.toList();
+    final selection = [
+      for (final channel in channels) (channel.id, channel.title),
+    ];
+    final active = _activeRefresh;
+    if (selectionError == null &&
+        active != null &&
+        active.generation == _generation &&
+        listEquals(active.channels, selection)) {
+      return active.done;
+    }
     final generation = ++_generation;
+    final done =
+        Future<void>.microtask(
+          () => _loadChannels(channels, selectionError, generation),
+        ).whenComplete(() {
+          if (_activeRefresh?.generation == generation) _activeRefresh = null;
+        });
+    _activeRefresh = (generation: generation, channels: selection, done: done);
+    return done;
+  }
+
+  Future<void> _loadChannels(
+    List<MusicChat> channels,
+    String? selectionError,
+    int generation,
+  ) async {
+    if (_disposed || generation != _generation) return;
     _clearTracks();
     _trackCounts.clear();
     error = selectionError;
-    final channels = settings.musicChannels.toList();
     loading = telegram.ready && channels.isNotEmpty;
     notifyListeners();
     if (!loading) return;
@@ -157,8 +185,10 @@ class ChannelLibrary extends ChangeNotifier {
               _tracksById[track.id] = track;
               _tracks.add(track);
             }
-            if (tracks.length != before) _trackRevision++;
-            notifyListeners();
+            if (tracks.length != before) {
+              _trackRevision++;
+              notifyListeners();
+            }
             cursor = page.nextMessageId;
             if (cursor != 0 && !cursors.add(cursor)) {
               throw StateError('Telegram repeated a page cursor');
