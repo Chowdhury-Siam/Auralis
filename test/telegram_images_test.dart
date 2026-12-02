@@ -9,6 +9,7 @@ import 'package:auralis/app.dart' show Artwork;
 import 'package:auralis/models.dart';
 import 'package:auralis/telegram/td_transport.dart';
 import 'package:auralis/telegram/telegram_service.dart';
+import 'package:crypto/crypto.dart';
 
 import 'fakes.dart';
 import 'fixtures/cover_data.dart';
@@ -113,9 +114,15 @@ void main() {
     final preview = data!.buffer.asUint8List();
     final track = song(1, thumbnail: 90);
     await service.mediaCache.write(track, 'art', preview);
+    await service.mediaCache.write(
+      track,
+      'art-checked',
+      sha256.convert(preview).bytes,
+    );
     await photo.writeAsBytes(preview);
     cachedAudio();
 
+    expect(await service.hasCachedCover(track), isFalse);
     expect(await service.cover(track), png);
     expect(await service.mediaCache.read(track, 'art', 1 << 20), png);
     expect(service.cachedCover(track), png);
@@ -124,6 +131,29 @@ void main() {
     expect(await service.cover(track), png);
     expect(td.requests, hasLength(requests));
   });
+
+  test(
+    'a Telegram thumbnail is visible while embedded artwork loads',
+    () async {
+      final track = song(1, thumbnail: 90);
+      final started = Completer<void>(), prefix = Completer<Json>();
+      final fallback = td.onRequest!;
+      service.isStreaming = (_) => true;
+      td.onRequest = (request) async {
+        if (request['@type'] == 'getFileDownloadedPrefixSize') {
+          started.complete();
+          return prefix.future;
+        }
+        return fallback(request);
+      };
+
+      final pending = service.cover(track);
+      await started.future;
+      expect(service.cachedCover(track), thumbnail);
+      prefix.complete({'size': 0});
+      expect(await pending, thumbnail);
+    },
+  );
 
   test(
     'saved covers bypass busy metadata and corrupt images remain missing',
@@ -269,14 +299,15 @@ void main() {
   );
 
   testWidgets(
-    'warming saved artwork replaces the playing cover placeholder without an audio update',
+    'the playing cover skips the minithumbnail and shows newly cached artwork',
     (tester) async {
-      const track = Track(
+      final track = Track(
         id: 'late-player',
         title: 'Late player cover',
         artist: 'Artist',
         source: 'Music',
         fileId: 10,
+        coverPreview: thumbnail,
       );
       await tester.runAsync(() => service.cover(track));
       await tester.pumpWidget(
@@ -286,8 +317,12 @@ void main() {
               dimension: 96,
               child: ListenableBuilder(
                 listenable: service,
-                builder: (_, _) =>
-                    Artwork(seed: track.title, telegram: service, track: track),
+                builder: (_, _) => Artwork(
+                  seed: track.title,
+                  telegram: service,
+                  track: track,
+                  showPreview: false,
+                ),
               ),
             ),
           ),
@@ -295,6 +330,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(Image), findsNothing);
+      expect(
+        await tester.runAsync(() => service.hasCachedCover(track)),
+        isFalse,
+      );
       var updates = 0;
       void changed() => updates++;
       service.addListener(changed);
