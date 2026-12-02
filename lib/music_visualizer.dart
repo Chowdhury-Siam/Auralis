@@ -380,7 +380,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
   }
 
   Future<void> _options() async {
-    await showAuralisDialog<void>(
+    final choosePreset = await showAuralisDialog<bool>(
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
@@ -431,8 +431,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
                               change(() => _settings.palette = value),
                         ),
                       ] else ...[
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
+                        AuralisSwitchTile(
                           title: const Text('Song-driven motion'),
                           subtitle: const Text(
                             'React to beats and changes in energy',
@@ -441,8 +440,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
                           onChanged: (value) =>
                               change(() => _settings.songMotion = value),
                         ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
+                        AuralisSwitchTile(
                           title: const Text('Cycle presets'),
                           subtitle: _settings.songMotion
                               ? const Text(
@@ -473,10 +471,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
                             overflow: TextOverflow.ellipsis,
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () async {
-                            Navigator.pop(dialog);
-                            await _choosePreset();
-                          },
+                          onTap: () => Navigator.pop(dialog, true),
                         ),
                       ],
                     ],
@@ -504,6 +499,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
         },
       ),
     );
+    if (choosePreset == true && mounted) await _choosePreset();
   }
 
   Future<void> _choosePreset() async {
@@ -521,6 +517,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
+                contextMenuBuilder: auralisTextContextMenu,
                 decoration: const InputDecoration(
                   labelText: 'Search presets',
                   prefixIcon: Icon(Icons.search_rounded),
