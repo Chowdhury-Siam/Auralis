@@ -12,6 +12,7 @@ import 'package:auralis/video_files.dart';
 import 'package:auralis/video_playback.dart';
 import 'package:auralis/video_playback_data.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -388,7 +389,85 @@ class _SkipVideoFixture {
   }
 }
 
+Future<void> _tapVideoSurface(WidgetTester tester) async {
+  final surface = tester.getRect(
+    find.byKey(const ValueKey('video-gesture-surface')),
+  );
+  await tester.tapAt(Offset(surface.center.dx, surface.top + surface.height / 4));
+  await tester.pump(kDoubleTapTimeout);
+  await tester.pumpAndSettle();
+}
+
+void _expectVideoControls(Matcher matcher) {
+  for (final key in [
+    'video-top-controls',
+    'video-transport',
+    'video-bottom-controls',
+  ]) {
+    expect(find.byKey(ValueKey(key)), matcher);
+  }
+  expect(find.byTooltip('Open controls drawer'), matcher);
+}
+
 void main() {
+  for (final autoplay in [true, false]) {
+    testWidgets('a newly opened video waits for a tap with autoplay=$autoplay', (
+      tester,
+    ) async {
+      final fixture = _SkipVideoFixture();
+      fixture.settings.videoPlayback.autoplay = autoplay;
+      fixture.settings.videoPlayback.gestureOptions.hideSeconds = 0;
+      try {
+        await fixture.mount(tester);
+        expect(fixture.native.state.playing, autoplay);
+        _expectVideoControls(findsNothing);
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: const Offset(630, 200));
+        await mouse.moveTo(const Offset(640, 200));
+        await tester.pumpAndSettle();
+        _expectVideoControls(findsNothing);
+        await mouse.removePointer();
+
+        await _tapVideoSurface(tester);
+        _expectVideoControls(findsOneWidget);
+      } finally {
+        await fixture.close(tester);
+      }
+    });
+  }
+
+  testWidgets('autoplay clears visible controls until the next tap', (
+    tester,
+  ) async {
+    final fixture = _SkipVideoFixture();
+    final nextUri = Uri.file('/movies/auto-next.mp4');
+    fixture.settings.videoPlayback.gestureOptions.hideSeconds = 0;
+    try {
+      await fixture.mount(
+        tester,
+        next: [VideoSource.file(nextUri, 'Next episode')],
+      );
+      await _tapVideoSurface(tester);
+      _expectVideoControls(findsOneWidget);
+
+      fixture.native.complete();
+      await tester.idle();
+      await tester.pump();
+      _expectVideoControls(findsNothing);
+      await tester.pumpAndSettle();
+      expect(fixture.native.opened.last.uri, nextUri.toString());
+      expect(fixture.native.state.playing, isTrue);
+      _expectVideoControls(findsNothing);
+
+      await _tapVideoSurface(tester);
+      _expectVideoControls(findsOneWidget);
+      expect(find.text('Next episode'), findsOneWidget);
+    } finally {
+      await fixture.close(tester);
+    }
+  });
+
   for (final autoplay in [true, false]) {
     testWidgets(
       'a resumed episode shows its preview until startup with autoplay=$autoplay',
@@ -457,6 +536,7 @@ void main() {
         tester.view.physicalSize = size;
         await fixture.native.setVolume(50);
         await tester.pumpAndSettle();
+        await _tapVideoSurface(tester);
 
         final center = size.center(Offset.zero);
         final transport = tester.getRect(find.byTooltip('Pause video'));
@@ -550,6 +630,7 @@ void main() {
     });
     addTearDown(() => fixture.close(tester));
     await fixture.mount(tester);
+    await _tapVideoSurface(tester);
 
     await tester.tap(find.byTooltip('More player controls'));
     await tester.pumpAndSettle();
@@ -607,6 +688,7 @@ void main() {
     final fixture = _SkipVideoFixture();
     try {
       await fixture.mount(tester);
+      await _tapVideoSurface(tester);
       final speedButton = find.byTooltip('Playback speed');
       final twoTimes = find.widgetWithText(ChoiceChip, '2×');
 
@@ -662,6 +744,7 @@ void main() {
       final fixture = _SkipVideoFixture();
       try {
         await fixture.mount(tester);
+        await _tapVideoSurface(tester);
         const position = Duration(seconds: 30);
         await fixture.native.seek(position);
         await tester.pumpAndSettle();
@@ -694,6 +777,7 @@ void main() {
       final next = VideoSource.file(Uri.file(originalPath), rawTitle);
       try {
         await fixture.mount(tester, next: [next]);
+        await _tapVideoSurface(tester);
 
         await tester.tap(find.byTooltip('Open controls drawer'));
         await tester.pumpAndSettle();
@@ -771,7 +855,7 @@ void main() {
   );
 
   testWidgets(
-    'stable video playback preloads only the immediate next episode',
+    'stable video playback preloads only the next episode after reaching 80%',
     (tester) async {
       final fixture = _SkipVideoFixture();
       fixture.telegram.state = 'authorizationStateReady';
@@ -792,10 +876,23 @@ void main() {
           videoSource: episode(1),
           next: [episode(2), episode(3)],
         );
+        await _tapVideoSurface(tester);
         expect(fixture.proxy.preloads, isEmpty);
-        await fixture.native.seek(const Duration(seconds: 3));
+        await fixture.native.seek(
+          const Duration(seconds: 95, milliseconds: 999),
+        );
         await tester.pumpAndSettle();
-        await fixture.native.seek(const Duration(seconds: 6));
+        expect(fixture.proxy.preloads, isEmpty);
+        fixture.native.setBuffering(true);
+        await fixture.native.seek(const Duration(seconds: 96));
+        await tester.pump();
+        expect(fixture.proxy.preloads, isEmpty);
+        fixture.native.setBuffering(false);
+        await fixture.native.seek(const Duration(seconds: 96));
+        await tester.pumpAndSettle();
+        expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
+        expect(fixture.settings.videoPlayback.isWatched(episode(1)), isFalse);
+        await fixture.native.seek(const Duration(seconds: 98));
         await tester.pumpAndSettle();
         expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
         var stops = 0;
@@ -812,7 +909,13 @@ void main() {
         expect(preview, findsNothing);
         await fixture.native.seek(const Duration(seconds: 3));
         await tester.pumpAndSettle();
-        expect(fixture.proxy.preloads.last, (33, const Duration(minutes: 2)));
+        expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
+        await fixture.native.seek(const Duration(seconds: 96));
+        await tester.pumpAndSettle();
+        expect(fixture.proxy.preloads, [
+          (32, const Duration(minutes: 2)),
+          (33, const Duration(minutes: 2)),
+        ]);
 
         await tester.tap(find.byTooltip('Previous video'));
         await tester.pump();
@@ -837,6 +940,7 @@ void main() {
       const position = Duration(seconds: 108, milliseconds: 375);
       try {
         await fixture.mount(tester, next: [second]);
+        await _tapVideoSurface(tester);
         const watchedThreshold = Duration(seconds: 102);
         await fixture.native.seek(watchedThreshold);
         await tester.pump();
@@ -857,6 +961,7 @@ void main() {
           selectionRevision: 1,
         );
         expect(fixture.native.opened.length, 2);
+        _expectVideoControls(findsNothing);
         await fixture.mount(
           tester,
           videoSource: first,
@@ -899,7 +1004,7 @@ void main() {
           next: [two, three],
           browsingChannelId: -100,
         );
-        await fixture.native.seek(const Duration(seconds: 3));
+        await fixture.native.seek(const Duration(seconds: 96));
         await tester.pumpAndSettle();
         expect(fixture.proxy.isPreloading(2), isTrue);
         await fixture.mount(
@@ -1123,6 +1228,7 @@ void main() {
       final fixture = _SkipVideoFixture();
       try {
         await fixture.mount(tester);
+        await _tapVideoSurface(tester);
         await fixture.native.seek(const Duration(seconds: 1));
         await tester.pumpAndSettle();
         final top = tester.widget(
@@ -1180,6 +1286,9 @@ void main() {
         expect(surface.onLongPressStart, isNull);
         expect(surface.onScaleStart, isNull);
         await tester.tapAt(const Offset(640, 300));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Pause video').hitTestable(), findsNothing);
+        await tester.tap(find.byTooltip('Show controls'));
         await tester.pumpAndSettle();
         expect(find.byTooltip('Pause video').hitTestable(), findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -1432,6 +1541,7 @@ void main() {
         final fixture = _SkipVideoFixture();
         try {
           await fixture.mount(tester);
+          await _tapVideoSurface(tester);
           tester.view.devicePixelRatio = pixelRatio;
           for (final (size, scale, leftSafe, rightSafe, rtl) in [
             (const Size(1600, 720), 1.0, 0.0, 0.0, false),
@@ -1457,6 +1567,19 @@ void main() {
             final top = find.byKey(const ValueKey('video-top-controls'));
             final bottom = find.byKey(const ValueKey('video-bottom-controls'));
             final drawer = find.byKey(const ValueKey('video-drawer-launcher'));
+            Finder backing(Finder area) => find.descendant(
+              of: area,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is DecoratedBox &&
+                    widget.decoration is BoxDecoration &&
+                    (widget.decoration as BoxDecoration).color ==
+                        const Color(0xE61B1920),
+              ),
+            );
+            expect(backing(top), findsNothing);
+            expect(backing(bottom), findsOneWidget);
+            expect(backing(drawer), findsOneWidget);
             final bounds = Rect.fromLTRB(
               leftSafe > 10 ? leftSafe : 10,
               0,
@@ -1571,6 +1694,7 @@ void main() {
       fixture.settings.videoPlayback.autoSkip = true;
       try {
         await fixture.mount(tester);
+        await _tapVideoSurface(tester);
         final skip = find.byKey(const ValueKey('video-skip-segment'));
         expect(find.text('Skip Opening'), findsOneWidget);
         expect(fixture.settings.videoPlayback.skipSegments, isEmpty);
@@ -1668,6 +1792,7 @@ void main() {
         }
         try {
           await fixture.mount(tester);
+          await _tapVideoSurface(tester);
           await tester.tap(find.byTooltip('Lock controls'));
           await tester.pumpAndSettle();
           final prompt = find.text('Skip $label');
@@ -1712,6 +1837,7 @@ void main() {
       ]);
       try {
         await fixture.mount(tester);
+        await _tapVideoSurface(tester);
         final skip = find.byKey(const ValueKey('video-skip-segment'));
         expect(find.text('Skip Intro'), findsOneWidget);
         await tester.tap(find.byTooltip('Lock controls'));
@@ -1751,6 +1877,7 @@ void main() {
     fixture.native.properties['chapter-list/count'] = '0';
     try {
       await fixture.mount(tester);
+      await _tapVideoSurface(tester);
       await tester.tap(find.byTooltip('Lock controls'));
       await tester.pumpAndSettle();
       for (final seconds in [0, 5, 30, 100, 119]) {
@@ -1769,6 +1896,7 @@ void main() {
       final fixture = _SkipVideoFixture();
       try {
         await fixture.mount(tester);
+        await _tapVideoSurface(tester);
         await tester.tap(find.byTooltip('Lock controls'));
         await tester.pumpAndSettle();
         final gate = Completer<void>();
@@ -2286,6 +2414,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(native.state.track.audio.id, 'auto');
         expect(native.state.track.subtitle.id, 'auto');
+        await _tapVideoSurface(tester);
 
         // Telegram/libmpv can discover track metadata after open completes.
         native.publishTracks(preferredTracks);
@@ -2437,6 +2566,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await _tapVideoSurface(tester);
 
         expect(native.state.track.audio.id, '1');
         expect(native.state.track.subtitle.id, '2');
