@@ -639,6 +639,17 @@ const packVersion=createHash('sha256').update(JSON.stringify(records)).digest('h
 assert.equal(pack.version,packVersion,'Changing the preset catalogue resets saved rotation');
 
 const html=fs.readFileSync(`${root}assets/visualizer/index.html`,'utf8');
+assert.match(html, /#surface\s*\{[^}]*filter:url\(#visualizer-highlight-limit\)/,
+  'Screen highlight compression must cover both engines and every preset');
+const curves=[...html.matchAll(/<feFunc[RGB] type="table" tableValues="([^"]+)"/g)]
+  .map(([, values]) => values.split(' ').map(Number));
+assert.equal(curves.length,3);
+for (const curve of curves) {
+  assert.deepEqual(curve,curves[0],'All channels must use the same peak curve');
+  assert.deepEqual(curve.slice(0,3),[0,.125,.25],'Keep blacks and low levels');
+  assert(curve.at(-1)<=.60 && curve.every((value,index)=>!index || value>curve[index-1]),
+    'Limit white while retaining detail through the highlights');
+}
 assert.match(html, /#spectrum canvas\s*\{[^}]*width:\s*100%[^}]*height:\s*100%/,
   'Spectrum canvases must fill the CSS panel at every pixel density');
 console.log('Visualizer bridge checks passed: real Butterchurn audio/equation energy, quiet beat thresholds at every frame limit, float capture and cubic volume compensation, held-note rejection, loud-to-quiet recovery, sustained loud/quiet contrast, independent bands, silence/stale release, unmodified samples, lazy presets, FFT tables, Android and Windows adaptation/recovery, refresh-aware pacing, DPI, section-driven cycling, softened blends, lazy preset loading, persistent rotation and cleanup.');
