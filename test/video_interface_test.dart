@@ -934,7 +934,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Video actions for $name - S01E01'));
         await tester.pumpAndSettle();
-        expectEpisode(find.byType(phone ? BottomSheet : Dialog), 'S01E01');
+        expectEpisode(find.byType(Dialog), 'S01E01');
         await tester.tap(find.byTooltip('Close actions'));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Show History'));
