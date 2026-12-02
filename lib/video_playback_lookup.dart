@@ -72,6 +72,7 @@ extension _VideoPlaybackLookup on _VideoPlaybackState {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
                     maxLength: 160,
                     obscureText: secret,
                     autocorrect: false,
