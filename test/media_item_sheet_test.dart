@@ -156,9 +156,16 @@ void main() {
         await tester.tap(find.text('Open actions'));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('media-item-sheet')), findsOneWidget);
+        expect(find.byType(Dialog), findsOneWidget);
+        final dialog = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Material && widget.type == MaterialType.card,
+          ),
+        );
         expect(
-          find.byType(size.width < 700 ? BottomSheet : Dialog),
-          findsOneWidget,
+          tester.getCenter(dialog),
+          Offset(size.width / 2, size.height / 2),
         );
         expect(choice, isNull);
         await reveal(tester, find.text('Info'));
