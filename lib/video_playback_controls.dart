@@ -40,6 +40,11 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
       !session._locked &&
       session._canPlay &&
       session._error == null;
+  bool get _timelineVisible =>
+      _visible &&
+      !session.widget.minimized &&
+      !session._pip &&
+      !session._appInBackground;
   bool get _fullscreen => isFullscreen(context);
   VideoGestureOptions get _gestureOptions => session._data.gestureOptions;
   bool _gesture(VideoGesture gesture) =>
@@ -100,13 +105,13 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
         _armHide();
       }),
       player.stream.position.listen((_) {
-        if (_visible) _timelineChanges.value++;
+        if (_timelineVisible) _timelineChanges.value++;
         if (!identical(_activeSkipPrompt, _lastSegment)) _refresh();
       }),
       player.stream.duration.listen((_) => _refresh()),
       player.stream.buffering.listen((_) => _refresh()),
       player.stream.buffer.listen((_) {
-        if (_visible) _timelineChanges.value++;
+        if (_timelineVisible) _timelineChanges.value++;
       }),
       player.stream.rate.listen((_) => _refresh()),
     ]);
@@ -1048,14 +1053,15 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
           child: ListenableBuilder(
             key: const ValueKey('video-live-timeline'),
             listenable: _timelineChanges,
-            builder: (context, _) => _timeline(),
+            builder: (context, markers) => _timeline(markers),
+            child: _timelineMarkers(),
           ),
         ),
       ],
     );
   }
 
-  Widget _timeline() {
+  Widget _timeline(Widget? markers) {
     final duration = session._duration;
     final position = _scrub ?? session._position;
     final length = duration.inMilliseconds;
@@ -1068,14 +1074,6 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     final shownTime = _remaining && position < duration
         ? '−${clockText(Duration(milliseconds: ((duration - position).inMilliseconds / player.state.rate).round()))}'
         : clockText(duration);
-    final marks = [
-      for (final point in session._chapters) (point.position, false),
-      for (final point in session._bookmarks) (point.position, true),
-      for (final segment in session._segments) ...[
-        (segment.start, true),
-        (segment.end, true),
-      ],
-    ];
     final style = Theme.of(context).textTheme.labelMedium
         ?.copyWith(color: colors.onSurface);
     return Row(
@@ -1116,24 +1114,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                         );
                       },
               ),
-              if (length > 0 && marks.isNotEmpty)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 25),
-                      child: CustomPaint(
-                        painter: _VideoMarkers(
-                          [
-                            for (final (time, bookmark) in marks)
-                              (time.inMilliseconds / length, bookmark),
-                          ],
-                          colors.tertiary,
-                          colors.onSurface,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              ?markers,
             ],
           ),
         ),
@@ -1147,6 +1128,38 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
           ),
         ),
       ],
+    );
+  }
+
+  Widget? _timelineMarkers() {
+    final length = session._duration.inMilliseconds;
+    if (length <= 0) return null;
+    final marks = [
+      for (final point in session._chapters) (point.position, false),
+      for (final point in session._bookmarks) (point.position, true),
+      for (final segment in session._segments) ...[
+        (segment.start, true),
+        (segment.end, true),
+      ],
+    ];
+    if (marks.isEmpty) return null;
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 25),
+          child: CustomPaint(
+            key: const ValueKey('video-timeline-markers'),
+            painter: _VideoMarkers(
+              [
+                for (final (time, bookmark) in marks)
+                  (time.inMilliseconds / length, bookmark),
+              ],
+              colors.tertiary,
+              colors.onSurface,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
