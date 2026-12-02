@@ -296,6 +296,7 @@ class _CacheManagementState extends State<CacheManagement> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
                     decoration: const InputDecoration(
                       hintText: 'Search cache',
                       prefixIcon: Icon(Icons.search_rounded),
