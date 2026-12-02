@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.335
+
+- Start eligible next-episode preloads when playback resumes or buffering clears, even if the playback position has not changed.
+- Correct the autoplay regression test to use the player's normalized local path.
+
 ## 0.1.334
 
 - Preload about 10 seconds of the next Telegram episode once playback reaches 80%.
