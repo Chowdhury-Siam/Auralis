@@ -65,7 +65,8 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   Timer? _hide, _feedbackTimer, _spaceHold, _introPromptTimer;
   Timer? _levelHide;
   bool _spaceDown = false, _spaceBoosted = false;
-  bool _visible = true, _exitArmed = false, _remaining = true;
+  late bool _visible;
+  bool _exitArmed = false, _remaining = true;
   _BoostInput? _boostInput;
   double? _boostRateRequested;
   double _startRate = 1, _gestureValue = 0, _startZoom = 0;
@@ -97,6 +98,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _visible = !session._awaitingControlsTap;
     WidgetsBinding.instance.addObserver(this);
     session._changes.addListener(_refresh);
     _subscriptions.addAll([
@@ -152,8 +154,14 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
 
   void _refresh() {
     _updateSkipPrompt();
+    if (session._awaitingControlsTap && _visible) {
+      _visible = false;
+      _hide?.cancel();
+    }
     if (_lastHideSeconds != _gestureOptions.hideSeconds) {
-      if (_gestureOptions.hideSeconds == 0) _visible = true;
+      if (_gestureOptions.hideSeconds == 0 && !session._awaitingControlsTap) {
+        _visible = true;
+      }
       _armHide();
     }
     if (!_gestureOptions.enabled(VideoGesture.keyboard) ||
@@ -210,15 +218,17 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   void _armHide() {
     _hide?.cancel();
     _lastHideSeconds = _gestureOptions.hideSeconds;
-    if (_playing && _scrub == null && _gestureOptions.hideSeconds > 0) {
-      _hide = Timer(Duration(seconds: _gestureOptions.hideSeconds), () {
+    if (_visible && _playing && _scrub == null && _lastHideSeconds > 0) {
+      _hide = Timer(Duration(seconds: _lastHideSeconds), () {
         if (mounted) setState(() => _visible = false);
       });
     }
   }
 
-  void _show() {
-    if (!_visible && mounted) setState(() => _visible = true);
+  void _show({bool fromTap = false}) {
+    if (!mounted || (session._awaitingControlsTap && !fromTap)) return;
+    session._awaitingControlsTap = false;
+    if (!_visible) setState(() => _visible = true);
     _armHide();
   }
 
@@ -342,7 +352,11 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
 
   void _tapUp(TapUpDetails details, double width) {
     if (session._locked) {
-      _show();
+      _show(fromTap: true);
+      return;
+    }
+    if (session._awaitingControlsTap && _gesture(VideoGesture.tapControls)) {
+      _show(fromTap: true);
       return;
     }
     final zone = _seekZone(details.localPosition.dx, width);
@@ -363,7 +377,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     if (zone == 0) {
       if (!_gesture(VideoGesture.pauseDoubleTap)) return;
       unawaited(_perform(session._togglePlayback));
-      _show();
+      _show(fromTap: true);
     } else {
       if (!_gesture(VideoGesture.seekDoubleTap)) return;
       _skip(zone);
@@ -866,9 +880,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
       Icons.more_horiz_rounded,
       () => session._morePanel(context, widget.video),
     );
-    return _chrome(
-      const ValueKey('video-top-controls'),
-      Column(
+    return Padding(
+      key: const ValueKey('video-top-controls'),
+      padding: const EdgeInsets.all(4),
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         spacing: 4,
@@ -899,7 +914,6 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
             ),
         ],
       ),
-      padding: const EdgeInsets.all(4),
     );
   }
 
@@ -1437,6 +1451,8 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     return IgnorePointer(
       ignoring: !shown,
       child: AnimatedSwitcher(
+        // Drop outgoing controls immediately when a new video starts hidden.
+        key: ValueKey(session._controlsRevision),
         duration: duration,
         layoutBuilder: (current, previous) => Stack(
           fit: StackFit.expand,
@@ -1688,7 +1704,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                       child: _button(
                         'Show controls',
                         Icons.touch_app_rounded,
-                        () async => _show(),
+                        () async => _show(fromTap: true),
                         grouped: false,
                       ),
                     ),
