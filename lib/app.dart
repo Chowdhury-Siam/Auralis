@@ -1943,6 +1943,7 @@ class _PlayerShellState extends State<PlayerShell>
                 content: SizedBox(
                   width: 360,
                   child: TextFormField(
+                    contextMenuBuilder: auralisTextContextMenu,
                     initialValue: previous,
                     autofocus: true,
                     maxLength: 60,
@@ -2078,15 +2079,17 @@ class _PlayerShellState extends State<PlayerShell>
                   ),
               ],
             ),
-            TextButton.icon(
-              onPressed: player.current == null
+            AuralisChoiceTile(
+              title: const Text('End of current track'),
+              leading: const Icon(Icons.music_note_rounded, size: 18),
+              selected: player.sleepAfterTrack,
+              enabled: player.current != null,
+              onTap: player.current == null
                   ? null
                   : () {
                       player.sleepAtTrackEnd();
                       Navigator.pop(context);
                     },
-              icon: const Icon(Icons.music_note_rounded),
-              label: const Text('End of current track'),
             ),
           ],
         ),
@@ -4413,12 +4416,14 @@ class _AuthFormState extends State<AuthForm> {
           ),
           const SizedBox(height: 16),
           TextField(
+            contextMenuBuilder: auralisTextContextMenu,
             controller: apiId,
             decoration: const InputDecoration(labelText: 'Telegram API ID'),
             keyboardType: TextInputType.number,
           ),
           const SizedBox(height: 12),
           TextField(
+            contextMenuBuilder: auralisTextContextMenu,
             controller: apiHash,
             obscureText: true,
             autocorrect: false,
@@ -4490,6 +4495,7 @@ class _AuthFormState extends State<AuthForm> {
             ),
           ],
           TextField(
+            contextMenuBuilder: auralisTextContextMenu,
             key: ValueKey(td.state),
             controller: value,
             obscureText: td.state == 'authorizationStateWaitPassword',
