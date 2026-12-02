@@ -1,5 +1,19 @@
 # Auralis changes
 
+## 0.1.343
+
+- Skip automatic translation when reopening an audio file edited by Auralis.
+- Clean up duplicate English translations already saved at the same timestamp.
+
+## 0.1.342
+
+- Open the current Video Library poster in a larger, uncropped preview by clicking or tapping it.
+
+## 0.1.341
+
+- Reduce bright flashes across all Visualizer presets and Spectrum styles while preserving darker detail.
+- Look up missing lyrics in more Japanese catalogs and keep available line timing and source attribution.
+
 ## 0.1.340
 
 - Reuse translations already embedded in a song and only send lyric lines that still need a translation.
