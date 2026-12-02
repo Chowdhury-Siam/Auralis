@@ -760,6 +760,43 @@ void main() {
     },
   );
 
+  testWidgets(
+    'uploaded bilingual lyrics show the saved pair without translating',
+    (tester) async {
+      final player = controller()..settings.automaticTranslation = true;
+      final repository = TranslationLyrics();
+      addTearDown(player.shutdown);
+      addTearDown(repository.close);
+      const japanese = '理不尽な我慢はさせたくない';
+      const english = 'I don’t want you to put up with unreasonable things';
+      await tester.pumpWidget(
+        view(
+          player,
+          repository,
+          embedded: (_) async =>
+              Lyrics.parse('[00:00]$japanese\n[00:00]$english', embedded: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('$japanese\n$english'), findsOneWidget);
+      expect(repository.translations, 0);
+      await tester.tap(find.byKey(const ValueKey('lyrics-translate')));
+      await tester.pumpAndSettle();
+      final items = tester.widgetList<PopupMenuItem<String>>(
+        find.byType(PopupMenuItem<String>),
+      );
+      expect(
+        items.singleWhere((item) => item.value == 'translate').enabled,
+        isFalse,
+      );
+      expect(
+        items.singleWhere((item) => item.value == 'deepl').enabled,
+        isFalse,
+      );
+      expect(find.text('Translation already included'), findsOneWidget);
+    },
+  );
+
   testWidgets('filtered DeepL browser copy restores the original timed rows', (
     tester,
   ) async {
