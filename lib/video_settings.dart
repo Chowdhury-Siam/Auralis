@@ -184,9 +184,7 @@ class VideoSettingsOptions extends StatelessWidget {
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
           Widget toggle(String label, bool value, ValueChanged<bool> setter) =>
-              SwitchListTile(
-                dense: false,
-                contentPadding: EdgeInsets.zero,
+              AuralisSwitchTile(
                 title: Text(
                   label,
                   style: Theme.of(context).textTheme.bodyMedium,
@@ -371,9 +369,8 @@ class VideoSettingsOptions extends StatelessWidget {
                       if ((gesture != VideoGesture.swipeBrightness ||
                               Platform.isAndroid) &&
                           (gesture != VideoGesture.spaceHold || desktop))
-                        SwitchListTile(
-                          key: ValueKey('video-gesture-${gesture.name}'),
-                          contentPadding: EdgeInsets.zero,
+                        AuralisSwitchTile(
+                          controlKey: ValueKey('video-gesture-${gesture.name}'),
                           title: Text(gesture.label),
                           value: options.enabled(gesture),
                           onChanged: (value) =>
@@ -566,8 +563,7 @@ class VideoSettingsOptions extends StatelessWidget {
                 VideoSettingsGroup(
                   title: 'Appearance & motion',
                   children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
+                    AuralisSwitchTile(
                       title: const Text('Transparent button backgrounds'),
                       value: _data.transparentControls,
                       onChanged: (value) =>
@@ -624,6 +620,7 @@ class VideoSettingsOptions extends StatelessWidget {
           description:
               'Advanced options. Changes load when you reopen the player.',
           content: TextFormField(
+            contextMenuBuilder: auralisTextContextMenu,
             initialValue: text,
             minLines: 3,
             maxLines: 8,
@@ -696,6 +693,7 @@ Future<void> showVideoCommandEditor(
         content: Column(
           children: [
             TextFormField(
+              contextMenuBuilder: auralisTextContextMenu,
               initialValue: label,
               maxLength: 40,
               decoration: InputDecoration(
@@ -710,6 +708,7 @@ Future<void> showVideoCommandEditor(
             ),
             const SizedBox(height: 10),
             TextFormField(
+              contextMenuBuilder: auralisTextContextMenu,
               initialValue: command,
               maxLines: 3,
               autocorrect: false,
