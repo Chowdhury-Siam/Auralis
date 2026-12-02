@@ -170,7 +170,8 @@ class Track {
 
 enum LyricsSource {
   lrclib('LRCLIB'),
-  lyricsOvh('lyrics.ovh');
+  lyricsOvh('lyrics.ovh'),
+  japaneseCatalogs('Japanese catalogs');
 
   const LyricsSource(this.label);
   final String label;
