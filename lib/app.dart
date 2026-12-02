@@ -804,6 +804,7 @@ class _PlayerShellState extends State<PlayerShell>
                       telegram: telegram,
                       track: player.current,
                       cornerRadius: 0,
+                      showPreview: false,
                     ),
                     onBack: () => setState(() => showLyrics = false),
                   )
@@ -2890,6 +2891,7 @@ class _PlayerShellState extends State<PlayerShell>
                 telegram: telegram,
                 track: track,
                 decodeWidth: decodeWidth,
+                showPreview: false,
               ),
         ),
       ),
@@ -4584,6 +4586,7 @@ class Artwork extends StatelessWidget {
     super.key,
     required this.seed,
     this.small = false,
+    this.showPreview = true,
     this.decodeWidth,
     this.cornerRadius,
     this.telegram,
@@ -4593,6 +4596,7 @@ class Artwork extends StatelessWidget {
   });
   final String seed;
   final bool small;
+  final bool showPreview;
   final int? decodeWidth;
   final double? cornerRadius;
   final TelegramService? telegram;
@@ -4619,7 +4623,7 @@ class Artwork extends StatelessWidget {
       frameBuilder: (context, child, frame, synchronous) =>
           frame == null ? fallback : child,
     );
-    final mini = track?.coverPreview ?? preview;
+    final mini = showPreview ? track?.coverPreview ?? preview : null;
     final fallback = mini == null
         ? placeholder
         : image(MemoryImage(mini), placeholder);
