@@ -1418,7 +1418,10 @@ class _PlayerShellState extends State<PlayerShell>
         _notice('Uploading the song to Telegram…');
         final updated = await telegram.replaceSongMedia(track, file);
         if (!active()) return;
-        await lyrics.save(updated, value);
+        await lyrics.save(
+          updated,
+          Lyrics(value.plain, value.lines, embedded: true),
+        );
         unawaited(library.refresh());
         _notice('Telegram song updated with embedded lyrics.');
       } else {
