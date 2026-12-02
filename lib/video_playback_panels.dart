@@ -1581,6 +1581,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
           () => _speedPanel(context),
           'Playback speed',
           Icons.speed_rounded,
+          drawerShortcut: true,
         ),
         _VideoOption(
           () => _queuePanel(context),
@@ -1596,6 +1597,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
           () => _skipSegmentsPanel(context),
           'Skip segments',
           Icons.fast_forward_rounded,
+          drawerShortcut: true,
         ),
         _VideoOption(
           () async {
@@ -1605,12 +1607,14 @@ extension _PlaybackPanels on _VideoPlaybackState {
           'Repeat video',
           Icons.repeat_one_rounded,
           selected: _repeatVideo,
+          drawerShortcut: true,
         ),
         _VideoOption(
           () => _sleepPanel(context),
           'Sleep timer',
           Icons.timer_outlined,
           selected: _sleepAt != null,
+          drawerShortcut: true,
         ),
         _VideoOption(
           () => _open(resume: false),
@@ -1651,6 +1655,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
             _pictureInPicture,
             'Picture in picture',
             Icons.picture_in_picture_alt_outlined,
+            drawerShortcut: true,
           ),
           _VideoOption(
             () => _orientationPanel(context),
@@ -1722,17 +1727,9 @@ extension _PlaybackPanels on _VideoPlaybackState {
   ];
   Future<void> _controlsDrawer(BuildContext context, VideoState video) async {
     final controls = [
-      _VideoOption<_PanelAction>(
-        () => _decoderPanel(context),
-        'Video decoder',
-        Icons.memory_rounded,
-      ),
-      _VideoOption<_PanelAction>(
-        () => _infoPanel(context),
-        'Playback information',
-        Icons.monitor_heart_outlined,
-      ),
-      for (final group in _videoControlGroups(context, video)) ...group.items,
+      for (final group in _videoControlGroups(context, video))
+        for (final item in group.items)
+          if (item.drawerShortcut) item,
     ];
     final reducedMotion = AuralisMotion.disabledOf(context);
     final action = await showGeneralDialog<_PanelAction>(
@@ -1768,9 +1765,12 @@ extension _PlaybackPanels on _VideoPlaybackState {
               shrinkWrap: true,
               padding: EdgeInsets.zero,
               primary: false,
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 128,
-                mainAxisExtent: 86,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisExtent: math.max(
+                  76.0,
+                  38 + MediaQuery.textScalerOf(dialog).scale(12) * 2.6,
+                ),
                 mainAxisSpacing: 6,
                 crossAxisSpacing: 6,
               ),
