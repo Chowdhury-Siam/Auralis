@@ -46,7 +46,7 @@ void main() {
     (const Size(844, 390), 2.0),
   ]) {
     testWidgets(
-      'Music playlist cards preserve search and editing at $size / $scale',
+      'Compact Music playlists preserve density, search, and editing at $size / $scale',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
@@ -134,16 +134,27 @@ void main() {
           findsOneWidget,
         );
         await showInOverview(find.text('Night drive'));
-        final grid = tester.widget<SliverGrid>(find.byType(SliverGrid));
-        final delegate =
-            grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+        final firstCard = tester.getRect(
+          find.byKey(const ValueKey(('music-playlist', 'Night drive'))),
+        );
+        final secondCard = tester.getRect(
+          find.byKey(const ValueKey(('music-playlist', 'Unfinished ideas'))),
+        );
+        if (size.width == 1280) {
+          expect(firstCard.top, secondCard.top);
+          expect(firstCard.right, lessThan(secondCard.left));
+        } else {
+          expect(firstCard.left, secondCard.left);
+          expect(firstCard.bottom, lessThan(secondCard.top));
+        }
+        if (scale == 1) {
+          expect(firstCard.height, lessThan(80));
+        }
         expect(
-          delegate.crossAxisCount,
-          size.width == 1280
-              ? 3
-              : size.width == 844
-              ? 2
-              : 1,
+          tester
+              .getSize(find.byKey(const ValueKey('music-playlists-header')))
+              .height,
+          lessThan(80),
         );
         await showInOverview(find.text(longName));
         final partial = find.byKey(
@@ -169,6 +180,12 @@ void main() {
           findsOneWidget,
         );
         await showInOverview(find.text('Night drive'));
+        await tap(find.byTooltip('Playlist options: Night drive'));
+        expect(find.text('Change playlist photo'), findsOneWidget);
+        expect(find.text('Remove'), findsOneWidget);
+        await tap(find.text('Rename'));
+        await tap(find.text('Cancel'));
+        expect(find.byType(MusicPlaylistsView), findsOneWidget);
         await tap(find.text('Night drive'));
         expect(find.byTooltip('Back to playlists'), findsOneWidget);
         expect(find.byKey(const ValueKey('track-title-1:0')), findsOneWidget);
