@@ -139,68 +139,119 @@ void main() {
       expect(edit['input_message_content'], {
         '@type': 'inputMessageAudio',
         'audio': {
-          '@type': 'inputFileLocal',
-          'path': p.join(dir.path, 'Song.flac'),
+          '@type': 'inputAudio',
+          'audio': {
+            '@type': 'inputFileLocal',
+            'path': p.join(dir.path, 'Song.flac'),
+          },
+          'duration': 90,
+          'title': 'Song',
+          'performer': 'Artist',
         },
-        'duration': 90,
-        'title': 'Song',
-        'performer': 'Artist',
         'caption': caption,
       });
     },
   );
 
   test(
-    'startup clears TDLib media before playback',
+    'updating a song posted as a document preserves its media type',
     () async {
-      final dir = await Directory.systemTemp.createTemp('auralis-audio-cache-');
+      final dir = await Directory.systemTemp.createTemp(
+        'auralis-document-update-',
+      );
       addTearDown(() => dir.delete(recursive: true));
+      final file = await File(p.join(dir.path, 'Song.flac')).writeAsBytes([1]);
       final td = FakeTd();
       final service = TelegramService(dir, MemoryVault(), transport: td);
       addTearDown(service.shutdown);
-      final sweeping = Completer<void>(), finish = Completer<void>();
-      addTearDown(() {
-        if (!finish.isCompleted) {
-          finish.complete();
-        }
-      });
-      await service.start(
-        apiId: 12345,
-        apiHash: 'abcdef0123456789abcdef0123456789',
-      );
-      td.onRequest = (r) async {
-        if (r['@type'] == 'optimizeStorage') {
-          sweeping.complete();
-          await finish.future;
-        }
-        return null;
+      service.state = 'authorizationStateReady';
+      const caption = {'@type': 'formattedText', 'text': 'Original caption'};
+      Json message(int fileId) => {
+        'chat_id': -100,
+        'id': 42,
+        'content': {
+          '@type': 'messageDocument',
+          'document': {
+            'file_name': 'Song.flac',
+            'document': {'id': fileId},
+          },
+          'caption': caption,
+        },
       };
-      td.auth('authorizationStateReady');
-      await sweeping.future;
-      final playback = service.request({
-        '@type': 'downloadFile',
-        'file_id': 7,
-        'priority': 32,
-        'offset': 0,
-        'limit': 100,
-        'synchronous': false,
+      td.onRequest = (request) async => switch (request['@type']) {
+        'getMessageProperties' => {'can_edit_media': true},
+        'getMessage' => message(7),
+        'editMessageMedia' => message(8),
+        _ => null,
+      };
+
+      final track = Track.fromMessage(message(7), 'Channel')!;
+      final updated = await service.replaceSongMedia(track, file);
+      expect(updated.id, track.id);
+      expect(updated.fileId, 8);
+      final edit = td.requests.singleWhere(
+        (r) => r['@type'] == 'editMessageMedia',
+      );
+      expect(edit['input_message_content'], {
+        '@type': 'inputMessageDocument',
+        'document': {
+          '@type': 'inputDocument',
+          'document': {'@type': 'inputFileLocal', 'path': file.path},
+          'disable_content_type_detection': true,
+        },
+        'caption': caption,
       });
-      await Future<void>.delayed(Duration.zero);
-      expect(td.requests.where((r) => r['@type'] == 'downloadFile'), isEmpty);
-      final cleanup = td.requests.singleWhere(
-        (r) => r['@type'] == 'optimizeStorage',
-      );
-      expect(cleanup['file_types'], isEmpty);
-      expect(cleanup['size'], 0);
-      expect(cleanup['immunity_delay'], 0);
-      finish.complete();
-      await playback;
-      expect(
-        td.requests.where((r) => r['@type'] == 'downloadFile'),
-        hasLength(1),
-      );
     },
   );
+
+  test('startup clears TDLib media before playback', () async {
+    final dir = await Directory.systemTemp.createTemp('auralis-audio-cache-');
+    addTearDown(() => dir.delete(recursive: true));
+    final td = FakeTd();
+    final service = TelegramService(dir, MemoryVault(), transport: td);
+    addTearDown(service.shutdown);
+    final sweeping = Completer<void>(), finish = Completer<void>();
+    addTearDown(() {
+      if (!finish.isCompleted) {
+        finish.complete();
+      }
+    });
+    await service.start(
+      apiId: 12345,
+      apiHash: 'abcdef0123456789abcdef0123456789',
+    );
+    td.onRequest = (r) async {
+      if (r['@type'] == 'optimizeStorage') {
+        sweeping.complete();
+        await finish.future;
+      }
+      return null;
+    };
+    td.auth('authorizationStateReady');
+    await sweeping.future;
+    final playback = service.request({
+      '@type': 'downloadFile',
+      'file_id': 7,
+      'priority': 32,
+      'offset': 0,
+      'limit': 100,
+      'synchronous': false,
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(td.requests.where((r) => r['@type'] == 'downloadFile'), isEmpty);
+    final cleanup = td.requests.singleWhere(
+      (r) => r['@type'] == 'optimizeStorage',
+    );
+    expect(cleanup['file_types'], isEmpty);
+    expect(cleanup['size'], 0);
+    expect(cleanup['immunity_delay'], 0);
+    finish.complete();
+    await playback;
+    expect(
+      td.requests.where((r) => r['@type'] == 'downloadFile'),
+      hasLength(1),
+    );
+  });
 
   test(
     'reconnecting during playback does not sweep the active buffer',
