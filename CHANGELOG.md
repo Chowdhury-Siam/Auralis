@@ -1,5 +1,13 @@
 # Auralis changes
 
+## 0.1.337
+
+- Start fetching missing opening bytes during Telegram episode handoff so the decoder can reuse the transfer when it opens the next episode.
+
+## 0.1.336
+
+- Remove the full-width background behind the bottom video player controls.
+
 ## 0.1.335
 
 - Start eligible next-episode preloads when playback resumes or buffering clears, even if the playback position has not changed.
