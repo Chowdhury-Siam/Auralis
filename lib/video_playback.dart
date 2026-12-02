@@ -718,16 +718,21 @@ class _VideoPlaybackState extends State<VideoPlayback>
           player.stream.playing.listen((playing) {
             if (_closed) return;
             _watchSample = null;
-            if (!playing && !_opening && !player.state.completed) {
+            if (playing) {
+              _updateNextPreload();
+            } else if (!_opening && !player.state.completed) {
               _saveProgress();
               unawaited(widget.proxy.pausePreload(true));
             }
             unawaited(_updatePip());
           }),
           player.stream.buffering.listen((buffering) {
-            if (!buffering) return;
-            _watchSample = null;
-            if (!_opening) unawaited(widget.proxy.pausePreload(true));
+            if (buffering) {
+              _watchSample = null;
+              if (!_opening) unawaited(widget.proxy.pausePreload(true));
+            } else {
+              _updateNextPreload();
+            }
           }),
         ]);
         await video.platform.future;
