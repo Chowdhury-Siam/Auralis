@@ -1022,7 +1022,7 @@ void main() {
                     post(31, 'Mahouka S01E01.mp4'),
                     post(32, 'Mahouka S02E01.mp4'),
                     post(33, 'Mahouka S02E02.mp4'),
-                    post(35, 'Behind the scenes.mp4'),
+                    post(35, 'Behind the scenes 1080p Dual Audio BDR.mp4'),
                   ],
                   if (request['filter']?['@type'] ==
                       'searchMessagesFilterDocument') ...[
@@ -1114,6 +1114,24 @@ void main() {
       await _pickEdition(tester, 'Other videos');
       expect(row(35), findsOneWidget);
       expect(row(34), findsNothing);
+      expect(
+        find.descendant(of: row(35), matching: find.text('Behind the scenes')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: row(35),
+          matching: find.byType(VideoEpisodePlaceholder),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('channel-metadata-poster')),
+          matching: find.byType(VideoEpisodePlaceholder),
+        ),
+        findsOneWidget,
+      );
       await _pickEdition(tester, 'Season 1');
       expect(row(31), findsOneWidget);
       expect(find.text(first.description), findsOneWidget);
