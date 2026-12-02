@@ -88,14 +88,18 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
     widget.onSelectionChanged?.call();
   }
 
-  Widget _art(String? url, {bool poster = false}) => MetadataArtwork(
-    repository: widget.repository,
-    url: url,
-    poster: poster,
-    fallback: poster
-        ? null
-        : ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHigh),
-  );
+  Widget _art(String? url, {bool poster = false, String? previewTitle}) =>
+      MetadataArtwork(
+        repository: widget.repository,
+        url: url,
+        poster: poster,
+        previewTitle: previewTitle,
+        fallback: poster
+            ? null
+            : ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHigh,
+              ),
+      );
 
   Widget _editionMenu(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -209,7 +213,7 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                   key: const ValueKey('channel-metadata-poster'),
                   width: posterWidth,
                   height: posterHeight,
-                  child: _art(cover, poster: true),
+                  child: _art(cover, poster: true, previewTitle: title?.title),
                 );
                 final heading = Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -484,6 +488,7 @@ class MetadataArtwork extends StatefulWidget {
     this.decodeSize,
     this.fit = BoxFit.cover,
     this.fallback,
+    this.previewTitle,
   });
   final ChannelMetadataRepository repository;
   final String? url;
@@ -491,6 +496,7 @@ class MetadataArtwork extends StatefulWidget {
   final int? decodeSize;
   final BoxFit fit;
   final Widget? fallback;
+  final String? previewTitle;
   @override
   State<MetadataArtwork> createState() => _MetadataArtworkState();
 }
@@ -517,9 +523,39 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
     }
   }
 
+  Future<void> _preview(BuildContext context, File file, String title) =>
+      showAuralisDialog<void>(
+        context: context,
+        builder: (_) => AuralisDialog(
+          title: AuralisDialogTitle(
+            title,
+            actions: const [AuralisDialogClose(tooltip: 'Close poster')],
+          ),
+          width: 520,
+          scrollable: false,
+          content: Center(
+            heightFactor: 1,
+            child: Image(
+              key: const ValueKey('channel-poster-preview'),
+              image: ResizeImage(
+                FileImage(file),
+                width: 1040,
+                height: 1440,
+                policy: ResizeImagePolicy.fit,
+              ),
+              fit: BoxFit.contain,
+              width: double.infinity,
+              semanticLabel: '$title poster',
+              errorBuilder: (_, _, _) => const Text('Poster unavailable.'),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final decodeSize = widget.decodeSize;
+    final previewTitle = widget.previewTitle;
     final fallback = widget.fallback ?? const VideoEpisodePlaceholder();
     final file = _file;
     return ClipRRect(
@@ -547,6 +583,31 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
                   ),
                   fit: widget.fit,
                   errorBuilder: (_, _, _) => fallback,
+                  frameBuilder: previewTitle == null
+                      ? null
+                      : (context, child, frame, _) => frame == null
+                            ? child
+                            : Stack(
+                                fit: StackFit.passthrough,
+                                children: [
+                                  child,
+                                  Positioned.fill(
+                                    child: Material(
+                                      type: MaterialType.transparency,
+                                      child: Tooltip(
+                                        message: 'View poster',
+                                        child: InkWell(
+                                          onTap: () => _preview(
+                                            context,
+                                            image,
+                                            previewTitle,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                 );
               },
             ),
