@@ -455,7 +455,7 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
       children: [
         _switch(
           'Find lyrics automatically',
-          'Saved and embedded lyrics come first.',
+          'Saved and embedded lyrics come first. Online fallback includes Japanese catalogs.',
           prefs.automaticLyrics,
           (v) => _change(() => prefs.automaticLyrics = v),
         ),
