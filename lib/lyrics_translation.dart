@@ -53,6 +53,16 @@ class LyricsTranslator {
       !lyrics.instrumental &&
       LyricTranslationPlan(lyrics, direction).pieces.isNotEmpty;
 
+  static bool supportsAutomatic(
+    Lyrics lyrics, {
+    TranslationDirection direction = TranslationDirection.japaneseEnglish,
+  }) {
+    if (lyrics.instrumental || lyrics.edited) return false;
+    final plan = LyricTranslationPlan(lyrics, direction);
+    // Older Auralis uploads lack the marker. Recognize their embedded pairs.
+    return plan.pieces.isNotEmpty && !(lyrics.embedded && plan.hasPairedRows);
+  }
+
   Future<Lyrics> translate(
     Track track,
     Lyrics source, {
@@ -85,7 +95,7 @@ class LyricsTranslator {
     final config = [first.name, fallback?.name, direction.name];
     final generation = _generation;
     // Filtering already translated cues changes the order of cached segments.
-    final version = plan.hasPairedRows ? 'smart-v2' : 'smart-v1';
+    final version = plan.hasPairedRows ? 'smart-v3' : 'smart-v1';
     final fingerprint =
         source.lines.length >= 128 || source.plain.length >= 16384
         ? await _fingerprintInBackground(version, config, source)
@@ -549,6 +559,7 @@ class LyricsTranslator {
       online: source.online,
       embedded: source.embedded,
       imported: source.imported,
+      edited: source.edited,
       provider: source.provider,
     );
   }
