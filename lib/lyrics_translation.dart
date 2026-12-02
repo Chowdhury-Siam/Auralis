@@ -84,10 +84,12 @@ class LyricsTranslator {
     }
     final config = [first.name, fallback?.name, direction.name];
     final generation = _generation;
+    // Filtering already translated cues changes the order of cached segments.
+    final version = plan.hasPairedRows ? 'smart-v2' : 'smart-v1';
     final fingerprint =
         source.lines.length >= 128 || source.plain.length >= 16384
-        ? await _fingerprintInBackground(config, source)
-        : _fingerprint('smart-v1', config, source);
+        ? await _fingerprintInBackground(version, config, source)
+        : _fingerprint(version, config, source);
     if (_closed ||
         generation != _generation ||
         !active() ||
@@ -142,9 +144,10 @@ class LyricsTranslator {
   }
 
   static Future<String> _fingerprintInBackground(
+    String version,
     List<Object?> config,
     Lyrics source,
-  ) => Isolate.run(() => _fingerprint('smart-v1', config, source));
+  ) => Isolate.run(() => _fingerprint(version, config, source));
 
   static String _fingerprint(
     String version,
