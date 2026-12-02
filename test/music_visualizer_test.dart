@@ -221,6 +221,37 @@ void main() {
   );
 
   testWidgets(
+    'capture changes sample cadence without reopening the audio effect',
+    (tester) async {
+      final calls = <String>[];
+      final starting = Completer<void>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'start') await starting.future;
+        return null;
+      });
+      final capture = MusicVisualizerCapture(
+        onFrame: (_, _, _) {},
+        onError: (_) => fail('No capture error expected'),
+      );
+      capture.setActive(true, fps: 20);
+      await tester.pump();
+      capture.setActive(true, fps: 60);
+      starting.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 18));
+      expect(calls, ['stop', 'start', 'read']);
+      capture.setActive(true, fps: 20);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(calls, ['stop', 'start', 'read']);
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(calls, ['stop', 'start', 'read', 'read']);
+      await capture.dispose();
+      expect(calls.last, 'stop');
+    },
+  );
+
+  testWidgets(
     'capture validates float frames and retains legacy waveform support',
     (tester) async {
       final received = <(int, int, String)>[];
