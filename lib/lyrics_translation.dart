@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
 import 'deepl_api.dart';
+import 'json_processing.dart';
 import 'lyrics.dart';
 import 'lyrics_added_translation.dart';
 import 'lyric_translation_plan.dart';
@@ -81,10 +83,21 @@ class LyricsTranslator {
       );
     }
     final config = [first.name, fallback?.name, direction.name];
+    final generation = _generation;
+    final fingerprint =
+        source.lines.length >= 128 || source.plain.length >= 16384
+        ? await _fingerprintInBackground(config, source)
+        : _fingerprint('smart-v1', config, source);
+    if (_closed ||
+        generation != _generation ||
+        !active() ||
+        cacheForTrack()?.directory?.absolute.path != scope) {
+      throw const TranslationFailure('Translation cancelled.');
+    }
     final key = (
       scope,
       disk?.key(track) ?? track.id,
-      _fingerprint('smart-v1', config, source),
+      fingerprint,
       source.online,
       source.embedded,
       source.imported,
@@ -95,7 +108,6 @@ class LyricsTranslator {
       return pending.result;
     }
     final readers = {active};
-    final generation = _generation;
     final elapsed = Stopwatch()..start();
     void check() {
       if (_closed ||
@@ -128,6 +140,11 @@ class LyricsTranslator {
     _jobs[key] = (readers: readers, result: job);
     return job;
   }
+
+  static Future<String> _fingerprintInBackground(
+    List<Object?> config,
+    Lyrics source,
+  ) => Isolate.run(() => _fingerprint('smart-v1', config, source));
 
   static String _fingerprint(
     String version,
@@ -166,18 +183,21 @@ class LyricsTranslator {
       final bytes = await disk?.read(track, name, _cacheLimit);
       check();
       if (bytes == null) return null;
+      dynamic saved;
       try {
-        final saved = jsonDecode(utf8.decode(bytes));
-        if (saved is List &&
-            saved.length == length &&
-            saved.every(
-              (value) =>
-                  value == null || value is String && value.length <= 16000,
-            )) {
-          return saved;
-        }
+        saved = await decodeJsonBytes(bytes);
       } catch (_) {
         // A damaged cache is retried without changing the original.
+        return null;
+      }
+      check();
+      if (saved is List &&
+          saved.length == length &&
+          saved.every(
+            (value) =>
+                value == null || value is String && value.length <= 16000,
+          )) {
+        return saved;
       }
       return null;
     }
