@@ -1386,6 +1386,7 @@ class _PlayerShellState extends State<PlayerShell>
         telegram.ready &&
         telegram.mediaCache.directory?.path == scope;
     try {
+      final cleaned = value.cleanSyncedTranslations();
       String? fileName;
       if (publish) {
         final original = await telegram.editableSong(track);
@@ -1406,7 +1407,7 @@ class _PlayerShellState extends State<PlayerShell>
       );
       final file = await telegram.songWithLyrics(
         track,
-        value,
+        cleaned,
         temporary,
         name: fileName,
         withPlaybackReleased: (prepare) =>
@@ -1420,7 +1421,7 @@ class _PlayerShellState extends State<PlayerShell>
         if (!active()) return;
         await lyrics.save(
           updated,
-          Lyrics(value.plain, value.lines, embedded: true),
+          Lyrics(cleaned.plain, cleaned.lines, embedded: true, edited: true),
         );
         unawaited(library.refresh());
         _notice('Telegram song updated with embedded lyrics.');
@@ -3848,6 +3849,9 @@ class _PlayerShellState extends State<PlayerShell>
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Find lyrics automatically'),
+          subtitle: const Text(
+            'Includes Japanese catalogs when fallback is enabled.',
+          ),
           value: prefs.automaticLyrics,
           onChanged: (v) => _savePreferences(() => prefs.automaticLyrics = v),
         ),
