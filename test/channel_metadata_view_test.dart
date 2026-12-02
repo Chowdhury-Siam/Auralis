@@ -61,76 +61,111 @@ class FakeMetadata extends ChannelMetadataRepository {
 }
 
 void main() {
-  testWidgets('Video header clears the old poster across edition changes', (
-    tester,
-  ) async {
-    final repository = FakeMetadata();
-    addTearDown(repository.close);
-    const missing = VideoChannelEdition(key: 'season:2', label: 'Season 2');
-    const available = 'https://example.test/film.png';
-    const unavailable = 'https://example.test/missing.png';
-    repository.images[available] = File('test/fixtures/cover.png');
-    VideoChannelEdition movie(String url) => VideoChannelEdition(
-      key: 'catalogue:movie',
-      label: 'Movie',
-      isMovie: true,
-      title: ChannelTitle(
-        id: 'film',
-        provider: 'AniList',
-        title: 'A film',
-        cover: url,
-      ),
-    );
-    final match = Future.value(const MetadataMatch());
-    Widget view(VideoChannelEdition edition) => MaterialApp(
-      home: Scaffold(
-        body: ChannelMetadataHeader(
-          channelId: -1,
-          channelName: 'Channel name',
-          repository: repository,
-          match: match,
-          edition: edition,
+  testWidgets(
+    'Video header opens its poster and clears it across edition changes',
+    (tester) async {
+      final repository = FakeMetadata();
+      addTearDown(repository.close);
+      const missing = VideoChannelEdition(key: 'season:2', label: 'Season 2');
+      const available = 'https://example.test/film.png';
+      const unavailable = 'https://example.test/missing.png';
+      repository.images[available] = File('test/fixtures/cover.png');
+      VideoChannelEdition movie(String url) => VideoChannelEdition(
+        key: 'catalogue:movie',
+        label: 'Movie',
+        isMovie: true,
+        title: ChannelTitle(
+          id: 'film',
+          provider: 'AniList',
+          title: 'A film',
+          cover: url,
         ),
-      ),
-    );
-    final poster = find.byKey(const ValueKey('channel-metadata-poster'));
-    final placeholder = find.descendant(
-      of: poster,
-      matching: find.byType(VideoEpisodePlaceholder),
-    );
-    await tester.pumpWidget(view(missing));
-    await tester.pumpAndSettle();
-    expect(placeholder, findsOneWidget);
-    expect(repository.imageRequests, isEmpty);
-    final decoration = tester.widget<DecoratedBox>(
-      find.descendant(of: placeholder, matching: find.byType(DecoratedBox)),
-    ).decoration as BoxDecoration;
-    expect(
-      decoration.image?.image,
-      const AssetImage('assets/branding/video-thumbnail-placeholder.webp'),
-    );
+      );
+      final match = Future.value(const MetadataMatch());
+      Widget view(VideoChannelEdition edition) => MaterialApp(
+        home: Scaffold(
+          body: ChannelMetadataHeader(
+            channelId: -1,
+            channelName: 'Channel name',
+            repository: repository,
+            match: match,
+            edition: edition,
+          ),
+        ),
+      );
+      final poster = find.byKey(const ValueKey('channel-metadata-poster'));
+      final placeholder = find.descendant(
+        of: poster,
+        matching: find.byType(VideoEpisodePlaceholder),
+      );
+      await tester.pumpWidget(view(missing));
+      await tester.pumpAndSettle();
+      expect(placeholder, findsOneWidget);
+      expect(repository.imageRequests, isEmpty);
+      final decoration =
+          tester
+                  .widget<DecoratedBox>(
+                    find.descendant(
+                      of: placeholder,
+                      matching: find.byType(DecoratedBox),
+                    ),
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(
+        decoration.image?.image,
+        const AssetImage('assets/branding/video-thumbnail-placeholder.webp'),
+      );
 
-    await tester.pumpWidget(view(movie(available)));
-    await tester.pumpAndSettle();
-    final renderedPoster = find.descendant(
-      of: poster,
-      matching: find.byType(Image),
-    );
-    expect(renderedPoster, findsOneWidget);
-    expect(placeholder, findsNothing);
+      final thumbnail = ResizeImage(
+        FileImage(repository.images[available]!),
+        width: 360,
+      );
+      await tester.runAsync(
+        () => precacheImage(thumbnail, tester.element(poster)),
+      );
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(view(movie(available)));
+      await tester.pumpAndSettle();
+      final renderedPoster = find.descendant(
+        of: poster,
+        matching: find.byType(Image),
+      );
+      expect(renderedPoster, findsOneWidget);
+      expect(placeholder, findsNothing);
 
-    await tester.pumpWidget(view(missing));
-    await tester.pumpAndSettle();
-    expect(renderedPoster, findsNothing);
-    expect(placeholder, findsOneWidget);
+      final openPoster = find.byTooltip('View poster');
+      expect(openPoster, findsOneWidget);
+      await tester.tap(openPoster);
+      await tester.pumpAndSettle();
+      final preview = find.byKey(const ValueKey('channel-poster-preview'));
+      expect(preview, findsOneWidget);
+      final image = tester.widget<Image>(preview);
+      expect(image.fit, BoxFit.contain);
+      expect(image.semanticLabel, 'A film poster');
+      expect(
+        tester.getSize(preview).width,
+        greaterThan(tester.getSize(poster).width),
+      );
+      expect(repository.imageRequests, [available]);
+      await tester.tap(find.byTooltip('Close poster'));
+      await tester.pumpAndSettle();
+      expect(preview, findsNothing);
 
-    await tester.pumpWidget(view(movie(unavailable)));
-    await tester.pumpAndSettle();
-    expect(find.text('A film'), findsOneWidget);
-    expect(placeholder, findsOneWidget);
-    expect(repository.imageRequests, [available, unavailable]);
-    expect(tester.takeException(), isNull);
-  });
+      await tester.pumpWidget(view(missing));
+      await tester.pumpAndSettle();
+      expect(renderedPoster, findsNothing);
+      expect(openPoster, findsNothing);
+      expect(placeholder, findsOneWidget);
+
+      await tester.pumpWidget(view(movie(unavailable)));
+      await tester.pumpAndSettle();
+      expect(find.text('A film'), findsOneWidget);
+      expect(placeholder, findsOneWidget);
+      expect(repository.imageRequests, [available, unavailable]);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('shows numbered movies and full titles in the edition menu', (
     tester,
