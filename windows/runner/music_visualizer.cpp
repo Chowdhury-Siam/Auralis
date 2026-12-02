@@ -169,9 +169,12 @@ void MusicVisualizer::Capture() {
         std::lock_guard<std::mutex> lock(mutex_);
         rate_ = static_cast<int>(format->nSamplesPerSec);
         samples_.resize(ring.size() * sizeof(float));
-        for (size_t i = 0; i < ring.size(); ++i) {
-          const float sample = ring[(cursor + i) % ring.size()];
-          std::memcpy(samples_.data() + i * sizeof(float), &sample, sizeof(sample));
+        // Publish the chronological ring in at most two contiguous copies.
+        const size_t tail_bytes = (ring.size() - cursor) * sizeof(float);
+        std::memcpy(samples_.data(), ring.data() + cursor, tail_bytes);
+        if (cursor != 0) {
+          std::memcpy(samples_.data() + tail_bytes, ring.data(),
+                      cursor * sizeof(float));
         }
       }
       Sleep(15);
