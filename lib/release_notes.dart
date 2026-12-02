@@ -10,7 +10,7 @@ import 'package:flutter/services.dart';
 
 import 'storage.dart';
 
-const currentReleaseVersion = '0.1.338';
+const currentReleaseVersion = '0.1.339';
 const _notesUnavailable =
     'Could not load release notes. Try opening the release.';
 
@@ -43,11 +43,20 @@ Future<void> showReleaseChanges(
         future: pending,
         builder: (context, snapshot) =>
             snapshot.connectionState == ConnectionState.done
-            ? SelectableText(snapshot.data ?? _notesUnavailable)
+            ? SelectableText(
+                snapshot.data ?? _notesUnavailable,
+                contextMenuBuilder: auralisTextContextMenu,
+              )
             : const Text('Loading release notes…'),
       ),
-      final String text => SelectableText(text),
-      null => const SelectableText(_notesUnavailable),
+      final String text => SelectableText(
+        text,
+        contextMenuBuilder: auralisTextContextMenu,
+      ),
+      null => const SelectableText(
+        _notesUnavailable,
+        contextMenuBuilder: auralisTextContextMenu,
+      ),
     },
     actions: [
       if (releasePage != null)
