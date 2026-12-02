@@ -340,6 +340,65 @@ void main() {
     },
   );
 
+  test(
+    'large translated lyrics reuse the same cache key and keep timestamps',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'auralis-large-lyrics-',
+      );
+      final disk = MediaCache(directory);
+      final source = Lyrics('', [
+        for (var i = 0; i < 130; i++)
+          LyricLine(Duration(seconds: i), '日本語の歌詞 $i'),
+      ]);
+      final fingerprint = sha256.convert(
+        utf8.encode(
+          jsonEncode([
+            'smart-v1',
+            TranslationSource.google.name,
+            TranslationSource.myMemory.name,
+            TranslationDirection.japaneseEnglish.name,
+            source.plain,
+            for (final line in source.lines)
+              [line.time.inMilliseconds, line.text],
+          ]),
+        ),
+      );
+      final padding = List.filled(2200, 'x').join();
+      final cached = List.generate(
+        source.lines.length,
+        (i) => 'Line $i $padding',
+      );
+      await disk.write(
+        track,
+        'translation-en-$fingerprint',
+        utf8.encode(jsonEncode(cached)),
+      );
+      final client = Client([]);
+      final translator = LyricsTranslator(
+        createClient: () => client,
+        cache: () => disk,
+      );
+      addTearDown(() async {
+        translator.close();
+        await MediaCache.drain(directory);
+        await directory.delete(recursive: true);
+      });
+
+      final result = await translator.translate(
+        track,
+        source,
+        active: () => true,
+      );
+      expect(
+        result.lines.map((line) => line.time),
+        source.lines.map((line) => line.time),
+      );
+      expect(result.lines.last.text, '日本語の歌詞 129\n${cached.last}');
+      expect(client.requests, isEmpty);
+    },
+  );
+
   test('existing valid translations are reused without showing old target rewrites', () async {
     final disk = MediaCache(
       await Directory.systemTemp.createTemp('auralis-legacy-smart-'),
