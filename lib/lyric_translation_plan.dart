@@ -110,7 +110,29 @@ const _foreignWords = {
   'heute',
 };
 
-bool _english(String text) {
+const _englishPairSignals = {
+  'i',
+  'you',
+  'he',
+  'she',
+  'we',
+  'they',
+  'my',
+  'your',
+  'our',
+  'their',
+  'me',
+  'myself',
+  'yourself',
+  'the',
+  'with',
+  'from',
+  'what',
+  'where',
+  'how',
+};
+
+bool _english(String text, {bool pairedWithJapanese = false}) {
   if (_foreignMarks.hasMatch(text)) return false;
   final words = _latinWord
       .allMatches(text.toLowerCase().replaceAll('’', "'"))
@@ -125,6 +147,17 @@ bool _english(String text) {
   }
   final remainder = text.replaceAll(_latinWord, '');
   if (_letters.hasMatch(remainder)) return false;
+  // A standalone Latin line at the same timestamp as Japanese lyrics can
+  // contain unfamiliar words. Sentence markers are enough in that context.
+  if (pairedWithJapanese &&
+      words.length >= 2 &&
+      words.any(
+        (word) =>
+            _englishPairSignals.contains(word) ||
+            (word.contains("'") && _englishGrammar.contains(word)),
+      )) {
+    return true;
+  }
   bool known(String word) =>
       _englishGrammar.contains(word) ||
       _englishWords.contains(word) ||
@@ -137,6 +170,74 @@ bool _english(String text) {
   // Let context identify unfamiliar English nouns and slang in a phrase.
   return signals >= 2 && recognizable * 2 >= words.length ||
       signals == 1 && recognizable >= 3 && recognizable == words.length - 1;
+}
+
+LyricLine _cleanSyncedCue(LyricLine cue) {
+  if (!cue.text.contains('\n')) return cue;
+  final items = cue.text.split('\n');
+  final japanese = items.indexWhere(_japanese.hasMatch);
+  if (japanese < 0 || items.lastIndexWhere(_japanese.hasMatch) != japanese) {
+    return cue;
+  }
+  final english = [
+    for (var i = japanese + 1; i < items.length; i++)
+      if (_english(items[i], pairedWithJapanese: true)) i,
+  ];
+  if (english.length < 2) return cue;
+
+  List<String> words(String line) => _latinWord
+      .allMatches(line.toLowerCase().replaceAll('’', "'"))
+      .map((match) => match[0]!)
+      .toList();
+  bool sameTranslation(List<String> first, List<String> second) {
+    if (first.join(' ') == second.join(' ')) return true;
+    final a = first.toSet(), b = second.toSet();
+    final common = a.intersection(b).length;
+    final shorter = a.length < b.length ? a.length : b.length;
+    if (shorter <= 3) {
+      return common == shorter && (a.length - b.length).abs() <= 1;
+    }
+    return common >= 3 && common / shorter >= .55;
+  }
+
+  // Older builds inserted extra translations just before the saved one.
+  // Keep the last wording, and keep distinct lines of a multiline translation.
+  final duplicates = <int>{};
+  final saved = words(items[english.last]);
+  for (final index in english.take(english.length - 1)) {
+    if (sameTranslation(words(items[index]), saved)) duplicates.add(index);
+  }
+  if (duplicates.isEmpty) return cue;
+  return LyricLine(
+    cue.time,
+    [
+      for (final (index, item) in items.indexed)
+        if (!duplicates.contains(index)) item,
+    ].join('\n'),
+  );
+}
+
+Lyrics cleanSyncedLyricTranslations(Lyrics source) {
+  if (source.lines.isEmpty) return source;
+  final lines = source.lines.map(_cleanSyncedCue).toList();
+  if (lines.indexed.every(
+    (entry) => identical(entry.$2, source.lines[entry.$1]),
+  )) {
+    return source;
+  }
+  return Lyrics(
+    source.online &&
+            source.plain != source.lines.map((line) => line.text).join('\n')
+        ? source.plain
+        : lines.map((line) => line.text).join('\n'),
+    lines,
+    instrumental: source.instrumental,
+    online: source.online,
+    embedded: source.embedded,
+    imported: source.imported,
+    edited: source.edited,
+    provider: source.provider,
+  );
 }
 
 typedef LyricPiece = ({String text, String? context, String? mixedLine});
@@ -198,7 +299,13 @@ class LyricTranslationPlan {
       for (final (index, row) in rows.indexed) {
         if (!row.contains('\n')) continue;
         final lines = row.split('\n');
-        if (lines.any(targetLine) && lines.any(sourceLine)) paired.add(index);
+        final japanesePair =
+            direction.target == 'en' &&
+            lines.any(_japanese.hasMatch) &&
+            lines.any((line) => _english(line, pairedWithJapanese: true));
+        if (japanesePair || (lines.any(targetLine) && lines.any(sourceLine))) {
+          paired.add(index);
+        }
       }
       // One isolated bilingual cue in online lyrics can be an ad-lib.
       return source.embedded || source.imported || paired.length >= 2
