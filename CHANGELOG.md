@@ -1,5 +1,22 @@
 # Auralis changes
 
+## 0.1.330
+
+- Keep the video Controls drawer focused on speed, skip segments, repeat, sleep timer, and Android picture-in-picture.
+
+## 0.1.329
+
+- Open Chapters and bookmarks from the video title. Press and hold the title to add a bookmark.
+
+## 0.1.328
+
+- Redesign the video player’s top bar, playback dock, and side launcher with grouped controls and a clearer timeline.
+
+## 0.1.327
+
+- Show placeholder artwork for video editions and titles when their poster is missing or unavailable.
+- Remove more filename release tags, including shorthand source, audio, subtitle, and resolution labels, from video display titles.
+
 ## 0.1.326
 
 - Use compact playlist rows with smaller covers and inline actions in Music Library.
