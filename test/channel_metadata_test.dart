@@ -78,6 +78,27 @@ void main() {
     },
   );
 
+  test('catalogue rank retains equal-score order and last duplicate provider entry', () {
+    const replacement = ChannelTitle(
+      id: '1',
+      provider: 'AniList',
+      title: 'Shingeki no Kyojin',
+    );
+    const sameScore = ChannelTitle(
+      id: '5',
+      provider: 'AniList',
+      title: 'Shingeki no Kyojin',
+    );
+    final rows = ChannelTitleMatcher.ranked('Shingeki no Kyojin', [
+      first,
+      third,
+      sameScore,
+      replacement,
+    ]);
+    expect(rows, [replacement, sameScore, third]);
+    expect(ChannelTitleMatcher.confident('Shingeki no Kyojin', rows), isNull);
+  });
+
   test(
     'ambiguity and conflicting years never select the first result blindly',
     () {
