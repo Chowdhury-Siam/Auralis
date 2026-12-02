@@ -1960,6 +1960,7 @@ void main() {
         const Size(1920, 1080),
         const Size(360, 480),
         const Size(390, 844),
+        const Size(390, 740),
       ]) {
         tester.view.physicalSize = size;
         await tester.pumpAndSettle();
