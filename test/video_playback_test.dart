@@ -657,6 +657,34 @@ void main() {
   });
 
   testWidgets(
+    'holding the video title adds a bookmark at the current position',
+    (tester) async {
+      final fixture = _SkipVideoFixture();
+      try {
+        await fixture.mount(tester);
+        const position = Duration(seconds: 30);
+        await fixture.native.seek(position);
+        await tester.pumpAndSettle();
+
+        final title = find.byKey(const ValueKey('video-player-title'));
+        await tester.longPress(title);
+        await tester.pumpAndSettle();
+        expect(find.text('Add bookmark'), findsOneWidget);
+        await tester.enterText(find.byType(TextFormField), 'Favorite scene');
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pumpAndSettle();
+
+        final bookmark =
+            fixture.settings.videoPlayback.bookmarks[fixture.source.id]!.single;
+        expect(bookmark.position, position);
+        expect(bookmark.name, 'Favorite scene');
+      } finally {
+        await fixture.close(tester);
+      }
+    },
+  );
+
+  testWidgets(
     'the controls drawer and queue grid keep the same playback session',
     (tester) async {
       final fixture = _SkipVideoFixture();
@@ -670,11 +698,36 @@ void main() {
         await tester.tap(find.byTooltip('Open controls drawer'));
         await tester.pumpAndSettle();
         expect(find.text('Controls drawer'), findsOneWidget);
+        final drawer = find.byKey(const ValueKey('video-controls-drawer'));
+        expect(drawer, findsOneWidget);
+        Finder shortcut(String label) =>
+            find.descendant(of: drawer, matching: find.text(label));
+        for (final label in [
+          'Playback speed',
+          'Skip segments',
+          'Repeat video',
+          'Sleep timer',
+        ]) {
+          expect(shortcut(label).hitTestable(), findsOneWidget);
+        }
         expect(
-          find.byKey(const ValueKey('video-controls-drawer')),
-          findsOneWidget,
+          shortcut('Picture in picture'),
+          Platform.isAndroid ? findsOneWidget : findsNothing,
         );
-        await tester.tap(find.text('Playback speed').hitTestable());
+        for (final label in [
+          'Chapters and bookmarks',
+          'Now playing queue',
+          'Audio tracks',
+          'Subtitles',
+          'Video decoder',
+          'Playback information',
+          'HDR processing',
+          'Save video frame',
+          'Frame navigation',
+        ]) {
+          expect(shortcut(label), findsNothing);
+        }
+        await tester.tap(shortcut('Playback speed'));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('video-speed-slider')),
@@ -699,7 +752,15 @@ void main() {
           tester
               .widget<Text>(find.byKey(const ValueKey('video-player-title')))
               .data,
-          startsWith(cleanTitle),
+          cleanTitle,
+        );
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(const ValueKey('video-player-queue-position')),
+              )
+              .data,
+          '2/2',
         );
         expect(fixture.native.opened.last.uri, originalPath);
         expect(fixture.native.opened, hasLength(2));
@@ -1395,6 +1456,7 @@ void main() {
 
             final top = find.byKey(const ValueKey('video-top-controls'));
             final bottom = find.byKey(const ValueKey('video-bottom-controls'));
+            final drawer = find.byKey(const ValueKey('video-drawer-launcher'));
             final bounds = Rect.fromLTRB(
               leftSafe > 10 ? leftSafe : 10,
               0,
@@ -1425,7 +1487,21 @@ void main() {
                 tester.getRect(top),
                 tester.getRect(bottom),
                 tester.getRect(find.byKey(const ValueKey('video-seek'))),
+                tester.getRect(drawer),
               ];
+              final drawerRect = current.last;
+              expect(drawerRect.left, greaterThanOrEqualTo(bounds.left));
+              expect(drawerRect.right, lessThanOrEqualTo(bounds.right));
+              expect(
+                rtl ? drawerRect.left : drawerRect.right,
+                closeTo(rtl ? bounds.left : bounds.right, .01),
+              );
+              expect(
+                current[2].bottom,
+                lessThanOrEqualTo(
+                  tester.getRect(find.byTooltip('Lock controls')).top,
+                ),
+              );
               if (rects.isEmpty) {
                 rects.addAll(current);
               } else {
@@ -1448,6 +1524,10 @@ void main() {
               );
               expect(
                 find.byTooltip('More player controls').hitTestable(),
+                findsOneWidget,
+              );
+              expect(
+                find.byTooltip('Open controls drawer').hitTestable(),
                 findsOneWidget,
               );
               expect(
@@ -1839,7 +1919,7 @@ void main() {
     );
     final legacy = VideoPlaybackData.fromJson({
       'controlLayouts': {
-        'landscape:bottomStart': ['lock', 'loop', 'speed'],
+        'landscape:bottomStart': ['lock', 'chapters', 'loop', 'speed'],
       },
     });
     expect(legacy.controls(VideoControlZone.bottomStart, wide: true), [
@@ -2448,7 +2528,15 @@ void main() {
           ], beforeTexture);
           expect(find.text('Previous chapter'), findsNothing);
           expect(find.text('Next chapter'), findsNothing);
-          expect(find.byTooltip('Chapters and bookmarks'), findsOneWidget);
+          final chapters = find.byTooltip('Chapters and bookmarks');
+          expect(chapters.hitTestable(), findsOneWidget);
+          expect(
+            find.descendant(
+              of: chapters,
+              matching: find.byKey(const ValueKey('video-player-title')),
+            ),
+            findsOneWidget,
+          );
           expect(
             find.byTooltip('More player controls').hitTestable(),
             findsOneWidget,
@@ -2475,8 +2563,8 @@ void main() {
             final seek = tester.getRect(
               find.byKey(const ValueKey('video-seek')),
             );
-            expect(back.left, closeTo(10, .01));
-            expect(more.right, closeTo(size.width - 10, .01));
+            expect(back.left, closeTo(14, .01));
+            expect(more.right, closeTo(size.width - 14, .01));
             expect(back.left, lessThan(pictureLeft));
             expect(more.right, greaterThan(pictureRight));
             expect(seek.left, greaterThanOrEqualTo(10));
@@ -2550,7 +2638,7 @@ void main() {
         await tester.tap(find.byTooltip('Unlock controls'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byTooltip('Chapters and bookmarks'));
+        await tester.tap(find.byKey(const ValueKey('video-player-title')));
         await tester.pumpAndSettle();
         expect(find.text('No bookmarks yet.'), findsOneWidget);
         await tester.tap(find.text('Part two'));
