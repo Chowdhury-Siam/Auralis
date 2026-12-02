@@ -8,6 +8,7 @@ import 'app_theme.dart';
 import 'channel_metadata.dart';
 import 'preference_widgets.dart';
 import 'video_channel_editions.dart';
+import 'video_library.dart' show VideoEpisodePlaceholder;
 
 class ChannelMetadataHeader extends StatefulWidget {
   const ChannelMetadataHeader({
@@ -184,21 +185,25 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                 final desktop = box.maxWidth >= 780 && !largeText;
                 final stacked = box.maxWidth < 328 || largeText;
                 final banner = title?.banner;
-                final poster = title?.cover == null
-                    ? null
-                    : SizedBox(
-                        width: desktop
-                            ? 126
-                            : stacked
-                            ? 100
-                            : 105,
-                        height: desktop
-                            ? 184
-                            : stacked
-                            ? 145
-                            : 155,
-                        child: _art(title!.cover, poster: true),
-                      );
+                final cover = title?.cover;
+                final hasCover = cover?.trim().isNotEmpty == true;
+                final (posterWidth, posterHeight) = switch ((
+                  hasCover,
+                  desktop,
+                  stacked,
+                )) {
+                  (false, true, _) => (76.0, 114.0),
+                  (false, _, _) => (64.0, 96.0),
+                  (true, true, _) => (126.0, 184.0),
+                  (true, _, true) => (100.0, 145.0),
+                  _ => (105.0, 155.0),
+                };
+                final poster = SizedBox(
+                  key: const ValueKey('channel-metadata-poster'),
+                  width: posterWidth,
+                  height: posterHeight,
+                  child: _art(cover, poster: true),
+                );
                 final heading = Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -383,7 +388,7 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               spacing: 20,
                               children: [
-                                ?poster,
+                                poster,
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment:
@@ -434,9 +439,7 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (poster == null)
-                            heading
-                          else if (stacked) ...[
+                          if (stacked && hasCover) ...[
                             poster,
                             const SizedBox(height: 12),
                             heading,
@@ -494,7 +497,8 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
   }
 
   void _load() {
-    _file = widget.url == null ? null : widget.repository.image(widget.url!);
+    final url = widget.url?.trim();
+    _file = url == null || url.isEmpty ? null : widget.repository.image(url);
   }
 
   @override
@@ -509,12 +513,7 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
   @override
   Widget build(BuildContext context) {
     final decodeSize = widget.decodeSize;
-    final fallback =
-        widget.fallback ??
-        ColoredBox(
-          color: Theme.of(context).colorScheme.surfaceContainerHigh,
-          child: const Center(child: Icon(Icons.movie_outlined, size: 32)),
-        );
+    final fallback = widget.fallback ?? const VideoEpisodePlaceholder();
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.poster ? 12 : 0),
       child: FutureBuilder<File?>(
