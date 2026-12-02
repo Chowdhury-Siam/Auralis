@@ -1068,6 +1068,10 @@ void main() {
           find.byKey(const ValueKey('video-top-controls')),
         );
         final pause = tester.widget(find.byTooltip('Pause video'));
+        final markerWidget = find.byKey(
+          const ValueKey('video-timeline-markers'),
+        );
+        final markers = tester.widget(markerWidget);
         for (var second = 2; second <= 12; second++) {
           await fixture.native.seek(Duration(seconds: second));
           await tester.idle();
@@ -1077,6 +1081,7 @@ void main() {
             same(top),
           );
           expect(tester.widget(find.byTooltip('Pause video')), same(pause));
+          expect(tester.widget(markerWidget), same(markers));
           final slider = tester.widget<Slider>(
             find.byKey(const ValueKey('video-seek')),
           );
