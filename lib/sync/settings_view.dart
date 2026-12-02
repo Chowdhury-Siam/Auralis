@@ -132,7 +132,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
               'Keep this code somewhere private. It resets your password and is replaced after use.',
             ),
             const SizedBox(height: 12),
-            SelectableText(code),
+            SelectableText(code, contextMenuBuilder: auralisTextContextMenu),
           ],
         ),
         actions: [
@@ -210,6 +210,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     final field = TextEditingController();
     final pass = await showAuralisDialog<String>(
       context: context,
+      waitForExit: true,
       builder: (c) => AuralisDialog(
         title: const Text('Delete account?'),
         content: Column(
@@ -220,6 +221,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
             ),
             const SizedBox(height: 12),
             TextField(
+              contextMenuBuilder: auralisTextContextMenu,
               controller: field,
               obscureText: true,
               autocorrect: false,
@@ -244,7 +246,6 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
         ],
       ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 300));
     field.dispose();
     if (pass != null) await _run(() => sync.deleteAccount(pass));
   }
@@ -274,7 +275,8 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
                   : IconButton(
                       tooltip: 'Forget saved account',
                       icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(c, 'forget:${user.identity}'),
+                      onPressed: () =>
+                          Navigator.pop(c, 'forget:${user.identity}'),
                     ),
             );
           },
@@ -343,6 +345,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
         password = TextEditingController();
     final values = await showAuralisDialog<List<String>>(
       context: context,
+      waitForExit: true,
       builder: (c) => AuralisDialog(
         title: const Text('Recover account'),
         content: Column(
@@ -353,16 +356,19 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
             ),
             const SizedBox(height: 12),
             TextField(
+              contextMenuBuilder: auralisTextContextMenu,
               controller: username,
               decoration: const InputDecoration(labelText: 'Username'),
             ),
             TextField(
+              contextMenuBuilder: auralisTextContextMenu,
               controller: code,
               autocorrect: false,
               enableSuggestions: false,
               decoration: const InputDecoration(labelText: 'Recovery code'),
             ),
             TextField(
+              contextMenuBuilder: auralisTextContextMenu,
               controller: password,
               obscureText: true,
               autocorrect: false,
@@ -387,7 +393,6 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
         ],
       ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 300));
     username.dispose();
     code.dispose();
     password.dispose();
@@ -418,6 +423,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     final code = TextEditingController();
     final entered = await showAuralisDialog<String>(
       context: context,
+      waitForExit: true,
       builder: (c) => AuralisDialog(
         title: const Text('Approve your new device'),
         content: Column(
@@ -429,6 +435,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
             ),
             const SizedBox(height: 12),
             TextField(
+              contextMenuBuilder: auralisTextContextMenu,
               controller: code,
               keyboardType: TextInputType.number,
               maxLength: 6,
@@ -450,7 +457,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
         ],
       ),
     );
-    Future<void>.delayed(const Duration(seconds: 1), code.dispose);
+    code.dispose();
     if (entered != null) {
       await _run(() => sync.approveTelegramDevice(id, entered.trim()));
     }
@@ -485,6 +492,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
         child: Center(
           child: SelectableText(
             code,
+            contextMenuBuilder: auralisTextContextMenu,
             style: const TextStyle(
               fontSize: 32,
               fontWeight: FontWeight.w700,
@@ -501,6 +509,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     if (sync.telegramNeedsPassword) ...[
       const SizedBox(height: 12),
       TextField(
+        contextMenuBuilder: auralisTextContextMenu,
         controller: _telegramPassword,
         obscureText: true,
         autocorrect: false,
@@ -603,7 +612,10 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
         style: Theme.of(context).textTheme.labelMedium,
       ),
       const SizedBox(height: 4),
-      SelectableText(sync.serviceUrl),
+      SelectableText(
+        sync.serviceUrl,
+        contextMenuBuilder: auralisTextContextMenu,
+      ),
       const SizedBox(height: 8),
     ] else ...[
       if (_fromSetup) ...[
@@ -611,6 +623,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
         const SizedBox(height: 12),
       ],
       TextField(
+        contextMenuBuilder: auralisTextContextMenu,
         key: const ValueKey('sync-worker-url'),
         controller: _url,
         enabled: !disabled && (!sync.signedIn || _adding),
@@ -789,6 +802,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     ),
     const SizedBox(height: 12),
     TextField(
+      contextMenuBuilder: auralisTextContextMenu,
       key: const ValueKey('sync-username'),
       controller: _username,
       enabled: !disabled,
@@ -801,6 +815,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     ),
     const SizedBox(height: 12),
     TextField(
+      contextMenuBuilder: auralisTextContextMenu,
       key: const ValueKey('sync-password'),
       controller: _password,
       enabled: !disabled,
@@ -824,6 +839,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     if (_register && _ownerCreated != true) ...[
       const SizedBox(height: 12),
       TextField(
+        contextMenuBuilder: auralisTextContextMenu,
         controller: _claim,
         enabled: !disabled,
         obscureText: true,
