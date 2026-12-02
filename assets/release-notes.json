@@ -1,6 +1,13 @@
 {
-  "current": "0.1.339",
+  "current": "0.1.340",
   "releases": [
+    {
+      "version": "0.1.340",
+      "changes": [
+        "Reuse translations already embedded in a song and only send lyric lines that still need a translation.",
+        "Keep the embedded translation when reopening a song updated on Telegram."
+      ]
+    },
     {
       "version": "0.1.339",
       "changes": [
