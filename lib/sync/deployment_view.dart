@@ -245,6 +245,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextField(
+      contextMenuBuilder: auralisTextContextMenu,
       key: ValueKey('deploy-$key'),
       controller: _fields[key],
       enabled: !_busy,
