@@ -94,7 +94,7 @@ void main() {
     expect(preload['limit'], next.size ~/ 12);
 
     await fixture.proxy.stop(keepPreload: true);
-    final uri = await fixture.proxy.uri(next);
+    final uri = await fixture.proxy.uri(next, warmStart: true);
     expect(await fixture.read(uri, 0, 1023), _VideoRanges.bytes(0, 1024));
     expect(fixture.downloads, hasLength(1));
     final end = preload['limit'] as int;
@@ -106,6 +106,89 @@ void main() {
     expect(fixture.downloads.last['offset'], end);
     expect(fixture.downloads.last['limit'], 8);
     expect(fixture.downloads.last['priority'], 32);
+  });
+
+  test(
+    'episode handoff starts a missing download before the first player read',
+    () async {
+      final fixture = await _VideoRanges.create();
+      await fixture.proxy.uri(_episode(1));
+      final next = _episode(2);
+      final downloading = Completer<void>();
+      fixture.override = (json) {
+        if (json['file_id'] == next.fileId &&
+            json['@type'] == 'downloadFile' &&
+            !downloading.isCompleted) {
+          downloading.complete();
+          return Future.value({});
+        }
+        return null;
+      };
+      final uri = await fixture.proxy.uri(next, warmStart: true);
+      await downloading.future.timeout(const Duration(seconds: 2));
+      expect(fixture.downloads.single['offset'], 0);
+      expect(fixture.downloads.single['priority'], 32);
+
+      var checkedWhileWaiting = false;
+      fixture.override = (json) {
+        if (json['file_id'] == next.fileId &&
+            json['@type'] == 'getFileDownloadedPrefixSize' &&
+            !checkedWhileWaiting) {
+          checkedWhileWaiting = true;
+          fixture.available[next.fileId!] = const ByteRange(0, 1023);
+          return Future.value({'size': 0});
+        }
+        return null;
+      };
+      expect(await fixture.read(uri, 0, 1023), _VideoRanges.bytes(0, 1024));
+      expect(checkedWhileWaiting, isTrue);
+      expect(fixture.downloads, hasLength(1));
+    },
+  );
+
+  test('an early decoder seek replaces the episode startup range', () async {
+    final fixture = await _VideoRanges.create();
+    final next = _episode(2);
+    final downloading = Completer<void>();
+    fixture.override = (json) {
+      if (json['@type'] == 'downloadFile' && !downloading.isCompleted) {
+        downloading.complete();
+      }
+      return null;
+    };
+    final uri = await fixture.proxy.uri(next, warmStart: true);
+    await downloading.future.timeout(const Duration(seconds: 2));
+    final start = next.size - 1024;
+    expect(
+      await fixture.read(uri, start, next.size - 1),
+      _VideoRanges.bytes(start, 1024),
+    );
+    expect(fixture.downloads.map((call) => call['offset']), [0, start]);
+  });
+
+  test('opening bytes can play before Telegram acknowledges startup', () async {
+    final fixture = await _VideoRanges.create();
+    final next = _episode(2);
+    final started = Completer<void>(), acknowledged = Completer<Json>();
+    fixture.override = (json) {
+      if (json['@type'] == 'downloadFile' && !started.isCompleted) {
+        started.complete();
+        return acknowledged.future;
+      }
+      return null;
+    };
+    final uri = await fixture.proxy.uri(next, warmStart: true);
+    try {
+      await started.future.timeout(const Duration(seconds: 2));
+      fixture.available[next.fileId!] = const ByteRange(0, 1023);
+      expect(
+        await fixture.read(uri, 0, 1023).timeout(const Duration(seconds: 2)),
+        _VideoRanges.bytes(0, 1024),
+      );
+      expect(fixture.downloads, hasLength(1));
+    } finally {
+      acknowledged.complete({});
+    }
   });
 
   test('video streaming checks a downloaded prefix once per range', () async {
