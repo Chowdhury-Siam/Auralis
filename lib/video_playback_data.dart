@@ -321,7 +321,6 @@ enum VideoControl {
   lock('Lock controls'),
   orientation('Orientation'),
   speed('Playback speed'),
-  chapters('Chapters and bookmarks'),
   queue('Now playing queue'),
   zoom('Video size and zoom'),
   screenshot('Save video frame'),
@@ -352,13 +351,11 @@ enum VideoControlZone {
       VideoControl.lock,
       VideoControl.orientation,
       VideoControl.speed,
-      VideoControl.chapters,
     ],
     [
       VideoControl.lock,
       VideoControl.orientation,
       VideoControl.speed,
-      VideoControl.chapters,
     ],
   ),
   bottomEnd(
