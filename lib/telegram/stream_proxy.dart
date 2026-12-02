@@ -66,6 +66,8 @@ class TelegramStreamProxy {
   int _preloadSize = 0, _preloadLimit = 0, _preloadGeneration = 0;
   bool _preloadPaused = false;
   Future<void>? _preloadWork;
+  String? _warmingVideoKey;
+  Future<ByteRange?>? _startupDownload;
   final _errors = StreamController<String>.broadcast();
   Stream<String> get errors => _errors.stream;
   final _expired = StreamController<Track>.broadcast();
@@ -79,7 +81,7 @@ class TelegramStreamProxy {
   bool isStreaming(int fileId) =>
       _tracks.values.any((track) => track.fileId == fileId);
 
-  Future<Uri> uri(Track track) async {
+  Future<Uri> uri(Track track, {bool warmStart = false}) async {
     if (track.fileId == null || track.size <= 0) {
       throw StateError(
         'Telegram file size is unavailable. Refresh the Library.',
@@ -114,7 +116,34 @@ class TelegramStreamProxy {
     _tracks.clear();
     _tracks[key] = track;
     _acceptReads = true;
+    if (videoCache case final cache? when warmStart) {
+      _warmingVideoKey = key;
+      unawaited(_warmVideoStart(track, key, cache));
+    }
     return Uri.parse('http://127.0.0.1:${_server!.port}/$_token/$key');
+  }
+
+  Future<void> _warmVideoStart(
+    Track track,
+    String sourceKey,
+    VideoStreamCache cache,
+  ) async {
+    try {
+      final id = track.fileId!;
+      final limit = min(_videoWindow, track.size);
+      final offset = await cache.contiguousPrefix(cache.keyFor(track), limit);
+      if (_warmingVideoKey != sourceKey || offset >= limit) return;
+      final downloaded = await _downloaded(id, offset);
+      // Preserve bytes already held by TDLib and let the first GET take over
+      // if it arrived while we were checking the cache.
+      if (_warmingVideoKey != sourceKey || downloaded > 0) return;
+      _startupDownload = _download(id, offset, limit - offset).then<ByteRange?>(
+        (_) => ByteRange(offset, limit - 1),
+        onError: (Object _) => null,
+      );
+    } catch (_) {
+      // The foreground reader can still open the file.
+    }
   }
 
   /// TDLib takes a byte budget. Use the average bitrate for ten seconds,
@@ -296,6 +325,9 @@ class TelegramStreamProxy {
     }
 
     final fileId = track.fileId!;
+    final startupDownload = _startupDownload;
+    _startupDownload = null;
+    _warmingVideoKey = null;
     // A seek owns the new download offset immediately. An abandoned socket or
     // pending cache read from an old range must never hold up the new request.
     final previous = _ranges[fileId];
@@ -356,7 +388,9 @@ class TelegramStreamProxy {
       if (cache == null) {
         await current(_download(fileId, range.start, range.length));
       }
-      var offset = range.start, downloadEnd = range.start;
+      var offset = range.start;
+      var pendingStartup = startupDownload;
+      var downloadStart = offset, downloadEnd = offset;
       var availableEnd = range.start;
       var retried = false;
       var deadline = DateTime.now().add(stallTimeout);
@@ -367,6 +401,7 @@ class TelegramStreamProxy {
       Future<void> fillWindow() async {
         final length = min(_videoWindow, range.end - offset + 1);
         await current(_download(fileId, offset, length));
+        downloadStart = offset;
         downloadEnd = offset + length;
       }
 
@@ -425,9 +460,19 @@ class TelegramStreamProxy {
           availableEnd = offset + max(0, downloaded);
         }
         final available = availableEnd - offset;
+        if (available <= 0 && pendingStartup != null) {
+          final startup = await current(pendingStartup);
+          pendingStartup = null;
+          if (startup != null) {
+            downloadStart = startup.start;
+            downloadEnd = startup.end + 1;
+          }
+        }
         if (cache != null &&
-            (available <= 0 && offset >= downloadEnd ||
-                offset < downloadEnd &&
+            (available <= 0 &&
+                    (offset < downloadStart || offset >= downloadEnd) ||
+                offset >= downloadStart &&
+                    offset < downloadEnd &&
                     downloadEnd < range.end + 1 &&
                     downloadEnd - offset <= 512 * 1024)) {
           await fillWindow();
@@ -597,6 +642,8 @@ class TelegramStreamProxy {
   }
 
   void _cancelRanges() {
+    _warmingVideoKey = null;
+    _startupDownload = null;
     for (final cancelled in _ranges.values) {
       if (!cancelled.isCompleted) cancelled.complete();
     }
