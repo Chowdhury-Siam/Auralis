@@ -151,6 +151,10 @@ void main() {
         expect(volumeResets, 1);
         await tapVisible(tester, find.text('Done'));
         await tapVisible(tester, find.text('Player control layout'));
+        expect(
+          find.widgetWithText(FilterChip, 'Chapters and bookmarks'),
+          findsNothing,
+        );
         await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Portrait'));
         await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Top left'));
         final control = find.widgetWithText(FilterChip, 'Playback speed');
