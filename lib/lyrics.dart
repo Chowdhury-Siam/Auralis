@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'storage.dart';
 import 'lyrics_translation.dart';
+import 'lyric_translation_plan.dart';
 import 'translation_usage.dart';
 import 'deepl_api.dart';
 import 'media_cache.dart';
@@ -28,12 +29,16 @@ class Lyrics {
     this.online = false,
     this.embedded = false,
     this.imported = false,
+    this.edited = false,
     this.provider,
   });
   final String plain;
   final String? provider;
   final List<LyricLine> lines;
-  final bool instrumental, online, embedded, imported;
+  final bool instrumental, online, embedded, imported, edited;
+
+  static const _editMarker = '[auralis:edited]';
+  String get editedTagText => '$_editMarker\n$timestampedText';
 
   String get timestampedText => lines.isEmpty
       ? plain
@@ -95,6 +100,10 @@ class Lyrics {
       throw const FormatException('Lyrics are too long.');
     }
     final rows = text.split(RegExp(r'\r?\n'));
+    final edited =
+        (embedded || imported) &&
+        rows.first.trim().replaceFirst('\uFEFF', '') == _editMarker;
+    if (edited) rows.removeAt(0);
     if (rows.length > 2000) {
       throw const FormatException('Too many lyric lines.');
     }
@@ -145,16 +154,20 @@ class Lyrics {
               .join('\n')
               .trim()
         : grouped.map((line) => line.text).join('\n');
-    return Lyrics(
+    final result = Lyrics(
       (plain?.trim().isNotEmpty ?? false) ? plain!.trim() : fallback,
       grouped,
       provider: provider,
       online: online,
       embedded: embedded,
       imported: imported,
+      edited: edited,
       instrumental: instrumental,
     );
+    return embedded || imported ? result.cleanSyncedTranslations() : result;
   }
+
+  Lyrics cleanSyncedTranslations() => cleanSyncedLyricTranslations(this);
 
   int activeAt(Duration position) {
     var low = 0, high = lines.length;
@@ -331,7 +344,7 @@ class LyricsRepository extends ChangeNotifier {
     result ??= await find(track);
     if (!active() || _closed || result == null) return null;
     if (preferences?.automaticTranslation != false &&
-        LyricsTranslator.supports(
+        LyricsTranslator.supportsAutomatic(
           result,
           direction:
               preferences?.translationDirection ??
@@ -397,7 +410,8 @@ class LyricsRepository extends ChangeNotifier {
         online: data['online'] == true,
         embedded: data['embedded'] == true,
         imported: data['imported'] == true,
-      );
+        edited: data['edited'] == true,
+      ).cleanSyncedTranslations();
       if (data['addedTranslation'] case final String text) {
         // Bad optional translation data must not invalidate original lyrics.
         try {
@@ -439,6 +453,7 @@ class LyricsRepository extends ChangeNotifier {
           'online': value.online,
           'embedded': value.embedded,
           'imported': value.imported,
+          if (value.edited) 'edited': true,
           if (_addedTranslations[_addedTranslationKey(track, value)]
               case final added?)
             'addedTranslation': added.text,
@@ -613,19 +628,20 @@ class LyricsRepository extends ChangeNotifier {
           'A song title and artist are needed for lookup.',
         );
       }
-      final order = preferences == null
-          ? [LyricsSource.lrclib, LyricsSource.lyricsOvh]
-          : [
-              preferences!.lyricsFirst,
-              if (preferences!.lyricsFallback != null)
-                preferences!.lyricsFallback!,
-            ];
+      final fallback = preferences?.lyricsFallback;
+      final order = {
+        preferences?.lyricsFirst ?? LyricsSource.lrclib,
+        if (preferences == null) LyricsSource.lyricsOvh,
+        ?fallback,
+        if (fallback != null) LyricsSource.japaneseCatalogs,
+      };
       for (final lookup in [
         for (final source in order)
-          if (source == LyricsSource.lrclib)
-            ...providers.take(2)
-          else
-            providers[2],
+          ...switch (source) {
+            LyricsSource.lrclib => providers.take(2),
+            LyricsSource.lyricsOvh => [providers[2]],
+            LyricsSource.japaneseCatalogs => [() => _findInCatalogs(track)],
+          },
       ]) {
         if (!current()) return superseded();
         Lyrics? result;
@@ -653,6 +669,119 @@ class LyricsRepository extends ChangeNotifier {
     } finally {
       if (identical(_pending[key], requestId)) _pending.remove(key);
     }
+  }
+
+  Future<Lyrics?> _findInCatalogs(Track track) async {
+    final duration = track.duration.inSeconds;
+    final json = await _fetch(
+      Uri.https('api.liriqo-alfarrizi.my.id', '/v1/lyrics', {
+        'title': track.title.trim(),
+        'artist': track.artist.trim(),
+        if (duration > 0 && duration <= 3600) 'duration': '$duration',
+        'fast': '1',
+      }),
+    );
+    if (json == null) return null;
+    if (json is! Map || json['error'] != null) {
+      throw const FormatException('Invalid Japanese catalog response.');
+    }
+    final metadata = json['metadata'] is Map
+        ? json['metadata'] as Map
+        : const {};
+    final tracks = json['tracks'];
+    final candidates = [
+      if (json['primary'] case final Map primary) primary,
+      if (tracks is List) ...tracks.take(12).whereType<Map>(),
+    ];
+    final expectedTitle = _catalogTitle(track.title);
+    final expectedArtists = _catalogArtists(track.artist).toSet();
+    Lyrics? plain;
+    for (final candidate in candidates) {
+      final title = candidate['title'] ?? metadata['title'];
+      final artist = candidate['artist'] ?? metadata['artist'];
+      if (title is! String ||
+          artist is! String ||
+          _catalogTitle(title) != expectedTitle ||
+          !_catalogArtists(artist).any(expectedArtists.contains)) {
+        continue;
+      }
+      final seconds = _catalogSeconds(
+        candidate['duration'] ?? metadata['duration'],
+      );
+      if (duration > 0 && seconds != null && (seconds - duration).abs() > 5) {
+        continue;
+      }
+      try {
+        final lyrics = _catalogLyrics(candidate);
+        if (lyrics?.lines.isNotEmpty == true) return lyrics;
+        plain ??= lyrics;
+      } on FormatException {
+        // A malformed candidate must not hide the other catalogs' results.
+      }
+    }
+    return plain;
+  }
+
+  static String _catalogTitle(String title) => _matchText(
+    title.replaceFirst(
+      RegExp(r'\s*[\(（\[]?\s*\b(?:feat|ft)\.?\s+.*$', caseSensitive: false),
+      '',
+    ),
+  );
+
+  static Iterable<String> _catalogArtists(String artist) => artist
+      .split(RegExp(r'[,、;]|\s+\b(?:feat|ft)\.?\s+', caseSensitive: false))
+      .map(_matchText)
+      .where((name) => name.isNotEmpty);
+
+  static num? _catalogSeconds(Object? value) {
+    if (value is num && value.isFinite && value > 0) return value;
+    if (value is! String) return null;
+    final match = RegExp(r'^(\d{1,3}):(\d{2})$').firstMatch(value);
+    if (match == null || int.parse(match[2]!) >= 60) return null;
+    return int.parse(match[1]!) * 60 + int.parse(match[2]!);
+  }
+
+  static Lyrics? _catalogLyrics(Map candidate) {
+    final name = candidate['upstreamProvider'];
+    final provider =
+        name is String && name.trim().isNotEmpty && name.length <= 80
+        ? '$name via LiriQo'
+        : 'LiriQo';
+    final plain = candidate['plain'];
+    final timed = candidate['timed'];
+    if (timed is List &&
+        timed.length <= 2000 &&
+        candidate['syncLevel'] != 'plain') {
+      final groups = <int, List<String>>{};
+      for (final row in timed.whereType<Map>()) {
+        final start = row['start'], words = row['text'];
+        if (start is num &&
+            start.isFinite &&
+            start >= 0 &&
+            start <= 86400000 &&
+            words is String) {
+          groups.putIfAbsent(start.round(), () => []).add(words.trim());
+        }
+      }
+      final times = groups.keys.toList()..sort();
+      final lines = [
+        for (final time in times)
+          LyricLine(Duration(milliseconds: time), groups[time]!.join('\n')),
+      ];
+      final text = lines.map((line) => line.text).join('\n').trim();
+      if (text.isNotEmpty && text.length <= Lyrics.maxFileBytes) {
+        return Lyrics(text, lines, online: true, provider: provider);
+      }
+    }
+    final lrc = candidate['lrc'];
+    final result = Lyrics.parse(
+      lrc is String ? lrc : '',
+      plain: plain is String ? plain : null,
+      online: true,
+      provider: provider,
+    );
+    return result.plain.trim().isEmpty ? null : result;
   }
 
   Future<dynamic> _fetch(Uri uri) async {
