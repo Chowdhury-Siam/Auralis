@@ -67,60 +67,67 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
             }
           }
 
-          return AuralisDialog(
-            title: const Text('Add DeepL API Free key'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  autofocus: true,
-                  enabled: !saving,
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Account label',
-                    hintText: 'For example, Personal',
-                  ),
-                  onChanged: (value) => label = value,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  enabled: !saving,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  textInputAction: TextInputAction.done,
-                  decoration: const InputDecoration(labelText: 'API Free key'),
-                  onChanged: (value) => key = value,
-                  onSubmitted: (_) => unawaited(add()),
-                ),
-                if (saving) ...[
-                  const SizedBox(height: 12),
-                  const LinearProgressIndicator(
-                    semanticsLabel: 'Verifying the DeepL key',
-                  ),
-                ],
-                if (error != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+          return PopScope<void>(
+            canPop: !saving,
+            child: AuralisDialog(
+              title: const Text('Add DeepL API Free key'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
+                    autofocus: true,
+                    enabled: !saving,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Account label',
+                      hintText: 'For example, Personal',
                     ),
+                    onChanged: (value) => label = value,
                   ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
+                    enabled: !saving,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    textInputAction: TextInputAction.done,
+                    decoration: const InputDecoration(
+                      labelText: 'API Free key',
+                    ),
+                    onChanged: (value) => key = value,
+                    onSubmitted: (_) => unawaited(add()),
+                  ),
+                  if (saving) ...[
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(
+                      semanticsLabel: 'Verifying the DeepL key',
+                    ),
+                  ],
+                  if (error != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ],
                 ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: saving ? null : add,
+                  child: const Text('Save key'),
+                ),
               ],
             ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: saving ? null : add,
-                child: const Text('Save key'),
-              ),
-            ],
           );
         },
       );
