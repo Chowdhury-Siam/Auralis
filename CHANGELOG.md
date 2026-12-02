@@ -1,5 +1,12 @@
 # Auralis changes
 
+## 0.1.325
+
+- Reuse Music Library sort and search results and merge overlapping refreshes for the same Telegram channels.
+- Reuse video edition lists and timeline markers, and reduce repeated text layout in synchronized lyrics.
+- Reduce Spectrum and Visualizer waveform processing and reuse native capture buffers on Android and Windows.
+- Run independent startup tasks together and move large cached translation decoding off the UI isolate.
+
 ## 0.1.324
 
 - Give dropdowns and choice dialogs compact individual cards with an accent and checkmark for the current selection.
