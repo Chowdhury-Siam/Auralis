@@ -82,6 +82,45 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test(
+    'same-selection refreshes share their in-flight Telegram pages',
+    () async {
+      settings.selectedChannels = [const MusicChat(-1, 'One')];
+      final fallback = td.onRequest!;
+      final release = Completer<Json>();
+      final started = Completer<void>();
+      td.onRequest = (request) {
+        if (request['@type'] == 'searchChatMessages' &&
+            request['filter']['@type'] == 'searchMessagesFilterAudio' &&
+            !started.isCompleted) {
+          started.complete();
+          return release.future;
+        }
+        return fallback(request);
+      };
+      final first = library.refresh();
+      await started.future;
+      final duplicate = library.refresh();
+      expect(duplicate, same(first));
+      release.complete({
+        'messages': [message(-1, 1)],
+        'next_from_message_id': 0,
+      });
+      await duplicate;
+      expect(library.tracks.single.id, '-1:1');
+      final pages = td.requests.where(
+        (request) => request['@type'] == 'searchChatMessages',
+      );
+      expect(pages, hasLength(2));
+      await library.refresh();
+      expect(
+        pages,
+        hasLength(4),
+        reason: 'Pull to refresh still starts a new scan.',
+      );
+    },
+  );
+
   test('selected channels combine every audio/document page, deduplicate and persist', () async {
     final fallback = td.onRequest!;
     td.onRequest = (r) async {
@@ -298,7 +337,10 @@ void main() {
     final fallback = td.onRequest!;
     td.onRequest = (r) async {
       if (r['@type'] == 'searchChatMessages' && r['chat_id'] == -1) {
-        return {'messages': [message(-1, 9)], 'next_from_message_id': 0};
+        return {
+          'messages': [message(-1, 9)],
+          'next_from_message_id': 0,
+        };
       }
       return fallback(r);
     };
@@ -319,7 +361,10 @@ void main() {
     final fallback = td.onRequest!;
     td.onRequest = (r) async {
       if (r['@type'] == 'searchChatMessages' && r['chat_id'] == -1) {
-        return {'messages': [message(-1, 9)], 'next_from_message_id': 0};
+        return {
+          'messages': [message(-1, 9)],
+          'next_from_message_id': 0,
+        };
       }
       return fallback(r);
     };
