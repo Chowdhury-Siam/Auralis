@@ -247,7 +247,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         _translation == null &&
         !_translating &&
         !_loading &&
-        LyricsTranslator.supports(
+        LyricsTranslator.supportsAutomatic(
           _lyrics!,
           direction: widget.player.settings.translationDirection,
         )) {
@@ -1231,7 +1231,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 480),
                 child: const Text(
-                  'Missing embedded lyrics are looked up automatically using LRCLIB and lyrics.ovh. Only song title, artist and duration are sent. You can retry, import a file or paste lyrics.',
+                  'Online lookup uses your selected lyric sources, including Japanese catalogs through LiriQo when fallback is enabled. Only the song title, artist and duration are sent. You can retry, import a file or paste lyrics.',
                   textAlign: TextAlign.center,
                 ),
               ),
