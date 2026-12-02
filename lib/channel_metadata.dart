@@ -165,8 +165,10 @@ String cleanChannelTitle(String value) {
 }
 
 class ChannelTitleMatcher {
-  static double score(String channel, ChannelTitle item) {
-    final query = cleanChannelTitle(channel);
+  static double score(String channel, ChannelTitle item) =>
+      _score(cleanChannelTitle(channel), item);
+
+  static double _score(String query, ChannelTitle item) {
     if (query.isEmpty) return 0;
     var best = 0.0;
     for (final alias in [item.title, ...item.aliases]) {
@@ -222,15 +224,20 @@ class ChannelTitleMatcher {
   }
 
   static List<ChannelTitle> ranked(String query, Iterable<ChannelTitle> items) {
-    final rows = {for (final item in items) item.key: item}.values.toList();
-    rows.sort((a, b) => score(query, b).compareTo(score(query, a)));
-    return rows;
+    final cleaned = cleanChannelTitle(query);
+    final distinct = {for (final item in items) item.key: item};
+    final rows = [
+      for (final item in distinct.values) (item, _score(cleaned, item)),
+    ]..sort((a, b) => b.$2.compareTo(a.$2));
+    return [for (final row in rows) row.$1];
   }
 
   static ChannelTitle? confident(String query, List<ChannelTitle> rows) {
-    if (rows.isEmpty || score(query, rows.first) < .9) return null;
-    if (rows.length > 1 &&
-        score(query, rows.first) - score(query, rows[1]) < .12) {
+    if (rows.isEmpty) return null;
+    final cleaned = cleanChannelTitle(query);
+    final first = _score(cleaned, rows.first);
+    if (first < .9) return null;
+    if (rows.length > 1 && first - _score(cleaned, rows[1]) < .12) {
       return null;
     }
     return rows.first;
@@ -277,6 +284,8 @@ class ChannelMetadataRepository {
   final _identifying = <(int, String), Future<MetadataMatch>>{};
   final _searching = <String, Future<List<ChannelTitle>>>{};
   final _images = <String, Future<File?>>{};
+  File? _pendingImageTrim;
+  bool _trimmingImages = false;
   final _animeEditions = <int, Future<AnimeEditions?>>{};
   final _revisions = <int, int>{};
   final _blocked = <String, DateTime>{};
@@ -410,6 +419,7 @@ class ChannelMetadataRepository {
     }
     final items = <ChannelTitle>[];
     var successes = 0;
+    List<ChannelTitle>? confidentRanking;
     for (final provider in [
       if (kind == MetadataKind.any || kind == MetadataKind.anime) _anime,
       if (kind == MetadataKind.any || kind == MetadataKind.series) _series,
@@ -424,13 +434,12 @@ class ChannelMetadataRepository {
       // AniList is authoritative for a confident anime match.
       if (kind == MetadataKind.any &&
           items.isNotEmpty &&
-          items.first.provider == 'AniList' &&
-          ChannelTitleMatcher.confident(
-                query,
-                ChannelTitleMatcher.ranked(query, items),
-              ) !=
-              null) {
-        break;
+          items.first.provider == 'AniList') {
+        final ranked = ChannelTitleMatcher.ranked(query, items);
+        if (ChannelTitleMatcher.confident(query, ranked) != null) {
+          confidentRanking = ranked;
+          break;
+        }
       }
     }
     if (successes == 0) {
@@ -443,7 +452,7 @@ class ChannelMetadataRepository {
         'Metadata services are unavailable. Try again later.',
       );
     }
-    final ranked = ChannelTitleMatcher.ranked(query, items);
+    final ranked = confidentRanking ?? ChannelTitleMatcher.ranked(query, items);
     await _write(key, {
       'at': _now().toIso8601String(),
       'rows': [for (final row in ranked) row.toJson()],
@@ -797,7 +806,8 @@ class ChannelMetadataRepository {
   Future<File?> _image(String url) async {
     try {
       final file = File('${directory.path}/images/${_hash(url)}.img');
-      if (await file.exists() && await file.length() > 0) return file;
+      final info = await file.stat();
+      if (info.type == FileSystemEntityType.file && info.size > 0) return file;
       final uri = Uri.parse(url);
       if (_closed || uri.scheme != 'https' || uri.host.isEmpty) return null;
       final request = await _client
@@ -821,10 +831,25 @@ class ChannelMetadataRepository {
       final temp = File('${file.path}.tmp');
       await temp.writeAsBytes(bytes.takeBytes());
       await temp.rename(file.path);
-      unawaited(_trimImages(file));
+      _pendingImageTrim = file;
+      if (!_trimmingImages) unawaited(_trimDownloadedImages());
       return file;
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<void> _trimDownloadedImages() async {
+    _trimmingImages = true;
+    try {
+      while (true) {
+        final keep = _pendingImageTrim;
+        if (keep == null) break;
+        _pendingImageTrim = null;
+        await _trimImages(keep);
+      }
+    } finally {
+      _trimmingImages = false;
     }
   }
 
@@ -841,7 +866,9 @@ class ChannelMetadataRepository {
       var count = files.length;
       for (final file in files) {
         if (bytes <= 100 * 1024 * 1024 && count <= 120) break;
-        if (file.path == keep.path) continue;
+        if (file.path == keep.path || file.path == _pendingImageTrim?.path) {
+          continue;
+        }
         await file.delete();
         bytes -= stats[file]!.size;
         count--;
