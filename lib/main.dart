@@ -13,6 +13,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'app_popups.dart';
 import 'app.dart';
 import 'channel_metadata.dart';
 import 'app_theme.dart';
@@ -262,6 +263,7 @@ Future<void> main() async {
                     : 'Auralis could not start.\n\nClose any other Auralis window. '
                           'If this persists, extract the complete Windows bundle, including libmpv-2.dll and the data folder. '
                           'Check that your application data folder is writable.\n\nSee README.md for setup instructions.',
+                contextMenuBuilder: auralisTextContextMenu,
               ),
             ),
           ),
