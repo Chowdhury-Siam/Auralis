@@ -119,6 +119,7 @@ class PhoneNumberInput extends StatelessWidget {
       ),
       const SizedBox(height: 12),
       TextField(
+        contextMenuBuilder: auralisTextContextMenu,
         key: const ValueKey('login-phone'),
         controller: controller,
         enabled: enabled,
@@ -182,18 +183,22 @@ class _CountryPickerState extends State<_CountryPicker> {
     final visible = _countries
         ?.where((country) => country.matches(_search.text))
         .toList();
+    Widget choice(PhoneCountry country) => AuralisChoiceTile(
+      key: ValueKey('country-${country.iso}-${country.callingCode}'),
+      title: Text(country.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text('${country.iso} · +${country.callingCode}'),
+      selected:
+          widget.selected?.iso == country.iso &&
+          widget.selected?.callingCode == country.callingCode,
+      onTap: () => Navigator.pop(context, country),
+    );
     return AuralisDialog(
       width: 420,
       scrollable: false,
       title: AuralisDialogTitle(
         'Choose country code',
-        actions: [
-          IconButton(
-            tooltip: 'Close country picker',
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close_rounded),
-          ),
-        ],
+        leading: const AuralisDialogIcon(Icons.public_rounded),
+        actions: const [AuralisDialogClose(tooltip: 'Close country picker')],
       ),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 440),
@@ -205,6 +210,7 @@ class _CountryPickerState extends State<_CountryPicker> {
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: TextField(
+                  contextMenuBuilder: auralisTextContextMenu,
                   key: const ValueKey('country-search'),
                   controller: _search,
                   autocorrect: false,
@@ -245,27 +251,16 @@ class _CountryPickerState extends State<_CountryPicker> {
                   child: Text('No matching country.'),
                 ),
               )
+            else if (visible.length <= 6)
+              SliverToBoxAdapter(
+                child: Column(
+                  children: [for (final country in visible) choice(country)],
+                ),
+              )
             else
               SliverList.builder(
                 itemCount: visible.length,
-                itemBuilder: (context, index) {
-                  final country = visible[index];
-                  return AuralisChoiceTile(
-                    key: ValueKey(
-                      'country-${country.iso}-${country.callingCode}',
-                    ),
-                    title: Text(
-                      country.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text('${country.iso} · +${country.callingCode}'),
-                    selected:
-                        widget.selected?.iso == country.iso &&
-                        widget.selected?.callingCode == country.callingCode,
-                    onTap: () => Navigator.pop(context, country),
-                  );
-                },
+                itemBuilder: (context, index) => choice(visible[index]),
               ),
           ],
         ),
