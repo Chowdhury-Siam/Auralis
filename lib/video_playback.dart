@@ -818,12 +818,21 @@ class _VideoPlaybackState extends State<VideoPlayback>
       }
       final track = source.telegram;
       final local = offline ?? source.uri;
+      final start = position ?? savedPosition;
       if (local != null) await widget.proxy.stop();
-      final uri = local ?? await widget.proxy.uri(track!);
+      final uri =
+          local ??
+          await widget.proxy.uri(
+            track!,
+            warmStart:
+                switchingEpisode &&
+                play &&
+                !_appInBackground &&
+                (start ?? Duration.zero) == Duration.zero,
+          );
       if (!_canPlay || _error != null) return;
       if (play) await _takeAudioFocus();
       if (!_canPlay) return;
-      final start = position ?? savedPosition;
       // Manual track IDs (including Off) belong to the previous video only.
       await _player!.setAudioTrack(mpv.AudioTrack.auto());
       await _player!.setSubtitleTrack(mpv.SubtitleTrack.auto());
