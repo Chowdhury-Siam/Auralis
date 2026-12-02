@@ -239,6 +239,7 @@ class _VideoOption<T> {
     this.icon, {
     this.detail,
     this.selected,
+    this.drawerShortcut = false,
   });
 
   final T value;
@@ -246,6 +247,7 @@ class _VideoOption<T> {
   final IconData icon;
   final String? detail;
   final bool? selected;
+  final bool drawerShortcut;
 
   Widget row(ValueChanged<T> select) => _VideoMenuRow(
     label: label,
