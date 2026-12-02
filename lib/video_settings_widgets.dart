@@ -1,10 +1,8 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
-/// Video-only dialog surface. Long forms and their heading scroll together,
-/// while actions remain reachable above a phone keyboard.
-class VideoSettingsDialog extends StatefulWidget {
+import 'app_popups.dart';
+
+class VideoSettingsDialog extends StatelessWidget {
   const VideoSettingsDialog({
     super.key,
     required this.title,
@@ -12,7 +10,7 @@ class VideoSettingsDialog extends StatefulWidget {
     required this.content,
     this.description,
     this.actions = const [],
-    this.width = 640,
+    this.width = 560,
   });
 
   final String title;
@@ -23,122 +21,18 @@ class VideoSettingsDialog extends StatefulWidget {
   final double width;
 
   @override
-  State<VideoSettingsDialog> createState() => _VideoSettingsDialogState();
-}
-
-class _VideoSettingsDialogState extends State<VideoSettingsDialog> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final title = widget.title, description = widget.description;
-    final icon = widget.icon, content = widget.content;
-    final actions = widget.actions, width = widget.width;
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final media = MediaQuery.of(context);
-    final available = math.max(
-      80.0,
-      media.size.height -
-          media.viewInsets.vertical -
-          media.padding.vertical -
-          32,
-    );
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      backgroundColor: colors.surfaceContainer,
-      surfaceTintColor: Colors.transparent,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(28),
-        side: BorderSide(color: colors.outlineVariant.withValues(alpha: .45)),
-      ),
-      constraints: BoxConstraints(maxWidth: width, maxHeight: available),
-      child: SizedBox(
-        width: width,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Flexible(
-              child: Scrollbar(
-                controller: _scroll,
-                thumbVisibility: true,
-                radius: const Radius.circular(8),
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  key: ValueKey('video-settings-dialog-$title'),
-                  primary: false,
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          VideoSettingsIcon(icon: icon),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Semantics(
-                                  header: true,
-                                  child: Text(
-                                    title,
-                                    style: theme.textTheme.titleLarge?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                if (description != null) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    description,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: colors.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Close settings dialog',
-                            onPressed: () => Navigator.pop(context),
-                            icon: const Icon(Icons.close_rounded, size: 20),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-                      content,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            if (actions.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                child: OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  spacing: 8,
-                  overflowSpacing: 8,
-                  children: actions,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AuralisDialog(
+    title: AuralisDialogTitle(
+      title,
+      leading: AuralisDialogIcon(icon),
+      actions: const [AuralisDialogClose(tooltip: 'Close settings dialog')],
+    ),
+    description: description == null ? null : Text(description!),
+    content: content,
+    actions: actions,
+    width: width,
+    scrollKey: ValueKey('video-settings-dialog-$title'),
+  );
 }
 
 class VideoSettingsIcon extends StatelessWidget {
