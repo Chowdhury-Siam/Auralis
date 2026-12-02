@@ -25,7 +25,7 @@ DialogThemeData auralisDialogTheme(ColorScheme colors) => DialogThemeData(
   backgroundColor: colors.surfaceContainerHigh,
   surfaceTintColor: Colors.transparent,
   shadowColor: colors.shadow.withValues(alpha: .34),
-  barrierColor: colors.scrim.withValues(alpha: .64),
+  barrierColor: colors.scrim.withValues(alpha: .54),
   elevation: 6,
   insetPadding: const EdgeInsets.all(20),
   constraints: const BoxConstraints(maxWidth: 560),
