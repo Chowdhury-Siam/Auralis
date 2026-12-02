@@ -23,8 +23,13 @@ class MusicVisualizerCapture {
   int _generation = 0, _fps = 30;
 
   void setActive(bool active, {int fps = 30}) {
-    if (_disposed || (_desired == active && _fps == fps)) return;
-    _fps = fps.clamp(20, 60);
+    final nextFps = fps.clamp(20, 60);
+    if (_disposed || (_desired == active && _fps == nextFps)) return;
+    _fps = nextFps;
+    if (_desired == active) {
+      if (_timer != null) _scheduleReads(_generation);
+      return;
+    }
     _desired = active;
     final generation = ++_generation;
     _timer?.cancel();
@@ -38,10 +43,7 @@ class MusicVisualizerCapture {
           await _channel.invokeMethod<void>('stop');
           return;
         }
-        _timer = Timer.periodic(
-          Duration(microseconds: (1000000 / _fps).ceil()),
-          (_) => unawaited(_read(generation)),
-        );
+        _scheduleReads(generation);
       } catch (error) {
         if (!_disposed && generation == _generation) {
           _desired = false;
@@ -53,6 +55,14 @@ class MusicVisualizerCapture {
         }
       }
     });
+  }
+
+  void _scheduleReads(int generation) {
+    _timer?.cancel();
+    _timer = Timer.periodic(
+      Duration(microseconds: (1000000 / _fps).ceil()),
+      (_) => unawaited(_read(generation)),
+    );
   }
 
   Future<void> _read(int generation) async {
