@@ -1,6 +1,26 @@
 {
-  "current": "0.1.340",
+  "current": "0.1.343",
   "releases": [
+    {
+      "version": "0.1.343",
+      "changes": [
+        "Skip automatic translation when reopening an audio file edited by Auralis.",
+        "Clean up duplicate English translations already saved at the same timestamp."
+      ]
+    },
+    {
+      "version": "0.1.342",
+      "changes": [
+        "Open the current Video Library poster in a larger, uncropped preview by clicking or tapping it."
+      ]
+    },
+    {
+      "version": "0.1.341",
+      "changes": [
+        "Reduce bright flashes across all Visualizer presets and Spectrum styles while preserving darker detail.",
+        "Look up missing lyrics in more Japanese catalogs and keep available line timing and source attribution."
+      ]
+    },
     {
       "version": "0.1.340",
       "changes": [
