@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.340
+
+- Reuse translations already embedded in a song and only send lyric lines that still need a translation.
+- Keep the embedded translation when reopening a song updated on Telegram.
+
 ## 0.1.339
 
 - Unify app dialogs with centered layouts, artwork-themed surfaces and shared motion across Music and Video.
