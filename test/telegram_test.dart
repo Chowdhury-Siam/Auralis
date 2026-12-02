@@ -125,12 +125,15 @@ void main() {
           (offset, count) async => tagged.sublist(offset, offset + count),
           tagged.length,
         ),
-        lyrics.timestampedText,
+        lyrics.editedTagText,
       );
       final updated = await service.replaceSongMedia(track, prepared);
       expect(updated.id, track.id);
       expect(updated.fileId, 8);
-      expect(td.requests.where((r) => r['@type'] == 'downloadFile'), hasLength(1));
+      expect(
+        td.requests.where((r) => r['@type'] == 'downloadFile'),
+        hasLength(1),
+      );
       final edit = td.requests.singleWhere(
         (r) => r['@type'] == 'editMessageMedia',
       );
