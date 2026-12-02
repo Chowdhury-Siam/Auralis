@@ -128,6 +128,7 @@ extension _VideoPlaybackTools on _VideoPlaybackState {
       builder: (dialog) => AuralisDialog(
         title: const Text('Name skip segment'),
         content: TextField(
+          contextMenuBuilder: auralisTextContextMenu,
           autofocus: true,
           maxLength: 40,
           onChanged: (value) => label = value.trim(),
