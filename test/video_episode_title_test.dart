@@ -32,6 +32,22 @@ void main() {
           'Frieren Beyond Journeys End - S02E01',
       'Show.2x03.720p.WEB-DL.x264-GROUP.mkv': 'Show - S02E03',
       '葬送のフリーレン 第08話 [1920x1080 HEVC].mkv': '葬送のフリーレン - 08',
+      'Mahouka Koukou no Rettousei-Tsuioku-hen 1080p Dual Audio BDR':
+          'Mahouka Koukou no Rettousei-Tsuioku-hen',
+      '[ToonsHub] Frieren.1080p.Dual.Audio.S02E03.x265.mkv':
+          'Frieren - S02E03',
+      '[Yameii] Show - 09 [CR WEB-DL 720p AAC 2.0 MULTi SUBS] [DUAL].mkv':
+          'Show - 09',
+      'Show - S03E04 480p BDR - The Promised Day.mkv':
+          'Show - S03E04 - The Promised Day',
+      'Show Season 3 Episodes 01-12 360p ENG SUB Batch.mkv':
+          'Show Season 3 Episodes 01-12',
+      'Show Movie 2 (2024) 4K BDMV DTS-HD MA 5.1.mkv':
+          'Show Movie 2 (2024)',
+      'Show - 05 ⟦B-Global WEBRip 1080p AV1⟧ 〔Multi-Subs〕.mkv':
+          'Show - 05',
+      'Show - 06 Dual Sub.mkv': 'Show - 06',
+      'Show - S02E03 720p Audio Sub.mkv': 'Show - S02E03',
     };
     for (final MapEntry(key: original, value: expected) in examples.entries) {
       expect(formatVideoTitle(original), expected, reason: original);
@@ -109,6 +125,10 @@ void main() {
         '86',
         'The 5.1 Experience',
         'Project X264 Origins',
+        'Dual',
+        'Dual Survival',
+        'The Audio Guide',
+        'Sub Rosa',
         'Interlude (Part 2)',
         '映画 [20240112]',
         'Show - 01-02',
