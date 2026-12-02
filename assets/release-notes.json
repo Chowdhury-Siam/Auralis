@@ -1,6 +1,13 @@
 {
-  "current": "0.1.334",
+  "current": "0.1.335",
   "releases": [
+    {
+      "version": "0.1.335",
+      "changes": [
+        "Start eligible next-episode preloads when playback resumes or buffering clears, even if the playback position has not changed.",
+        "Correct the autoplay regression test to use the player's normalized local path."
+      ]
+    },
     {
       "version": "0.1.334",
       "changes": [
