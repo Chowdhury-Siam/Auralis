@@ -123,10 +123,9 @@ void main() {
         await tester.tap(find.byTooltip('Show Playlists'));
         await tester.pumpAndSettle();
         expect(find.byType(MusicPlaylistsView), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('music-playlists-header')),
-          findsOneWidget,
-        );
+        final header = find.byKey(const ValueKey('music-playlists-header'));
+        expect(header, findsOneWidget);
+        expect(tester.getSize(header).height, lessThan(80));
         expect(
           size.width >= 900
               ? find.byType(AppSidebar)
@@ -150,12 +149,6 @@ void main() {
         if (scale == 1) {
           expect(firstCard.height, lessThan(80));
         }
-        expect(
-          tester
-              .getSize(find.byKey(const ValueKey('music-playlists-header')))
-              .height,
-          lessThan(80),
-        );
         await showInOverview(find.text(longName));
         final partial = find.byKey(
           const ValueKey(('music-playlist', longName)),
