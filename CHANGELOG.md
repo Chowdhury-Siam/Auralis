@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.338
+
+- Keep tiny Telegram previews out of the main Now Playing and Lyrics covers, and show available artwork while the app checks for a sharper embedded cover.
+- Fix the Telegram request used to update an existing song post with embedded lyrics.
+
 ## 0.1.337
 
 - Start fetching missing opening bytes during Telegram episode handoff so the decoder can reuse the transfer when it opens the next episode.
