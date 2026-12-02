@@ -371,7 +371,10 @@ class TelegramService extends ChangeNotifier {
 
   static const _minimumCoverEdge = 64;
 
-  Future<_Cover?> _inspectCover(Uint8List bytes, {bool allowTiny = false}) async {
+  Future<_Cover?> _inspectCover(
+    Uint8List bytes, {
+    bool allowTiny = false,
+  }) async {
     if (!isCoverImage(bytes)) return null;
     try {
       final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
@@ -920,7 +923,7 @@ class TelegramService extends ChangeNotifier {
       await writeEmbeddedLyrics(
         source,
         output,
-        lyrics.timestampedText,
+        lyrics.cleanSyncedTranslations().editedTagText,
         name: shortened.isEmpty ? 'Auralis song' : shortened,
       ),
     );
@@ -981,7 +984,9 @@ class TelegramService extends ChangeNotifier {
       throw StateError('The Telegram account changed.');
     }
     if (properties['can_edit_media'] != true) {
-      throw StateError('Telegram does not allow editing the audio in this post.');
+      throw StateError(
+        'Telegram does not allow editing the audio in this post.',
+      );
     }
     final message = await client.request({'@type': 'getMessage', ...ids});
     if (!ready || !identical(client, transport)) {
