@@ -1811,38 +1811,46 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
         fontWeight: FontWeight.w700,
         fontFamily: Theme.of(context).textTheme.bodyLarge?.fontFamily,
       );
-      final changed =
+      final wrapsChanged =
           _width != box.maxWidth ||
           _scaler != scaler ||
-          _height != box.maxHeight ||
           _style != style ||
           _direction != direction;
-      if (changed) {
+      final viewportChanged = _height != box.maxHeight;
+      _height = box.maxHeight;
+      if (wrapsChanged) {
         _width = box.maxWidth;
-        _height = box.maxHeight;
         _scaler = scaler;
         _style = style;
         _direction = direction;
         _heights.clear();
         _offsets.clear();
-        var offset = 0.0;
-        for (final line in widget.lyrics.lines) {
-          final painter = TextPainter(
-            text: TextSpan(
-              text: line.text.isEmpty ? '♪' : line.text,
-              style: style,
-            ),
-            textDirection: direction,
-            textScaler: scaler,
-          )..layout(maxWidth: math.max(1, box.maxWidth - 48));
-          final height = math.max(48.0, painter.height + 2 * linePadding);
+        final measured = <String, double>{};
+        final painter = TextPainter(
+          textDirection: direction,
+          textScaler: scaler,
+        );
+        final maxWidth = math.max(1.0, box.maxWidth - 48);
+        try {
+          var offset = 0.0;
+          for (final line in widget.lyrics.lines) {
+            final text = line.text.isEmpty ? '♪' : line.text;
+            final height = measured.putIfAbsent(text, () {
+              painter
+                ..text = TextSpan(text: text, style: style)
+                ..layout(maxWidth: maxWidth);
+              return math.max(48.0, painter.height + 2 * linePadding);
+            });
+            _offsets.add(offset);
+            _heights.add(height);
+            offset += height;
+          }
+        } finally {
           painter.dispose();
-          _offsets.add(offset);
-          _heights.add(height);
-          offset += height;
         }
       }
-      if (_follow && (_lastActive != active || changed)) {
+      if (_follow &&
+          (_lastActive != active || wrapsChanged || viewportChanged)) {
         final advancing = _lastActive != null && _lastActive != active;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted ||
