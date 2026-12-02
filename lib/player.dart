@@ -202,6 +202,8 @@ class PlayerController extends ChangeNotifier {
   bool _samplePlaying = false, _qualifiedPlay = false;
   int _sessionListened = 0, _statsRevision = 0, _savedStatsRevision = 0;
   bool restoringData = false;
+  int _playCountRevision = 0;
+  int get playCountRevision => _playCountRevision;
   Future<void> Function()? releaseVideo;
   final _viewChanges = ChangeNotifier();
   final _statsChanges = ChangeNotifier();
@@ -293,7 +295,10 @@ class PlayerController extends ChangeNotifier {
             ? max(1, min(30000, duration.inMilliseconds ~/ 2))
             : 30000;
         final play = !_qualifiedPlay && _sessionListened >= threshold;
-        if (play) _qualifiedPlay = true;
+        if (play) {
+          _qualifiedPlay = true;
+          _playCountRevision++;
+        }
         playbackCheckpoint = firstSample || play;
         settings.listening.record(track, amount, play ? 1 : 0, _now());
         _statsRevision++;
@@ -369,7 +374,9 @@ class PlayerController extends ChangeNotifier {
   final AppSettings settings;
 
   void refreshSettings() {
-    if (!_closed) notifyListeners();
+    if (_closed) return;
+    _playCountRevision++;
+    notifyListeners();
   }
 
   late final StreamSubscription<String> _proxyErrors;
