@@ -106,13 +106,19 @@ class VideoEpisodePlaceholder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return ColoredBox(
-      color: colors.surfaceContainerHighest,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest,
+        image: const DecorationImage(
+          image: AssetImage('assets/branding/video-thumbnail-placeholder.webp'),
+          fit: BoxFit.cover,
+        ),
+      ),
       child: Center(
         child: Icon(
           Icons.movie_outlined,
-          color: colors.onSurfaceVariant,
-          semanticLabel: 'Episode artwork unavailable',
+          color: Colors.white70,
+          semanticLabel: 'Video artwork unavailable',
         ),
       ),
     );
