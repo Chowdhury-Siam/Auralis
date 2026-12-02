@@ -250,4 +250,180 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'modal follow-ups replace the visible surface without duplicates',
+    (tester) async {
+      Future<void>? duplicate;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (page) => TextButton(
+                onPressed: () {
+                  showAuralisDialog<void>(
+                    context: page,
+                    builder: (dialog) => AuralisDialog(
+                      title: const Text('Parent dialog'),
+                      content: TextButton(
+                        onPressed: () => showAuralisDialog<void>(
+                          context: dialog,
+                          builder: (_) => const AuralisDialog(
+                            title: Text('Child dialog'),
+                            content: Text('Follow-up content'),
+                          ),
+                        ),
+                        child: const Text('Open child'),
+                      ),
+                    ),
+                  );
+                  duplicate = showAuralisDialog<void>(
+                    context: page,
+                    builder: (_) => const AuralisDialog(
+                      title: Text('Duplicate dialog'),
+                      content: SizedBox.shrink(),
+                    ),
+                  );
+                },
+                child: const Text('Open twice'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open twice'));
+      await tester.pumpAndSettle();
+      await duplicate;
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.text('Duplicate dialog'), findsNothing);
+
+      await tester.tap(find.text('Open child'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.text('Child dialog'), findsOneWidget);
+      expect(find.text('Parent dialog'), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Parent dialog'), findsOneWidget);
+      expect(find.text('Child dialog'), findsNothing);
+
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Enter confirms and a protected dialog ignores outside dismissal',
+    (tester) async {
+      bool? confirmed;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  TextButton(
+                    onPressed: () async {
+                      confirmed = await confirmAuralisAction(
+                        context,
+                        title: 'Apply preferences?',
+                        message: 'Use these preferences immediately.',
+                        confirmLabel: 'Apply',
+                      );
+                    },
+                    child: const Text('Open confirmation'),
+                  ),
+                  TextButton(
+                    onPressed: () => showAuralisDialog<void>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (dialog) => AuralisDialog(
+                        title: const Text('Protected dialog'),
+                        content: const Text('Use the button to close.'),
+                        actions: [
+                          FilledButton(
+                            onPressed: () => Navigator.pop(dialog),
+                            child: const Text('Done'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    child: const Text('Open protected'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open confirmation'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(confirmed, isTrue);
+
+      await tester.tap(find.text('Open protected'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(4, 4));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Protected dialog'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets('text selection uses option cards and keeps the copy action', (
+    tester,
+  ) async {
+    final controller = TextEditingController(text: 'Copy me');
+    addTearDown(controller.dispose);
+    String? clipboard;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: TextField(
+              controller: controller,
+              contextMenuBuilder: auralisTextContextMenu,
+            ),
+          ),
+        ),
+      ),
+    );
+    final field = find.byType(TextField);
+    await tester.longPressAt(tester.getTopLeft(field) + const Offset(18, 24));
+    await tester.pumpAndSettle();
+    final copy = find.descendant(
+      of: find.byType(AuralisOptionCard),
+      matching: find.text('Copy', findRichText: true),
+    );
+    expect(copy, findsOneWidget);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(clipboard, 'Copy');
+    expect(find.byType(AuralisOptionCard), findsNothing);
+  }, variant: TargetPlatformVariant({TargetPlatform.android}));
 }
