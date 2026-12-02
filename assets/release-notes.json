@@ -1,6 +1,24 @@
 {
-  "current": "0.1.331",
+  "current": "0.1.334",
   "releases": [
+    {
+      "version": "0.1.334",
+      "changes": [
+        "Preload about 10 seconds of the next Telegram episode once playback reaches 80%."
+      ]
+    },
+    {
+      "version": "0.1.333",
+      "changes": [
+        "Keep video player controls hidden until the first tap when opening a video or autoplaying the next episode."
+      ]
+    },
+    {
+      "version": "0.1.332",
+      "changes": [
+        "Remove the full-width background behind the top video player controls."
+      ]
+    },
     {
       "version": "0.1.331",
       "changes": [
