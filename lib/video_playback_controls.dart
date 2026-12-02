@@ -1112,9 +1112,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
       runSpacing: 4,
       children: actions,
     );
-    return _chrome(
-      const ValueKey('video-bottom-controls'),
-      Column(
+    return Padding(
+      key: const ValueKey('video-bottom-controls'),
+      padding: const EdgeInsets.fromLTRB(6, 1, 6, 5),
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           RepaintBoundary(
@@ -1126,8 +1127,6 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
             ),
           ),
           if (start.isNotEmpty || end.isNotEmpty) ...[
-            if (!session._data.transparentControls)
-              const Divider(height: 1, color: Colors.white12),
             const SizedBox(height: 4),
             if (wide)
               Row(
@@ -1152,7 +1151,6 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
           ],
         ],
       ),
-      padding: const EdgeInsets.fromLTRB(6, 1, 6, 5),
     );
   }
 
