@@ -797,6 +797,36 @@ void main() {
     },
   );
 
+  testWidgets(
+    'edited monolingual tags skip automatic translation on the lyrics screen',
+    (tester) async {
+      final player = controller()..settings.automaticTranslation = true;
+      final repository = TranslationLyrics();
+      addTearDown(player.shutdown);
+      addTearDown(repository.close);
+      final tag = Lyrics.parse('[00:00]今日は晴れです。').editedTagText;
+      await tester.pumpWidget(
+        view(
+          player,
+          repository,
+          embedded: (_) async => Lyrics.parse(tag, embedded: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('今日は晴れです。'), findsOneWidget);
+      expect(repository.translations, 0);
+      await tester.tap(find.byKey(const ValueKey('lyrics-translate')));
+      await tester.pumpAndSettle();
+      final items = tester.widgetList<PopupMenuItem<String>>(
+        find.byType(PopupMenuItem<String>),
+      );
+      expect(
+        items.singleWhere((item) => item.value == 'translate').enabled,
+        isTrue,
+      );
+    },
+  );
+
   testWidgets('filtered DeepL browser copy restores the original timed rows', (
     tester,
   ) async {
