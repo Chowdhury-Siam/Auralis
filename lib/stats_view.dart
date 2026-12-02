@@ -38,6 +38,8 @@ class StatsDataDialog extends StatefulWidget {
 
 class _StatsDataDialogState extends State<StatsDataDialog> {
   late ListeningStats _stats, _sourceStats;
+  List<MapEntry<String, ListeningTrack>>? _tracksByTime;
+  final _rankingRows = <(bool, bool), List<(String, String, int)>>{};
   bool _busy = false, _error = false, _confirming = false;
   bool _showArtists = false, _chartPlays = false, _rankByTime = false;
   _StatsRange _range = _StatsRange.all;
@@ -78,6 +80,8 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
   void _snapshot() {
     _sourceStats = player.settings.listening;
     _stats = ListeningStats.fromJson(_sourceStats.toJson());
+    _tracksByTime = null;
+    _rankingRows.clear();
   }
 
   Future<void> _run(
@@ -614,11 +618,12 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     );
   }
 
-  Widget _ranking(List<MapEntry<String, ListeningTrack>> tracksByTime) {
-    final colors = Theme.of(context).colorScheme;
+  List<(String, String, int)> _rankedRows(
+    List<MapEntry<String, ListeningTrack>> tracksByTime,
+  ) {
     int trackValue(ListeningTrack track) =>
         _rankByTime ? track.milliseconds : track.plays;
-    final rows = _showArtists
+    return _showArtists
         ? [
             for (final artist
                 in (_rankByTime ? _stats.topArtists : _stats.mostPlayedArtists)
@@ -637,6 +642,14 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
                   trackValue(track.value),
                 ),
           ];
+  }
+
+  Widget _ranking(List<MapEntry<String, ListeningTrack>> tracksByTime) {
+    final colors = Theme.of(context).colorScheme;
+    final rows = _rankingRows.putIfAbsent((
+      _showArtists,
+      _rankByTime,
+    ), () => _rankedRows(tracksByTime));
     return StatsPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -838,7 +851,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
   }
 
   Widget _dashboard() {
-    final tracks = _stats.topTracks;
+    final tracks = _tracksByTime ??= _stats.topTracks;
     final now = DateTime.now();
     final days = _range.days(_stats, now);
     final points = _range.points(_stats, days, now);
