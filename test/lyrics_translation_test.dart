@@ -55,6 +55,126 @@ class PendingTranslation extends Client {
 }
 
 void main() {
+  test(
+    'translated lyrics embedded in an updated song need no provider',
+    () async {
+      final original = Lyrics.parse('[00:01]今日は晴れです。\n[00:02]星が落ちる');
+      final client = Client([google('It is sunny today.\nA star falls.')]);
+      final translator = LyricsTranslator(createClient: () => client);
+      addTearDown(translator.close);
+      final tagged = await translator.translate(
+        track,
+        original,
+        active: () => true,
+      );
+      expect(client.requests, hasLength(1));
+
+      final uploadedLyrics = Lyrics.parse(
+        tagged.timestampedText,
+        embedded: true,
+      );
+      final updatedTrack = Track(
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        source: track.source,
+        fileId: 2,
+        size: 2048,
+      );
+      final repository = LyricsRepository(
+        preferences: AppSettings(File('unused'))
+          ..automaticTranslation = true
+          ..translationFirst = TranslationSource.deepL,
+        createClient: () => throw StateError('No provider should be called'),
+      );
+      addTearDown(repository.close);
+      await repository.save(track, original);
+
+      final prepared = await repository.prepare(
+        updatedTrack,
+        loadEmbedded: (_) async => uploadedLyrics,
+        active: () => true,
+      );
+      expect(prepared, same(uploadedLyrics));
+      expect(LyricsTranslator.supports(uploadedLyrics), isFalse);
+      expect(repository.translated(updatedTrack, uploadedLyrics), isNull);
+      expect(
+        await repository.translateJapanese(
+          updatedTrack,
+          uploadedLyrics,
+          active: () => true,
+        ),
+        same(uploadedLyrics),
+      );
+      expect(uploadedLyrics.lines.map((line) => line.text), [
+        '今日は晴れです。\nIt is sunny today.',
+        '星が落ちる\nA star falls.',
+      ]);
+    },
+  );
+
+  test('partly translated embedded lyrics only send missing cues', () async {
+    final source = Lyrics.parse(
+      '[02:38.500]理不尽な我慢はさせたくない\n'
+      '[02:38.500]I don’t want you to put up with unreasonable things\n'
+      '[02:42.050]心の声を聞いて',
+      embedded: true,
+    );
+    final client = Client([google('Listen to your heart.')]);
+    final translator = LyricsTranslator(createClient: () => client);
+    addTearDown(translator.close);
+    final result = await translator.translate(
+      track,
+      source,
+      active: () => true,
+    );
+    expect(client.requests.single.queryParameters['q'], '心の声を聞いて');
+    expect(result.lines.first.text, source.lines.first.text);
+    expect(result.lines.last.text, '心の声を聞いて\nListen to your heart.');
+    expect(
+      result.lines.map((line) => line.time),
+      source.lines.map((line) => line.time),
+    );
+    final plan = LyricTranslationPlan(
+      source,
+      TranslationDirection.japaneseEnglish,
+    );
+    expect(plan.hasPairedRows, isTrue);
+    expect(plan.pieces.single.text, '心の声を聞いて');
+    expect(
+      Lyrics.parse(plan.expandBrowserResult(source, 'Listen to your heart.'))
+          .lines
+          .first
+          .text,
+      source.lines.first.text,
+    );
+  });
+
+  test('untimed embedded pairs are kept in either translation direction', () {
+    final english = Lyrics.parse(
+      '星が落ちる\nA star falls.\n\n今日は晴れです。\nIt is sunny today.',
+      embedded: true,
+    );
+    expect(LyricsTranslator.supports(english), isFalse);
+    final japanese = Lyrics.parse(
+      'A star falls.\n星が落ちる\nIt is sunny today.\n今日は晴れです。',
+      embedded: true,
+    );
+    expect(
+      LyricsTranslator.supports(
+        japanese,
+        direction: TranslationDirection.englishJapanese,
+      ),
+      isFalse,
+    );
+    expect(
+      LyricsTranslator.supports(
+        Lyrics.parse('星が落ちる\nA star falls.\n今日は晴れです。', embedded: true),
+      ),
+      isTrue,
+    );
+  });
+
   test('filters target lines and phrases while retaining lyric structure', () async {
     final source = const Lyrics('', [
       LyricLine(Duration(seconds: 1), '君の声が聞こえる'),
