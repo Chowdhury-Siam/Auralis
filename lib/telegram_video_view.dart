@@ -539,7 +539,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         (channel == null
             ? null
             : parseAnimeEpisode(source.title, unrecognizedUploader: true));
-    if (episode == null) return (title: source.displayTitle(), cover: null);
+    if (episode == null) {
+      return (title: source.displayTitle(), cover: grouped?.title?.cover);
+    }
     if (channel != null && lookup) {
       _savedVideoMetadata(channel, source.telegram?.source);
     }
