@@ -441,12 +441,12 @@ void main() {
     tester,
   ) async {
     final fixture = _SkipVideoFixture();
-    final nextUri = Uri.file('/movies/auto-next.mp4');
+    const nextPath = '/movies/auto-next.mp4';
     fixture.settings.videoPlayback.gestureOptions.hideSeconds = 0;
     try {
       await fixture.mount(
         tester,
-        next: [VideoSource.file(nextUri, 'Next episode')],
+        next: [VideoSource.file(Uri.file(nextPath), 'Next episode')],
       );
       await _tapVideoSurface(tester);
       _expectVideoControls(findsOneWidget);
@@ -456,7 +456,8 @@ void main() {
       await tester.pump();
       _expectVideoControls(findsNothing);
       await tester.pumpAndSettle();
-      expect(fixture.native.opened.last.uri, nextUri.toString());
+      expect(fixture.native.opened, hasLength(2));
+      expect(fixture.native.opened.last.uri, nextPath);
       expect(fixture.native.state.playing, isTrue);
       _expectVideoControls(findsNothing);
 
@@ -888,7 +889,6 @@ void main() {
         await tester.pump();
         expect(fixture.proxy.preloads, isEmpty);
         fixture.native.setBuffering(false);
-        await fixture.native.seek(const Duration(seconds: 96));
         await tester.pumpAndSettle();
         expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
         expect(fixture.settings.videoPlayback.isWatched(episode(1)), isFalse);
@@ -910,7 +910,11 @@ void main() {
         await fixture.native.seek(const Duration(seconds: 3));
         await tester.pumpAndSettle();
         expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
+        await fixture.native.pause();
         await fixture.native.seek(const Duration(seconds: 96));
+        await tester.pumpAndSettle();
+        expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
+        await fixture.native.play();
         await tester.pumpAndSettle();
         expect(fixture.proxy.preloads, [
           (32, const Duration(minutes: 2)),
