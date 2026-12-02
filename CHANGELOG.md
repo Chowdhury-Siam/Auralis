@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.326
+
+- Use compact playlist rows with smaller covers and inline actions in Music Library.
+
 ## 0.1.325
 
 - Reuse Music Library sort and search results and merge overlapping refreshes for the same Telegram channels.
