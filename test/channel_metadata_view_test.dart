@@ -6,6 +6,7 @@ import 'package:auralis/app_popups.dart';
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/channel_metadata_view.dart';
 import 'package:auralis/video_channel_editions.dart';
+import 'package:auralis/video_library.dart' show VideoEpisodePlaceholder;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,7 @@ const title = ChannelTitle(
 class FakeMetadata extends ChannelMetadataRepository {
   FakeMetadata() : super(Directory('unused'));
   final requests = <int, Completer<MetadataMatch>>{};
+  final imageRequests = <String>[];
   final searchedKinds = <MetadataKind>[];
   List<ChannelTitle> results = [title];
   ChannelTitle? selected;
@@ -33,7 +35,10 @@ class FakeMetadata extends ChannelMetadataRepository {
   Future<MetadataMatch> identify(int id, String name) =>
       requests.putIfAbsent(id, Completer<MetadataMatch>.new).future;
   @override
-  Future<File?> image(String url) async => null;
+  Future<File?> image(String url) async {
+    imageRequests.add(url);
+    return null;
+  }
 
   @override
   Future<List<ChannelTitle>> search(
@@ -55,6 +60,61 @@ class FakeMetadata extends ChannelMetadataRepository {
 }
 
 void main() {
+  testWidgets('Video header keeps artwork space for missing and failed posters', (
+    tester,
+  ) async {
+    final repository = FakeMetadata();
+    addTearDown(repository.close);
+    const missing = VideoChannelEdition(key: 'season:2', label: 'Season 2');
+    const url = 'https://example.test/film.webp';
+    const failed = VideoChannelEdition(
+      key: 'catalogue:movie',
+      label: 'Movie',
+      isMovie: true,
+      title: ChannelTitle(
+        id: 'film',
+        provider: 'AniList',
+        title: 'A film',
+        cover: url,
+      ),
+    );
+    final match = Future.value(const MetadataMatch());
+    Widget view(VideoChannelEdition edition) => MaterialApp(
+      home: Scaffold(
+        body: ChannelMetadataHeader(
+          channelId: -1,
+          channelName: 'Channel name',
+          repository: repository,
+          match: match,
+          edition: edition,
+        ),
+      ),
+    );
+    final poster = find.byKey(const ValueKey('channel-metadata-poster'));
+    final placeholder = find.descendant(
+      of: poster,
+      matching: find.byType(VideoEpisodePlaceholder),
+    );
+    await tester.pumpWidget(view(missing));
+    await tester.pumpAndSettle();
+    expect(placeholder, findsOneWidget);
+    expect(repository.imageRequests, isEmpty);
+    final decoration = tester.widget<DecoratedBox>(
+      find.descendant(of: placeholder, matching: find.byType(DecoratedBox)),
+    ).decoration as BoxDecoration;
+    expect(
+      decoration.image?.image,
+      const AssetImage('assets/branding/video-thumbnail-placeholder.webp'),
+    );
+
+    await tester.pumpWidget(view(failed));
+    await tester.pumpAndSettle();
+    expect(find.text('A film'), findsOneWidget);
+    expect(placeholder, findsOneWidget);
+    expect(repository.imageRequests, [url]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shows numbered movies and full titles in the edition menu', (
     tester,
   ) async {
