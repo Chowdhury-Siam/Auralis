@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
-import 'preference_widgets.dart';
 
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -181,6 +180,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     try {
       return await showAuralisDialog<String>(
         context: context,
+        waitForExit: true,
         builder: (context) => StatefulBuilder(
           builder: (context, update) => AuralisDialog(
             title: Text(
@@ -196,6 +196,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
                 ),
                 const SizedBox(height: 16),
                 TextField(
+                  contextMenuBuilder: auralisTextContextMenu,
                   controller: password,
                   obscureText: true,
                   autocorrect: false,
@@ -207,6 +208,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
                 if (creating) ...[
                   const SizedBox(height: 12),
                   TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
                     controller: repeat,
                     obscureText: true,
                     autocorrect: false,
@@ -253,11 +255,8 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
         ),
       );
     } finally {
-      // Dispose after the closing route animation no longer uses these fields.
-      Future<void>.delayed(const Duration(seconds: 1), () {
-        password.dispose();
-        repeat.dispose();
-      });
+      password.dispose();
+      repeat.dispose();
       if (mounted) setState(() => _confirming = false);
     }
   }
@@ -994,51 +993,14 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     required VoidCallback onTap,
     bool primary = false,
   }) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final foreground = primary ? colors.onPrimaryContainer : colors.onSurface;
-    return Material(
-      color: primary ? colors.primaryContainer : colors.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(16),
-      clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        enabled: !_busy,
-        onTap: _busy ? null : onTap,
-        contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 8),
-        leading: Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: primary
-                ? colors.primary.withValues(alpha: 0.16)
-                : colors.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(
-            icon,
-            size: 21,
-            color: primary ? foreground : colors.primary,
-          ),
-        ),
-        title: Text(
-          title,
-          style: theme.textTheme.titleSmall?.copyWith(
-            color: foreground,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        subtitle: Text(
-          description,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: primary ? foreground : colors.onSurfaceVariant,
-          ),
-        ),
-        trailing: Icon(
-          Icons.chevron_right_rounded,
-          color: foreground,
-          size: 20,
-        ),
-      ),
+    return AuralisChoiceTile(
+      title: Text(title),
+      subtitle: Text(description),
+      leading: Icon(icon, size: 18),
+      trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+      emphasized: primary,
+      enabled: !_busy,
+      onTap: _busy ? null : onTap,
     );
   }
 
@@ -1080,7 +1042,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
         width: 420,
         title: AuralisDialogTitle(
           'Backup & Restore',
-          leading: const PreferenceIcon(Icons.shield_outlined),
+          leading: const AuralisDialogIcon(Icons.shield_outlined),
           actions: [close],
         ),
         content: Column(
