@@ -160,6 +160,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
   int? _shuffleNext;
   String? _preloadCandidate;
   int _preloadGeneration = 0;
+  bool _nextPreloadEligible = false;
   bool _preloadBrowsingBlocked = false, _refreshedReference = false;
   bool _usingOfflineVideo = false;
   bool _queueGrid = false;
@@ -192,6 +193,8 @@ class _VideoPlaybackState extends State<VideoPlayback>
       _surfaceDetached = false,
       _positionReady = false;
   bool _invalidated = false, _pip = false, _locked = false, _shuffle = false;
+  bool _awaitingControlsTap = true;
+  int _controlsRevision = 0;
   bool _mirror = false, _flip = false, _repeatVideo = false;
   bool _reachedWatchedThreshold = false;
   bool _appInBackground = false, _selectingFile = false;
@@ -548,8 +551,13 @@ class _VideoPlaybackState extends State<VideoPlayback>
     bool? play,
     bool refreshReference = false,
     bool switchingEpisode = false,
+    bool hideControlsUntilTap = false,
   }) {
     if (_opening || !_canPlay) return Future<void>.value();
+    if (hideControlsUntilTap) {
+      _awaitingControlsTap = true;
+      _controlsRevision++;
+    }
     _foregroundCheck?.cancel();
     return _openingTask = _openVideo(
       resume: resume,
@@ -574,6 +582,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _trackGeneration++;
     _preloadGeneration++;
     _preloadCandidate = null;
+    _nextPreloadEligible = false;
     final fileId = _source.telegram?.fileId;
     if (fileId == null || !widget.proxy.isPreloading(fileId)) {
       unawaited(widget.proxy.preload(null));
@@ -987,7 +996,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     if (changed) _saveSettings();
   }
 
-  Future<void> _switchTo(int index) async {
+  Future<void> _switchTo(int index, {bool automatic = false}) async {
     if (_opening ||
         _recovering ||
         index < 0 ||
@@ -1014,7 +1023,10 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _usingOfflineVideo = false;
     _preloadCandidate = null;
     _shuffleNext = null;
-    await _open(switchingEpisode: switchingEpisode);
+    await _open(
+      switchingEpisode: switchingEpisode,
+      hideControlsUntilTap: automatic,
+    );
   }
 
   int get _nextIndex {
@@ -1042,6 +1054,13 @@ class _VideoPlaybackState extends State<VideoPlayback>
 
   void _updateNextPreload() {
     if (!_canPlay || _opening || _error != null) return;
+    if (!_nextPreloadEligible) {
+      final duration = _duration.inMicroseconds;
+      if (duration <= 0 || _position.inMicroseconds * 100 < duration * 80) {
+        return;
+      }
+      _nextPreloadEligible = true;
+    }
     final next = _nextIndex;
     final reference =
         !_preloadBrowsingBlocked &&
@@ -1099,7 +1118,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
   Future<void> _advanceOrResumeMusic() async {
     if (_data.autoAdvance &&
         (_index + 1 < _queue.length || _shuffle && _queue.length > 1)) {
-      await _step(1);
+      await _switchTo(_nextIndex, automatic: true);
     }
     if (_canPlay && _player?.state.completed == true) await _resumeMusic();
   }
@@ -1271,7 +1290,10 @@ class _VideoPlaybackState extends State<VideoPlayback>
       _updateNextPreload();
       _changed();
     } else {
-      await _open(refreshReference: same && _refreshedReference);
+      await _open(
+        refreshReference: same && _refreshedReference,
+        hideControlsUntilTap: !same,
+      );
     }
   }
 
