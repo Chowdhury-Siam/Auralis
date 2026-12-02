@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'app_motion.dart';
 import 'app_popups.dart';
 import 'models.dart';
 
@@ -56,53 +55,20 @@ Future<String?> showMediaItemSheet({
   required List<MediaItemAction> actions,
   required List<(String, String)> details,
   Map<String, Widget> detailValues = const {},
-}) {
-  FocusManager.instance.primaryFocus?.unfocus();
-  Widget content(BuildContext context) => _MediaItemSheet(
+}) => showAuralisDialog<String>(
+  context: context,
+  builder: (_) => _MediaItemDialog(
     title: title,
     subtitle: subtitle,
     artwork: artwork,
     actions: actions,
     details: details,
     detailValues: detailValues,
-  );
-  if (MediaQuery.sizeOf(context).width >= 700) {
-    return showAuralisDialog<String>(
-      context: context,
-      builder: (context) => Dialog(
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 560,
-            maxHeight: MediaQuery.sizeOf(context).height * .9,
-          ),
-          child: content(context),
-        ),
-      ),
-    );
-  }
-  return showModalBottomSheet<String>(
-    context: context,
-    isScrollControlled: true,
-    sheetAnimationStyle: AuralisMotion.disabledOf(context)
-        ? AnimationStyle.noAnimation
-        : null,
-    useSafeArea: true,
-    showDragHandle: true,
-    backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-    ),
-    clipBehavior: Clip.antiAlias,
-    constraints: BoxConstraints(
-      maxHeight: MediaQuery.sizeOf(context).height * .9,
-    ),
-    builder: content,
-  );
-}
+  ),
+);
 
-class _MediaItemSheet extends StatefulWidget {
-  const _MediaItemSheet({
+class _MediaItemDialog extends StatefulWidget {
+  const _MediaItemDialog({
     required this.title,
     required this.subtitle,
     required this.artwork,
@@ -117,192 +83,96 @@ class _MediaItemSheet extends StatefulWidget {
   final Map<String, Widget> detailValues;
 
   @override
-  State<_MediaItemSheet> createState() => _MediaItemSheetState();
+  State<_MediaItemDialog> createState() => _MediaItemDialogState();
 }
 
-class _MediaItemSheetState extends State<_MediaItemSheet> {
+class _MediaItemDialogState extends State<_MediaItemDialog> {
   bool _info = false;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    Widget tab(String label, IconData icon, bool info) => Expanded(
-      child: Material(
-        color: _info == info
-            ? colors.primaryContainer
-            : colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(22),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(22),
-          onTap: () => setState(() => _info = info),
-          child: Semantics(
-            selected: _info == info,
-            button: true,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 20),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      label,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
-              ),
+    Widget tab(String label, IconData icon, bool info) {
+      final selected = _info == info;
+      return Semantics(
+        selected: selected,
+        child: AuralisOptionCard(
+          selected: selected,
+          child: TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: selected
+                  ? colors.onPrimaryContainer
+                  : colors.onSurface,
+              shape: auralisOptionShape(colors, selected: selected),
             ),
+            onPressed: () => setState(() => _info = info),
+            icon: Icon(icon, size: 16),
+            label: Text(label),
           ),
         ),
-      ),
-    );
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        key: const ValueKey('media-item-sheet'),
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: SizedBox.square(dimension: 72, child: widget.artwork),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.title,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleLarge
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      if (widget.subtitle.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          widget.subtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: colors.onSurfaceVariant,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close actions',
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            if (_info)
-              for (final (label, value) in widget.details)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: TextStyle(
-                          color: colors.primary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      widget.detailValues[label] ?? SelectableText(value),
-                    ],
-                  ),
-                )
-            else
-              LayoutBuilder(
-                builder: (context, box) {
-                  final singleColumn =
-                      box.maxWidth < 300 ||
-                      MediaQuery.textScalerOf(context).scale(14) > 22;
-                  final secondaryCount = widget.actions
-                      .where((action) => !action.primary)
-                      .length;
-                  return Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      for (final (index, action) in widget.actions.indexed)
-                        SizedBox(
-                          width:
-                              action.primary ||
-                                  singleColumn ||
-                                  (index == widget.actions.length - 1 &&
-                                      secondaryCount.isOdd)
-                              ? box.maxWidth
-                              : (box.maxWidth - 12) / 2,
-                          child: FilledButton.icon(
-                            key: ValueKey('media-action-${action.id}'),
-                            style: FilledButton.styleFrom(
-                              side: auralisOptionShape(
-                                colors,
-                                selected: action.selected,
-                              ).side,
-                              backgroundColor: action.destructive
-                                  ? colors.errorContainer
-                                  : auralisOptionColor(
-                                      colors,
-                                      selected:
-                                          action.primary || action.selected,
-                                    ),
-                              foregroundColor: action.destructive
-                                  ? colors.onErrorContainer
-                                  : action.primary || action.selected
-                                  ? colors.onPrimaryContainer
-                                  : colors.onSurface,
-                              minimumSize: const Size(0, 64),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 16,
-                              ),
-                              shape: auralisOptionShape(colors),
-                            ),
-                            onPressed: () => Navigator.pop(context, action.id),
-                            icon: Icon(action.icon, size: 22),
-                            label: Semantics(
-                              selected: action.selected ? true : null,
-                              child: Text(
-                                action.label,
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                tab('Options', Icons.tune_rounded, false),
-                const SizedBox(width: 10),
-                tab('Info', Icons.info_outline_rounded, true),
-              ],
-            ),
-          ],
+      );
+    }
+
+    return AuralisDialog(
+      width: 460,
+      scrollKey: const ValueKey('media-item-sheet'),
+      title: AuralisDialogTitle(
+        widget.title,
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox.square(dimension: 40, child: widget.artwork),
         ),
+        actions: const [AuralisDialogClose(tooltip: 'Close actions')],
       ),
+      description: widget.subtitle.isEmpty
+          ? null
+          : Text(widget.subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+      content: _info
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (label, value) in widget.details)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 2,
+                      children: [
+                        Text(
+                          label,
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(color: colors.primary),
+                        ),
+                        widget.detailValues[label] ??
+                            SelectableText(
+                              value,
+                              contextMenuBuilder: auralisTextContextMenu,
+                            ),
+                      ],
+                    ),
+                  ),
+              ],
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final action in widget.actions)
+                  AuralisChoiceTile(
+                    key: ValueKey('media-action-${action.id}'),
+                    title: Text(action.label),
+                    leading: Icon(action.icon, size: 18),
+                    selected: action.selected,
+                    emphasized: action.primary,
+                    destructive: action.destructive,
+                    onTap: () => Navigator.pop(context, action.id),
+                  ),
+              ],
+            ),
+      actions: [
+        tab('Options', Icons.tune_rounded, false),
+        tab('Info', Icons.info_outline_rounded, true),
+      ],
     );
   }
 }
