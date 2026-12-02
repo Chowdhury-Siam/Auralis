@@ -1,5 +1,17 @@
 # Auralis changes
 
+## 0.1.334
+
+- Preload about 10 seconds of the next Telegram episode once playback reaches 80%.
+
+## 0.1.333
+
+- Keep video player controls hidden until the first tap when opening a video or autoplaying the next episode.
+
+## 0.1.332
+
+- Remove the full-width background behind the top video player controls.
+
 ## 0.1.331
 
 - Keep the side launcher compact in short video players so it leaves room for brightness and volume gestures.
