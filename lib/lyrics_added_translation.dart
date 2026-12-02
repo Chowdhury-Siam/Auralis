@@ -75,8 +75,9 @@ Lyrics addLyricsTranslation(Lyrics source, String text) {
         LyricLine(source.lines[i].time, combined[i]),
     ],
     imported: true,
+    edited: source.edited,
     provider: 'Added translation',
-  );
+  ).cleanSyncedTranslations();
   if (utf8.encode(result.timestampedText).length > Lyrics.maxFileBytes) {
     throw const FormatException(
       'Original and translation must fit in a 256 KiB lyrics tag.',
