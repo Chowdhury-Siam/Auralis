@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "app.auralis/visualizer")
     private var visualizer: Visualizer? = null
+    private var waveform = ByteArray(0)
     private var pending: MethodChannel.Result? = null
     private var foreground = true
     private var requested = false
@@ -33,7 +34,7 @@ class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger
                     val effect = visualizer
                     if (effect == null) result.success(null)
                     else try {
-                        val waveform = ByteArray(effect.captureSize)
+                        // MethodChannel encodes the reply before the next call on this thread.
                         if (effect.getWaveForm(waveform) != Visualizer.SUCCESS) {
                             result.error("capture", "The device could not provide output audio.", null)
                         } else result.success(mapOf("samples" to waveform, "rate" to effect.samplingRate / 1000))
@@ -58,7 +59,9 @@ class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger
             // for this effect even though no microphone is recorded.
             val effect = Visualizer(0)
             visualizer = effect
-            check(effect.setCaptureSize(minOf(1024, Visualizer.getCaptureSizeRange()[1])) == Visualizer.SUCCESS)
+            val size = minOf(1024, Visualizer.getCaptureSizeRange()[1])
+            check(effect.setCaptureSize(size) == Visualizer.SUCCESS)
+            if (waveform.size != size) waveform = ByteArray(size)
             // Preserve quiet/loud passages. NORMALIZED gain hides the song's
             // real dynamics and makes a quiet verse look like a loud chorus.
             check(effect.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) == Visualizer.SUCCESS)
