@@ -508,16 +508,8 @@ void main() {
         );
         addTearDown(player.shutdown);
         addTearDown(telegram.shutdown);
-        final boundary = GlobalKey();
         await tester.pumpWidget(
-          RepaintBoundary(
-            key: boundary,
-            child: AuralisApp(
-              player: player,
-              telegram: telegram,
-              showSetup: true,
-            ),
-          ),
+          AuralisApp(player: player, telegram: telegram, showSetup: true),
         );
         await tester.pumpAndSettle();
         for (var i = 0; i < (platform == TargetPlatform.android ? 4 : 3); i++) {
@@ -537,7 +529,7 @@ void main() {
             findsNWidgets(switch (title) {
               'First translator' => TranslationSource.values.length,
               'First lyric source' => LyricsSource.values.length,
-              _ => TranslationDirection.values.length,
+              _ => fail('Unexpected menu $title'),
             }),
           );
           final material = find
@@ -567,37 +559,58 @@ void main() {
           return bounds;
         }
 
-        await open('Direction');
-        if (size.width == 640) {
-          await tester.runAsync(() async {
-            final render =
-                boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            final image = await render.toImage();
-            final bytes = await image.toByteData(
-              format: ui.ImageByteFormat.png,
-            );
-            await File('docs/screenshots/setup-direction-menu-640.png')
-                .writeAsBytes(bytes!.buffer.asUint8List());
-            image.dispose();
-          });
+        final directionTrigger = find.byKey(
+          const ValueKey('setup-choice-Direction'),
+        );
+        Future<void> openDirection() async {
+          await tester.ensureVisible(directionTrigger);
+          await tester.tap(directionTrigger);
+          await tester.pumpAndSettle();
+          final bounds = tester.getRect(
+            find.descendant(
+              of: find.byType(Dialog),
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Material && widget.type == MaterialType.card,
+              ),
+            ),
+          );
+          expect(bounds.center.dx, closeTo(size.width / 2, 1));
+          expect(bounds.center.dy, closeTo(size.height / 2, 1));
+          expect(find.byType(PopupMenuItem<int>), findsNothing);
+          expect(tester.takeException(), isNull);
         }
+
+        await openDirection();
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
-        expect(find.byType(PopupMenuItem<int>), findsNothing);
+        expect(find.byType(Dialog), findsNothing);
         expect(
           settings.translationDirection,
           TranslationDirection.japaneseEnglish,
         );
-        await open('Direction');
-        await tester.tap(
-          find.text(TranslationDirection.englishJapanese.label).last,
+
+        await openDirection();
+        final search = find.byKey(
+          const ValueKey('translation-language-search'),
         );
+        await tester.enterText(search, 'Bengali');
         await tester.pumpAndSettle();
-        expect(
-          settings.translationDirection,
-          TranslationDirection.englishJapanese,
+        await tester.tap(find.byKey(const ValueKey('translation-language-bn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('translation-source')));
+        await tester.pumpAndSettle();
+        await tester.enterText(search, 'ja');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Japanese'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+        final direction = TranslationDirection.between(
+          TranslationLanguage.japanese,
+          TranslationLanguage.bengali,
         );
+        expect(settings.translationDirection, direction);
         await open('First lyric source');
         await tester.tap(find.text(LyricsSource.japaneseCatalogs.label).last);
         await tester.pumpAndSettle();
@@ -619,10 +632,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Previous setup step'));
         await tester.pumpAndSettle();
-        expect(
-          settings.translationDirection,
-          TranslationDirection.englishJapanese,
-        );
+        expect(settings.translationDirection, direction);
         expect(settings.lyricsFirst, LyricsSource.lyricsOvh);
         expect(settings.translationFirst, translator);
         expect(tester.takeException(), isNull);
