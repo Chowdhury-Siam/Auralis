@@ -30,6 +30,7 @@ import 'telegram/td_transport.dart' show TdException;
 import 'telegram/telegram_service.dart';
 import 'telegram/phone_login.dart';
 import 'telegram/channel_library.dart';
+import 'telegram_song_update.dart';
 import 'telegram_video_view.dart';
 import 'video_files.dart';
 import 'video_playback_data.dart';
@@ -1389,18 +1390,19 @@ class _PlayerShellState extends State<PlayerShell>
     try {
       final cleaned = value.cleanSyncedTranslations();
       String? fileName;
+      SongNameEdits? names;
       if (publish) {
         final original = await telegram.editableSong(track);
         if (!mounted || !active()) return;
-        fileName = original.fileName;
-        final confirmed = await confirmAuralisAction(
+        final postedAsDocument =
+            original.message['content']?['@type'] == 'messageDocument';
+        names = await showTelegramSongUpdate(
           context,
-          title: 'Update Telegram song?',
-          message:
-              'Replace the audio in “${track.source}” with a copy of “${track.title}” containing these lyrics. Future downloads from this post will include them.',
-          confirmLabel: 'Update song',
+          track,
+          postedAsDocument: postedAsDocument,
         );
-        if (confirmed != true || !active()) return;
+        if (names == null || !active()) return;
+        fileName = (postedAsDocument ? names.title : null) ?? original.fileName;
       }
       _notice('Preparing song with embedded lyrics…');
       temporary = await (await getTemporaryDirectory()).createTemp(
@@ -1411,6 +1413,8 @@ class _PlayerShellState extends State<PlayerShell>
         cleaned,
         temporary,
         name: fileName,
+        title: names?.title,
+        artist: names?.artist,
         withPlaybackReleased: (prepare) =>
             player.withAudioReleased(track, prepare),
       );
@@ -1418,7 +1422,12 @@ class _PlayerShellState extends State<PlayerShell>
       if (publish) {
         uploading = true;
         _notice('Uploading the song to Telegram…');
-        final updated = await telegram.replaceSongMedia(track, file);
+        final updated = await telegram.replaceSongMedia(
+          track,
+          file,
+          title: names?.title,
+          artist: names?.artist,
+        );
         if (!active()) return;
         await lyrics.save(
           updated,
