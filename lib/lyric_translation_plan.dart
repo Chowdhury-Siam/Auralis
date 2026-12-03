@@ -12,6 +12,10 @@ final _japanese = RegExp(
   r'[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}々ー]',
   unicode: true,
 );
+final _kana = RegExp(
+  r'[\p{Script=Hiragana}\p{Script=Katakana}]',
+  unicode: true,
+);
 final _stamps = RegExp(
   r'\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>',
 );
@@ -243,11 +247,12 @@ Lyrics cleanSyncedLyricTranslations(Lyrics source) {
 typedef LyricPiece = ({String text, String? context, String? mixedLine});
 
 class LyricTranslationPlan {
-  factory LyricTranslationPlan(Lyrics source, TranslationDirection direction) =>
-      (_plans[source] ??= {}).putIfAbsent(
-        direction,
-        () => LyricTranslationPlan._(source, direction),
-      );
+  factory LyricTranslationPlan(Lyrics source, TranslationDirection direction) {
+    final plans = _plans[source] ??= {};
+    if (plans[direction] case final cached?) return cached;
+    if (plans.length >= 4) plans.remove(plans.keys.first);
+    return plans[direction] = LyricTranslationPlan._(source, direction);
+  }
 
   static final _plans =
       Expando<Map<TranslationDirection, LyricTranslationPlan>>();
@@ -286,10 +291,18 @@ class LyricTranslationPlan {
           .indexed
           .every((entry) => rows[entry.$1] == entry.$2);
 
+  RegExp get _japaneseTarget =>
+      direction.from.deepLSource == 'ZH' ||
+          direction.from == TranslationLanguage.cantonese
+      ? _kana
+      : _japanese;
+
   Set<int> _pairedRows(Lyrics source) {
-    bool targetLine(String line) => direction.target == 'en'
+    bool targetLine(String line) => direction.to.isEnglish
         ? _english(line)
-        : _japanese.hasMatch(line) && !_latinWord.hasMatch(line);
+        : direction.to == TranslationLanguage.japanese &&
+              _japaneseTarget.hasMatch(line) &&
+              !_latinWord.hasMatch(line);
     bool sourceLine(String line) =>
         !targetLine(line) && _line(line).any((part) => part.piece != null);
 
@@ -300,7 +313,7 @@ class LyricTranslationPlan {
         if (!row.contains('\n')) continue;
         final lines = row.split('\n');
         final japanesePair =
-            direction.target == 'en' &&
+            direction.to.isEnglish &&
             lines.any(_japanese.hasMatch) &&
             lines.any((line) => _english(line, pairedWithJapanese: true));
         if (japanesePair || (lines.any(targetLine) && lines.any(sourceLine))) {
@@ -341,10 +354,10 @@ class LyricTranslationPlan {
     if (_annotation.hasMatch(line) ||
         !_letters.hasMatch(line) ||
         _decorative.hasMatch(line) ||
-        direction.target == 'en' && _english(line)) {
+        direction.to.isEnglish && _english(line)) {
       return [(literal: original, piece: null)];
     }
-    final protected = direction.target == 'en'
+    final protected = direction.to.isEnglish
         ? _latinPhrase.allMatches(line).where((match) {
             // Don't protect the ASCII prefix of a word such as cafés.
             final before = line.substring(0, match.start);
@@ -358,7 +371,9 @@ class LyricTranslationPlan {
                     )) &&
                 _english(match[0]!);
           }).toList()
-        : _japanese.allMatches(line).toList();
+        : direction.to == TranslationLanguage.japanese
+        ? _japaneseTarget.allMatches(line).toList()
+        : const <RegExpMatch>[];
     final parts = <({String literal, LyricPiece? piece})>[];
     final gaps = <String>[
       for (var i = 0; i <= protected.length; i++)
@@ -377,7 +392,7 @@ class LyricTranslationPlan {
       final gap = gaps[i];
       final core = gap.trim();
       if (_letters.hasMatch(core) &&
-          (direction.source == 'auto' || _latinWord.hasMatch(core))) {
+          (!direction.from.isEnglish || _latinWord.hasMatch(core))) {
         final start = gap.indexOf(core);
         parts.add((literal: gap.substring(0, start), piece: null));
         parts.add((
@@ -424,7 +439,7 @@ class LyricTranslationPlan {
           ? part.literal
           : translations[part.piece]!;
       if (text.isEmpty) continue;
-      if (direction.target == 'en' &&
+      if (direction.to.isEnglish &&
           last.isNotEmpty &&
           _latinWord.hasMatch(last[last.length - 1]) &&
           _latinWord.hasMatch(text[0])) {
