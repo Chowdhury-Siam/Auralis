@@ -43,7 +43,7 @@ void main() {
         final source = File('${dir.path}/source.$extension');
         final audio = List<int>.generate(1024, (index) => index % 251);
         final ftyp = atom('ftyp', 'M4A 0000'.codeUnits);
-        final mp3Tag = tag('TIT2', [3, ...utf8.encode('Title')]);
+        final mp3Tag = tag('TIT2', [3, ...utf8.encode('Title')], version: 4);
         final original = switch (extension) {
           'mp3' => Uint8List.fromList([
             ...mp3Tag.take(mp3Tag.length - 1024),
@@ -88,6 +88,39 @@ void main() {
             ? ftyp.length + 8
             : bytes.length - audio.length;
         expect(bytes.sublist(start, start + audio.length), audio);
+
+        final withNames = File(
+          await writeEmbeddedLyrics(
+            output,
+            dir,
+            bilingual.timestampedText,
+            name: 'named',
+            title: '古い曲名',
+            artist: 'নির্বাচিত শিল্পী',
+          ),
+        );
+        final renamed = File(
+          await writeEmbeddedLyrics(
+            withNames,
+            dir,
+            bilingual.timestampedText,
+            name: 'renamed',
+            title: '新しい曲名',
+          ),
+        );
+        final renamedBytes = await renamed.readAsBytes();
+        final encoded = utf8.decode(renamedBytes, allowMalformed: true);
+        expect(encoded, contains('新しい曲名'));
+        expect(encoded, contains('নির্বাচিত শিল্পী'));
+        expect(encoded, isNot(contains('古い曲名')));
+        expect(await extract(renamedBytes), bilingual.timestampedText);
+        final renamedStart = extension == 'm4a'
+            ? start
+            : renamedBytes.length - audio.length;
+        expect(
+          renamedBytes.sublist(renamedStart, renamedStart + audio.length),
+          audio,
+        );
       },
     );
   }
