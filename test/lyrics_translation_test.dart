@@ -333,6 +333,111 @@ void main() {
     expect(restarted[TranslationSource.myMemory], emptyTranslationCounts);
   });
 
+  test('mixed Japanese lyrics retain unfamiliar English phrases in place', () {
+    final source = Lyrics.parse(
+      "[00:21]増えてく諭吉's, I love cheese(I love cheese)",
+    );
+    final direction = TranslationDirection.between(
+      TranslationLanguage.automatic,
+      TranslationLanguage.britishEnglish,
+    )!;
+    final plan = LyricTranslationPlan(source, direction);
+
+    expect(plan.pieces.map((piece) => piece.text), ["増えてく諭吉's,"]);
+    final translated = plan.assemble({
+      plan.pieces.single: 'My money keeps growing,',
+    });
+    expect(
+      translated.single,
+      'My money keeps growing, I love cheese(I love cheese)',
+    );
+  });
+
+  test(
+    'reuses cached cues and retries an echoed mixed fragment with fallback',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'auralis-inline-',
+      );
+      final disk = MediaCache(directory);
+      const original = "増えてく諭吉's, I love cheese(I love cheese)";
+      const fragment = "増えてく諭吉's,";
+      final source = Lyrics.parse('[00:18]自由に生きる\n[00:21]$original');
+      final direction = TranslationDirection.between(
+        TranslationLanguage.automatic,
+        TranslationLanguage.britishEnglish,
+      )!;
+      final oldFingerprint = sha256.convert(
+        utf8.encode(
+          jsonEncode([
+            'smart-v1',
+            TranslationSource.google.name,
+            TranslationSource.myMemory.name,
+            direction.name,
+            source.plain,
+            for (final line in source.lines)
+              [line.time.inMilliseconds, line.text],
+          ]),
+        ),
+      );
+      await disk.write(
+        track,
+        'translation-${direction.target}-$oldFingerprint',
+        utf8.encode(jsonEncode(['I live freely', original])),
+      );
+      final primary = Client([google(fragment)]);
+      final fallback = Client([myMemory('My money keeps growing,')]);
+      final clients = [primary, fallback];
+      final translator = LyricsTranslator(
+        cache: () => disk,
+        createClient: () => clients.removeAt(0),
+      );
+      addTearDown(() async {
+        translator.close();
+        await MediaCache.drain(directory);
+        await directory.delete(recursive: true);
+      });
+
+      final result = await translator.translate(
+        track,
+        source,
+        direction: direction,
+        active: () => true,
+      );
+      expect(primary.requests.single.queryParameters['q'], fragment);
+      expect(
+        fallback.requests.single.queryParameters,
+        containsPair('q', fragment),
+      );
+      expect(fallback.requests.single.queryParameters['langpair'], 'ja|en-gb');
+      expect(result.lines.map((line) => line.text), [
+        '自由に生きる\nI live freely',
+        '$original\nMy money keeps growing, I love cheese(I love cheese)',
+      ]);
+      expect(
+        result.lines.map((line) => line.time),
+        source.lines.map((line) => line.time),
+      );
+
+      // Only successful fragments are saved, and the repaired result works offline.
+      final offline = LyricsTranslator(
+        cache: () => disk,
+        createClient: () =>
+            throw StateError('The repaired result should be cached'),
+      );
+      addTearDown(offline.close);
+      expect(
+        (await offline.translate(
+          track,
+          source,
+          direction: direction,
+          active: () => true,
+        )).plain,
+        result.plain,
+      );
+    },
+  );
+
   test(
     'Japanese-target plans preserve Japanese and protect it in mixed lines',
     () async {
