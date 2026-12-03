@@ -15,6 +15,7 @@ import 'storage.dart';
 import 'sync/controller.dart';
 import 'sync/settings_view.dart';
 import 'telegram/telegram_service.dart';
+import 'translation_direction_picker.dart';
 
 enum _Step {
   welcome,
@@ -465,12 +466,13 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
           prefs.automaticTranslation,
           (v) => _change(() => prefs.automaticTranslation = v),
         ),
-        _select<TranslationDirection>(
-          'Direction',
-          prefs.translationDirection,
-          TranslationDirection.values,
-          (v) => v.label,
-          (v) => _change(() => prefs.translationDirection = v),
+        TranslationDirectionPreference(
+          triggerKey: const ValueKey('setup-choice-Direction'),
+          stacked: true,
+          value: prefs.translationDirection,
+          onChanged: _busy
+              ? null
+              : (value) => _change(() => prefs.translationDirection = value),
         ),
         _select<LyricsSource>(
           'First lyric source',
