@@ -1,6 +1,25 @@
 {
-  "current": "0.1.344",
+  "current": "0.1.347",
   "releases": [
+    {
+      "version": "0.1.347",
+      "changes": [
+        "Keep English phrases in mixed Japanese lyrics and translate the Japanese text at its original timestamp.",
+        "Reuse valid cached translations and retry Japanese fragments echoed by a translator."
+      ]
+    },
+    {
+      "version": "0.1.346",
+      "changes": [
+        "Optionally change the song title and artist when updating a Telegram song with lyrics."
+      ]
+    },
+    {
+      "version": "0.1.345",
+      "changes": [
+        "Shorten the Video Library edition selector label to Special."
+      ]
+    },
     {
       "version": "0.1.344",
       "changes": [
