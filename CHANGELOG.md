@@ -1,5 +1,18 @@
 # Auralis changes
 
+## 0.1.347
+
+- Keep English phrases in mixed Japanese lyrics and translate the Japanese text at its original timestamp.
+- Reuse valid cached translations and retry Japanese fragments echoed by a translator.
+
+## 0.1.346
+
+- Optionally change the song title and artist when updating a Telegram song with lyrics.
+
+## 0.1.345
+
+- Shorten the Video Library edition selector label to Special.
+
 ## 0.1.344
 
 - Choose source and target lyrics languages in a centered, searchable dialog with 119 language options.
