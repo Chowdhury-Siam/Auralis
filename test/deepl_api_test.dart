@@ -75,6 +75,26 @@ Response translations(Iterable<String> lines, {int? billed}) => reply({
 });
 
 void main() {
+  test('DeepL uses base source codes and preserves target variants', () async {
+    final client = DeepLClient([
+      usage(0),
+      translations(['Ola'], billed: 2),
+    ]);
+    final api = DeepLApi(MemoryVault(), createClient: () => client);
+    addTearDown(api.dispose);
+    await api.add('Personal', personal);
+    await api.translate(
+      ['你好'],
+      TranslationDirection.between(
+        TranslationLanguage.traditionalChinese,
+        TranslationLanguage.brazilianPortuguese,
+      )!,
+      active: () => true,
+    );
+    expect(client.calls.last.request.json['source_lang'], 'ZH');
+    expect(client.calls.last.request.json['target_lang'], 'PT-BR');
+  });
+
   test('saves named keys, selects the active key and keeps its usage across restarts', () async {
     final vault = MemoryVault();
     final client = DeepLClient([
@@ -355,6 +375,39 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Lyrics & artwork'));
       await tester.pumpAndSettle();
+      final direction = find.text('Direction');
+      await tester.ensureVisible(direction);
+      await tester.tap(direction);
+      await tester.pumpAndSettle();
+      expect(find.text('Translation direction'), findsOneWidget);
+      final dialog = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Material && widget.type == MaterialType.card,
+        ),
+      );
+      expect(tester.getRect(dialog).center.dx, closeTo(195, 1));
+      expect(tester.getRect(dialog).center.dy, closeTo(422, 1));
+
+      final search = find.byKey(const ValueKey('translation-language-search'));
+      await tester.enterText(search, 'French (Canadian)');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 500);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(dialog).bottom, lessThanOrEqualTo(344));
+      expect(
+        find.byKey(const ValueKey('translation-language-fr-ca')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Cancel'));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(
+        player.settings.translationDirection,
+        TranslationDirection.japaneseEnglish,
+      );
+
       await tester.ensureVisible(find.text('DeepL API keys'));
       await tester.tap(find.text('DeepL API keys'));
       await tester.pumpAndSettle();
