@@ -156,6 +156,61 @@ void main() {
     },
   );
 
+  test('Telegram song updates apply only the supplied names', () async {
+    final dir = await Directory.systemTemp.createTemp('auralis-song-names-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = await File(p.join(dir.path, 'Song.flac')).writeAsBytes([1]);
+    final td = FakeTd();
+    final service = TelegramService(dir, MemoryVault(), transport: td);
+    addTearDown(service.shutdown);
+    service.state = 'authorizationStateReady';
+    Json message(int id, String title, String artist) => {
+      'chat_id': -100,
+      'id': 42,
+      'content': {
+        '@type': 'messageAudio',
+        'caption': {'@type': 'formattedText', 'text': 'Original caption'},
+        'audio': {
+          'title': title,
+          'performer': artist,
+          'duration': 90,
+          'audio': {'id': id},
+        },
+      },
+    };
+    final original = message(7, 'Old title', 'Old artist');
+    td.onRequest = (request) async {
+      if (request['@type'] == 'getMessageProperties') {
+        return {'can_edit_media': true};
+      }
+      if (request['@type'] == 'getMessage') return original;
+      if (request['@type'] != 'editMessageMedia') return null;
+      final input = request['input_message_content'] as Json;
+      final audio = input['audio'] as Json;
+      expect(input['caption'], original['content']['caption']);
+      return message(8, audio['title'] as String, audio['performer'] as String);
+    };
+
+    final track = Track.fromMessage(original, 'Channel')!;
+    final renamed = await service.replaceSongMedia(track, file, title: '新しい歌');
+    expect((renamed.title, renamed.artist), ('新しい歌', 'Old artist'));
+    final newArtist = await service.replaceSongMedia(
+      track,
+      file,
+      artist: 'নতুন শিল্পী',
+    );
+    expect((newArtist.title, newArtist.artist), ('Old title', 'নতুন শিল্পী'));
+    final both = await service.replaceSongMedia(
+      track,
+      file,
+      title: 'New song',
+      artist: 'New artist',
+    );
+    expect((both.title, both.artist), ('New song', 'New artist'));
+    expect(both.id, track.id);
+    expect(both.fileId, 8);
+  });
+
   test(
     'updating a song posted as a document preserves its media type',
     () async {
