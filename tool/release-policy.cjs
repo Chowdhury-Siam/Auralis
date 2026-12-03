@@ -15,11 +15,14 @@ function publishedAndroid(release, version, abi, bundle) {
   ].every(name => assets.has(name));
 }
 
-async function resolve(github, context, {allowAndroidOnly = false} = {}) {
+async function resolve(github, context, {allowAndroidOnly = false, testedCommit} = {}) {
   const {owner, repo} = context.repo;
   const repository = `${owner}/${repo}`;
   const trigger = context.payload.workflow_run;
-  const sha = trigger?.head_sha ?? context.sha;
+  if (testedCommit && !/^[a-f0-9]{40}$/.test(testedCommit)) {
+    throw new Error('Enter the full 40-character tested commit SHA.');
+  }
+  const sha = trigger?.head_sha ?? (testedCommit || context.sha);
   if (!/^[a-f0-9]{40}$/.test(sha) ||
       (trigger && (!trusted(trigger, repository, sha) || trigger.conclusion !== 'success'))) {
     return {ready: false};
@@ -54,10 +57,11 @@ async function resolve(github, context, {allowAndroidOnly = false} = {}) {
   for (const workflow_id of builds) {
     // The Windows bundle has already been published for a stable release.
     if (stable && workflow_id === 'windows.yml') continue;
+    // GitHub's status filter can omit completed runs still returned by head_sha.
     const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
-      owner, repo, workflow_id, head_sha: sha, status: 'completed', per_page: 100,
+      owner, repo, workflow_id, head_sha: sha, per_page: 100,
     });
-    const matching = runs.filter(r => trusted(r, repository, sha) && r.conclusion === 'success')
+    const matching = runs.filter(r => trusted(r, repository, sha) && r.status === 'completed' && r.conclusion === 'success')
       .sort((a, b) => b.id - a.id);
     for (const run of matching) {
       let artifacts;
@@ -86,13 +90,17 @@ async function resolve(github, context, {allowAndroidOnly = false} = {}) {
     }
   }
 
-  if (!stable && (!android || !windows)) return {ready: false, head_sha: sha};
+  if (!stable && (!android || !windows)) {
+    const missing = [!android && 'Android arm64', !windows && 'Windows x64'].filter(Boolean).join(' and ');
+    return {ready: false, head_sha: sha, reason: `Missing successful, unexpired ${missing} build artifacts for ${tag} at ${sha}.`};
+  }
   if (stable) {
     if (publishedAndroid(release, version, 'arm64-v8a', android)) android = undefined;
     if (publishedAndroid(release, version, 'x86_64', x64)) x64 = undefined;
     if (!android && !x64) {
       return {
         ready: false,
+        alreadyStable: true,
         head_sha: sha,
         reason: `${tag} is already stable. No additional Android bundles are available to publish.`,
       };
@@ -117,6 +125,9 @@ async function resolve(github, context, {allowAndroidOnly = false} = {}) {
 }
 function cleanupCandidates(runs, currentRun, now=Date.now(), publishedBuilds=new Set(), publishedCommits=new Set()) {
   const failures=new Set(['failure','timed_out','startup_failure','action_required']);
+  const lastPublisherFailure = runs.reduce((latest, run) =>
+    run.path === '.github/workflows/publish-release.yml' && run.head_branch === 'main' &&
+    run.status === 'completed' && failures.has(run.conclusion) ? Math.max(latest, run.id) : latest, 0);
   const expired=r=>r.status==='completed' && failures.has(r.conclusion) && Number.isFinite(Date.parse(r.updated_at)) && now-Date.parse(r.updated_at)>=600000;
   const isBuild=r=>builds.some(f=>r.path===`.github/workflows/${f}`);
   const latest=new Map();
@@ -128,7 +139,7 @@ function cleanupCandidates(runs, currentRun, now=Date.now(), publishedBuilds=new
   for(const r of latest.values()) {
     if(expired(r) && [...latest.values()].filter(other=>other.head_sha===r.head_sha).every(other=>other.status==='completed')) abandoned.add(r.head_sha);
   }
-  return runs.filter(r=>r.id!==currentRun && r.status==='completed' && (
+  return runs.filter(r=>r.id!==currentRun && r.id!==lastPublisherFailure && r.status==='completed' && (
     r.conclusion==='skipped' || (r.conclusion==='success' && (!isBuild(r) || r.head_branch !== 'main' || !['push','workflow_dispatch'].includes(r.event) || publishedBuilds.has(r.id) || publishedCommits.has(r.head_sha) || abandoned.has(r.head_sha))) || expired(r)
   )).map(r=>r.id);
 }
