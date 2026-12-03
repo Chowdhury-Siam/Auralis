@@ -196,9 +196,7 @@ class DataBackup {
       }
     }
     if (data.containsKey('translationDirection') &&
-        !TranslationDirection.values.any(
-          (v) => v.name == data['translationDirection'],
-        )) {
+        TranslationDirection.fromName(data['translationDirection']) == null) {
       throw const FormatException('Invalid translation direction.');
     }
   }
