@@ -113,6 +113,22 @@ void main() {
     },
   );
 
+  test('new directions still skip older translated uploads automatically', () {
+    final uploaded = Lyrics.parse(
+      '[00:01]星が落ちる\n[00:01]A star falls.',
+      embedded: true,
+    );
+    final direction = TranslationDirection.between(
+      TranslationLanguage.japanese,
+      TranslationLanguage.bengali,
+    )!;
+    expect(LyricsTranslator.supports(uploaded, direction: direction), isTrue);
+    expect(
+      LyricsTranslator.supportsAutomatic(uploaded, direction: direction),
+      isFalse,
+    );
+  });
+
   test('partly translated embedded lyrics only send missing cues', () async {
     final source = Lyrics.parse(
       '[02:38.500]理不尽な我慢はさせたくない\n'
@@ -700,6 +716,37 @@ void main() {
       throwsA(isA<TranslationFailure>()),
     );
   });
+
+  test(
+    'custom direction sends Japanese and Bengali to both providers',
+    () async {
+      final primary = Client([Response([], statusCode: 503)]);
+      final secondary = Client([google('নতুন গান')]);
+      final clients = [primary, secondary];
+      final translator = LyricsTranslator(
+        createClient: () => clients.removeAt(0),
+      );
+      addTearDown(translator.close);
+      final source = Lyrics.parse('[00:02]新しい歌');
+      final result = await translator.translate(
+        track,
+        source,
+        active: () => true,
+        first: TranslationSource.myMemory,
+        fallback: TranslationSource.google,
+        direction: TranslationDirection.between(
+          TranslationLanguage.japanese,
+          TranslationLanguage.bengali,
+        )!,
+      );
+      expect(primary.requests.single.queryParameters['langpair'], 'ja|bn');
+      expect(secondary.requests.single.queryParameters['sl'], 'ja');
+      expect(secondary.requests.single.queryParameters['tl'], 'bn');
+      expect(secondary.requests.single.queryParameters['q'], '新しい歌');
+      expect(result.lines.single.text, '新しい歌\nনতুন গান');
+      expect(result.lines.single.time, source.lines.single.time);
+    },
+  );
 
   test('configured MyMemory first falls back to Google and supports English to Japanese', () async {
     final primary = Client([Response([], statusCode: 503)]);
