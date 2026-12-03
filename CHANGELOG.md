@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.344
+
+- Choose source and target lyrics languages in a centered, searchable dialog with 119 language options.
+
 ## 0.1.343
 
 - Skip automatic translation when reopening an audio file edited by Auralis.
