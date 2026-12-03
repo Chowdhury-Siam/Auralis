@@ -1,6 +1,12 @@
 {
-  "current": "0.1.343",
+  "current": "0.1.344",
   "releases": [
+    {
+      "version": "0.1.344",
+      "changes": [
+        "Choose source and target lyrics languages in a centered, searchable dialog with 119 language options."
+      ]
+    },
     {
       "version": "0.1.343",
       "changes": [
