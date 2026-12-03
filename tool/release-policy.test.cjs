@@ -25,20 +25,46 @@ test('completed skipped runs are cleaned without waiting while current, active a
  const runs=[run(1,'publish-release.yml','skipped'),run(2,'android.yml','skipped'),run(3,'windows.yml','skipped'),run(4,'cleanup-runs.yml','skipped'),{...run(5,'publish-release.yml','skipped'),status:'in_progress'},{...run(6,'android.yml','skipped'),status:'queued'},run(7,'windows.yml','cancelled'),run(8,'android.yml'),run(9,'windows.yml','failure',599999)];
  assert.deepEqual(cleanupCandidates(runs,4,now),[1,2,3]);
 });
+test('cleanup retains the most recent failed main publisher for diagnosis', () => {
+  const old = run(1, 'publish-release.yml', 'failure', 900000);
+  const latest = run(2, 'publish-release.yml', 'startup_failure', 800000);
+  const other = {...run(3, 'publish-release.yml', 'failure', 700000), head_branch: 'feature'};
+  const success = run(4, 'publish-release.yml');
+  assert.deepEqual(cleanupCandidates([old, latest, other, success], 0, now), [1, 3, 4]);
+});
 test('foreign repositories, branches and pull requests cannot authorize publication',()=>{
  assert.equal(trusted(run(1,'android.yml'),repo,sha),true);
  for(const change of [{head_branch:'feature'},{event:'pull_request'},{head_repository:{full_name:'Other/Auralis'}},{head_sha:'b'.repeat(40)}]) assert.equal(trusted({...run(1,'android.yml'),...change},repo,sha),false);
 });
 test('publisher waits for both exact commit artifacts and never mixes commits',async()=>{
  const a=run(1,'android.yml'),w=run(2,'windows.yml');
- const github={request:async()=>({data:{status:'identical'}}),rest:{repos:releaseApi(),actions:{listWorkflowRuns:'runs',listWorkflowRunArtifacts:'artifacts'}},paginate:async(type,params)=>type==='runs'?(params.workflow_id==='android.yml'?[a]:[w]):[{id:params.run_id+10,name:params.run_id===1?'auralis-android-arm64-v8a-release':'auralis-windows-x64',expired:false}]};
+ const running = {...run(3, 'android.yml'), status: 'in_progress'};
+ const github = {
+   request: async () => ({data: {status: 'identical'}}),
+   rest: {repos: releaseApi(), actions: {listWorkflowRuns: 'runs', listWorkflowRunArtifacts: 'artifacts'}},
+   paginate: async (type, params) => {
+     if (type === 'runs') {
+       assert.equal(params.head_sha, sha);
+       assert.equal(params.status, undefined, 'GitHub can omit runs when filtering by completion');
+       return params.workflow_id === 'android.yml' ? [running, a] : [w];
+     }
+     assert.notEqual(params.run_id, running.id);
+     return [{id: params.run_id + 10, name: params.run_id === 1 ? 'auralis-android-arm64-v8a-release' : 'auralis-windows-x64', expired: false}];
+   },
+ };
  const context={repo:{owner:'Owner',repo:'Auralis'},sha,payload:{workflow_run:a}};
  const selected = await resolve(github, context);
  assert.equal(selected.ready, true);
  assert.equal(selected.windows_artifact_id, 12);
  assert.equal(selected.android_artifact_id, 11);
  assert.equal(selected.android_artifact, 'auralis-android-arm64-v8a-release');
- w.head_sha='b'.repeat(40);assert.equal((await resolve(github,context)).ready,false);
+ w.head_sha = 'b'.repeat(40);
+ const missing = await resolve(github, context);
+ assert.equal(missing.ready, false);
+ assert.match(missing.reason, /Missing successful, unexpired Windows x64 build artifacts/);
+ const manual = {...context, sha: w.head_sha, payload: {}};
+ assert.equal((await resolve(github, manual, {testedCommit: sha})).head_sha, sha);
+ await assert.rejects(resolve(github, manual, {testedCommit: sha.slice(0, 7)}), /full 40-character/);
 });
 
 test('an abandoned failed commit is cleaned after ten minutes, but an active retry preserves its artifacts',()=>{
