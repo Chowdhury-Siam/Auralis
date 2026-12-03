@@ -6,11 +6,14 @@ Future<String> writeEmbeddedLyrics(
   Directory destination,
   String lyrics, {
   required String name,
+  String? title,
+  String? artist,
 }) => Isolate.run(() async {
   final text = utf8.encode(lyrics);
   if (text.isEmpty || text.length > 256 * 1024) {
     throw const FormatException('Lyrics must fit in a 256 KiB audio tag.');
   }
+  final names = (title: title, artist: artist);
   final input = await source.open();
   try {
     final size = await input.length();
@@ -52,13 +55,14 @@ Future<String> writeEmbeddedLyrics(
             header,
             lyrics,
             text,
+            names,
           );
           sink.add(metadata);
           await sink.addStream(source.openRead(audioStart));
         case 'flac':
-          await _writeFlac(read, source, sink, lyrics);
+          await _writeFlac(read, source, sink, lyrics, names);
         case 'm4a':
-          await _writeM4a(read, source, sink, text, size);
+          await _writeM4a(read, source, sink, text, size, names);
       }
       await sink.flush();
     } finally {
@@ -70,6 +74,7 @@ Future<String> writeEmbeddedLyrics(
   }
 });
 
+typedef _NameTags = ({String? title, String? artist});
 typedef _ReadAudio = Future<Uint8List> Function(int offset, int length);
 const _maxTagBytes = 32 * 1024 * 1024;
 
@@ -108,6 +113,7 @@ Future<(Uint8List, int)> _writeId3(
   Uint8List header,
   String lyrics,
   List<int> utf8Lyrics,
+  _NameTags names,
 ) async {
   final tagged = _text(header, 0, 3) == 'ID3';
   final version = tagged ? header[3] : 4;
@@ -132,6 +138,25 @@ Future<(Uint8List, int)> _writeId3(
   final headerSize = short ? 6 : 10;
   final idLength = short ? 3 : 4;
   final frames = BytesBuilder(copy: false);
+  final titleId = short ? 'TT2' : 'TIT2';
+  final artistId = short ? 'TP1' : 'TPE1';
+
+  void addFrame(String id, List<int> payload) {
+    frames.add(ascii.encode(id));
+    frames.add(_tagNumber(payload.length, short ? 3 : 4, sync: version == 4));
+    if (!short) frames.add([0, 0]);
+    frames.add(payload);
+  }
+
+  List<int> textPayload(String value) => version == 4
+      ? [3, ...utf8.encode(value)]
+      : [
+          1,
+          0xfe,
+          0xff,
+          for (final unit in value.codeUnits) ...[unit >> 8, unit & 0xff],
+        ];
+
   while (offset + headerSize <= body.length && body[offset] != 0) {
     final id = _text(body, offset, idLength);
     final length = _number(
@@ -142,7 +167,10 @@ Future<(Uint8List, int)> _writeId3(
     );
     final start = offset + headerSize, end = start + length;
     if (end > body.length) throw const FormatException('Invalid ID3 frame.');
-    var discard = const {'USLT', 'ULT', 'SYLT', 'SLT'}.contains(id);
+    var discard =
+        const {'USLT', 'ULT', 'SYLT', 'SLT'}.contains(id) ||
+        id == titleId && names.title != null ||
+        id == artistId && names.artist != null;
     if (id == 'TXXX' || id == 'TXX') {
       final format = short ? 0 : body[offset + 9];
       if (format & (version == 4 ? 12 : 192) == 0) {
@@ -177,10 +205,9 @@ Future<(Uint8List, int)> _writeId3(
       for (final unit in lyrics.codeUnits) ...[unit >> 8, unit & 0xff],
     ],
   ];
-  frames.add(ascii.encode(short ? 'ULT' : 'USLT'));
-  frames.add(_tagNumber(payload.length, short ? 3 : 4, sync: version == 4));
-  if (!short) frames.add([0, 0]);
-  frames.add(payload);
+  addFrame(short ? 'ULT' : 'USLT', payload);
+  if (names.title case final title?) addFrame(titleId, textPayload(title));
+  if (names.artist case final artist?) addFrame(artistId, textPayload(artist));
   var encoded = frames.takeBytes();
   if (version != 4 && unsynchronized) {
     final escaped = BytesBuilder();
@@ -211,7 +238,12 @@ Future<(Uint8List, int)> _writeId3(
   );
 }
 
-Uint8List _vorbisLyrics(Uint8List? previous, String? lyrics) {
+Uint8List _vorbisTags(
+  Uint8List? previous,
+  String lyrics,
+  _NameTags names, {
+  required bool append,
+}) {
   final vendor = BytesBuilder(copy: false);
   final comments = <Uint8List>[];
   if (previous == null) {
@@ -240,11 +272,22 @@ Uint8List _vorbisLyrics(Uint8List? previous, String? lyrics) {
     for (var i = 0; i < count; i++) {
       final item = bytes();
       final equals = item.indexOf(61);
-      if (equals < 0 || !_lyricId(_text(item, 0, equals))) comments.add(item);
+      final key = equals < 0 ? '' : _text(item, 0, equals).toUpperCase();
+      if (!_lyricId(key) &&
+          (key != 'TITLE' || names.title == null) &&
+          (key != 'ARTIST' || names.artist == null)) {
+        comments.add(item);
+      }
     }
   }
-  if (lyrics != null) {
-    comments.add(Uint8List.fromList(utf8.encode('LYRICS=$lyrics')));
+  if (append) {
+    comments.add(utf8.encode('LYRICS=$lyrics'));
+    if (names.title case final title?) {
+      comments.add(utf8.encode('TITLE=$title'));
+    }
+    if (names.artist case final artist?) {
+      comments.add(utf8.encode('ARTIST=$artist'));
+    }
   }
   final result = BytesBuilder(copy: false);
   void number(int value) => result.add(_tagNumber(value, 4).reversed.toList());
@@ -263,6 +306,7 @@ Future<void> _writeFlac(
   File source,
   IOSink sink,
   String lyrics,
+  _NameTags names,
 ) async {
   sink.add(ascii.encode('fLaC'));
   var offset = 4;
@@ -282,14 +326,16 @@ Future<void> _writeFlac(
     final bytes = await read(offset + 4, length);
     offset += 4 + length;
     if (type == 4) {
-      block(4, _vorbisLyrics(bytes, added ? null : lyrics), last: last);
+      block(4, _vorbisTags(bytes, lyrics, names, append: !added), last: last);
       added = true;
     } else {
       block(type, bytes, last: last && added);
     }
     await sink.flush();
     if (last) {
-      if (!added) block(4, _vorbisLyrics(null, lyrics), last: true);
+      if (!added) {
+        block(4, _vorbisTags(null, lyrics, names, append: true), last: true);
+      }
       await sink.addStream(source.openRead(offset));
       return;
     }
@@ -321,11 +367,22 @@ Uint8List _makeAudioBox(String type, List<int> body) => Uint8List.fromList([
   ...body,
 ]);
 
-Uint8List _m4aLyrics(Uint8List movie, List<int> lyrics) {
-  final lyric = _makeAudioBox(
-    '©lyr',
-    _makeAudioBox('data', [0, 0, 0, 1, 0, 0, 0, 0, ...lyrics]),
+Uint8List _m4aTags(Uint8List movie, List<int> lyrics, _NameTags names) {
+  Uint8List item(String key, List<int> text) => _makeAudioBox(
+    key,
+    _makeAudioBox('data', [0, 0, 0, 1, 0, 0, 0, 0, ...text]),
   );
+  final tags = BytesBuilder(copy: false)..add(item('©lyr', lyrics));
+  final replaced = {'©lyr'};
+  if (names.title case final title?) {
+    tags.add(item('©nam', utf8.encode(title)));
+    replaced.add('©nam');
+  }
+  if (names.artist case final artist?) {
+    tags.add(item('©ART', utf8.encode(artist)));
+    replaced.add('©ART');
+  }
+  final tagBytes = tags.takeBytes();
   const iTunesHandler = [
     0,
     0,
@@ -367,23 +424,23 @@ Uint8List _m4aLyrics(Uint8List movie, List<int> lyrics) {
       'moov' => 'udta',
       'udta' => 'meta',
       'meta' => 'ilst',
-      _ => '©lyr',
+      _ => null,
     };
     var childFound = false;
     for (var offset = start; offset < end;) {
       final child = _audioBox(movie, offset, end);
-      if (child.type == next) {
+      if (next != null && child.type == next) {
         childFound = true;
-        if (next != '©lyr') body.add(update(next, child.start, child.end));
-      } else {
+        body.add(update(next, child.start, child.end));
+      } else if (type != 'ilst' || !replaced.contains(child.type)) {
         body.add(Uint8List.sublistView(movie, offset, child.end));
       }
       offset = child.end;
     }
     if (!added && (!childFound || type == 'ilst')) {
-      final items = _makeAudioBox('ilst', lyric);
+      final items = _makeAudioBox('ilst', tagBytes);
       body.add(switch (type) {
-        'ilst' => lyric,
+        'ilst' => tagBytes,
         'meta' => items,
         'udta' => _makeAudioBox('meta', [
           0,
@@ -425,6 +482,7 @@ Future<void> _writeM4a(
   IOSink sink,
   List<int> lyrics,
   int size,
+  _NameTags names,
 ) async {
   Uint8List? revised;
   var start = 0;
@@ -438,9 +496,10 @@ Future<void> _writeM4a(
           'The M4A movie tag cannot be edited safely.',
         );
       }
-      revised = _m4aLyrics(
+      revised = _m4aTags(
         await read(start + box.header, box.end - box.header),
         lyrics,
+        names,
       );
       // Keep all audio offsets and sample tables valid by padding the old slot.
       sink.add([..._tagNumber(box.end, 4), ...ascii.encode('free')]);
