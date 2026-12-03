@@ -43,6 +43,7 @@ import 'player_origin_snapshot.dart';
 import 'data_files.dart';
 import 'deepl_api.dart';
 import 'deepl_settings_view.dart';
+import 'translation_direction_picker.dart';
 import 'translation_usage.dart';
 import 'stats_view.dart';
 import 'listening.dart';
@@ -3887,16 +3888,10 @@ class _PlayerShellState extends State<PlayerShell>
           onChanged: (v) =>
               _savePreferences(() => prefs.automaticTranslation = v),
         ),
-        _preferenceChoice(
-          'Direction',
-          prefs.translationDirection,
-          TranslationDirection.values,
-          (v) => v.label,
-          (v) {
-            if (v != null) {
-              unawaited(_savePreferences(() => prefs.translationDirection = v));
-            }
-          },
+        TranslationDirectionPreference(
+          value: prefs.translationDirection,
+          onChanged: (value) =>
+              _savePreferences(() => prefs.translationDirection = value),
         ),
         _preferenceChoice(
           'Translate first',
