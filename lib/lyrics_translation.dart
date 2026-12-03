@@ -59,8 +59,16 @@ class LyricsTranslator {
   }) {
     if (lyrics.instrumental || lyrics.edited) return false;
     final plan = LyricTranslationPlan(lyrics, direction);
-    // Older Auralis uploads lack the marker. Recognize their embedded pairs.
-    return plan.pieces.isNotEmpty && !(lyrics.embedded && plan.hasPairedRows);
+    if (plan.pieces.isEmpty) return false;
+    if (!lyrics.embedded) return true;
+    // Older Auralis uploads lack the marker. Recognize the embedded pairs
+    // made with the old default even after the user changes languages.
+    return !plan.hasPairedRows &&
+        (direction == TranslationDirection.japaneseEnglish ||
+            !LyricTranslationPlan(
+              lyrics,
+              TranslationDirection.japaneseEnglish,
+            ).hasPairedRows);
   }
 
   Future<Lyrics> translate(
@@ -222,7 +230,9 @@ class LyricsTranslator {
           translated[parts[index]] = value;
         }
       }
-    } else if (disk != null) {
+    } else if (disk != null &&
+        (direction == TranslationDirection.japaneseEnglish ||
+            direction == TranslationDirection.englishJapanese)) {
       final legacy = _fingerprint(
         direction.target == 'en' ? 'free-auto-en-v2' : 'free-en-ja-v1',
         [
@@ -435,7 +445,7 @@ class LyricsTranslator {
       );
     }
     final text = lines.join('\n');
-    final source = direction.source != 'auto'
+    final source = !direction.isAutomatic
         ? direction.source
         : _kana.hasMatch(text) || (japaneseContext && _japanese.hasMatch(text))
         ? 'ja'
@@ -444,8 +454,8 @@ class LyricsTranslator {
     final uri = google
         ? Uri.https('translate.googleapis.com', '/translate_a/single', {
             'client': 'gtx',
-            'sl': direction.source,
-            'tl': direction.target,
+            'sl': direction.from.googleSource,
+            'tl': direction.to.googleCode,
             'dt': 't',
             'q': text,
           })
