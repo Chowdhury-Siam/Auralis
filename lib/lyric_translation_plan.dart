@@ -257,10 +257,13 @@ class LyricTranslationPlan {
   static final _plans =
       Expando<Map<TranslationDirection, LyricTranslationPlan>>();
 
-  LyricTranslationPlan._(Lyrics source, this.direction)
-    : rows = source.lines.isEmpty
-          ? source.plain.split('\n')
-          : source.lines.map((line) => line.text).toList() {
+  LyricTranslationPlan._(
+    Lyrics source,
+    this.direction, {
+    bool preserveInlineEnglish = true,
+  }) : rows = source.lines.isEmpty
+           ? source.plain.split('\n')
+           : source.lines.map((line) => line.text).toList() {
     final paired = _pairedRows(source);
     hasPairedRows = paired.isNotEmpty;
     for (final (index, row) in rows.indexed) {
@@ -269,7 +272,7 @@ class LyricTranslationPlan {
       for (final line in row.split('\n')) {
         final parts = paired.contains(index)
             ? [(literal: line, piece: null)]
-            : _line(line);
+            : _line(line, preserveInlineEnglish: preserveInlineEnglish);
         lines.add(parts);
         for (final part in parts) {
           if (part.piece case final piece?) _pieces.add(piece);
@@ -284,6 +287,15 @@ class LyricTranslationPlan {
   final _pieces = <LyricPiece>{};
   final _plan = <List<List<({String literal, LyricPiece? piece})>>>[];
   Iterable<LyricPiece> get pieces => _pieces;
+  bool _expandedInlineEnglish = false;
+  bool get expandedInlineEnglish => _expandedInlineEnglish;
+
+  List<LyricPiece> previousPieces(Lyrics source) => LyricTranslationPlan._(
+    source,
+    direction,
+    preserveInlineEnglish: false,
+  ).pieces.toList();
+
   bool get modifiesClipboard =>
       _pieces.length != rows.length ||
       !_pieces
@@ -349,7 +361,10 @@ class LyricTranslationPlan {
     return paired;
   }
 
-  List<({String literal, LyricPiece? piece})> _line(String original) {
+  List<({String literal, LyricPiece? piece})> _line(
+    String original, {
+    bool preserveInlineEnglish = false,
+  }) {
     final line = original.replaceAll(_stamps, '');
     if (_annotation.hasMatch(line) ||
         !_letters.hasMatch(line) ||
@@ -357,19 +372,32 @@ class LyricTranslationPlan {
         direction.to.isEnglish && _english(line)) {
       return [(literal: original, piece: null)];
     }
+    final japaneseContext =
+        preserveInlineEnglish &&
+        direction.to.isEnglish &&
+        _japanese.hasMatch(line);
     final protected = direction.to.isEnglish
         ? _latinPhrase.allMatches(line).where((match) {
             // Don't protect the ASCII prefix of a word such as cafés.
             final before = line.substring(0, match.start);
             final after = line.substring(match.end);
 
-            return !(after.isNotEmpty &&
-                    _adjoiningLatinLetter.hasMatch(after[0])) &&
-                !(before.isNotEmpty &&
+            if ((after.isNotEmpty &&
+                    _adjoiningLatinLetter.hasMatch(after[0])) ||
+                (before.isNotEmpty &&
                     _adjoiningLatinLetter.hasMatch(
                       before[before.length - 1],
-                    )) &&
-                _english(match[0]!);
+                    ))) {
+              return false;
+            }
+            final phrase = match[0]!;
+            if (_english(phrase)) return true;
+            if (!japaneseContext ||
+                !_english(phrase, pairedWithJapanese: true)) {
+              return false;
+            }
+            _expandedInlineEnglish = true;
+            return true;
           }).toList()
         : direction.to == TranslationLanguage.japanese
         ? _japaneseTarget.allMatches(line).toList()
