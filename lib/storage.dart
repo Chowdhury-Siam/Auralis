@@ -275,10 +275,9 @@ class AppSettings {
             orElse: () => TranslationSource.myMemory,
           );
     if (translationFallback == translationFirst) translationFallback = null;
-    translationDirection = TranslationDirection.values.firstWhere(
-      (v) => v.name == json['translationDirection'],
-      orElse: () => TranslationDirection.japaneseEnglish,
-    );
+    translationDirection =
+        TranslationDirection.fromName(json['translationDirection']) ??
+        TranslationDirection.japaneseEnglish;
     librarySort = LibrarySort.values.firstWhere(
       (value) => value.name == json['librarySort'],
       orElse: () => defaultLibrarySort,
