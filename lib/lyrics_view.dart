@@ -1165,7 +1165,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
           enabled: !_savingSong && !_loading,
           icon: Icons.cloud_upload_outlined,
           title: 'Update Telegram song',
-          subtitle: 'Embed lyrics for future downloads of this post.',
+          subtitle: 'Embed lyrics and optionally edit the title or artist.',
         ),
       ],
     ],
