@@ -218,6 +218,55 @@ void main() {
     expect(secondRow, findsNothing);
   });
 
+  testWidgets('special editions use short labels in the selector', (
+    tester,
+  ) async {
+    final repository = FakeMetadata();
+    addTearDown(repository.close);
+    const first = VideoChannelEdition(
+      key: 'first special',
+      label: 'Special · First special title',
+      isSpecial: true,
+    );
+    const second = VideoChannelEdition(
+      key: 'second special',
+      label: 'Special · Second special title',
+      isSpecial: true,
+    );
+    VideoChannelEdition? chosen;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChannelMetadataHeader(
+            channelId: -1,
+            channelName: 'Channel name',
+            repository: repository,
+            editions: const [first, second],
+            edition: first,
+            onEditionSelected: (edition) => chosen = edition,
+          ),
+        ),
+      ),
+    );
+    repository.requests[-1]!.complete(const MetadataMatch());
+    await tester.pumpAndSettle();
+
+    final selector = find.byKey(const ValueKey('channel-edition-select'));
+    expect(
+      find.descendant(of: selector, matching: find.text('Special')),
+      findsOneWidget,
+    );
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    final firstRow = find.widgetWithText(AuralisMenuRow, 'Special 1');
+    final secondRow = find.widgetWithText(AuralisMenuRow, 'Special 2');
+    expect(tester.widget<AuralisMenuRow>(firstRow).selected, isTrue);
+    expect(tester.widget<AuralisMenuRow>(secondRow).subtitle, isNull);
+    await tester.tap(secondRow);
+    await tester.pumpAndSettle();
+    expect(chosen, second);
+  });
+
   for (final (size, scale) in [
     (const Size(390, 844), 1.0),
     (const Size(1280, 800), 1.0),
