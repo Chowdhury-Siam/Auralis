@@ -137,6 +137,7 @@ void main() {
       expect(groups.byVideo['ova']?.title, ova);
       expect(groups.byVideo['ona']?.title, ona);
       expect(groups.byVideo['special']?.title, special);
+      expect(groups.byVideo['special']?.isSpecial, isTrue);
       expect(groups.byVideo['extra']?.title, isNull);
       expect(groups.byVideo['unknown'], isNull);
       expect(groups.byVideo['other']?.title, isNull);
@@ -148,6 +149,7 @@ void main() {
       expect(groups.byVideo['filmYear']?.title, movie);
       expect(groups.byVideo['ovaNumber']?.label, 'OVA 2');
       expect(groups.byVideo['spNumber']?.label, startsWith('Special 3'));
+      expect(groups.byVideo['spNumber']?.isSpecial, isTrue);
       expect(groups.byVideo['ncop']?.label, startsWith('Extras'));
       expect(groups.byVideo['multi']?.title, sequel);
       expect(groups.byVideo['namedEpisode']?.title, sequel);
