@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 
 import 'video_episode_title.dart';
 
+export 'translation_languages.dart';
+
 typedef LocalMediaFolder = ({String location, String name});
 
 Uint8List? decodePreview(dynamic value) {
@@ -184,15 +186,6 @@ enum TranslationSource {
 
   const TranslationSource(this.label);
   final String label;
-}
-
-enum TranslationDirection {
-  // Keep the stored name compatible with existing settings, backups and sync.
-  japaneseEnglish('Any language → English', 'auto', 'en'),
-  englishJapanese('English → Japanese', 'en', 'ja');
-
-  const TranslationDirection(this.label, this.source, this.target);
-  final String label, source, target;
 }
 
 enum AppInterface {
