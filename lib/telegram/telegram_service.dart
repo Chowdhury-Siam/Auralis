@@ -903,6 +903,8 @@ class TelegramService extends ChangeNotifier {
     Lyrics lyrics,
     Directory output, {
     String? name,
+    String? title,
+    String? artist,
     Future<File> Function(Future<File> Function())? withPlaybackReleased,
   }) async {
     final id = track.fileId, generation = _imageGeneration;
@@ -918,13 +920,29 @@ class TelegramService extends ChangeNotifier {
         .replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), '_')
         .trim()
         .replaceFirst(RegExp(r'[. ]+$'), '');
-    final shortened = String.fromCharCodes(safeName.runes.take(96));
+    final filename = StringBuffer();
+    var bytes = 0;
+    for (final rune in safeName.runes.take(96)) {
+      final character = String.fromCharCode(rune);
+      bytes += utf8.encode(character).length;
+      if (bytes > 240) break;
+      filename.write(character);
+    }
+    var shortened = filename.toString().replaceFirst(RegExp(r'[. ]+$'), '');
+    if (RegExp(
+      r'^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)',
+      caseSensitive: false,
+    ).hasMatch(shortened)) {
+      shortened = '_$shortened';
+    }
     Future<File> write(File source) async => File(
       await writeEmbeddedLyrics(
         source,
         output,
         lyrics.cleanSyncedTranslations().editedTagText,
         name: shortened.isEmpty ? 'Auralis song' : shortened,
+        title: title,
+        artist: artist,
       ),
     );
     final result = await _withTemporaryFile(id, generation, () async {
@@ -1010,7 +1028,12 @@ class TelegramService extends ChangeNotifier {
     );
   }
 
-  Future<Track> replaceSongMedia(Track track, File audio) async {
+  Future<Track> replaceSongMedia(
+    Track track,
+    File audio, {
+    String? title,
+    String? artist,
+  }) async {
     final client = transport;
     final path = p.normalize(audio.absolute.path);
     if (await File(path).length() == 0) {
@@ -1035,8 +1058,8 @@ class TelegramService extends ChangeNotifier {
               'audio': local,
               'duration':
                   content['audio']?['duration'] ?? track.duration.inSeconds,
-              'title': content['audio']?['title'] ?? '',
-              'performer': content['audio']?['performer'] ?? '',
+              'title': title ?? content['audio']?['title'] ?? '',
+              'performer': artist ?? content['audio']?['performer'] ?? '',
             },
           }
         : {
