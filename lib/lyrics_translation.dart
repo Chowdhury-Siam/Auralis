@@ -100,14 +100,17 @@ class LyricsTranslator {
         'No lyrics in the selected source language to translate.',
       );
     }
-    final config = [first.name, fallback?.name, direction.name];
     final generation = _generation;
-    // Filtering already translated cues changes the order of cached segments.
-    final version = plan.hasPairedRows ? 'smart-v3' : 'smart-v1';
-    final fingerprint =
-        source.lines.length >= 128 || source.plain.length >= 16384
-        ? await _fingerprintInBackground(version, config, source)
-        : _fingerprint(version, config, source);
+    final previousVersion = _previousVersion(plan);
+    final version = plan.expandedInlineEnglish
+        ? '$previousVersion-inline'
+        : previousVersion;
+    final keyLookup = _cacheFingerprint(version, [
+      first.name,
+      fallback?.name,
+      direction.name,
+    ], source);
+    final fingerprint = keyLookup is String ? keyLookup : await keyLookup;
     if (_closed ||
         generation != _generation ||
         !active() ||
@@ -161,11 +164,17 @@ class LyricsTranslator {
     return job;
   }
 
-  static Future<String> _fingerprintInBackground(
+  // The previous format stores translations by position in the old plan.
+  static String _previousVersion(LyricTranslationPlan plan) =>
+      plan.hasPairedRows ? 'smart-v3' : 'smart-v1';
+
+  static FutureOr<String> _cacheFingerprint(
     String version,
     List<Object?> config,
     Lyrics source,
-  ) => Isolate.run(() => _fingerprint(version, config, source));
+  ) => source.lines.length >= 128 || source.plain.length >= 16384
+      ? Isolate.run(() => _fingerprint(version, config, source))
+      : _fingerprint(version, config, source);
 
   static String _fingerprint(
     String version,
@@ -199,6 +208,18 @@ class LyricsTranslator {
     final parts = plan.pieces.toList();
     final kind = 'translation-${direction.target}-$fingerprint';
     final translated = <LyricPiece, String>{};
+    final echoed = <LyricPiece, String>{};
+    void accept(LyricPiece piece, String result) {
+      if (direction.to.isEnglish &&
+          piece.mixedLine != null &&
+          _kana.hasMatch(piece.text) &&
+          result.trim() == piece.text) {
+        // Language detection can echo a short fragment unchanged.
+        echoed[piece] = piece.text;
+      } else {
+        translated[piece] = result;
+      }
+    }
 
     Future<List<Object?>?> read(String name, int length) async {
       final bytes = await disk?.read(track, name, _cacheLimit);
@@ -223,13 +244,32 @@ class LyricsTranslator {
       return null;
     }
 
-    final saved = await read(kind, parts.length);
-    if (saved != null) {
+    void restore(List<Object?> saved, List<LyricPiece> order) {
       for (final (index, value) in saved.indexed) {
-        if (value is String && value.trim().isNotEmpty) {
-          translated[parts[index]] = value;
+        final piece = order[index];
+        if (value is String &&
+            value.trim().isNotEmpty &&
+            plan.pieces.contains(piece)) {
+          accept(piece, value);
         }
       }
+    }
+
+    final saved = await read(kind, parts.length);
+    if (saved != null) {
+      restore(saved, parts);
+    } else if (disk != null && plan.expandedInlineEnglish) {
+      final earlier = plan.previousPieces(source);
+      final previousKey = await _cacheFingerprint(_previousVersion(plan), [
+        first.name,
+        fallback?.name,
+        direction.name,
+      ], source);
+      final previous = await read(
+        'translation-${direction.target}-$previousKey',
+        earlier.length,
+      );
+      if (previous != null) restore(previous, earlier);
     } else if (disk != null &&
         (direction == TranslationDirection.japaneseEnglish ||
             direction == TranslationDirection.englishJapanese)) {
@@ -295,7 +335,7 @@ class LyricsTranslator {
               );
               check();
               for (final (i, piece) in batch.indexed) {
-                translated[piece] = result[i];
+                accept(piece, result[i]);
               }
             }
           } else {
@@ -312,16 +352,16 @@ class LyricsTranslator {
               final aligned = _aligned(result, lines.length);
               if (aligned != null) {
                 for (final (i, piece) in batch.indexed) {
-                  translated[piece] = aligned[i];
+                  accept(piece, aligned[i]);
                 }
                 continue;
               }
               if (batch.length == 1 &&
                   result.trim().isNotEmpty &&
                   result.length <= 16000) {
-                translated[batch.single] = result.trim().replaceAll(
-                  RegExp(r'[\r\n]+'),
-                  ' ',
+                accept(
+                  batch.single,
+                  result.trim().replaceAll(RegExp(r'[\r\n]+'), ' '),
                 );
                 continue;
               }
@@ -343,13 +383,17 @@ class LyricsTranslator {
                       line.length > 16000) {
                     break;
                   }
-                  translated[piece] = line.trim().replaceAll(
-                    RegExp(r'[\r\n]+'),
-                    ' ',
+                  accept(
+                    piece,
+                    line.trim().replaceAll(RegExp(r'[\r\n]+'), ' '),
                   );
                 }
               }
-              if (batch.any((piece) => !translated.containsKey(piece))) {
+              if (batch.any(
+                (piece) =>
+                    !translated.containsKey(piece) &&
+                    !echoed.containsKey(piece),
+              )) {
                 throw const TranslationFailure(
                   'The translator could not align the lyric lines.',
                 );
@@ -374,13 +418,19 @@ class LyricsTranslator {
       }
     }
     check();
-    if (parts.any((piece) => !translated.containsKey(piece))) {
+    if (parts.any(
+      (piece) => !translated.containsKey(piece) && !echoed.containsKey(piece),
+    )) {
       throw providerFailure ??
           const TranslationFailure(
             'Translation services could not finish this song. Try again later or switch translators in Settings.',
           );
     }
-    return _bilingual(source, plan.rows, plan.assemble(translated));
+    return _bilingual(
+      source,
+      plan.rows,
+      plan.assemble({...echoed, ...translated}),
+    );
   }
 
   static Iterable<List<LyricPiece>> _batches(
