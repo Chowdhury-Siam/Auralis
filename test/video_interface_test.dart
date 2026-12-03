@@ -1107,7 +1107,7 @@ void main() {
       expect(find.text('96 min'), findsOneWidget);
       expect(row(34), findsOneWidget);
       expect(row(32), findsNothing);
-      await _pickEdition(tester, 'Special · Reminiscence Arc');
+      await _pickEdition(tester, 'Special');
       expect(find.text(special.description), findsOneWidget);
       expect(row(36), findsOneWidget);
       expect(row(34), findsNothing);
