@@ -298,9 +298,8 @@ class DeepLApi extends ChangeNotifier {
     final body = utf8.encode(
       jsonEncode({
         'text': lines,
-        'target_lang': direction.target == 'en' ? 'EN-US' : 'JA',
-        if (direction.source != 'auto')
-          'source_lang': direction.source.toUpperCase(),
+        'target_lang': direction.to.deepLTarget,
+        if (!direction.isAutomatic) 'source_lang': direction.from.deepLSource,
         if (context != null && context.isNotEmpty) 'context': context,
         'show_billed_characters': true,
       }),
