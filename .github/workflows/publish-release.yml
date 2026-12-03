@@ -1,6 +1,11 @@
 name: Publish Auralis release
 on:
   workflow_dispatch:
+    inputs:
+      tested_commit:
+        description: Full SHA of a tested main commit (defaults to current main)
+        type: string
+        required: false
   workflow_run:
     workflows: [Android APK build, Windows x64 build]
     types: [completed]
@@ -12,7 +17,7 @@ concurrency:
   queue: max
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: windows-2022
     timeout-minutes: 30
     permissions:
@@ -29,9 +34,16 @@ jobs:
         with:
           script: |
             const {resolve} = require('./tool/release-policy.cjs');
-            const result = await resolve(github, context, {allowAndroidOnly: true});
+            const manual = context.eventName === 'workflow_dispatch';
+            const testedCommit = manual ? context.payload.inputs?.tested_commit?.trim() : '';
+            const result = await resolve(github, context, {allowAndroidOnly: true, testedCommit});
             for (const [key,value] of Object.entries(result)) core.setOutput(key,value);
-            if (!result.ready) core.info(result.reason ?? 'Waiting for matching Android arm64 and Windows artifacts.');
+            if (!result.ready) {
+              const reason = result.reason ?? 'No eligible build runs were found.';
+              await core.summary.addRaw(reason, true).write();
+              if (manual && !result.alreadyStable) core.setFailed(reason);
+              else core.info(reason);
+            }
       - name: Checkout tested source
         if: steps.runs.outputs.ready == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
