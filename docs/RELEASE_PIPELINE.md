@@ -22,7 +22,8 @@ Auralis 0.1.64 adapts the Yutaka pipeline to Android and Windows.
    Successful feature/PR/tag builds do not wait for publication. Completed gray
    skipped runs are eligible immediately at the next cleanup. Active runs,
    cancellations and the currently executing cleanup run are retained.
-5. Failed/timed-out runs become eligible **ten minutes after completion**. Cleanup
+5. Failed/timed-out runs become eligible **ten minutes after completion**. The
+   most recent failed `main` publisher stays available for diagnosis. Cleanup
    runs on workflow completion and on a five-minute schedule. GitHub scheduling
    and queues can delay deletion beyond ten minutes; it is not an exact timer.
 
@@ -31,7 +32,9 @@ Configure the two [Telegram application build secrets](TELEGRAM_BUILD.md) before
 running release builds. PR checks do not use these secrets.
 A tag-only build is an artifact build; automatic publication waits for matching
 trusted `main` builds. Manual **Publish Auralis release** retries matching builds
-for its selected main revision. A build that fails checks produces no release.
+for its selected main revision. Enter a full `tested_commit` SHA to reuse an
+earlier `main` commit's artifacts after pushing a workflow fix. A build that fails
+checks produces no release.
 Published releases and tags are not overwritten; matching drafts can be resumed.
 Existing retained Android signing remains required for seamless APK upgrades.
 Without a retained key, the existing explicitly labeled development-release APK
