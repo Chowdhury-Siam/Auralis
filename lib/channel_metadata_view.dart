@@ -110,7 +110,12 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
       for (final option in widget.editions)
         if (option.isMovie) option.key,
     ];
+    final specialKeys = [
+      for (final option in widget.editions)
+        if (option.isSpecial) option.key,
+    ];
     String label(VideoChannelEdition option) => switch (movieKeys.length) {
+      _ when option.isSpecial => 'Special',
       _ when !option.isMovie => option.label,
       1 => 'Movie',
       _ => 'Movie ${movieKeys.indexOf(option.key) + 1}',
@@ -137,7 +142,9 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
               value: option,
               padding: EdgeInsets.zero,
               child: AuralisMenuRow(
-                title: label(option),
+                title: option.isSpecial && specialKeys.length > 1
+                    ? 'Special ${specialKeys.indexOf(option.key) + 1}'
+                    : label(option),
                 subtitle: option.isMovie && movieKeys.length > 1
                     ? option.title?.title ?? option.label
                     : null,
