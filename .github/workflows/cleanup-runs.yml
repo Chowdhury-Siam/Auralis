@@ -66,4 +66,4 @@ jobs:
                 await github.rest.actions.deleteWorkflowRun({owner,repo,run_id});
               } catch (error) { if (error.status !== 404) throw error; }
             }
-            core.info('Completed skipped runs are eligible immediately. Unpublished successful builds, active runs, cancellations and recent failures are retained. Failed runs become eligible ten minutes after completion; scheduled cleanup may run later.');
+            core.info('Completed skipped runs are eligible immediately. Unpublished successful builds, active runs, cancellations, recent failures and the latest failed publish are retained. Other failed runs become eligible ten minutes after completion; scheduled cleanup may run later.');
