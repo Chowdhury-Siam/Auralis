@@ -168,7 +168,7 @@ void main() {
       final translator = LyricsTranslator(deepL: api);
       addTearDown(translator.close);
       final source = Lyrics.parse(
-        '[00:01]夢の中で Never give up! そばにいる\n[00:02]I will always love you',
+        '[00:01]夢の中で I love cheese そばにいる\n[00:02]I will always love you',
       );
       final result = await translator.translate(
         track,
@@ -181,11 +181,11 @@ void main() {
       expect(body['text'], ['夢の中で', 'そばにいる']);
       final context = body['context'] as String;
       expect(context, contains('夢の中で'));
-      expect(context, isNot(contains('Never give up')));
+      expect(context, isNot(contains('I love cheese')));
       expect(context, isNot(contains('I will always love you')));
       expect(
         result.lines.first.text,
-        endsWith('In my dreams Never give up! I will be there'),
+        endsWith('In my dreams I love cheese I will be there'),
       );
       expect(result.lines.last.text, 'I will always love you');
       final billed = '夢の中でそばにいる'.runes.length;
