@@ -94,7 +94,12 @@ void main() {
   });
 
   test('media preferences round-trip and old backups retain safe defaults', () {
+    final direction = TranslationDirection.between(
+      TranslationLanguage.korean,
+      TranslationLanguage.bengali,
+    )!;
     final settings = MemorySettings()
+      ..translationDirection = direction
       ..lyricsFirst = LyricsSource.lyricsOvh
       ..lyricsFallback = LyricsSource.lrclib
       ..translationFirst = TranslationSource.myMemory
@@ -103,6 +108,15 @@ void main() {
       DataBackup.create(settings, DateTime.now()).encode(),
     );
     final restored = MemorySettings()..applyJson(saved.snapshot);
+    expect(restored.translationDirection, direction);
+    expect(saved.snapshot['translationDirection'], 'ko:bn');
+    expect(
+      () => DataBackup.validateSnapshot({
+        ...saved.snapshot,
+        'translationDirection': 'ko:unknown',
+      }),
+      throwsFormatException,
+    );
     expect(restored.lyricsFirst, LyricsSource.lyricsOvh);
     expect(restored.translationFirst, TranslationSource.myMemory);
     restored.applyJson({
