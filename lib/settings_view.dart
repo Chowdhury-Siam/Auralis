@@ -14,7 +14,7 @@ enum SettingsSection {
     'Navigation style and corner radius',
   ),
   media(
-    'Lyrics & artwork',
+    'Lyrics management',
     Icons.lyrics_rounded,
     'Lyric sources, translations and API keys',
   ),
