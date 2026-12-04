@@ -56,6 +56,7 @@ import 'app_theme.dart';
 import 'app_motion.dart';
 import 'setup_view.dart';
 import 'settings_view.dart';
+import 'settings_licenses.dart';
 import 'cache_management.dart';
 import 'media_cache.dart';
 import 'preference_widgets.dart';
@@ -1500,24 +1501,20 @@ class _PlayerShellState extends State<PlayerShell>
     builder: (context, _) => LayoutBuilder(
       builder: (context, box) {
         if (widget.setupMode || (_videoMode && destination == _Page.telegram)) {
-          return Scaffold(
-            appBar: AppBar(
-              title: const Text('Connect Telegram'),
-              actions: [
-                TextButton(
-                  onPressed: widget.setupMode
-                      ? () => Navigator.of(context).pop()
-                      : _back,
-                  child: const Text('Done'),
-                ),
-              ],
-            ),
-            body: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: _telegramSignIn(),
+          return SettingsScaffold(
+            title: 'Connect Telegram',
+            parent: 'Privacy & security',
+            maxWidth: 600,
+            onBack: widget.setupMode ? null : _back,
+            actions: [
+              TextButton(
+                onPressed: widget.setupMode
+                    ? () => Navigator.of(context).pop()
+                    : _back,
+                child: const Text('Done'),
               ),
-            ),
+            ],
+            body: _telegramSignIn(),
           );
         }
         if (_videoMode && destination == _Page.settings) {
@@ -1526,18 +1523,18 @@ class _PlayerShellState extends State<PlayerShell>
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop) _back();
             },
-            child: Scaffold(
-              appBar: AppBar(
-                leading: BackButton(onPressed: _back),
-                title: Text(_settingsTitle),
-              ),
-              body: SafeArea(
-                child: AppPageWidth(
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): _back,
+              },
+              child: Focus(
+                autofocus: true,
+                child: SettingsScaffold(
+                  title: _settingsTitle,
+                  parent: _settingsSection == null ? 'Video' : 'Settings',
                   maxWidth: 1032,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: _settingsPage(),
-                  ),
+                  leading: _settingsBackButton(),
+                  body: _settingsPage(),
                 ),
               ),
             ),
@@ -1751,54 +1748,12 @@ class _PlayerShellState extends State<PlayerShell>
     builder: (context, box) {
       final destination = page ?? this.destination;
       if (destination == _Page.settings) {
-        return Row(
-          children: [
-            IconButton.filledTonal(
-              tooltip: _settingsSection == null
-                  ? _backToPrimary
-                  : 'Back to Settings',
-              style: IconButton.styleFrom(
-                backgroundColor: _colors.primaryContainer,
-                foregroundColor: _colors.onPrimaryContainer,
-              ),
-              onPressed: _back,
-              icon: const Icon(Icons.arrow_back_rounded, size: 20),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!short) ...[
-                    Text(
-                      _settingsSection == null ? 'MAKE IT YOURS' : 'SETTINGS',
-                      style: TextStyle(
-                        fontSize: 9,
-                        letterSpacing: 1.7,
-                        color: _colors.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 7),
-                  ],
-                  Text(
-                    _settingsTitle,
-                    key: const ValueKey('page-title'),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: short
-                          ? 24
-                          : narrow
-                          ? 28
-                          : 36,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -1.4,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        return SettingsHeader(
+          title: _settingsTitle,
+          titleKey: const ValueKey('page-title'),
+          parent: _settingsSection == null ? 'Music' : 'Settings',
+          leading: _settingsBackButton(),
+          compact: short,
         );
       }
       return destination == _Page.nowPlaying
@@ -2801,51 +2756,22 @@ class _PlayerShellState extends State<PlayerShell>
     child: Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: const BoxConstraints(maxWidth: 500),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: _colors.primaryContainer,
-                borderRadius: BorderRadius.circular(26),
-              ),
-              child: Icon(Icons.send_rounded, color: _colors.primary, size: 36),
+            PreferenceSection(
+              title: 'Telegram sign-in',
+              description: _videoMode
+                  ? 'Connect Telegram to browse videos from your channels.'
+                  : 'Connect Telegram to browse music from your channels.',
             ),
-            const SizedBox(height: 22),
-            const Text(
-              'Your channels. Your soundtrack.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -.6,
-              ),
+            PreferenceCard(child: AuthForm(telegram: telegram)),
+            const SettingsActionTile(
+              icon: Icons.shield_outlined,
+              title: 'Protected on this device',
+              subtitle: 'Credentials are encrypted. Login codes and passwords are never saved.',
             ),
-            const SizedBox(height: 10),
-            Text(
-              'Connect Telegram to browse music shared in channels you can access. Audio stays on your device.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: _colors.onSurfaceVariant,
-                height: 1.6,
-                fontSize: 12,
-              ),
-            ),
-            const SizedBox(height: 24),
-            AuthForm(telegram: telegram),
-            const SizedBox(height: 18),
-            Text(
-              'Credentials are encrypted on this device.\nLogin codes and passwords are never saved.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: _colors.onSurfaceVariant,
-                fontSize: 10,
-                height: 1.6,
-              ),
-            ),
-            const SizedBox(height: 20),
           ],
         ),
       ),
@@ -3851,13 +3777,11 @@ class _PlayerShellState extends State<PlayerShell>
     return Column(
       key: const ValueKey('lyrics-preferences'),
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const ListTile(
-          leading: PreferenceIcon(Icons.lyrics_rounded),
-          title: Text('Lyrics & translation'),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
+        const PreferenceSection(title: 'Lyrics & translation'),
+        PreferenceSwitch(
+          icon: Icons.lyrics_rounded,
           title: const Text('Find lyrics automatically'),
           subtitle: const Text(
             'Includes Japanese catalogs when fallback is enabled.',
@@ -3889,8 +3813,9 @@ class _PlayerShellState extends State<PlayerShell>
           (v) => _savePreferences(() => prefs.lyricsFallback = v),
           allowNone: true,
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
+        const PreferenceSection(title: 'Translation providers'),
+        PreferenceSwitch(
+          icon: Icons.translate_rounded,
           title: const Text('Translate automatically'),
           subtitle: const Text('Sends lyric text to the selected translator'),
           value: prefs.automaticTranslation,
@@ -3941,26 +3866,23 @@ class _PlayerShellState extends State<PlayerShell>
                     TranslationSource.google,
                     TranslationSource.myMemory,
                   ])
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('${provider.label} usage on this device'),
-                      subtitle: Text(
-                        '${format(usage[provider].submittedCharacters)} characters submitted · '
-                        '${format(usage[provider].requests)} requests · '
-                        '${format(usage[provider].translatedSegments)} translated segments',
-                      ),
+                    SettingsActionTile(
+                      icon: Icons.query_stats_rounded,
+                      title: '${provider.label} usage on this device',
+                      subtitle:
+                          '${format(usage[provider].submittedCharacters)} characters submitted · '
+                          '${format(usage[provider].requests)} requests · '
+                          '${format(usage[provider].translatedSegments)} translated segments',
                     ),
                 ],
               );
             },
           ),
         if (widget.deepL case final deepL?)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const PreferenceIcon(Icons.key_rounded),
-            title: const Text('DeepL API keys'),
-            subtitle: const Text('Manage keys and check account usage'),
-            trailing: const Icon(Icons.chevron_right_rounded),
+          SettingsActionTile(
+            icon: Icons.key_rounded,
+            title: 'DeepL API keys',
+            subtitle: 'Manage keys and check account usage',
             onTap: () async {
               final previous = deepL.selectedId;
               await Navigator.of(context).push<void>(
@@ -3980,6 +3902,11 @@ class _PlayerShellState extends State<PlayerShell>
   String get _settingsTitle => _settingsSection == SettingsSection.cache
       ? (_videoMode ? 'Video cache' : 'Music cache')
       : _settingsSection?.title ?? 'Settings';
+
+  Widget _settingsBackButton() => SettingsBackButton(
+    tooltip: _settingsSection == null ? _backToPrimary : 'Back to Settings',
+    onPressed: _back,
+  );
 
   Future<({List<CacheEntry> entries, String? message})> _loadCache(
     bool video,
@@ -4080,18 +4007,21 @@ class _PlayerShellState extends State<PlayerShell>
 
   List<Widget> _settingsContent(SettingsSection section) => switch (section) {
     SettingsSection.general => [
+      const PreferenceSection(title: 'Interface'),
       DefaultInterfacePreference(
         value: player.settings.defaultInterface,
         onSelected: (mode) =>
             _savePreferences(() => player.settings.defaultInterface = mode),
       ),
-      TextButton.icon(
-        onPressed: _openVideos,
-        icon: Icon(_videoMode ? Icons.music_note_rounded : Icons.movie_rounded),
-        label: Text(_videoMode ? 'Switch to Music' : 'Switch to Video'),
+      SettingsActionTile(
+        onTap: _openVideos,
+        icon: _videoMode ? Icons.music_note_rounded : Icons.movie_rounded,
+        title: _videoMode ? 'Switch to Music' : 'Switch to Video',
       ),
+      const PreferenceSection(title: 'Playback & library'),
       PreferenceChoice<PlaybackRepeat>(
         title: 'Playback repeat',
+        icon: Icons.repeat_rounded,
         value: player.repeatMode,
         values: PlaybackRepeat.values,
         label: (mode) => switch (mode) {
@@ -4107,6 +4037,7 @@ class _PlayerShellState extends State<PlayerShell>
           _videoMode ? 'video-sort-preference' : 'music-sort-preference',
         ),
         title: 'Library sort order',
+        icon: Icons.sort_rounded,
         value: _videoMode
             ? player.settings.videoPlayback.librarySort
             : player.settings.librarySort,
@@ -4122,6 +4053,7 @@ class _PlayerShellState extends State<PlayerShell>
       ),
     ],
     SettingsSection.appearance => [
+      const PreferenceSection(title: 'Navigation'),
       AppearancePreferences(
         settings: player.settings,
         onChanged: () {
@@ -4138,47 +4070,37 @@ class _PlayerShellState extends State<PlayerShell>
     SettingsSection.video => [VideoSettingsOptions(settings: player.settings)],
     SettingsSection.cache => const [],
     SettingsSection.data => [
-      ListTile(
-        leading: const PreferenceIcon(Icons.bar_chart_rounded),
-        title: Text(_videoMode ? 'Watching stats' : 'Listening stats'),
-        subtitle: Text(
-          _videoMode
-              ? 'Watch time & video plays'
-              : 'Listening time & play counts',
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+      const PreferenceSection(title: 'Activity'),
+      SettingsActionTile(
+        icon: Icons.bar_chart_rounded,
+        title: _videoMode ? 'Watching stats' : 'Listening stats',
+        subtitle: _videoMode
+            ? 'Watch time & video plays'
+            : 'Listening time & play counts',
         onTap: _videoMode ? _openWatchingStats : () => _stats(),
       ),
-      ListTile(
-        leading: const PreferenceIcon(Icons.backup_outlined),
-        title: const Text('Backup & Restore'),
-        subtitle: const Text('Stats, collections and preferences'),
-        trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+      const PreferenceSection(title: 'Backup & sync'),
+      SettingsActionTile(
+        icon: Icons.backup_outlined,
+        title: 'Backup & Restore',
+        subtitle: 'Stats, collections and preferences',
         onTap: () => _stats(backup: true),
       ),
       if (widget.sync != null) SyncSettings(controller: widget.sync!),
     ],
     SettingsSection.privacy => [
-      const ListTile(
-        leading: PreferenceIcon(Icons.shield_outlined),
-        title: Text('Protected on this device'),
-        subtitle: Text(
-          'Telegram credentials are encrypted with Android Keystore or Windows DPAPI. Login codes and two-step verification passwords are never saved.',
-        ),
-      ),
-      ListTile(
-        leading: const PreferenceIcon(Icons.send_rounded),
-        title: Text(telegram.ready ? 'Telegram connected' : 'Connect Telegram'),
-        trailing: telegram.ready
-            ? null
-            : const Icon(Icons.chevron_right_rounded, size: 18),
+      const PreferenceSection(title: 'Telegram account'),
+      SettingsActionTile(
+        icon: Icons.send_rounded,
+        title: telegram.ready ? 'Telegram connected' : 'Connect Telegram',
+        accent: telegram.ready,
         onTap: telegram.ready ? null : _openTelegram,
       ),
       if (telegram.ready)
-        ListTile(
-          leading: const PreferenceIcon(Icons.logout_rounded),
-          title: const Text('Sign out of Telegram'),
-          textColor: _colors.error,
+        SettingsActionTile(
+          icon: Icons.logout_rounded,
+          title: 'Sign out of Telegram',
+          destructive: true,
           onTap: telegram.busy
               ? null
               : () async {
@@ -4203,23 +4125,28 @@ class _PlayerShellState extends State<PlayerShell>
                   }
                 },
         ),
+      const PreferenceSection(title: 'Device security'),
+      const SettingsActionTile(
+        icon: Icons.shield_outlined,
+        title: 'Protected on this device',
+        subtitle: 'Auralis encrypts Telegram credentials using Android Keystore or Windows DPAPI. Login codes and two-step verification passwords are never saved.',
+      ),
     ],
     SettingsSection.updates => [
       if (widget.updater != null)
         UpdateSettings(updater: widget.updater!, showHeading: false),
     ],
     SettingsSection.about => [
-      ListTile(
-        leading: const PreferenceIcon(Icons.graphic_eq_rounded),
-        title: const Text('Auralis'),
-        subtitle: Text(
-          '${widget.updater?.currentVersion ?? currentReleaseVersion} · AGPL-3.0-or-later\nlibmpv · TDLib',
-        ),
+      const PreferenceSection(title: 'Application'),
+      SettingsActionTile(
+        icon: Icons.graphic_eq_rounded,
+        title: 'Auralis',
+        subtitle:
+            '${widget.updater?.currentVersion ?? currentReleaseVersion} · AGPL-3.0-or-later\nlibmpv · TDLib',
       ),
-      ListTile(
-        leading: const PreferenceIcon(Icons.new_releases_outlined),
-        title: const Text('What’s new'),
-        trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+      SettingsActionTile(
+        icon: Icons.new_releases_outlined,
+        title: 'What’s new',
         onTap: () => showInstalledChanges(
           context,
           widget.installedVersion ??
@@ -4227,22 +4154,21 @@ class _PlayerShellState extends State<PlayerShell>
               currentReleaseVersion,
         ),
       ),
-      ListTile(
-        leading: const PreferenceIcon(Icons.auto_awesome_rounded),
-        title: const Text('Set up Auralis'),
-        subtitle: const Text('Reopen the setup wizard'),
-        trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+      SettingsActionTile(
+        icon: Icons.auto_awesome_rounded,
+        title: 'Set up Auralis',
+        subtitle: 'Reopen the setup wizard',
         onTap: _openSetup,
       ),
-      ListTile(
-        leading: const PreferenceIcon(Icons.description_outlined),
-        title: const Text('Licenses'),
-        trailing: const Icon(Icons.chevron_right_rounded, size: 18),
-        onTap: () => showLicensePage(
-          context: context,
-          applicationName: 'Auralis',
-          applicationVersion:
-              widget.updater?.currentVersion ?? currentReleaseVersion,
+      SettingsActionTile(
+        icon: Icons.description_outlined,
+        title: 'Licenses',
+        onTap: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => SettingsLicenses(
+              version: widget.updater?.currentVersion ?? currentReleaseVersion,
+            ),
+          ),
         ),
       ),
     ],
@@ -4256,62 +4182,53 @@ class _PlayerShellState extends State<PlayerShell>
       ),
       child: KeyedSubtree(
         key: const ValueKey('settings-page'),
-        child: _settingsSection == null
-            ? SettingsDirectory(
-                sections: [
-                  for (final section in SettingsSection.values)
-                    if (switch (section) {
-                      SettingsSection.updates => widget.updater != null,
-                      SettingsSection.media => !_videoMode,
-                      SettingsSection.video => _videoMode,
-                      _ => true,
-                    })
-                      section,
-                ],
-                onSelected: (section) =>
-                    setState(() => _settingsSection = section),
-                bottomPadding: _dockPadding,
-              )
-            : _settingsSection == SettingsSection.cache
-            ? CacheManagement(
-                key: ValueKey(_videoMode),
-                video: _videoMode,
-                load: () => _loadCache(_videoMode),
-                prepareRemoval: _prepareCacheRemoval,
-                bottomPadding: _dockPadding,
-              )
-            : ListTileTheme(
-                data: ListTileThemeData(
-                  iconColor: _colors.primary,
-                  dense: true,
-                  minVerticalPadding: 8,
-                  contentPadding: EdgeInsets.zero,
-                  horizontalTitleGap: 12,
-                  minTileHeight: 56,
-                  titleTextStyle: Theme.of(context).textTheme.titleSmall!
-                      .copyWith(
-                        color: _colors.onSurface,
-                        fontWeight: FontWeight.w600,
-                      ),
-                  subtitleTextStyle: Theme.of(context).textTheme.bodySmall!
-                      .copyWith(color: _colors.onSurfaceVariant),
-                ),
-                child: ListView(
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey((_videoMode, _settingsSection)),
+          tween: Tween(
+            begin: AuralisMotion.disabledOf(context) ? 0 : 8,
+            end: 0,
+          ),
+          duration: AuralisMotion.disabledOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
+          curve: Curves.easeOutCubic,
+          builder: (context, offset, child) =>
+              Transform.translate(offset: Offset(0, offset), child: child),
+          child: _settingsSection == null
+              ? SettingsDirectory(
+                  sections: [
+                    for (final section in SettingsSection.values)
+                      if (switch (section) {
+                        SettingsSection.updates => widget.updater != null,
+                        SettingsSection.media => !_videoMode,
+                        SettingsSection.video => _videoMode,
+                        _ => true,
+                      })
+                        section,
+                  ],
+                  onSelected: (section) =>
+                      setState(() => _settingsSection = section),
+                  bottomPadding: _dockPadding,
+                )
+              : _settingsSection == SettingsSection.cache
+              ? CacheManagement(
+                  key: ValueKey(_videoMode),
+                  video: _videoMode,
+                  load: () => _loadCache(_videoMode),
+                  prepareRemoval: _prepareCacheRemoval,
+                  bottomPadding: _dockPadding,
+                )
+              : SingleChildScrollView(
                   key: PageStorageKey(
-                    'settings-${_settingsSection!.name}-content',
+                    'settings-${_videoMode ? 'video' : 'music'}-${_settingsSection!.name}',
                   ),
                   padding: EdgeInsets.only(bottom: _dockPadding),
-                  children: [
-                    for (final child in _settingsContent(_settingsSection!))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _settingsSection == SettingsSection.video
-                            ? child
-                            : PreferenceCard(child: child),
-                      ),
-                  ],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _settingsContent(_settingsSection!),
+                  ),
                 ),
-              ),
+        ),
       ),
     ),
   );
