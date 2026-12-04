@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'sync/content.dart';
+
 import 'package:flutter/foundation.dart';
 
 import 'models.dart';
@@ -209,6 +211,25 @@ class LyricsRepository extends ChangeNotifier {
   final AppSettings? preferences;
   final DeepLApi? deepL;
   final TranslationUsage? usage;
+  late final _portable = preferences == null
+      ? null
+      : PortableContent(preferences!);
+  final _portableVersions = <String, String?>{};
+
+  String? _contentId(Track track, String kind) {
+    if (track.localUri == null) return PortableContent.key(kind, track.id);
+    final fingerprint = preferences?.localMediaLinks[track.id];
+    return fingerprint == null
+        ? null
+        : PortableContent.key(kind, 'media:$fingerprint');
+  }
+
+  Future<Uint8List?> _sharedLyrics(Track track) async {
+    final id = _contentId(track, 'lyrics');
+    if (id == null) return null;
+    return _portable?.read(id);
+  }
+
   MediaCache? _cacheFor(Track track) =>
       track.localUri == null ? cache?.call() : localCache ?? cache?.call();
   final _translations = <Object, Lyrics>{};
@@ -265,6 +286,7 @@ class LyricsRepository extends ChangeNotifier {
     localCache: localCache,
     deepL: deepL,
     usage: usage,
+    portable: _portable,
   );
   // Legacy API name retained; the default direction now auto-detects any language.
   Future<Lyrics> translateJapanese(
@@ -360,6 +382,13 @@ class LyricsRepository extends ChangeNotifier {
   }
 
   Future<Lyrics?> loadCached(Track track) async {
+    final id = _contentId(track, 'lyrics');
+    final stamp = id == null ? null : _portable?.revision(id, complete: true);
+    final keyNow = _key(track);
+    if (_portableVersions[keyNow] != stamp) {
+      _cache.remove(keyNow);
+      _portableVersions[keyNow] = stamp;
+    }
     if (cached(track) case final value?) return value;
     final generation = _cacheGeneration;
     final key = _key(track);
@@ -375,7 +404,30 @@ class LyricsRepository extends ChangeNotifier {
       _cache[key] = saved;
       if (_cache.length > 32) _cache.remove(_cache.keys.first);
     }
-    return cached(track);
+    // Adopt existing imported or edited Telegram lyrics only once. Device
+    // cache identities predate the portable store.
+    final value = cached(track);
+    if (id != null &&
+        _portable?.revision(id) == null &&
+        value != null &&
+        (value.imported ||
+            value.edited ||
+            addedTranslation(track, value) != null)) {
+      await persist(track, value);
+    }
+    return value;
+  }
+
+  Future<void> applySharedLyrics(Track? track) async {
+    if (_closed || track == null) return;
+    final id = _contentId(track, 'lyrics');
+    if (id == null ||
+        _portableVersions[_key(track)] ==
+            _portable?.revision(id, complete: true)) {
+      return;
+    }
+    await loadCached(track);
+    if (!_closed) notifyListeners();
   }
 
   Future<bool> hasSavedLyrics(Track track) async =>
@@ -384,7 +436,10 @@ class LyricsRepository extends ChangeNotifier {
   Future<Lyrics?> _readSavedLyrics(Track track) async {
     final disk = _cacheFor(track);
     final generation = _cacheGeneration;
-    final bytes = await disk?.read(track, 'lyrics', 2 * 1024 * 1024);
+    final shared = _portable != null && _contentId(track, 'lyrics') != null
+        ? await _sharedLyrics(track)
+        : null;
+    final bytes = shared ?? await disk?.read(track, 'lyrics', 2 * 1024 * 1024);
     if (bytes == null ||
         _closed ||
         generation != _cacheGeneration ||
@@ -438,28 +493,36 @@ class LyricsRepository extends ChangeNotifier {
   }
 
   Future<void> persist(Track track, Lyrics value) async {
-    await _cacheFor(track)?.write(
-      track,
-      'lyrics',
-      utf8.encode(
-        jsonEncode({
-          'plain': value.plain,
-          'provider': value.provider,
-          'lines': [
-            for (final line in value.lines)
-              [line.time.inMilliseconds, line.text],
-          ],
-          'instrumental': value.instrumental,
-          'online': value.online,
-          'embedded': value.embedded,
-          'imported': value.imported,
-          if (value.edited) 'edited': true,
-          if (_addedTranslations[_addedTranslationKey(track, value)]
-              case final added?)
-            'addedTranslation': added.text,
-        }),
-      ),
+    final bytes = utf8.encode(
+      jsonEncode({
+        'plain': value.plain,
+        'provider': value.provider,
+        'lines': [
+          for (final line in value.lines) [line.time.inMilliseconds, line.text],
+        ],
+        'instrumental': value.instrumental,
+        'online': value.online,
+        'embedded': value.embedded,
+        'imported': value.imported,
+        if (value.edited) 'edited': true,
+        if (_addedTranslations[_addedTranslationKey(track, value)]
+            case final added?)
+          'addedTranslation': added.text,
+      }),
     );
+    final diskWrite = _cacheFor(track)?.write(track, 'lyrics', bytes);
+    final id = _contentId(track, 'lyrics');
+    if (id != null &&
+        _portable != null &&
+        (value.imported ||
+            value.edited ||
+            _addedTranslations.containsKey(
+              _addedTranslationKey(track, value),
+            ))) {
+      await _portable.write(id, bytes);
+      _portableVersions[_key(track)] = _portable.revision(id);
+    }
+    await diskWrite;
   }
 
   int _cacheGeneration = 0;
