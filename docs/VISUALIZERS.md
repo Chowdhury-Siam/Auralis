@@ -1,6 +1,24 @@
 # Music visualizers: implementation and verification
 
-Version: **0.1.215+216**, retaining the **0.1.214+215** UI lag/energy changes, **0.1.213+214** focus/performance changes, **0.1.212+213** positioning fix, **0.1.211+212** Windows SDK fix, **0.1.210+211** Lyrics fix, **0.1.209+210** visualizers and supplied **0.1.208+209** Lyrics redesign.
+## Changes in 0.1.354
+
+Android Music tries a dedicated AudioTrack session before falling back to
+OpenSL ES. Spectrum and Visualizer attach to that session when the device
+supports it. Windows uses process loopback on supported builds and retains
+endpoint loopback for older Windows builds or failed process activation.
+Fallback capture can include other applications on the same output.
+
+Seeks suspend capture and discard in-flight samples. Spectrum resets retained
+peaks on a playback jump and measures attack and decay against capture time.
+The Visualizer's loudness response distinguishes louder passages without
+immediately flattening the motion. Frame-rate and preset options are retained.
+
+The Node bridge checks cover resampling, stale peak reset and the existing
+preset/audio behavior. An offline replay of the supplied clip exercised 806
+sample windows. This replay covers renderer behavior with recorded audio.
+Live native capture and Bluetooth output latency require device testing.
+
+Earlier implementation and verification notes follow.
 
 ## Scope
 
@@ -8,8 +26,8 @@ The redesigned Lyrics view retains its original Lyrics subtree offstage while
 Spectrum or Visualizer occupies the content panel. Lyrics is the default.
 Desktop artwork, the compact phone header, lyrics search/translation/import,
 reading state and transport remain available. Expansion hides artwork/header,
-not transport. The Music playback backend and the separate Video feature set
-are unchanged.
+and leaves the transport controls available. Video uses its separate playback
+configuration.
 
 The offline renderer uses audioMotion-analyzer 4.5.4 and Butterchurn 2.6.7 with
 the 99-preset base pack from butterchurn-presets 2.4.7. Source, licenses,
@@ -21,27 +39,24 @@ distribution hashes and build materials are retained under
 - Selecting Spectrum or Visualizer starts rendering/output analysis automatically
   during active, visible playback. There is no additional Enable button.
   Opening Lyrics alone does not start analysis; switching back stops it.
-- Android uses the output-mix `android.media.audiofx.Visualizer(0)` effect.
-  Its required `RECORD_AUDIO` permission is labeled microphone by Android;
-  the bridge never instantiates `AudioRecord` or opens an input device.
-  Device/OEM restrictions can make this effect unavailable.
-  Version 0.1.214 selects `SCALING_MODE_AS_PLAYED`, not `NORMALIZED`, to retain
-  quiet/loud dynamics. Low output volume can therefore reduce visible response.
-- Windows uses shared-mode WASAPI loopback on the default console render
-  endpoint. Other output routing or device changes can require Retry.
-- Both approaches can include other apps sharing the observed output.
-- Only bounded mono unsigned waveform samples and sample rate enter the local
-  WebView. No media URLs, credentials, microphone stream, recording or upload.
+- Android uses the `android.media.audiofx.Visualizer` output effect on the music
+  session when supported. Android labels its required `RECORD_AUDIO` permission
+  Microphone. The bridge captures output audio and keeps dynamics with
+  `SCALING_MODE_AS_PLAYED`.
+- Windows WASAPI process loopback captures Auralis audio. Endpoint fallback
+  follows the default multimedia render device and can include other apps.
+- The local WebView receives bounded mono waveform samples and a sample rate.
+  Android uses unsigned bytes, and Windows transfers floating-point samples.
 - The local HTML has a network-denying CSP; WebView permissions and popups are
   denied. Butterchurn requires local dynamic shader/preset evaluation.
-- Capture reads do not overlap. Lifecycle cancellation discards late frames.
+- Capture reads do not overlap. Seeks and lifecycle cancellation discard late frames.
   Capture/rendering stop for pause, buffering, hidden/covered in-app routes or
   dialogs, disposal and system/app reduced motion. Android also stops for lost
   focus/backgrounding; Windows keeps running behind another app but stops when
   Auralis itself is minimized/hidden. Native hosts release on Android pause or
   Windows minimize/hide. Stale renderer input becomes silence.
-- Device-local style/preset/FPS preferences are excluded from backup/Worker
-  Sync. The selected panel is not persisted; Lyrics remains the default.
+- The selected panel is session-only and starts in Lyrics. Style, palette,
+  preset and frame-rate choices can travel through Account & sync.
 
 ## Automated checks
 
