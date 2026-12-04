@@ -1,5 +1,20 @@
 # Auralis changes
 
+## 0.1.350
+
+- Redesign Music and Video Settings with shared headers, compact cards, and responsive control layouts.
+- Carry the same design into playback and visualizer controls, lyrics and DeepL, account and sync, storage, backups, activity, updates, setup, and licenses.
+- Keep preferences and settings actions intact and restore scroll position when returning to a section.
+
+## 0.1.349
+
+- Prevent bright feedback from washing out the FractalDrop visualizer preset.
+- Refresh the README with current playback, lyrics, video, sync, and setup features.
+
+## 0.1.348
+
+- Translate short Japanese lyric fragments and keep single English words such as “surviving” in place.
+
 ## 0.1.347
 
 - Keep English phrases in mixed Japanese lyrics and translate the Japanese text at its original timestamp.
