@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.356
+
+- Remove the sort button from Recently played and display the latest plays first.
+
 ## 0.1.355
 
 - Let video playback close promptly while a local file or Telegram source is being identified.
