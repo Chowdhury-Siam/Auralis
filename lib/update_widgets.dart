@@ -115,10 +115,9 @@ class UpdateSettings extends StatelessWidget {
                       await openExternalLink(updater.releasesPage.toString());
                     } catch (_) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Could not open GitHub Releases.'),
-                          ),
+                        showAuralisNotice(
+                          context,
+                          'Could not open GitHub Releases.',
                         );
                       }
                     }
