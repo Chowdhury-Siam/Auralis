@@ -198,6 +198,32 @@ void main() {
     },
   );
 
+  test('DeepL receives a Japanese source hint for short mixed cues', () async {
+    final client = DeepLClient([
+      usage(0),
+      translations(['I open my eyes', 'I love you']),
+      translations(['On the edge']),
+    ]);
+    final api = DeepLApi(MemoryVault(), createClient: () => client);
+    addTearDown(api.dispose);
+    await api.add('Personal', personal);
+    final translator = LyricsTranslator(deepL: api);
+    addTearDown(translator.close);
+    final result = await translator.translate(
+      track,
+      Lyrics.parse('[00:31]目を開いて\n[00:33]境目 surviving\n[00:35]我愛你'),
+      active: () => true,
+      first: TranslationSource.deepL,
+      fallback: null,
+    );
+    final posts = client.calls.where((call) => call.post).toList();
+    expect(posts.first.request.json['text'], ['目を開いて', '我愛你']);
+    expect(posts.first.request.json.containsKey('source_lang'), isFalse);
+    expect(posts.last.request.json['text'], ['境目']);
+    expect(posts.last.request.json['source_lang'], 'JA');
+    expect(result.lines[1].text, '境目 surviving\nOn the edge surviving');
+  });
+
   test(
     'known quota and HTTP 429 stop new DeepL requests for the active key',
     () async {
