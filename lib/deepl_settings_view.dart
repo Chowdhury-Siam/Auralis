@@ -296,7 +296,12 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 8,
       children: [
-        Text('Usage on this device', style: theme.textTheme.titleSmall),
+        Text(
+          key.includesSyncedUsage
+              ? 'Usage across linked devices'
+              : 'Usage on this device',
+          style: theme.textTheme.titleSmall,
+        ),
         LayoutBuilder(
           builder: (context, box) {
             final columns =
