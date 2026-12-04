@@ -26,6 +26,19 @@ const song = Track(
   source: 'Music',
 );
 
+class SeekAudio extends FakeAudio {
+  final seekGate = Completer<void>();
+
+  @override
+  Future<int?> visualizerSessionId() async => 1234;
+
+  @override
+  Future<void> seek(Duration value) async {
+    await seekGate.future;
+    await super.seek(value);
+  }
+}
+
 void expectCenteredRows(WidgetTester tester, Finder group, Finder children) {
   final center = tester.getRect(group).center.dx;
   final rows = <int, List<Rect>>{};
@@ -281,6 +294,75 @@ void main() {
       }
       expect(received, [(4096, 48000, 'float32le'), (1024, 44100, 'uint8')]);
       await capture.dispose();
+    },
+  );
+
+  testWidgets(
+    'seeking drops an in-flight frame and resumes the music session',
+    (tester) async {
+      final audio = SeekAudio()..playing = true;
+      final player = PlayerController(
+        audio,
+        TelegramStreamProxy((_) async => {}),
+        MemorySettings(),
+      );
+      addTearDown(player.shutdown);
+      final scripts = <String>[];
+      final starts = <Object?>[];
+      final stale = Completer<Map<String, Object?>>();
+      var reads = 0;
+      final sample = {'samples': Uint8List(1024), 'rate': 44100};
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'start') starts.add(call.arguments);
+        if (call.method == 'read') return ++reads == 1 ? stale.future : sample;
+        return null;
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MusicVisualizerPane(
+              player: player,
+              mode: MusicPanel.spectrum,
+              fullscreen: false,
+              onFullscreen: () {},
+              webController: MusicVisualizerWebController(
+                runScript: (script) async => scripts.add(script),
+              ),
+              rendererBuilder: (message, error) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => message({'type': 'ready', 'presets': []}),
+                );
+                return const SizedBox();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(reads, 1);
+      expect(starts.single, {'sessionId': 1234});
+
+      final seek = player.seek(const Duration(seconds: 10));
+      await tester.pump();
+      stale.complete(sample);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(reads, 1);
+      expect(scripts.where((script) => script.contains('.feed(')), isEmpty);
+      expect(scripts.last, contains('"active":false'));
+
+      audio.seekGate.complete();
+      await tester.pump();
+      await seek;
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(starts, hasLength(2));
+      expect(starts.last, {'sessionId': 1234});
+      expect(
+        scripts.where((script) => script.contains('.feed(')),
+        hasLength(1),
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
     },
   );
 
@@ -1184,7 +1266,9 @@ void main() {
     final android = File(
       'android/app/src/main/kotlin/com/auralis/siam/MusicVisualizer.kt',
     ).readAsStringSync();
-    expect(android, contains('Visualizer(0)'));
+    expect(android, contains('generateAudioSessionId()'));
+    expect(android, contains('openEffect(requestedSession)'));
+    expect(android, contains('openEffect(0)'));
     expect(
       android,
       contains('setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED)'),
@@ -1196,6 +1280,10 @@ void main() {
     expect(android, isNot(contains('AudioRecord(')));
     final windows = File('windows/runner/music_visualizer.cpp')
         .readAsStringSync();
+    expect(
+      windows,
+      contains('PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE'),
+    );
     expect(windows, contains('AUDCLNT_STREAMFLAGS_LOOPBACK'));
     expect(windows, isNot(contains('eCapture')));
   });
