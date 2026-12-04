@@ -404,88 +404,75 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
             ),
             content: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                PreferenceCard(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (spectrum) ...[
-                        PreferenceChoice<String>(
-                          title: 'Style',
-                          value: _settings.spectrum,
-                          values: MusicVisualizerSettings.spectrumStyles.keys
-                              .toList(),
-                          label: (value) =>
-                              MusicVisualizerSettings.spectrumStyles[value]!,
-                          onSelected: (value) =>
-                              change(() => _settings.spectrum = value),
-                        ),
-                        PreferenceChoice<String>(
-                          title: 'Colors',
-                          value: _settings.palette,
-                          values: MusicVisualizerSettings.spectrumPalettes.keys
-                              .toList(),
-                          label: (value) =>
-                              MusicVisualizerSettings.spectrumPalettes[value]!,
-                          onSelected: (value) =>
-                              change(() => _settings.palette = value),
-                        ),
-                      ] else ...[
-                        AuralisSwitchTile(
-                          title: const Text('Song-driven motion'),
-                          subtitle: const Text(
-                            'React to beats and changes in energy',
-                          ),
-                          value: _settings.songMotion,
-                          onChanged: (value) =>
-                              change(() => _settings.songMotion = value),
-                        ),
-                        AuralisSwitchTile(
-                          title: const Text('Cycle presets'),
-                          subtitle: _settings.songMotion
-                              ? const Text(
-                                  'Change presets when the music shifts',
-                                )
-                              : null,
-                          value: _settings.cycle,
-                          onChanged: (value) =>
-                              change(() => _settings.cycle = value),
-                        ),
-                        if (_settings.cycle && !_settings.songMotion)
-                          PreferenceChoice<int>(
-                            title: 'Change every',
-                            value: _settings.cycleSeconds,
-                            values: const [15, 30, 60],
-                            label: (value) => '$value sec',
-                            onSelected: (value) =>
-                                change(() => _settings.cycleSeconds = value),
-                          ),
-                        AuralisChoiceTile(
-                          leading: const Icon(
-                            Icons.auto_awesome_motion_rounded,
-                          ),
-                          title: const Text('Choose preset'),
-                          subtitle: Text(
-                            _activePreset,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.pop(dialog, true),
-                        ),
-                      ],
-                    ],
+                if (spectrum) ...[
+                  PreferenceChoice<String>(
+                    title: 'Style',
+                    value: _settings.spectrum,
+                    values: MusicVisualizerSettings.spectrumStyles.keys
+                        .toList(),
+                    label: (value) =>
+                        MusicVisualizerSettings.spectrumStyles[value]!,
+                    onSelected: (value) =>
+                        change(() => _settings.spectrum = value),
                   ),
-                ),
-                const SizedBox(height: 10),
-                PreferenceCard(
-                  child: PreferenceChoice<int>(
-                    title: 'Frame limit',
-                    value: _settings.fps,
-                    values: MusicVisualizerSettings.frameLimits,
-                    label: (value) => '$value FPS',
-                    onSelected: (value) => change(() => _settings.fps = value),
+                  PreferenceChoice<String>(
+                    title: 'Colors',
+                    value: _settings.palette,
+                    values: MusicVisualizerSettings.spectrumPalettes.keys
+                        .toList(),
+                    label: (value) =>
+                        MusicVisualizerSettings.spectrumPalettes[value]!,
+                    onSelected: (value) =>
+                        change(() => _settings.palette = value),
                   ),
+                ] else ...[
+                  PreferenceSwitch(
+                    title: const Text('Song-driven motion'),
+                    subtitle: const Text(
+                      'React to beats and changes in energy',
+                    ),
+                    value: _settings.songMotion,
+                    onChanged: (value) =>
+                        change(() => _settings.songMotion = value),
+                  ),
+                  PreferenceSwitch(
+                    title: const Text('Cycle presets'),
+                    subtitle: _settings.songMotion
+                        ? const Text('Change presets when the music shifts')
+                        : null,
+                    value: _settings.cycle,
+                    onChanged: (value) => change(() => _settings.cycle = value),
+                  ),
+                  if (_settings.cycle && !_settings.songMotion)
+                    PreferenceChoice<int>(
+                      title: 'Change every',
+                      value: _settings.cycleSeconds,
+                      values: const [15, 30, 60],
+                      label: (value) => '$value sec',
+                      onSelected: (value) =>
+                          change(() => _settings.cycleSeconds = value),
+                    ),
+                  AuralisChoiceTile(
+                    leading: const Icon(Icons.auto_awesome_motion_rounded),
+                    title: const Text('Choose preset'),
+                    subtitle: Text(
+                      _activePreset,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.pop(dialog, true),
+                  ),
+                ],
+                const PreferenceSection(title: 'Rendering'),
+                PreferenceChoice<int>(
+                  title: 'Frame limit',
+                  value: _settings.fps,
+                  values: MusicVisualizerSettings.frameLimits,
+                  label: (value) => '$value FPS',
+                  onSelected: (value) => change(() => _settings.fps = value),
                 ),
               ],
             ),
