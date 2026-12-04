@@ -12,6 +12,7 @@ import 'lyrics.dart';
 import 'lyrics_added_translation.dart';
 import 'lyric_translation_plan.dart';
 import 'media_cache.dart';
+import 'sync/content.dart';
 import 'models.dart';
 import 'translation_usage.dart';
 
@@ -27,12 +28,14 @@ class LyricsTranslator {
   LyricsTranslator({
     HttpClient Function()? createClient,
     this.cache,
+    this.portable,
     this.localCache,
     this.deepL,
     this.usage,
   }) : _createClient = createClient ?? HttpClient.new;
   final HttpClient Function() _createClient;
   final MediaCache Function()? cache;
+  final PortableContent? portable;
   final MediaCache? localCache;
   final DeepLApi? deepL;
   final TranslationUsage? usage;
@@ -214,7 +217,10 @@ class LyricsTranslator {
     }
 
     Future<List<Object?>?> read(String name, int length) async {
-      final bytes = await disk?.read(track, name, _cacheLimit);
+      final id = PortableContent.key('translation', '${track.id}:$name');
+      final bytes =
+          (track.localUri == null ? await portable?.read(id) : null) ??
+          await disk?.read(track, name, _cacheLimit);
       check();
       if (bytes == null) return null;
       dynamic saved;
@@ -430,7 +436,15 @@ class LyricsTranslator {
         final bytes = utf8.encode(
           jsonEncode([for (final piece in parts) translated[piece]]),
         );
-        if (bytes.length <= _cacheLimit) await disk.write(track, kind, bytes);
+        if (bytes.length <= _cacheLimit) {
+          if (track.localUri == null) {
+            await portable?.write(
+              PortableContent.key('translation', '${track.id}:$kind'),
+              bytes,
+            );
+          }
+          await disk.write(track, kind, bytes);
+        }
       }
     }
     check();
