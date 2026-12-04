@@ -4,17 +4,18 @@ Detailed playback, collection, storage, and build notes. For downloads and first
 
 ## Settings directory
 
-Settings uses Auralis’s compact header, Library-style search field, accent icon tiles and subdued grouped category rows. Its surfaces and accents follow the active artwork palette. General contains setup and playback tips; Appearance contains library/navigation preferences; Lyrics & artwork contains the always-visible lyric source and translation controls; Data & sync contains stats, backup/restore and Account & sync; Privacy & security contains Telegram sign-in/out and credential information; App updates contains the current updater; About contains the version, What’s new and licenses. App updates is shown when an updater is available on the platform.
-
-Search filters categories using their feature and provider names, including backup, fallback, MyMemory, volume and licenses. No matching settings provides a clear reset. Selecting a category dismisses the keyboard. Back returns to the same filtered directory; Back at the directory returns to Library. Music, the floating player and artwork-driven colors remain active while browsing these pages.
+Settings uses individual cards and artwork-derived accents in Music and Video. The directory shows two columns in wide windows and one column on phones. Back returns to the previous section or to the screen you opened Settings from. Each section remembers its scroll position.
 
 ![Settings directory](screenshots/settings-directory-390.png)
 
-The lyrics panel stays open inside a regular scrolling card; artwork preload and retention controls have been removed.
+- **General** controls the startup interface, playback repeat, and library sort order. **Appearance** controls the navigation style and corner radius.
+- **Lyrics & artwork** in Music groups lyric sources, automatic translation, and DeepL API keys. **Settings & diagnostics** in Video groups playback, gestures, player controls, and mpv configuration.
+- **Data & sync** opens activity stats, backups, and Account & sync. **Cache management** reviews temporary files for the active mode.
+- **Privacy & security** manages Telegram sign-in. **About** opens release notes, setup, and dependency licenses. **App updates** appears when the platform provides an updater.
 
 ![Lyrics settings](screenshots/lyrics-settings-390.png)
 
-Category pages use compact rounded cards with the same artwork-derived colors as the directory. Collection, navigation and media choices open small rounded menus with a checkmark for the current value. Choose **None** to disable a fallback; dismissing a menu keeps the current choice.
+Each control has a separate card. Selector menus mark the current choice, and **Direction** opens the centered language picker. Choose **None** to turn off a fallback.
 
 ## First-run setup and appearance
 
@@ -24,7 +25,7 @@ Setup direction and provider choices use the app’s rounded, themed menus with 
 
 **Settings → About → Set up Auralis** reopens the same flow. Connecting Telegram and restoring a backup reuse the normal authentication and confirmed backup restore paths. A restored account may require Telegram approval. **Finish with restored settings** is offered only after a restore actually succeeds. Finishing setup does not sign out, clear collections or stop playback. A fresh setup marks its installed release as seen to avoid a redundant What’s new dialog immediately afterward.
 
-**Settings → Appearance** changes compact collection navigation, Expressive pill, Classic pill or Full width bar, plus a pill corner radius. Expressive navigation includes a separate library search button. Expressive and Classic pills float over the page, so scrolling content is visible through their surrounding gaps. Bottom padding lets the last item scroll above the navigation and any mini-player. Narrow previews use icons to keep controls legible; desktop retains its sidebar. Appearance choices are included in validated settings backups, with the original tab/bar defaults for older backups.
+**Settings → Appearance** lets you choose the Expressive pill, Classic pill, or Full width bar and set the pill corner radius. Expressive navigation includes a separate library search button. Expressive and Classic pills float over the page, so scrolling content is visible through their surrounding gaps. Bottom padding lets the last item scroll above the navigation and any mini-player. Narrow previews use icons to keep controls legible; desktop retains its sidebar. Appearance choices are included in validated settings backups, with the original tab/bar defaults for older backups.
 
 Android device permissions remain optional. Notification status is read from the OS and a request is made only after pressing Enable notifications. Decline and permanently denied states remain usable, with system settings available for retry. Media-session playback controls have Android’s notification-permission exemption. Battery settings open Android’s optimization list, with an app-details fallback; status is rechecked on resume. Auralis does not request media-file access or exact-alarm access for unused features.
 
