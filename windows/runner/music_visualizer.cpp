@@ -2,11 +2,16 @@
 
 #include <windows.h>
 #include <audioclient.h>
+#if __has_include(<audioclientactivationparams.h>)
+#include <audioclientactivationparams.h>
+#define AURALIS_PROCESS_LOOPBACK 1
+#endif
 #include <mmdeviceapi.h>
 #include <ks.h>
 #include <ksmedia.h>
 #include <mmreg.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 #include <flutter/standard_method_codec.h>
 #include <algorithm>
 #include <cmath>
@@ -16,6 +21,74 @@
 using Microsoft::WRL::ComPtr;
 using flutter::EncodableMap;
 using flutter::EncodableValue;
+
+#if defined(AURALIS_PROCESS_LOOPBACK)
+namespace {
+using Microsoft::WRL::ClassicCom;
+using Microsoft::WRL::FtmBase;
+using Microsoft::WRL::Make;
+using Microsoft::WRL::RuntimeClass;
+using Microsoft::WRL::RuntimeClassFlags;
+
+// The completion object owns its signal and parameters even if the visualizer
+// closes before Windows finishes activating the process loopback.
+class ProcessCaptureActivation final
+    : public RuntimeClass<RuntimeClassFlags<ClassicCom>, FtmBase,
+                          IActivateAudioInterfaceCompletionHandler> {
+ public:
+  ProcessCaptureActivation() {
+    parameters_.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    parameters_.ProcessLoopbackParams.TargetProcessId = GetCurrentProcessId();
+    parameters_.ProcessLoopbackParams.ProcessLoopbackMode =
+        PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+  }
+  ~ProcessCaptureActivation() {
+    if (event_) CloseHandle(event_);
+  }
+
+  HRESULT Start(ComPtr<IActivateAudioInterfaceAsyncOperation>& operation) {
+    if (!event_) return HRESULT_FROM_WIN32(GetLastError());
+    PROPVARIANT input{};
+    input.vt = VT_BLOB;
+    input.blob.cbSize = static_cast<ULONG>(sizeof(parameters_));
+    input.blob.pBlobData = reinterpret_cast<BYTE*>(&parameters_);
+    return ActivateAudioInterfaceAsync(
+        VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
+        &input, this, operation.GetAddressOf());
+  }
+
+  HRESULT STDMETHODCALLTYPE ActivateCompleted(
+      IActivateAudioInterfaceAsyncOperation* operation) override {
+    ComPtr<IUnknown> activated;
+    HRESULT result = E_FAIL;
+    status_ = operation->GetActivateResult(&result, activated.GetAddressOf());
+    if (SUCCEEDED(status_)) {
+      status_ = FAILED(result) ? result : activated.As(&client_);
+    }
+    SetEvent(event_);
+    return S_OK;
+  }
+
+  HRESULT Wait(const std::atomic<bool>& running, ComPtr<IAudioClient>& client) {
+    const auto started = GetTickCount64();
+    while (running && GetTickCount64() - started < 1500) {
+      const DWORD result = WaitForSingleObject(event_, 15);
+      if (result == WAIT_TIMEOUT) continue;
+      if (result != WAIT_OBJECT_0) return E_FAIL;
+      if (SUCCEEDED(status_)) client = client_;
+      return status_;
+    }
+    return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+  }
+
+ private:
+  HANDLE event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  AUDIOCLIENT_ACTIVATION_PARAMS parameters_{};
+  ComPtr<IAudioClient> client_;
+  HRESULT status_ = E_PENDING;
+};
+}  // namespace
+#endif
 
 MusicVisualizer::MusicVisualizer(flutter::BinaryMessenger* messenger) {
   channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
@@ -77,33 +150,72 @@ void MusicVisualizer::Capture() {
     ComPtr<IMMDevice> device;
     ComPtr<IAudioClient> client;
     ComPtr<IAudioCaptureClient> reader;
-    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
-        CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
-    if (FAILED(hr)) return hr;
-    hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-    if (FAILED(hr)) return hr;
-    hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
-        reinterpret_cast<void**>(client.GetAddressOf()));
-    if (FAILED(hr)) return hr;
     WAVEFORMATEX* allocated = nullptr;
-    hr = client->GetMixFormat(&allocated);
-    if (FAILED(hr)) return hr;
-    // Keep the format alive throughout capture.
-    std::unique_ptr<WAVEFORMATEX, decltype(&CoTaskMemFree)> format(allocated, CoTaskMemFree);
+    WAVEFORMATEX process_format{};
+    process_format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+    process_format.nChannels = 2;
+    process_format.nSamplesPerSec = 44100;
+    process_format.wBitsPerSample = 32;
+    process_format.nBlockAlign = 8;
+    process_format.nAvgBytesPerSec = 352800;
+    HRESULT hr = E_NOTIMPL;
+#if defined(AURALIS_PROCESS_LOOPBACK)
+    if (auto activation = Make<ProcessCaptureActivation>()) {
+      ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+      hr = activation->Start(operation);
+      if (SUCCEEDED(hr)) hr = activation->Wait(running_, client);
+      if (SUCCEEDED(hr)) {
+        const DWORD flags =
+            AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
+        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags,
+                                0, 0, &process_format, nullptr);
+        if (hr == AUDCLNT_E_UNSUPPORTED_FORMAT || hr == E_INVALIDARG) {
+          process_format.wFormatTag = WAVE_FORMAT_PCM;
+          process_format.wBitsPerSample = 16;
+          process_format.nBlockAlign = 4;
+          process_format.nAvgBytesPerSec = 176400;
+          hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags,
+                                  0, 0, &process_format, nullptr);
+        }
+      }
+    }
+#endif
+    if (!running_) return S_OK;
+    const bool process_capture = SUCCEEDED(hr);
+    if (!process_capture) {
+      // Older Windows builds do not offer process loopback. Preserve the
+      // endpoint capture path on those systems.
+      client.Reset();
+      hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+          CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+      if (FAILED(hr)) return hr;
+      hr = enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, &device);
+      if (FAILED(hr)) return hr;
+      hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+          reinterpret_cast<void**>(client.GetAddressOf()));
+      if (FAILED(hr)) return hr;
+      hr = client->GetMixFormat(&allocated);
+      if (FAILED(hr)) return hr;
+    }
+    std::unique_ptr<WAVEFORMATEX, decltype(&CoTaskMemFree)> owned_format(
+        allocated, CoTaskMemFree);
+    const auto* format = owned_format ? owned_format.get() : &process_format;
     bool floating = format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
     bool pcm = format->wFormatTag == WAVE_FORMAT_PCM;
     if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
         format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
-      const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format.get());
+      const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format);
       floating = IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
       pcm = IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_PCM);
     }
     if ((!floating && !pcm) || (floating && format->wBitsPerSample != 32) ||
         (pcm && format->wBitsPerSample != 16 && format->wBitsPerSample != 24 &&
          format->wBitsPerSample != 32) || !format->nChannels) return E_NOTIMPL;
-    hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
-        1000000, 0, format.get(), nullptr);
-    if (FAILED(hr)) return hr;
+    if (!process_capture) {
+      hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+          AUDCLNT_STREAMFLAGS_LOOPBACK, 1000000, 0, format, nullptr);
+      if (FAILED(hr)) return hr;
+    }
     hr = client->GetService(IID_PPV_ARGS(&reader));
     if (FAILED(hr)) return hr;
     hr = client->Start();
@@ -124,6 +236,10 @@ void MusicVisualizer::Capture() {
         hr = reader->GetBuffer(&bytes, &frames, &flags, nullptr, nullptr);
         if (FAILED(hr)) break;
         if (!frames) break;
+        if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) {
+          std::fill(ring.begin(), ring.end(), 0.0f);
+          cursor = 0;
+        }
         const unsigned step = format->wBitsPerSample / 8;
         for (UINT32 i = 0; i < frames; ++i) {
           double mono = 0;
