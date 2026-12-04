@@ -938,9 +938,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     }
   }
 
-  void _notice(String message) =>
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+  void _notice(String message) => showAuralisNotice(context, message);
 
   @override
   void dispose() {
@@ -1250,30 +1248,23 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     _selectTab(2);
   }
 
-  Widget _emptyState(
-    BuildContext context, {
+  Widget _emptyState({
+    IconData icon = Icons.video_library_outlined,
     required String title,
     String? description,
     Widget? action,
-  }) => DiscoveryCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: Theme.of(context).textTheme.titleMedium),
-        if (description != null) ...[
-          const SizedBox(height: 4),
-          Text(description),
-        ],
-        ?action,
-      ],
-    ),
+  }) => MediaStatusCard(
+    icon: icon,
+    title: title,
+    description: description,
+    actions: [?action],
   );
 
-  Widget _connectState(BuildContext context) => _emptyState(
-    context,
+  Widget _connectState() => _emptyState(
     title: 'Connect Telegram',
+    icon: Icons.send_rounded,
     description: 'Connect your account to access your videos.',
-    action: TextButton.icon(
+    action: FilledButton.tonalIcon(
       onPressed: widget.onConnect,
       icon: const Icon(Icons.send_rounded),
       label: const Text('Connect Telegram'),
@@ -1368,10 +1359,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
               if (videos.isEmpty && !loading)
                 SliverToBoxAdapter(
                   child: !_ready
-                      ? _connectState(context)
+                      ? _connectState()
                       : results == null
                       ? _emptyState(
-                          context,
+                          icon: Icons.search_rounded,
                           title: 'Browse channel videos',
                           action: TextButton(
                             onPressed: _showChannelSearch,
@@ -1379,7 +1370,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                           ),
                         )
                       : _emptyState(
-                          context,
+                          icon: failed
+                              ? Icons.wifi_off_rounded
+                              : Icons.video_library_outlined,
                           title: failed
                               ? 'Could not load videos'
                               : 'No playable videos found',
