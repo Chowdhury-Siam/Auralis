@@ -1,6 +1,14 @@
 {
-  "current": "0.1.350",
+  "current": "0.1.351",
   "releases": [
+    {
+      "version": "0.1.351",
+      "changes": [
+        "Rename Lyrics & artwork to Lyrics management.",
+        "Align recovery cards, item details, selectors, and player notices across Music and Video.",
+        "Keep synced lyrics sharp while reading manually and give playback controls more space at large text sizes."
+      ]
+    },
     {
       "version": "0.1.350",
       "changes": [
