@@ -14,6 +14,59 @@ final _openDialogs = Expando<_AuralisDialogRoute<Object?>>('Auralis dialogs');
 final _popupFade = CurveTween(curve: _popupCurve);
 final _popupScale = Tween<double>(begin: .975, end: 1).chain(_popupFade);
 
+/// Bounds transient feedback on desktop and leaves room for floating controls.
+void showAuralisNotice(
+  BuildContext context,
+  String message, {
+  double bottomPadding = 12,
+  bool replace = false,
+}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  if (replace) messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(
+    SnackBar(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      padding: EdgeInsets.zero,
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      behavior: SnackBarBehavior.floating,
+      content: Builder(
+        builder: (context) {
+          final media = MediaQuery.of(context);
+          final colors = Theme.of(context).colorScheme;
+          final height = media.size.height - media.viewInsets.bottom;
+          final inset = math.min(bottomPadding, math.max(0.0, height * .30));
+          return Padding(
+            padding: EdgeInsets.only(bottom: inset),
+            child: Center(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Material(
+                  color: colors.surfaceContainerHigh,
+                  shape: auralisSurfaceShape(colors, radius: 16),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Text(
+                      message,
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: colors.onSurface),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
 Future<T?> showAuralisDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -258,9 +311,14 @@ class AuralisDialog extends StatelessWidget {
                     children: actions,
                   ),
                 );
+                final actionHeight = math.max(
+                  52,
+                  media.textScaler.scale(20) + 28,
+                );
                 final pinActions =
                     !scrollable ||
-                    box.maxHeight >= math.max(176, actions.length * 52 + 64);
+                    box.maxHeight >=
+                        math.max(176, actions.length * actionHeight + 64);
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -388,7 +446,10 @@ class AuralisOptionCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Material(
         color: destructive
-            ? colors.errorContainer
+            ? Color.alphaBlend(
+                colors.errorContainer.withValues(alpha: .36),
+                colors.surfaceContainer,
+              )
             : auralisOptionColor(colors, selected: selected),
         shape: auralisOptionShape(colors, selected: selected),
         animationDuration: AuralisMotion.disabledOf(context)
@@ -438,9 +499,13 @@ class AuralisChoiceChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onSelected,
+    this.icon,
+    this.showCheckmark = true,
   });
 
   final String label;
+  final IconData? icon;
+  final bool showCheckmark;
   final bool selected;
   final VoidCallback onSelected;
 
@@ -455,7 +520,9 @@ class AuralisChoiceChip extends StatelessWidget {
     final shape = auralisOptionShape(colors, selected: selected);
     final foreground = selected ? colors.onPrimaryContainer : colors.onSurface;
     return ChoiceChip(
-      label: Text(label),
+      label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      avatar: icon == null ? null : Icon(icon, size: 16, color: foreground),
+      showCheckmark: showCheckmark,
       selected: selected,
       onSelected: (_) => onSelected(),
       shape: shape,
@@ -497,7 +564,7 @@ class AuralisChoiceTile extends StatelessWidget {
     final colors = theme.colorScheme;
     final highlighted = selected || emphasized;
     final foreground = destructive
-        ? colors.onErrorContainer
+        ? colors.error
         : highlighted
         ? colors.onPrimaryContainer
         : colors.onSurface;
