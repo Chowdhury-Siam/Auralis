@@ -74,7 +74,7 @@ output against the optimized parser, including simultaneous lines and offsets.
 Reproduce:
 
 ```text
-flutter test --no-pub --concurrency=1 --reporter expanded --dart-define=AURALIS_BENCHMARK=true test/performance_workloads_test.dart
+flutter test --no-pub --concurrency=1 --reporter expanded test/performance_workloads_test.dart
 ```
 
 Wall-time ratios vary with host, VM warm-up and load and are not CI thresholds.
