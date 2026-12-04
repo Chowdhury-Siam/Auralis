@@ -11,12 +11,14 @@ class MusicVisualizerCapture {
     required this.onFrame,
     required this.onError,
     this.canRead,
+    this.sessionId,
   }) : _channel = channel ?? const MethodChannel('app.auralis/visualizer');
 
   final MethodChannel _channel;
   final void Function(Uint8List samples, int sampleRate, String format) onFrame;
   final void Function(String message) onError;
   final bool Function()? canRead;
+  final Future<int?> Function()? sessionId;
   Timer? _timer;
   Future<void> _pending = Future.value();
   bool _desired = false, _disposed = false, _reading = false;
@@ -38,7 +40,12 @@ class MusicVisualizerCapture {
       try {
         await _channel.invokeMethod<void>('stop');
         if (!_desired || _disposed || generation != _generation) return;
-        await _channel.invokeMethod<void>('start');
+        final id = await sessionId?.call();
+        if (!_desired || _disposed || generation != _generation) return;
+        await _channel.invokeMethod<void>(
+          'start',
+          id == null ? null : {'sessionId': id},
+        );
         if (!_desired || _disposed || generation != _generation) {
           await _channel.invokeMethod<void>('stop');
           return;
@@ -68,9 +75,16 @@ class MusicVisualizerCapture {
   Future<void> _read(int generation) async {
     if (_reading || !_desired || _disposed || canRead?.call() == false) return;
     _reading = true;
+    final requested = Stopwatch()..start();
     try {
       final frame = await _channel.invokeMapMethod<String, dynamic>('read');
-      if (_disposed || generation != _generation || frame == null) return;
+      if (_disposed ||
+          generation != _generation ||
+          frame == null ||
+          canRead?.call() == false ||
+          requested.elapsedMilliseconds > 120) {
+        return;
+      }
       final samples = frame['samples'], rate = frame['rate'];
       final format = frame['format'] ?? 'uint8';
       final sampleBytes = switch (format) {
