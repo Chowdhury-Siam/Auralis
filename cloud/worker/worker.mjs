@@ -1,26 +1,40 @@
 import {AccountStore,equal,profilePage} from './accounts.mjs';
 import {TursoHttpError,TursoStore} from './turso.mjs';
 const MAX_BODY = 2 * 1024 * 1024;
-const VERSION = '0.1.274';
+const VERSION = '0.1.353';
 function withCapabilities(output, data) {
   const video = data.videoActivity === true, watching = data.videoWatching === true;
-  const records = video && watching ? output.records :
-    Object.fromEntries(Object.entries(output.records).filter(([key]) => {
+  const portable = data.portableV1 === true;
+  const records = Object.fromEntries(Object.entries(output.records).filter(([key]) => {
       const kind = JSON.parse(key)[0];
+      if (kind === 'portable') return portable;
       if (kind === 'videoStats') return watching;
       if (kind === 'videoRecent' || kind === 'videoWatched') return video;
       return true;
     }));
   return {...output, records, ...(video ? {videoActivity: true} : {}),
-    ...(watching ? {videoWatching: true} : {})};
+    ...(watching ? {videoWatching: true} : {}), ...(portable ? {portableV1: true} : {})};
 }
 export function validate(key, record) {
   let parts;
   try { parts = JSON.parse(key); } catch { throw new Error('Invalid record key'); }
   if (key.length > 600 || !Array.isArray(parts) || parts.length < 2 || parts.length > 3 || parts.some(p => typeof p !== 'string' || !p || p.length > 200) ||
-      !record || Object.keys(record).sort().join(',') !== 'clock,device,value' || !Number.isSafeInteger(record.clock) || record.clock < 0 || !/^[a-f0-9]{32}$/.test(record.device) || JSON.stringify(record).length > 16000) throw new Error('Invalid record');
+      !record || Object.keys(record).sort().join(',') !== 'clock,device,value' || !Number.isSafeInteger(record.clock) || record.clock < 0 || !/^[a-f0-9]{32}$/.test(record.device) || new TextEncoder().encode(JSON.stringify(record)).length > 16000) throw new Error('Invalid record');
   const v = record.value, integer = n => Number.isSafeInteger(n) && n >= 0;
   switch (parts[0]) {
+    case 'portable': {
+      const domains = new Set(['app','video','visualizer','musicHidden','videoHidden',
+        'channelSettings','subtitleStyle','controlLayouts','gestureOptions','videoDurations',
+        'positions','bookmarks','orientations','skipSegments','musicPositions','musicSession',
+        'watchingDay','content','contentPart','localVideo','playlistPhoto','offline','credential']);
+      if (parts.length !== 3 || !domains.has(parts[1])) throw new Error('Invalid portable record');
+      if (parts[1] === 'watchingDay' && (!/^\d{4}-\d{2}-\d{2}:[a-f0-9]{32}$/.test(parts[2]) ||
+          !v || Object.keys(v).length !== 3 || !['telegram','local'].includes(v.source) ||
+          !integer(v.milliseconds) || !integer(v.plays) || v.milliseconds > 2 ** 42 || v.plays > 2 ** 42)) throw new Error('Invalid watching day');
+      if (parts[1] === 'credential' && v !== null &&
+          (typeof v !== 'string' || !/^[A-Za-z0-9+/=]{40,15000}$/.test(v))) throw new Error('Invalid encrypted record');
+      break;
+    }
     case 'favorite': case 'playlist':
       if (parts.length !== 2 || (v !== true && v !== null) || (parts[0] === 'playlist' && parts[1].length > 60)) throw new Error('Invalid collection'); break;
     case 'entry':
@@ -65,7 +79,8 @@ export function merge(key, old, next) {
   if (!old) return next;
   const wins = next.clock > old.clock || (next.clock === old.clock && next.device > old.device);
   let result = wins ? next : old;
-  if (['stats','day','videoStats'].includes(JSON.parse(key)[0])) result = {...result, value:{...result.value,
+  const [domain, field] = JSON.parse(key);
+  if ((['stats','day','videoStats'].includes(domain) || (domain==='portable' && field==='watchingDay')) && old.value && next.value) result = {...result, value:{...result.value,
     milliseconds:Math.max(old.value.milliseconds,next.value.milliseconds), plays:Math.max(old.value.plays,next.value.plays)}};
   return result;
 }
@@ -97,7 +112,7 @@ export class AuralisRoom {
   }
   async fetch(request) {
     const path=new URL(request.url).pathname;
-    if(path.startsWith('/_auth/') || path.startsWith('/v1/auth/') || path.startsWith('/v1/admin/') || path==='/v1/account' || path==='/v1/account/deployment' || path.startsWith('/v1/account/telegram')) return new AccountStore(this.state,this.env).fetch(request);
+    if(path.startsWith('/_auth/') || path.startsWith('/v1/auth/') || path.startsWith('/v1/admin/') || path==='/v1/account' || path==='/v1/account/deployment' || path==='/v1/account/sync-key'||path==='/v1/account/devices' || path.startsWith('/v1/account/telegram')) return new AccountStore(this.state,this.env).fetch(request);
     if(this.scope===null){this.scope=request.headers.get('X-Auralis-Scope')||'';if(this.turso&&this.scope)this.turso=new TursoStore(this.env,fetch,this.scope);}
     if(path==='/_account/revoke') {for(const ws of this.state.getWebSockets()){try{if(!request.headers.get('X-Auralis-Session') || ws.deserializeAttachment?.()?.session===request.headers.get('X-Auralis-Session'))ws.close(1008,'Sign in again');}catch{}}return json({ok:true});}
     if(path==='/_account/erase') {
@@ -178,7 +193,7 @@ export default {
  if(accounts){
  if(path==='/profile'&&request.method==='GET')return profilePage();
  if(path==='/v1/bootstrap/deployment'&&request.method==='PUT')return key?forward('/_auth/bootstrap'):json({error:'Invalid setup secret'},401);
- if(path.startsWith('/v1/auth/')||path.startsWith('/v1/admin/')||path==='/v1/account/deployment'||path.startsWith('/v1/account/telegram')||(path==='/v1/account'&&request.method==='GET'))return forward(path);
+ if(path.startsWith('/v1/auth/')||path.startsWith('/v1/admin/')||(path==='/v1/account/deployment'||path==='/v1/account/sync-key'||path==='/v1/account/devices')||path.startsWith('/v1/account/telegram')||(path==='/v1/account'&&request.method==='GET'))return forward(path);
  if(!['/v1/sync','/v1/live','/v1/account'].includes(path))return json({error:'Not found'},404);
  const session=await forward('/_auth/session','GET');let user;
  if(session.ok)user=await session.json();else{const state=await (await forward('/_auth/status','GET')).json();if(!key||state.ownerCreated)return json({error:'Sign in again'},401);user={room:'private-library',scope:''};}
