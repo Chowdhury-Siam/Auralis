@@ -39,7 +39,7 @@ texture dimensions; the picture still uses the selected aspect/fit behavior.
 
 ## Lyrics
 
-Open **Settings → Lyrics & artwork → Lyrics & translation → DeepL API keys**
+Open **Settings → Lyrics management → Lyrics & translation → DeepL API keys**
 to save up to 10 labeled API Free keys, choose the active key, and check quota.
 Select **DeepL API Free** under **Translate first** or **Translate fallback** to
 use it for in-app translation. **Translate with DeepL** in the Lyrics menu
