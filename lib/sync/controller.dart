@@ -7,13 +7,20 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../data_backup.dart';
+import '../deepl_api.dart';
 import '../json_processing.dart';
+import '../models.dart';
+import '../playlist_photos.dart';
 import '../storage.dart';
 import '../telegram/telegram_service.dart';
 import '../video_playback_data.dart';
 import 'document.dart';
 import 'deployment.dart';
+import 'portable.dart';
+import 'content.dart';
+import 'credential_cipher.dart';
 part 'accounts.dart';
+part 'credentials.dart';
 part 'telegram_account.dart';
 
 class _SyncRequestFailure extends FormatException {
@@ -39,12 +46,16 @@ class SyncController extends ChangeNotifier {
     required this.paused,
     this.deploymentVault,
     this.telegram,
+    this.deepL,
   }) {
     settings.captureSync = _capture;
     settings.onSaved = () {
       if (connected && document.dirty.any(_canSend)) _schedule();
     };
+    deepL?.addListener(_schedule);
     telegram?.addListener(_telegramChanged);
+    telegram?.offline.onRecord = _recordOffline;
+    telegram?.remoteOfflineRecord = _hasRemoteOfflineRecord;
     if (telegram != null) {
       _telegramTimer = Timer.periodic(
         const Duration(seconds: 8),
@@ -52,10 +63,65 @@ class SyncController extends ChangeNotifier {
       );
     }
   }
+  String _offlineKey(String id, bool video) =>
+      '${video ? 'video' : 'music'}:$id';
+
+  bool _hasRemoteOfflineRecord(String id, bool video) {
+    final part = _offlineKey(id, video);
+    final local = settings.syncState['device'];
+    return settings.portableMedia['offline']?.entries.any(
+          (entry) =>
+              entry.key != '$local:$part' && entry.key.endsWith(':$part'),
+        ) ??
+        false;
+  }
+
+  Future<void> _recordOffline(bool video, Track track, bool saved) async {
+    final key = '${document.device}:${_offlineKey(track.id, video)}';
+    final map = settings.portableMedia.putIfAbsent('offline', () => {});
+    if (saved) {
+      map[key] = {'at': DateTime.now().millisecondsSinceEpoch};
+    } else {
+      map.remove(key);
+    }
+    await settings.save();
+  }
+
   final AppSettings settings;
   final SecretVault vault;
   final SecretVault? deploymentVault;
   final TelegramService? telegram;
+  final DeepLApi? deepL;
+  String? credentialError;
+  List<Map<String, dynamic>> devices = [];
+  String get devicePlatform => Platform.isAndroid ? 'Android' : 'Windows';
+  Map<String, String> get _deviceHeaders => {
+    'X-Auralis-Platform': devicePlatform,
+    'X-Auralis-Device': '$devicePlatform · ${document.device.substring(0, 6)}'
+        .replaceAll(' · ', ' '),
+  };
+
+  Future<void> refreshDevices() async {
+    if (!signedIn) return;
+    final active = _account;
+    final reply = await accountRequest('/v1/account/devices', method: 'GET');
+    if (identical(active, _account) && !_closed) {
+      devices = (reply['devices'] as List)
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      _changed();
+    }
+  }
+
+  Future<void> revokeDevice(String id) async {
+    await accountRequest(
+      '/v1/account/devices',
+      method: 'DELETE',
+      data: {'id': id},
+    );
+    await refreshDevices();
+  }
+
   final VoidCallback onApplied;
   final bool Function() paused;
   HttpClient _client = HttpClient()
@@ -96,7 +162,19 @@ class SyncController extends ChangeNotifier {
   bool get connected => _url != null;
   String get url => _url ?? '';
   SyncDocument get document => SyncDocument(settings.syncState);
+  DateTime? get lastSync {
+    final stamp = settings.syncState['lastSync'];
+    return stamp is int ? DateTime.fromMillisecondsSinceEpoch(stamp) : null;
+  }
+
+  int get pendingChanges => connected ? document.dirty.length : 0;
+
   bool _canSend(String key) {
+    if (key.startsWith('["portable",')) {
+      return settings.syncState[PortableData.capability] == true &&
+          (!key.startsWith('["portable","credential",') ||
+              _credentialCipher != null);
+    }
     if (SyncDocument.isWatchingRecord(key)) {
       return settings.syncState['videoWatchingSupported'] == true;
     }
@@ -181,6 +259,7 @@ class SyncController extends ChangeNotifier {
     _debounce?.cancel();
     _poll?.cancel();
     _retry?.cancel();
+    devices = [];
     _url = endpoint;
     _key = key;
     final scope = sha256
@@ -196,6 +275,9 @@ class SyncController extends ChangeNotifier {
       settings.syncState = {'scope': scope};
       _capture(settings.toJson());
     }
+    if (_credentialCipher != null) {
+      settings.syncState['retryCredentials'] = true;
+    }
     _pollSync(const Duration(seconds: 5));
     unawaited(_connectLive(_generation));
     status = 'Connected. Syncing…';
@@ -204,7 +286,13 @@ class SyncController extends ChangeNotifier {
   }
 
   void _capture(Map<String, dynamic> snapshot) {
-    if (connected && !_closed) document.capture(snapshot);
+    if (connected && !_closed) {
+      final doc = document;
+      doc.capture(snapshot);
+      if (doc.state[PortableData.capability] == true) {
+        doc.capturePortable(PortableData.capture(settings, snapshot));
+      }
+    }
   }
 
   void _pollSync(Duration interval) {
@@ -236,11 +324,13 @@ class SyncController extends ChangeNotifier {
         .timeout(const Duration(seconds: 15));
     request.followRedirects = false;
     request.headers.set('Authorization', 'Bearer $key');
+    _deviceHeaders.forEach(request.headers.set);
     request.headers.contentType = ContentType.json;
     request.add(
       utf8.encode(
         jsonEncode({
           ...data,
+          PortableData.capability: true,
           'videoActivity': true,
           VideoWatchingStats.key: true,
         }),
@@ -301,7 +391,8 @@ class SyncController extends ChangeNotifier {
     var cursor = 0,
         more = true,
         videoSupported = false,
-        watchingSupported = false;
+        watchingSupported = false,
+        portableSupported = false;
     while (more) {
       final page = await _request(_url!, _key!, {
         'cursor': cursor,
@@ -313,23 +404,118 @@ class SyncController extends ChangeNotifier {
       more = page['more'] as bool;
       videoSupported = page['videoActivity'] == true;
       watchingSupported = page[VideoWatchingStats.key] == true;
+      portableSupported = page[PortableData.capability] == true;
     }
+    await _captureCredentials(generation);
+    if (_closed || generation != _generation || paused()) return false;
     _capture(settings.toJson());
     final merged = SyncDocument(detached(settings.syncState));
+    if (portableSupported) {
+      if (telegram != null &&
+          !merged.state.containsKey('portableObserved') &&
+          !merged.state.containsKey('skipOfflineMigration')) {
+        final map = settings.portableMedia.putIfAbsent('offline', () => {});
+        for (final video in [true, false]) {
+          for (final track in telegram!.offline.tracks(video: video)) {
+            map.putIfAbsent(
+              '${merged.device}:${_offlineKey(track.id, video)}',
+              () => {'at': 0},
+            );
+          }
+        }
+      }
+      merged.capturePortable(PortableData.capture(settings, settings.toJson()));
+    }
     if (merged.state['bootstrap'] == true) merged.reconcileBaseline(remote);
     merged.merge(remote);
     merged.state['cursor'] = cursor;
     merged.state['bootstrap'] = false;
     merged.state['videoActivitySupported'] = videoSupported;
     merged.state['videoWatchingSupported'] = watchingSupported;
+    if (portableSupported) merged.state[PortableData.capability] = true;
+    if (!portableSupported) merged.state.remove(PortableData.capability);
+    merged.state['dirty'] = merged.dirty.toList();
+    await _apply(merged, remote.keys, generation);
+    return true;
+  }
+
+  Future<void> _publishPlaylistPhotos() async {
+    final content = PortableContent(settings);
+    final scope = settings.musicPhotoScope;
+    for (final name in settings.playlists.keys.toList()) {
+      final token = settings.playlistPhotos.photo('music', scope, name);
+      if (token == null || content.revision('photo:$token') != null) continue;
+      final file = await PlaylistPhotoStore.shared.file(token);
+      if (scope != settings.musicPhotoScope) return;
+      if (await file.exists() && await file.length() <= 1536 * 1024) {
+        await content.write('photo:$token', await file.readAsBytes());
+      }
+    }
+  }
+
+  Future<void> _receivePlaylistPhotos() async {
+    final content = PortableContent(settings);
+    final scope = settings.musicPhotoScope;
+    for (final name in settings.playlists.keys.toList()) {
+      final token = settings.playlistPhotos.photo('music', scope, name);
+      if (token == null || content.revision('photo:$token') == null) continue;
+      final file = await PlaylistPhotoStore.shared.file(token);
+      if (scope != settings.musicPhotoScope) return;
+      if (await file.exists()) continue;
+      final bytes = await content.read('photo:$token');
+      if (bytes != null && scope == settings.musicPhotoScope) {
+        await PlaylistPhotoStore.shared.install(token, bytes);
+      }
+    }
+  }
+
+  Future<void> _apply(
+    SyncDocument merged,
+    Iterable<String> changes,
+    int generation,
+  ) async {
     final snapshot = merged.project(settings.toJson());
+    final portable = merged.portable(changes).toList();
+    for (final (domain, id, value) in portable) {
+      if (domain == 'app' && value is Map) snapshot[id] = value['v'];
+    }
     DataBackup.validateSnapshot(snapshot);
     settings.syncState = merged.state;
     settings.applyJson(snapshot);
+    final positions = merged.portable(
+      merged.records.keys.where(
+        (key) => key.startsWith('["portable","positions",'),
+      ),
+    );
+    PortableData.apply(settings, [...portable, ...positions]);
+    if (merged.state[PortableData.capability] == true) {
+      merged.capturePortable(
+        PortableData.capture(settings, snapshot),
+        observeOnly: true,
+      );
+    }
+    merged.state['observed'] = detached(settings.toJson());
+    if (portable.any(
+      (entry) =>
+          entry.$1 == 'playlistPhoto' ||
+          entry.$1 == 'contentPart' ||
+          entry.$1 == 'content' && entry.$2.startsWith('photo:'),
+    )) {
+      await _receivePlaylistPhotos();
+    }
+    if (changes.any((key) => key.startsWith('["portable","credential",'))) {
+      try {
+        await _applyCredentials(merged, generation);
+        merged.state.remove('retryCredentials');
+      } catch (_) {
+        credentialError = 'Encrypted DeepL keys could not be applied. Check the vault and retry.';
+        merged.state['retryCredentials'] = true;
+      }
+    }
+    if (_closed || generation != _generation) return;
     await settings.save();
     revision++;
     onApplied();
-    return true;
   }
 
   Future<void> _sync(int generation) async {
@@ -342,26 +528,46 @@ class SyncController extends ChangeNotifier {
           !await _mergeCloudCopy(generation)) {
         return;
       }
+      if (document.state['retryCredentials'] == true) {
+        await _captureCredentials(generation);
+        if (_closed || generation != _generation) return;
+        await _applyCredentials(document, generation);
+        document.state.remove('retryCredentials');
+      }
+      if (settings.syncState[PortableData.capability] == true &&
+          settings.playlistPhotos.toJson().isNotEmpty) {
+        await _publishPlaylistPhotos();
+      }
+      if (_closed || generation != _generation) return;
       var more = true;
       final sentKeys = <String>{};
       while (more && !_closed && generation == _generation && !paused()) {
+        await _captureCredentials(generation);
+        if (_closed || generation != _generation) return;
         // Persist local edits/outbox before sending them, including offline changes.
-        await settings.save();
+        if (document.dirty.isNotEmpty) await settings.save();
+        if (_closed || generation != _generation) return;
         final doc = document;
-        final sent = <String, dynamic>{
-          for (final k
-              in doc.dirty
-                  .where((k) => _canSend(k) && !sentKeys.contains(k))
-                  .take(100))
-            k: detached(Map<String, dynamic>.from(doc.records[k] as Map)),
-        };
+        final sent = <String, dynamic>{};
+        var bytes = 0;
+        for (final key in doc.dirty.where(
+          (key) => _canSend(key) && !sentKeys.contains(key),
+        )) {
+          final record = doc.records[key] as Map;
+          final size = utf8.encode(jsonEncode({key: record})).length;
+          if (sent.length >= 100 || bytes + size > 1800000) break;
+          sent[key] = Map<String, dynamic>.from(record);
+          bytes += size;
+        }
         sentKeys.addAll(sent.keys);
         final result = await _request(_url!, _key!, {
           'cursor': doc.state['cursor'],
           'ops': sent,
         });
         if (_closed || generation != _generation || paused()) return;
-        if ((result['videoActivity'] == true &&
+        if ((result[PortableData.capability] == true &&
+                doc.state[PortableData.capability] != true) ||
+            (result['videoActivity'] == true &&
                 doc.state['videoActivitySupported'] != true) ||
             (result[VideoWatchingStats.key] == true &&
                 doc.state['videoWatchingSupported'] != true)) {
@@ -380,31 +586,49 @@ class SyncController extends ChangeNotifier {
           break;
         }
         // Capture edits made while HTTP was pending before merging remote fields.
+        await _captureCredentials(generation);
+        if (_closed || generation != _generation || paused()) return;
         _capture(settings.toJson());
         final merged = SyncDocument(detached(settings.syncState));
-        merged.merge(result['records'] as Map<String, dynamic>);
+        final incoming = result['records'] as Map<String, dynamic>;
         final remaining = merged.dirty;
         for (final e in sent.entries) {
           if (jsonEncode(merged.records[e.key]) == jsonEncode(e.value)) {
             remaining.remove(e.key);
           }
         }
+        merged.merge(incoming);
         merged.state['dirty'] = remaining.toList();
         merged.state['cursor'] = result['cursor'];
-        final snapshot = merged.project(settings.toJson());
-        DataBackup.validateSnapshot(snapshot);
-        settings.syncState = merged.state;
-        settings.applyJson(snapshot);
-        await settings.save();
-        revision++;
-        onApplied();
+        final changed = incoming.keys
+            .where(
+              (key) =>
+                  jsonEncode(doc.records[key]) !=
+                  jsonEncode(merged.records[key]),
+            )
+            .toList();
+        if (changed.isEmpty) {
+          settings.syncState = merged.state;
+          await settings.save();
+        } else {
+          await _apply(merged, changed, generation);
+        }
         more =
             result['more'] == true ||
             remaining.any((key) => _canSend(key) && !sentKeys.contains(key));
       }
       status = document.dirty.any((key) => !_canSend(key))
-          ? 'Update the sync Worker to share video activity and watching stats.'
+          ? 'Update the sync Worker to share all supported data.'
           : 'Up to date across your devices.';
+      if (!_closed && generation == _generation) {
+        final last = lastSync;
+        final now = DateTime.now();
+        if (last == null ||
+            now.difference(last) >= const Duration(minutes: 1)) {
+          settings.syncState['lastSync'] = now.millisecondsSinceEpoch;
+          await settings.save();
+        }
+      }
     } catch (failure) {
       if (!_closed && generation == _generation) {
         _client.close(force: true);
@@ -437,7 +661,7 @@ class SyncController extends ChangeNotifier {
     var abandoned = false;
     final pending = WebSocket.connect(
       '${_url!.replaceFirst('https:', 'wss:')}/v1/live',
-      headers: {'Authorization': 'Bearer $_key'},
+      headers: {'Authorization': 'Bearer $_key', ..._deviceHeaders},
       customClient: _client,
     );
     unawaited(
@@ -467,7 +691,7 @@ class SyncController extends ChangeNotifier {
         onDone: () => _reconnect(generation, socket),
         cancelOnError: true,
       );
-      _pollSync(const Duration(seconds: 30));
+      _pollSync(const Duration(minutes: 2));
       unawaited(sync());
     } catch (_) {
       abandoned = true;
@@ -533,7 +757,10 @@ class SyncController extends ChangeNotifier {
     _closed = true;
     _telegramTimer?.cancel();
     _telegramDebounce?.cancel();
+    deepL?.removeListener(_schedule);
     telegram?.removeListener(_telegramChanged);
+    telegram?.offline.onRecord = null;
+    telegram?.remoteOfflineRecord = null;
     _generation++;
     _debounce?.cancel();
     _poll?.cancel();
