@@ -613,7 +613,13 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   String _syncedChannels = '';
+  int _lastSyncRevision = 0;
   void _syncChanged() {
+    final revision = widget.sync?.revision ?? 0;
+    if (_lastSyncRevision != revision) {
+      _lastSyncRevision = revision;
+      unawaited(lyrics.applySharedLyrics(player.current));
+    }
     final channels = player.settings.selectedChannels
         .map((c) => c.id)
         .join(',');
@@ -1546,6 +1552,7 @@ class _PlayerShellState extends State<PlayerShell>
             destination != _Page.settings &&
             destination != _Page.telegram) {
           return TelegramVideoView(
+            syncRevision: widget.sync?.revision ?? 0,
             channelMetadata: widget.channelMetadata,
             telegram: telegram,
             music: player,
@@ -2099,7 +2106,11 @@ class _PlayerShellState extends State<PlayerShell>
           !local && destination == _Page.library && collection == 'Playlists'
           ? selectedPlaylist
           : null;
-      final favorite = player.settings.favoriteIds.contains(track.id);
+      if (local && (Platform.isWindows || Platform.isAndroid)) {
+        await player.prepareLocalTrackIdentity(track);
+        if (!mounted) return;
+      }
+      final favorite = player.isFavorite(track);
       final value = await showMediaItemSheet(
         context: context,
         title: track.title,
@@ -2853,7 +2864,7 @@ class _PlayerShellState extends State<PlayerShell>
     final audio = player.audio;
     final nextIndex = player.index + 1;
     final hasNext = player.index >= 0 && nextIndex < player.queue.length;
-    final favorite = player.settings.favoriteIds.contains(track?.id);
+    final favorite = player.isFavorite(track);
 
     return Material(
       color: Colors.transparent,
