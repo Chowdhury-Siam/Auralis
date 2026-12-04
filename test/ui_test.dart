@@ -572,7 +572,7 @@ void main() {
         expect(find.text('Reduce motion'), findsNothing);
         expect(find.text('Use instant page transitions'), findsNothing);
         expect(find.text('Data & sync'), findsOneWidget);
-        expect(find.text('Lyrics & artwork'), findsOneWidget);
+        expect(find.text('Lyrics management'), findsOneWidget);
         expect(find.text('Check automatically'), findsNothing);
         await tester.scrollUntilVisible(
           find.text('App updates'),
