@@ -101,11 +101,7 @@ class LyricsTranslator {
       );
     }
     final generation = _generation;
-    final previousVersion = _previousVersion(plan);
-    final version = plan.expandedInlineEnglish
-        ? '$previousVersion-inline'
-        : previousVersion;
-    final keyLookup = _cacheFingerprint(version, [
+    final keyLookup = _cacheFingerprint(plan.cacheVersion, [
       first.name,
       fallback?.name,
       direction.name,
@@ -164,10 +160,6 @@ class LyricsTranslator {
     return job;
   }
 
-  // The previous format stores translations by position in the old plan.
-  static String _previousVersion(LyricTranslationPlan plan) =>
-      plan.hasPairedRows ? 'smart-v3' : 'smart-v1';
-
   static FutureOr<String> _cacheFingerprint(
     String version,
     List<Object?> config,
@@ -212,7 +204,7 @@ class LyricsTranslator {
     void accept(LyricPiece piece, String result) {
       if (direction.to.isEnglish &&
           piece.mixedLine != null &&
-          _kana.hasMatch(piece.text) &&
+          (_kana.hasMatch(piece.text) || plan.hasJapaneseHint(piece)) &&
           result.trim() == piece.text) {
         // Language detection can echo a short fragment unchanged.
         echoed[piece] = piece.text;
@@ -258,19 +250,26 @@ class LyricsTranslator {
     final saved = await read(kind, parts.length);
     if (saved != null) {
       restore(saved, parts);
-    } else if (disk != null && plan.expandedInlineEnglish) {
-      final earlier = plan.previousPieces(source);
-      final previousKey = await _cacheFingerprint(_previousVersion(plan), [
-        first.name,
-        fallback?.name,
-        direction.name,
-      ], source);
-      final previous = await read(
-        'translation-${direction.target}-$previousKey',
-        earlier.length,
-      );
-      if (previous != null) restore(previous, earlier);
-    } else if (disk != null &&
+    } else if (disk != null) {
+      for (final earlier in plan.previousPlans(source)) {
+        final order = earlier.pieces.toList();
+        final previousKey = await _cacheFingerprint(earlier.cacheVersion, [
+          first.name,
+          fallback?.name,
+          direction.name,
+        ], source);
+        final previous = await read(
+          'translation-${direction.target}-$previousKey',
+          order.length,
+        );
+        if (previous == null) continue;
+        restore(previous, order);
+        break;
+      }
+    }
+    if (saved == null &&
+        translated.isEmpty &&
+        disk != null &&
         (direction == TranslationDirection.japaneseEnglish ||
             direction == TranslationDirection.englishJapanese)) {
       final legacy = _fingerprint(
@@ -320,12 +319,16 @@ class LyricsTranslator {
             }
             await api.load();
             final keyId = api.selectedId;
-            for (final batch in _batches(pending, provider)) {
+            for (final (batch, requestDirection) in _providerBatches(
+              pending,
+              provider,
+              plan,
+            )) {
               check();
               final context = _deepLContext(batch, parts);
               final result = await api.translate(
                 batch.map((piece) => piece.text).toList(),
-                direction,
+                requestDirection,
                 keyId: keyId,
                 context: context,
                 active: () {
@@ -339,10 +342,22 @@ class LyricsTranslator {
               }
             }
           } else {
-            for (final batch in _batches(pending, provider)) {
+            for (final (batch, requestDirection) in _providerBatches(
+              pending,
+              provider,
+              plan,
+            )) {
               check();
               final lines = batch.map((piece) => piece.text).toList();
-              final result = await _translateBatch(lines, provider, direction);
+              final sourceHint = requestDirection == direction
+                  ? null
+                  : requestDirection.source;
+              final result = await _translateBatch(
+                lines,
+                provider,
+                direction,
+                sourceHint: sourceHint,
+              );
               check();
               if (result == null) {
                 throw const TranslationFailure(
@@ -375,6 +390,7 @@ class LyricsTranslator {
                     [piece.text],
                     provider,
                     direction,
+                    sourceHint: sourceHint,
                     japaneseContext: japaneseContext,
                   );
                   check();
@@ -433,8 +449,38 @@ class LyricsTranslator {
     );
   }
 
-  static Iterable<List<LyricPiece>> _batches(
+  static Iterable<(List<LyricPiece>, TranslationDirection)> _providerBatches(
     List<LyricPiece> pending,
+    TranslationSource provider,
+    LyricTranslationPlan plan,
+  ) sync* {
+    final direction = plan.direction;
+    if (!direction.isAutomatic || !pending.any(plan.hasJapaneseHint)) {
+      for (final batch in _batches(pending, provider)) {
+        yield (batch, direction);
+      }
+      return;
+    }
+    final japanese = TranslationDirection.between(
+      TranslationLanguage.japanese,
+      direction.to,
+    )!;
+    for (final batch in _batches(
+      pending.where((piece) => !plan.hasJapaneseHint(piece)),
+      provider,
+    )) {
+      yield (batch, direction);
+    }
+    for (final batch in _batches(
+      pending.where(plan.hasJapaneseHint),
+      provider,
+    )) {
+      yield (batch, japanese);
+    }
+  }
+
+  static Iterable<List<LyricPiece>> _batches(
+    Iterable<LyricPiece> pending,
     TranslationSource provider,
   ) sync* {
     var batch = <LyricPiece>[];
@@ -487,6 +533,7 @@ class LyricsTranslator {
     List<String> lines,
     TranslationSource provider,
     TranslationDirection direction, {
+    String? sourceHint,
     bool japaneseContext = false,
   }) async {
     if (_unavailableUntil[provider]?.isAfter(DateTime.now()) == true) {
@@ -495,16 +542,19 @@ class LyricsTranslator {
       );
     }
     final text = lines.join('\n');
-    final source = !direction.isAutomatic
-        ? direction.source
-        : _kana.hasMatch(text) || (japaneseContext && _japanese.hasMatch(text))
-        ? 'ja'
-        : 'autodetect';
+    final source =
+        sourceHint ??
+        (!direction.isAutomatic
+            ? direction.source
+            : _kana.hasMatch(text) ||
+                  (japaneseContext && _japanese.hasMatch(text))
+            ? 'ja'
+            : 'autodetect');
     final google = provider == TranslationSource.google;
     final uri = google
         ? Uri.https('translate.googleapis.com', '/translate_a/single', {
             'client': 'gtx',
-            'sl': direction.from.googleSource,
+            'sl': sourceHint ?? direction.from.googleSource,
             'tl': direction.to.googleCode,
             'dt': 't',
             'q': text,
