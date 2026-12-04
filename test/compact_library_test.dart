@@ -78,6 +78,11 @@ void main() {
         expect(find.byTooltip('Shuffle collection'), findsNothing);
         expect(search, findsNothing);
         expect(searchButton.hitTestable(), findsOneWidget);
+        expect(
+          find.byTooltip('Sort Library'),
+          collection == 'Recently played' ? findsNothing : findsOneWidget,
+          reason: '$collection at $size',
+        );
         expect(tester.widget<Text>(title).data, collection);
         expect(
           tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
