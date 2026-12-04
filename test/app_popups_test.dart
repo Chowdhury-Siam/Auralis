@@ -6,6 +6,48 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('notices stay compact and clear the dock when resized', (
+    tester,
+  ) async {
+    const message =
+        'The updated song could not be uploaded. Check your connection and try again.';
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: auralisTheme(ColorScheme.fromSeed(seedColor: Colors.teal)),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showAuralisNotice(context, message, bottomPadding: 110),
+              child: const Text('Show feedback'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Show feedback'));
+    await tester.pumpAndSettle();
+    final notice = find
+        .ancestor(of: find.text(message), matching: find.byType(Material))
+        .first;
+    final desktop = tester.getRect(notice);
+    expect(desktop.width, lessThanOrEqualTo(520));
+    expect(desktop.center.dx, closeTo(640, 1));
+    expect(desktop.bottom, lessThanOrEqualTo(610));
+
+    tester.view.physicalSize = const Size(320, 420);
+    await tester.pumpAndSettle();
+    final phone = tester.getRect(notice);
+    expect(phone.width, lessThanOrEqualTo(296));
+    expect(phone.center.dx, closeTo(160, 1));
+    expect(phone.bottom, lessThanOrEqualTo(310));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'anchored options have separate cards and retain native keyboard selection',
     (tester) async {
