@@ -1,6 +1,12 @@
 {
-  "current": "0.1.355",
+  "current": "0.1.356",
   "releases": [
+    {
+      "version": "0.1.356",
+      "changes": [
+        "Remove the sort button from Recently played and display the latest plays first."
+      ]
+    },
     {
       "version": "0.1.355",
       "changes": [
