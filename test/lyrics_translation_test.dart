@@ -438,6 +438,103 @@ void main() {
     },
   );
 
+  test('short Japanese cue keeps its single inflected English word', () {
+    final source = Lyrics.parse(
+      '[00:31]目を開いて\n[00:33]境目 surviving\n[00:34]街灯 wandering',
+    );
+    final direction = TranslationDirection.japaneseEnglish;
+    final plan = LyricTranslationPlan(source, direction);
+    expect(plan.pieces.map((piece) => piece.text), ['目を開いて', '境目', '街灯']);
+    expect(plan.pieces.where(plan.hasJapaneseHint).map((piece) => piece.text), [
+      '境目',
+      '街灯',
+    ]);
+    expect(plan.previousPlans(source).first.pieces.map((piece) => piece.text), [
+      '目を開いて',
+      '境目 surviving',
+      '街灯 wandering',
+    ]);
+    final chinese = LyricTranslationPlan(
+      Lyrics.parse('[00:01]我愛你 surviving'),
+      direction,
+    );
+    expect(chinese.pieces.any(chinese.hasJapaneseHint), isFalse);
+    final romanized = LyricTranslationPlan(
+      Lyrics.parse('[00:01]境目 konnichiwa'),
+      direction,
+    );
+    expect(romanized.pieces.single.text, '境目 konnichiwa');
+  });
+
+  test(
+    'upgrades the prior inline cache and retries only an echoed kanji fragment',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'auralis-short-cue-',
+      );
+      final disk = MediaCache(directory);
+      final source = Lyrics.parse(
+        '[00:29]夢を見る, I love cheese\n[00:31]目を開いて\n[00:33]境目 surviving',
+      );
+      final direction = TranslationDirection.japaneseEnglish;
+      final cached = sha256.convert(
+        utf8.encode(
+          jsonEncode([
+            'smart-v1-inline',
+            TranslationSource.google.name,
+            TranslationSource.myMemory.name,
+            direction.name,
+            source.plain,
+            for (final line in source.lines)
+              [line.time.inMilliseconds, line.text],
+          ]),
+        ),
+      );
+      await disk.write(
+        track,
+        'translation-en-$cached',
+        utf8.encode(jsonEncode(['I dream,', 'I open my eyes', '境目 surviving'])),
+      );
+      final googleClient = Client([google('境目')]);
+      final fallback = Client([myMemory('On the edge')]);
+      final clients = [googleClient, fallback];
+      final translator = LyricsTranslator(
+        cache: () => disk,
+        createClient: () => clients.removeAt(0),
+      );
+      addTearDown(() async {
+        translator.close();
+        await MediaCache.drain(directory);
+        await directory.delete(recursive: true);
+      });
+
+      final translated = await translator.translate(
+        track,
+        source,
+        active: () => true,
+      );
+      expect(
+        googleClient.requests.single.queryParameters,
+        containsPair('sl', 'ja'),
+      );
+      expect(
+        googleClient.requests.single.queryParameters,
+        containsPair('q', '境目'),
+      );
+      expect(
+        fallback.requests.single.queryParameters,
+        containsPair('langpair', 'ja|en'),
+      );
+      expect(fallback.requests.single.queryParameters, containsPair('q', '境目'));
+      expect(translated.lines.map((line) => line.text), [
+        '夢を見る, I love cheese\nI dream, I love cheese',
+        '目を開いて\nI open my eyes',
+        '境目 surviving\nOn the edge surviving',
+      ]);
+      expect(translated.lines.last.time, const Duration(seconds: 33));
+    },
+  );
+
   test(
     'Japanese-target plans preserve Japanese and protect it in mixed lines',
     () async {
