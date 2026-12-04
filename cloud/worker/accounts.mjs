@@ -36,6 +36,7 @@ export class AccountStore {
  constructor(state,env){this.state=state;this.env=env;this.sql=state.storage.sql;
  this.sql.exec('CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,salt TEXT NOT NULL,password TEXT NOT NULL,recovery TEXT NOT NULL,owner INTEGER NOT NULL,version INTEGER NOT NULL,room TEXT NOT NULL,scope TEXT NOT NULL)');
  this.sql.exec('CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY,account TEXT NOT NULL,expires INTEGER NOT NULL,version INTEGER NOT NULL)');
+ this.sql.exec('CREATE TABLE IF NOT EXISTS session_devices (session TEXT PRIMARY KEY,name TEXT NOT NULL,platform TEXT NOT NULL,seen INTEGER NOT NULL)');
  this.sql.exec('CREATE TABLE IF NOT EXISTS account_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL)');
  this.sql.exec('CREATE TABLE IF NOT EXISTS telegram_accounts (account TEXT PRIMARY KEY,value TEXT NOT NULL)');
  this.sql.exec('CREATE TABLE IF NOT EXISTS telegram_links (id TEXT PRIMARY KEY,account TEXT NOT NULL,requester TEXT NOT NULL,value TEXT NOT NULL,expires INTEGER NOT NULL,status TEXT NOT NULL,approver TEXT)');
@@ -51,6 +52,7 @@ export class AccountStore {
  async session(u,code,{automaticTelegram=false}={}){
    const now=Math.floor(Date.now()/1000),expires=now+30*86400,jti=random();
    this.sql.exec('DELETE FROM sessions WHERE expires<=?',now);
+   this.sql.exec('DELETE FROM session_devices WHERE session NOT IN (SELECT id FROM sessions)');
    if(this.first('SELECT count(*) AS n FROM sessions WHERE account=?',u.id).n>=32)throw Error('Sign out of an older device first');
    this.sql.exec('INSERT INTO sessions VALUES(?,?,?,?)',jti,u.id,expires,u.version);
    const result={user:this.public(u),token:await tokenFor({aud:'auralis-sync',sub:u.id,jti,iat:now,exp:expires},this.env),expires};
@@ -202,11 +204,48 @@ export class AccountStore {
  this.state.storage.transactionSync(()=>{if(!this.first('UPDATE accounts SET salt=?,password=?,recovery=?,version=version+1 WHERE id=? AND recovery=? RETURNING id',salt,hash,recovery,u.id,u.recovery))throw Error('Recovery code already used');this.sql.exec('DELETE FROM sessions WHERE account=?',u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);});await this.revoke(u);return json(await this.session(this.first('SELECT * FROM accounts WHERE id=?',u.id),code));}
  let u;try{u=await this.identity(request);}catch{return json({error:'Sign in again'},401);}
  if(path.startsWith('/v1/account/telegram'))return this.telegram(request,u,path);
- if(path==='/_auth/session')return json({...this.public(u),jti:u.jti,expires:u.expires});
+ if(path==='/v1/account/devices' && request.method==='GET'){
+ const devices=Array.from(this.sql.exec('SELECT s.id,d.name,d.platform,d.seen FROM sessions s LEFT JOIN session_devices d ON s.id=d.session WHERE s.account=? AND s.version=? AND s.expires>? ORDER BY d.seen DESC,s.id',u.id,u.version,Math.floor(Date.now()/1000)));
+ return json({devices:devices.map(d=>({...d, current:d.id===u.jti}))});
+ }
+ if(path==='/v1/account/devices' && request.method==='DELETE'){
+ const data=await body(request);
+ if(typeof data.id!=='string'||!/^[a-f0-9]{64}$/.test(data.id)||data.id===u.jti)throw Error('Sign out to disconnect this device');
+ this.state.storage.transactionSync(()=>{
+   this.active(u);
+   const removed=this.first('DELETE FROM sessions WHERE id=? AND account=? RETURNING id',data.id,u.id);
+   if(!removed)return;
+   this.sql.exec('DELETE FROM session_devices WHERE session=?',data.id);
+   this.sql.exec('DELETE FROM telegram_links WHERE account=? AND (requester=? OR approver=?)',u.id,data.id,data.id);
+ });
+ await this.revoke(u,data.id);
+ return json({ok:true});
+ }
+ if(path==='/v1/account/sync-key' && request.method==='PUT'){
+ const data=await body(request);
+ const fingerprint=data.fingerprint;
+ if(typeof fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(fingerprint))throw Error('Invalid credential fingerprint');
+ const key='sync-key:'+u.id;
+ this.state.storage.transactionSync(()=>{
+   this.active(u);
+   this.sql.exec('INSERT OR IGNORE INTO account_meta VALUES(?,?)',key,fingerprint);
+   if(this.first('SELECT value FROM account_meta WHERE key=?',key).value!==fingerprint)throw Error('Use the credential sync code from an already linked device');
+ });
+ return json({ok:true});
+ }
+ if(path==='/_auth/session'){
+ const platform=request.headers.get('X-Auralis-Platform');
+ if(platform==='Android'||platform==='Windows'){
+ const name=(request.headers.get('X-Auralis-Device')||platform).replace(/[^ -~]/g,'').slice(0,60)||platform;
+ const now=Math.floor(Date.now()/1000);
+ this.sql.exec('INSERT INTO session_devices VALUES(?,?,?,?) ON CONFLICT(session) DO UPDATE SET name=excluded.name,platform=excluded.platform,seen=excluded.seen WHERE session_devices.seen<? OR session_devices.name<>excluded.name',u.jti,name,platform,now,now-60);
+ }
+ return json({...this.public(u),jti:u.jti,expires:u.expires});
+ }
  if(path==='/v1/account'&&request.method==='GET')return json({user:this.public(u)});
  if(path==='/v1/auth/logout'&&request.method==='POST'){this.sql.exec('DELETE FROM sessions WHERE id=?',u.jti);this.sql.exec('DELETE FROM telegram_links WHERE requester=? OR approver=?',u.jti,u.jti);await this.revoke(u,u.jti);return json({ok:true});}
  if(path==='/v1/auth/confirm'&&request.method==='POST'){const data=await body(request);this.rate(request,u.username);if(typeof data.password!=='string'||data.password.length>128||!await equal(await passwordHash(data.password,u.salt,this.env),u.password))return json({error:'Incorrect password'},401);return json(this.public(u));}
- if(path==='/_auth/delete'&&request.method==='DELETE'){this.state.storage.transactionSync(()=>{this.sql.exec('DELETE FROM sessions WHERE account=?',u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);this.sql.exec('DELETE FROM accounts WHERE id=?',u.id);this.sql.exec('DELETE FROM telegram_accounts WHERE account=?',u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);if(u.owner)this.sql.exec("DELETE FROM account_meta WHERE key='deployment'");});return json({ok:true});}
+ if(path==='/_auth/delete'&&request.method==='DELETE'){this.state.storage.transactionSync(()=>{this.sql.exec('DELETE FROM sessions WHERE account=?',u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);this.sql.exec('DELETE FROM accounts WHERE id=?',u.id);this.sql.exec('DELETE FROM telegram_accounts WHERE account=?',u.id);this.sql.exec('DELETE FROM account_meta WHERE key=?','sync-key:'+u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);if(u.owner)this.sql.exec("DELETE FROM account_meta WHERE key='deployment'");});return json({ok:true});}
  if(path==='/v1/account/deployment'&&u.owner){if(request.method==='PUT'){await this.saveDeployment(await body(request));return json({ok:true});}if(request.method==='DELETE'){this.sql.exec("DELETE FROM account_meta WHERE key='deployment'");return json({ok:true});}if(request.method==='GET'){const saved=this.first("SELECT value FROM account_meta WHERE key='deployment'");return json({deployment:saved?await crypt(JSON.parse(saved.value),this.env,true):null,version:this.env.AURALIS_VERSION});}}
  if(path==='/v1/admin/reset'&&request.method==='POST'&&u.owner){const data=await body(request),name=username(data.username),pass=password(data.newPassword);this.rate(request,name);const target=this.first('SELECT * FROM accounts WHERE username=?',name);if(!target||target.id===u.id)throw Error('Use recovery for your own account, or enter another username');const salt=random(),code=random(),hash=await passwordHash(pass,salt,this.env);this.sql.exec('UPDATE accounts SET salt=?,password=?,recovery=?,version=version+1 WHERE id=?',salt,hash,await digest(code,this.env),target.id);this.sql.exec('DELETE FROM sessions WHERE account=?',target.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',target.id);await this.revoke(target);return json({ok:true,recoveryCode:code});}
  return json({error:'Not permitted'},403);}
