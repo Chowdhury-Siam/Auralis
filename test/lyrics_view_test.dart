@@ -1865,7 +1865,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(blurred(), isFalse);
       expect(softened(3), isFalse);
-      expect(softened(2), isTrue);
+      expect(softened(2), isFalse);
       expect(find.text('Follow song'), findsOneWidget);
       await tester.tap(find.text('Follow song'));
       await tester.pumpAndSettle();
