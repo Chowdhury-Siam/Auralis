@@ -497,7 +497,30 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> pauseForVideo() async {
+  Future<void>? _videoAudioTransition;
+
+  Future<void> _transitionVideoAudio(Future<void> Function() transition) {
+    // A replay or a new video can request audio while the previous video is
+    // still resuming music. Finish that change before the next takeover.
+    final previous = _videoAudioTransition;
+    final operation = previous == null
+        ? Future<void>.microtask(transition)
+        : previous.then((_) => transition());
+    late final Future<void> pending;
+    void clear() {
+      if (_videoAudioTransition == pending) _videoAudioTransition = null;
+    }
+
+    pending = operation.then<void>(
+      (_) => clear(),
+      onError: (Object _) => clear(),
+    );
+    _videoAudioTransition = pending;
+    return operation;
+  }
+
+  Future<void> pauseForVideo() => _transitionVideoAudio(() async {
+    if (_closed) return;
     _videoInterrupted = true;
     await _pauseForInterruption();
     if (_openingAudio case final pending?) {
@@ -506,16 +529,17 @@ class PlayerController extends ChangeNotifier {
         await audio.setPlaying(false, keepFocus: true);
       }
     }
-  }
+  });
 
-  Future<void> finishVideo(Future<void> Function() releaseFocus) async {
-    if (!_videoInterrupted) return;
-    _videoInterrupted = false;
-    if (!_focusInterrupted && !_resumeAfterInterruption && !audio.playing) {
-      await releaseFocus();
-    }
-    await _resumeInterruptedPlayback();
-  }
+  Future<void> finishVideo(Future<void> Function() releaseFocus) =>
+      _transitionVideoAudio(() async {
+        if (!_videoInterrupted) return;
+        _videoInterrupted = false;
+        if (!_focusInterrupted && !_resumeAfterInterruption && !audio.playing) {
+          await releaseFocus();
+        }
+        await _resumeInterruptedPlayback();
+      });
 
   Future<void> _pauseForInterruption() async {
     if (_closed || restoringData || current == null) return;
@@ -1234,6 +1258,7 @@ class PlayerController extends ChangeNotifier {
     await flushListeningStats();
     _closed = true;
     await releaseVideo?.call();
+    if (_videoAudioTransition case final pending?) await pending;
     _watch.stop();
     cancelSleepTimer();
     ++_generation;
