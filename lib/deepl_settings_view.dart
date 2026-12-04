@@ -150,8 +150,7 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
       await operation();
     } on DeepLApiFailure catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+        showAuralisNotice(context, error.message);
       }
     }
   }
