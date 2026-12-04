@@ -902,13 +902,24 @@ extension _PlaybackPanels on _VideoPlaybackState {
             FilterChip(
               selected: _shuffle,
               showCheckmark: false,
+              shape: auralisOptionShape(
+                Theme.of(context).colorScheme,
+                selected: _shuffle,
+              ),
+              backgroundColor: auralisOptionColor(
+                Theme.of(context).colorScheme,
+              ),
+              selectedColor: auralisOptionColor(
+                Theme.of(context).colorScheme,
+                selected: true,
+              ),
               onSelected: (selected) {
                 _shuffle = selected;
                 _queueChanged();
               },
               avatar: Icon(
                 _shuffle ? Icons.shuffle_on_rounded : Icons.shuffle_rounded,
-                size: 18,
+                size: 16,
               ),
               label: const Text('Shuffle'),
             ),
