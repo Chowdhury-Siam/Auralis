@@ -79,10 +79,10 @@ class VideoSettingsOptions extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const PreferenceSection(title: 'Playback & controls'),
         SettingsActionTile(
           title: 'Player settings',
           icon: Icons.tune_rounded,
-          first: true,
           onTap: () => _settingsPanel(context),
         ),
         SettingsActionTile(
@@ -98,26 +98,21 @@ class VideoSettingsOptions extends StatelessWidget {
         SettingsActionTile(
           title: 'mpv configuration',
           icon: Icons.code_rounded,
-          last: true,
           onTap: () => _configurationPanel(context),
         ),
-        const SizedBox(height: 8),
+        const PreferenceSection(title: 'Diagnostics'),
         if (active.isEmpty)
           const SettingsActionTile(
             key: ValueKey('video-diagnostics-idle'),
             title: 'Live diagnostics',
             subtitle: 'Open a video and choose More → Video settings.',
             icon: Icons.monitor_heart_outlined,
-            first: true,
-            last: true,
           )
         else
           for (var i = 0; i < active.length; i++)
             SettingsActionTile(
               title: active[i].$1.label,
               icon: active[i].$1.icon,
-              first: i == 0,
-              last: i == active.length - 1,
               onTap: () => active[i].$2(context),
             ),
       ],
@@ -184,7 +179,7 @@ class VideoSettingsOptions extends StatelessWidget {
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
           Widget toggle(String label, bool value, ValueChanged<bool> setter) =>
-              AuralisSwitchTile(
+              PreferenceSwitch(
                 title: Text(
                   label,
                   style: Theme.of(context).textTheme.bodyMedium,
@@ -208,32 +203,37 @@ class VideoSettingsOptions extends StatelessWidget {
                       ? 'Swipe vertically on the left for brightness and on the right for volume.'
                       : 'Control how taps and swipes move through a video.',
                   children: [
-                    Text('Seek interval · ${_data.seekSeconds} seconds'),
-                    Slider(
-                      min: 5,
-                      max: 60,
-                      divisions: 11,
-                      value: _data.seekSeconds.toDouble().clamp(5, 60),
-                      label: '${_data.seekSeconds} seconds',
-                      semanticFormatterCallback: (value) =>
-                          '${value.round()} seconds',
-                      onChanged: (value) =>
-                          update(() => _data.seekSeconds = value.round()),
-                      onChangeEnd: (_) =>
-                          _saveVideoSettings(context, settings, onChanged),
+                    PreferenceCard(
+                      child: PreferenceControl(
+                        title: 'Seek interval · ${_data.seekSeconds} seconds',
+                        icon: Icons.fast_forward_rounded,
+                        control: Slider(
+                          min: 5,
+                          max: 60,
+                          divisions: 11,
+                          value: _data.seekSeconds.toDouble().clamp(5, 60),
+                          label: '${_data.seekSeconds} seconds',
+                          semanticFormatterCallback: (value) =>
+                              '${value.round()} seconds',
+                          onChanged: (value) =>
+                              update(() => _data.seekSeconds = value.round()),
+                          onChangeEnd: (_) =>
+                              _saveVideoSettings(context, settings, onChanged),
+                        ),
+                      ),
                     ),
                     toggle(
                       'Tap and swipe gestures',
                       _data.gestures,
                       (value) => _data.gestures = value,
                     ),
-                    TextButton.icon(
-                      onPressed: () async {
+                    SettingsActionTile(
+                      onTap: () async {
                         await _gesturePanel(context);
                         if (context.mounted) update(() {});
                       },
-                      icon: const Icon(Icons.touch_app_outlined),
-                      label: const Text('Customize each gesture'),
+                      icon: Icons.touch_app_outlined,
+                      title: 'Customize each gesture',
                     ),
                     toggle(
                       'Require double tap for every seek',
@@ -369,7 +369,7 @@ class VideoSettingsOptions extends StatelessWidget {
                       if ((gesture != VideoGesture.swipeBrightness ||
                               Platform.isAndroid) &&
                           (gesture != VideoGesture.spaceHold || desktop))
-                        AuralisSwitchTile(
+                        PreferenceSwitch(
                           controlKey: ValueKey('video-gesture-${gesture.name}'),
                           title: Text(gesture.label),
                           value: options.enabled(gesture),
@@ -481,6 +481,7 @@ class VideoSettingsOptions extends StatelessWidget {
             _saveVideoSettings(context, settings, onChanged);
           }
 
+          final colors = Theme.of(context).colorScheme;
           final items = _data
               .controls(zone, wide: wide)
               .where(supportsVideoControl)
@@ -499,10 +500,10 @@ class VideoSettingsOptions extends StatelessWidget {
                       spacing: 8,
                       children: [
                         for (final landscape in [false, true])
-                          ChoiceChip(
-                            label: Text(landscape ? 'Landscape' : 'Portrait'),
+                          AuralisChoiceChip(
+                            label: landscape ? 'Landscape' : 'Portrait',
                             selected: wide == landscape,
-                            onSelected: (_) => update(() => wide = landscape),
+                            onSelected: () => update(() => wide = landscape),
                           ),
                       ],
                     ),
@@ -511,10 +512,10 @@ class VideoSettingsOptions extends StatelessWidget {
                       spacing: 6,
                       children: [
                         for (final value in VideoControlZone.values)
-                          ChoiceChip(
-                            label: Text(value.label),
+                          AuralisChoiceChip(
+                            label: value.label,
                             selected: zone == value,
-                            onSelected: (_) => update(() => zone = value),
+                            onSelected: () => update(() => zone = value),
                           ),
                       ],
                     ),
@@ -539,6 +540,19 @@ class VideoSettingsOptions extends StatelessWidget {
                           FilterChip(
                             label: Text(videoControlLabel(_data, control)),
                             selected: items.contains(control),
+                            shape: auralisOptionShape(
+                              colors,
+                              selected: items.contains(control),
+                            ),
+                            side: auralisOptionShape(
+                              colors,
+                              selected: items.contains(control),
+                            ).side,
+                            selectedColor: auralisOptionColor(
+                              colors,
+                              selected: true,
+                            ),
+                            backgroundColor: auralisOptionColor(colors),
                             onSelected:
                                 items.contains(control) ||
                                     items.length < zone.limit
@@ -563,7 +577,7 @@ class VideoSettingsOptions extends StatelessWidget {
                 VideoSettingsGroup(
                   title: 'Appearance & motion',
                   children: [
-                    AuralisSwitchTile(
+                    PreferenceSwitch(
                       title: const Text('Transparent button backgrounds'),
                       value: _data.transparentControls,
                       onChanged: (value) =>
