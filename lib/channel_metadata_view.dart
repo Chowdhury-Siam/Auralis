@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'app_popups.dart';
 import 'app_theme.dart';
 import 'channel_metadata.dart';
+import 'discovery_widgets.dart';
 import 'preference_widgets.dart';
 import 'video_channel_editions.dart';
 import 'video_library.dart' show VideoEpisodePlaceholder;
@@ -804,41 +805,36 @@ class _TitleSearchState extends State<_TitleSearch> {
     );
   }
 
-  Widget _emptyResults(BuildContext context) {
-    final message = _busy
-        ? 'Searching titles…'
-        : _error ??
-              (_searched
-                  ? 'No matching titles. Try another name or source.'
-                  : _query.text.trim().isEmpty
-                  ? 'Enter a title to search.'
-                  : 'Press Search to look up this title.');
+  Widget _emptyResults() {
+    final message =
+        _error ??
+        (_searched
+            ? 'No matching titles. Try another name or source.'
+            : _query.text.trim().isEmpty
+            ? 'Enter a title to search.'
+            : 'Press Search to look up this title.');
     return SliverToBoxAdapter(
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Semantics(
-            liveRegion: true,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 12,
-              children: [
-                if (_busy)
-                  const SizedBox.square(
+      child: Semantics(
+        liveRegion: true,
+        child: _busy
+            ? const Padding(
+                padding: EdgeInsets.all(14),
+                child: Center(
+                  child: SizedBox.square(
                     dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      semanticsLabel: 'Searching titles…',
+                    ),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
+              )
+            : MediaStatusCard(
+                icon: _error == null
+                    ? Icons.manage_search_rounded
+                    : Icons.error_outline_rounded,
+                title: message,
+              ),
       ),
     );
   }
@@ -878,7 +874,7 @@ class _TitleSearchState extends State<_TitleSearch> {
               else
                 SliverToBoxAdapter(child: controls),
               if (_rows.isEmpty)
-                _emptyResults(context)
+                _emptyResults()
               else
                 SliverList.builder(
                   itemCount: _rows.length,
