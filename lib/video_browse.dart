@@ -57,12 +57,15 @@ extension _VideoBrowse on _TelegramVideoViewState {
               }
             },
           ),
-        if (_ready && showHeader && query.isNotEmpty)
+        if (_ready && showHeader && query.isNotEmpty && channels.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'Matching channels',
-              style: Theme.of(context).textTheme.labelLarge,
+            padding: const EdgeInsetsDirectional.fromSTEB(4, 4, 4, 2),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Matching channels',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
             ),
           ),
         if (_ready && showHeader && folders.isNotEmpty)
@@ -75,13 +78,16 @@ extension _VideoBrowse on _TelegramVideoViewState {
                   Padding(
                     key: ValueKey(folder.id),
                     padding: const EdgeInsetsDirectional.only(end: 8),
-                    child: ChoiceChip(
-                      label: Text(folder.name),
-                      selected: _browseFolderId == folder.id,
-                      showCheckmark: false,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (selected) =>
-                          _selectBrowseFolder(selected ? folder.id : null),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      child: AuralisChoiceChip(
+                        label: folder.name,
+                        selected: _browseFolderId == folder.id,
+                        showCheckmark: false,
+                        onSelected: () => _selectBrowseFolder(
+                          _browseFolderId == folder.id ? null : folder.id,
+                        ),
+                      ),
                     ),
                   ),
               ],
@@ -96,9 +102,7 @@ extension _VideoBrowse on _TelegramVideoViewState {
                 ? ListView(
                     key: collectionKey,
                     padding: padding,
-                    children: [
-                      _emptyBrowse(context, query, checking: checking),
-                    ],
+                    children: [_emptyBrowse(query, checking: checking)],
                   )
                 : LayoutBuilder(
                     builder: (context, constraints) {
@@ -136,13 +140,11 @@ extension _VideoBrowse on _TelegramVideoViewState {
     );
   }
 
-  Widget _emptyBrowse(
-    BuildContext context,
-    String query, {
-    required bool checking,
-  }) {
-    if (!_ready) return _connectState(context);
-    if (checking) return _emptyState(context, title: 'Checking channels…');
+  Widget _emptyBrowse(String query, {required bool checking}) {
+    if (!_ready) return _connectState();
+    if (checking) {
+      return _emptyState(icon: Icons.sync_rounded, title: 'Checking channels…');
+    }
     if (_browseFolderLoad case final loading?) {
       return FutureBuilder<bool>(
         future: loading,
@@ -155,7 +157,7 @@ extension _VideoBrowse on _TelegramVideoViewState {
           }
           if (snapshot.data == false) {
             return _emptyState(
-              context,
+              icon: Icons.wifi_off_rounded,
               title: 'Could not load this folder',
               action: TextButton(
                 onPressed: () => _selectBrowseFolder(_browseFolderId),
@@ -164,7 +166,7 @@ extension _VideoBrowse on _TelegramVideoViewState {
             );
           }
           return _emptyState(
-            context,
+            icon: Icons.search_off_rounded,
             title: query.isEmpty
                 ? 'No channels in this folder'
                 : 'No matching channels in this folder',
@@ -173,7 +175,7 @@ extension _VideoBrowse on _TelegramVideoViewState {
       );
     }
     return _emptyState(
-      context,
+      icon: Icons.search_off_rounded,
       title: query.isEmpty
           ? 'No Telegram channels available'
           : 'No matching channels',
