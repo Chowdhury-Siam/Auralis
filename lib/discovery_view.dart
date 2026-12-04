@@ -1,18 +1,34 @@
 part of 'app.dart';
 
 extension _DiscoveryPages on _PlayerShellState {
-  Widget _sectionHeading(String title, {Widget? action}) => Row(
-    children: [
-      Expanded(
-        child: Text(
-          title,
-          style: Theme.of(context).textTheme.titleLarge
-              ?.copyWith(fontWeight: FontWeight.w700),
-        ),
+  Widget _sectionHeading(String title, {Widget? action}) {
+    final heading = Semantics(
+      header: true,
+      child: Text(
+        title,
+        style: Theme.of(context).textTheme.titleLarge
+            ?.copyWith(fontWeight: FontWeight.w700),
       ),
-      ?action,
-    ],
-  );
+    );
+    if (action == null) return heading;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        return box.maxWidth < 280 * scale
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [heading, action],
+              )
+            : Row(
+                spacing: 8,
+                children: [
+                  Expanded(child: heading),
+                  action,
+                ],
+              );
+      },
+    );
+  }
 
   Widget _home() {
     final settings = player.settings;
@@ -585,33 +601,33 @@ extension _DiscoveryPages on _PlayerShellState {
 
   Widget _musicBrowseEmpty(String query, {required bool checking}) {
     if (telegram.reconnecting) {
-      return const DiscoveryCard(child: Text('Reconnecting Telegram…'));
+      return const MediaStatusCard(
+        icon: Icons.sync_rounded,
+        title: 'Reconnecting Telegram…',
+      );
     }
-    return DiscoveryCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            !telegram.ready
-                ? 'Connect Telegram for your music'
-                : checking
-                ? 'Checking channels…'
-                : query.isNotEmpty
-                ? 'No matching channels'
-                : 'No Telegram channels available',
-            style: Theme.of(context).textTheme.titleMedium,
+    if (!telegram.ready) {
+      return MediaStatusCard(
+        icon: Icons.send_rounded,
+        title: 'Connect Telegram for your music',
+        actions: [
+          FilledButton.tonal(
+            onPressed: _openTelegram,
+            child: const Text('Connect Telegram'),
           ),
-          if (!telegram.ready)
-            TextButton(
-              onPressed: _openTelegram,
-              child: const Text('Connect Telegram'),
-            )
-          else if (!checking && query.isEmpty)
-            const Text(
-              'Join a channel in Telegram, then pull down to refresh.',
-            ),
         ],
-      ),
+      );
+    }
+    return MediaStatusCard(
+      icon: checking ? Icons.sync_rounded : Icons.search_off_rounded,
+      title: checking
+          ? 'Checking channels…'
+          : query.isNotEmpty
+          ? 'No matching channels'
+          : 'No Telegram channels available',
+      description: !checking && query.isEmpty
+          ? 'Join a channel in Telegram, then pull down to refresh.'
+          : null,
     );
   }
 
