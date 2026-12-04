@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'app_navigation.dart';
 import 'app_popups.dart';
-import 'app_theme.dart';
+import 'settings_view.dart';
 import 'deepl_api.dart';
 import 'preference_widgets.dart';
 
@@ -171,64 +170,33 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
     final inlineAction =
         MediaQuery.sizeOf(context).width >= 600 &&
         MediaQuery.textScalerOf(context).scale(16) <= 22;
-    return Material(
+    return PreferenceCard(
       key: const ValueKey('deepl-page-header'),
-      shape: auralisSurfaceShape(colors, borderOpacity: .65),
-      color: colors.surfaceContainer,
-      clipBehavior: Clip.antiAlias,
-      child: Ink(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: AlignmentDirectional.topStart,
-            end: AlignmentDirectional.bottomEnd,
-            colors: [
-              Color.alphaBlend(
-                colors.primary.withValues(alpha: .14),
-                colors.surfaceContainer,
-              ),
-              colors.surfaceContainerLow,
-            ],
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 14,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          Row(
+            spacing: 10,
             children: [
               const PreferenceIcon(Icons.translate_rounded),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                spacing: 16,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 5,
-                      children: [
-                        Text(
-                          'DeepL API keys',
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -.7,
-                          ),
-                        ),
-                        Text(
-                          'Manage the DeepL API Free keys used for lyrics translation.',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
+              Expanded(
+                child: Text(
+                  'Manage the DeepL API Free keys used for lyrics translation.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
                   ),
-                  if (hasKeys && inlineAction) _addButton(enabled: canAdd),
-                ],
+                ),
               ),
-              if (hasKeys && !inlineAction) _addButton(enabled: canAdd),
+              if (hasKeys && inlineAction) _addButton(enabled: canAdd),
             ],
           ),
-        ),
+          if (hasKeys && !inlineAction)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _addButton(enabled: canAdd),
+            ),
+        ],
       ),
     );
   }
@@ -236,48 +204,45 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
   Widget _empty({required bool canAdd}) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return Card(
+    return PreferenceCard(
       key: const ValueKey('deepl-empty-state'),
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 36),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Column(
-              spacing: 12,
-              children: [
-                Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(19),
-                  ),
-                  child: Icon(
-                    Icons.vpn_key_rounded,
-                    color: colors.onPrimaryContainer,
-                    size: 28,
-                  ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            spacing: 12,
+            children: [
+              Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(19),
                 ),
-                Text(
-                  'Add your first API key',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                child: Icon(
+                  Icons.vpn_key_rounded,
+                  color: colors.onPrimaryContainer,
+                  size: 28,
                 ),
-                Text(
-                  'Paste a key from your DeepL account. Auralis verifies it before saving.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    height: 1.45,
-                  ),
+              ),
+              Text(
+                'Add your first API key',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
                 ),
-                _addButton(enabled: canAdd),
-              ],
-            ),
+              ),
+              Text(
+                'Paste a key from your DeepL account. Auralis verifies it before saving.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  height: 1.45,
+                ),
+              ),
+              _addButton(enabled: canAdd),
+            ],
           ),
         ),
       ),
@@ -391,92 +356,88 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
     final selected = widget.api.selectedId == key.id;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return Card(
+    return PreferenceCard(
       key: ValueKey(('deepl-key-card', key.id)),
-      margin: EdgeInsets.zero,
-      shape: auralisSurfaceShape(colors, borderOpacity: .65),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: [
-            Row(
-              spacing: 10,
-              children: [
-                const PreferenceIcon(Icons.key_rounded),
-                Expanded(
-                  child: Text(
-                    key.label,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+      selected: selected,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          Row(
+            spacing: 10,
+            children: [
+              const PreferenceIcon(Icons.key_rounded),
+              Expanded(
+                child: Text(
+                  key.label,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                IconButton(
-                  tooltip: 'Remove ${key.label}',
-                  onPressed: () => _remove(key),
-                  icon: const Icon(Icons.delete_outline_rounded),
+              ),
+              IconButton(
+                tooltip: 'Remove ${key.label}',
+                onPressed: () => _remove(key),
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+            ],
+          ),
+          if (selected)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
                 ),
-              ],
-            ),
-            if (selected)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'Active key',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: colors.onPrimaryContainer,
-                    ),
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'Active key',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: colors.onPrimaryContainer,
                   ),
                 ),
               ),
-            LayoutBuilder(
-              builder: (context, box) {
-                final wide =
-                    box.maxWidth >= 560 &&
-                    MediaQuery.textScalerOf(context).scale(16) <= 22;
-                final account = _accountQuota(key.quota);
-                final device = _deviceUsage(key);
-                return wide
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 24,
-                        children: [
-                          Expanded(child: account),
-                          Expanded(child: device),
-                        ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 16,
-                        children: [account, device],
-                      );
-              },
             ),
-            if (key.refreshError case final error?)
-              Text(error, style: TextStyle(color: colors.error)),
-            if (!selected)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: FilledButton.tonal(
-                  onPressed: () => _save(() => widget.api.select(key.id)),
-                  child: const Text('Use key'),
-                ),
+          LayoutBuilder(
+            builder: (context, box) {
+              final wide =
+                  box.maxWidth >= 560 &&
+                  MediaQuery.textScalerOf(context).scale(16) <= 22;
+              final account = _accountQuota(key.quota);
+              final device = _deviceUsage(key);
+              return wide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 24,
+                      children: [
+                        Expanded(child: account),
+                        Expanded(child: device),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 16,
+                      children: [account, device],
+                    );
+            },
+          ),
+          if (key.refreshError case final error?)
+            Text(error, style: TextStyle(color: colors.error)),
+          if (!selected)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton.tonal(
+                onPressed: () => _save(() => widget.api.select(key.id)),
+                child: const Text('Use key'),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
@@ -486,96 +447,48 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
     listenable: widget.api,
     builder: (context, _) {
       final keys = widget.api.keys;
-      final theme = Theme.of(context);
       final canAdd =
           !_refreshing && _error == null && keys.length < DeepLApi.maxKeys;
-      final padding = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 24.0;
-      return Scaffold(
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          titleSpacing: 0,
-          title: AppPageWidth(
-            maxWidth: _pageWidth,
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: padding),
-              child: Row(
-                children: [
-                  const BackButton(),
-                  Expanded(
-                    child: Text(
-                      'Lyrics & translation',
-                      style: theme.textTheme.titleSmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (keys.isNotEmpty || _error != null)
-                    IconButton.filledTonal(
-                      tooltip: 'Refresh account usage',
-                      onPressed: _refreshing ? null : _refresh,
-                      icon: const Icon(Icons.refresh_rounded),
-                    ),
-                ],
+      return SettingsScaffold(
+        title: 'DeepL API keys',
+        parent: 'Lyrics & translation',
+        maxWidth: _pageWidth,
+        actions: [
+          if (keys.isNotEmpty || _error != null)
+            IconButton.filledTonal(
+              tooltip: 'Refresh account usage',
+              onPressed: _refreshing ? null : _refresh,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+        ],
+        body: ListView(
+          key: const PageStorageKey('deepl-keys'),
+          padding: const EdgeInsets.only(bottom: 16),
+          children: [
+            _header(hasKeys: keys.isNotEmpty, canAdd: canAdd),
+            if (_refreshing) ...[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(
+                semanticsLabel: 'Refreshing DeepL usage',
               ),
-            ),
-          ),
-        ),
-        body: SafeArea(
-          top: false,
-          child: AppPageWidth(
-            maxWidth: _pageWidth,
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(padding, 12, padding, 28),
-              children: [
-                _header(hasKeys: keys.isNotEmpty, canAdd: canAdd),
-                if (_refreshing) ...[
-                  const SizedBox(height: 8),
-                  const LinearProgressIndicator(
-                    semanticsLabel: 'Refreshing DeepL usage',
-                  ),
-                ],
-                const SizedBox(height: 18),
-                if (_error case final error?)
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    child: ListTile(
-                      leading: const Icon(Icons.error_outline_rounded),
-                      title: Text(error),
-                    ),
-                  ),
-                if (keys.isEmpty)
-                  _empty(canAdd: canAdd)
-                else ...[
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text('Saved keys', style: theme.textTheme.titleLarge),
-                      Text(
-                        '${keys.length} of ${DeepLApi.maxKeys} keys',
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    'Keys on the same DeepL account share its quota.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  for (final key in keys) ...[
-                    _keyCard(key),
-                    const SizedBox(height: 12),
-                  ],
-                ],
-              ],
-            ),
-          ),
+            ],
+            if (_error case final error?)
+              SettingsActionTile(
+                icon: Icons.error_outline_rounded,
+                title: error,
+                destructive: true,
+              ),
+            if (keys.isEmpty)
+              _empty(canAdd: canAdd)
+            else ...[
+              PreferenceSection(
+                title: 'Saved keys',
+                description:
+                    '${keys.length} of ${DeepLApi.maxKeys} keys. Keys on the same DeepL account share its quota.',
+              ),
+              for (final key in keys) _keyCard(key),
+            ],
+          ],
         ),
       );
     },
