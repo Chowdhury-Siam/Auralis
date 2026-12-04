@@ -1,6 +1,14 @@
 {
-  "current": "0.1.354",
+  "current": "0.1.355",
   "releases": [
+    {
+      "version": "0.1.355",
+      "changes": [
+        "Let video playback close promptly while a local file or Telegram source is being identified.",
+        "Serialize video audio handoffs so replay cannot compete with an interrupted song resuming.",
+        "Make video playback tests deterministic on Windows and run the CPU workload benchmark in the default suite."
+      ]
+    },
     {
       "version": "0.1.354",
       "changes": [
