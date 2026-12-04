@@ -1,5 +1,11 @@
 # Auralis changes
 
+## 0.1.351
+
+- Rename Lyrics & artwork to Lyrics management.
+- Align recovery cards, item details, selectors, and player notices across Music and Video.
+- Keep synced lyrics sharp while reading manually and give playback controls more space at large text sizes.
+
 ## 0.1.350
 
 - Redesign Music and Video Settings with shared headers, compact cards, and responsive control layouts.
