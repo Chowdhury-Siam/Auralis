@@ -288,7 +288,7 @@ void main() {
         }
 
         if (size.width == 390) await capture('settings-directory-390');
-        expect(find.text('Lyrics & artwork'), findsOneWidget);
+        expect(find.text('Lyrics management'), findsOneWidget);
         expect(find.text('Data & sync'), findsOneWidget);
         if (!compact) {
           final general = tester.getRect(
@@ -300,8 +300,8 @@ void main() {
           expect(appearance.top, general.top);
           expect(appearance.left, greaterThan(general.right));
         }
-        await tester.ensureVisible(find.text('Lyrics & artwork'));
-        await tester.tap(find.text('Lyrics & artwork'));
+        await tester.ensureVisible(find.text('Lyrics management'));
+        await tester.tap(find.text('Lyrics management'));
         await tester.pumpAndSettle();
         expect(find.text('Lyrics & translation'), findsOneWidget);
         expect(find.text('Find lyrics automatically'), findsOneWidget);
@@ -325,7 +325,7 @@ void main() {
           // share this PageStorage entry and read a double as a bool.
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Lyrics & artwork'));
+          await tester.tap(find.text('Lyrics management'));
           await tester.pumpAndSettle();
           expect(find.byType(ErrorWidget), findsNothing);
           expect(find.byTooltip('Translate fallback: None'), findsOneWidget);
@@ -351,7 +351,13 @@ void main() {
               )
               .first,
         );
-        await tester.tap(find.text('Appearance'));
+        final appearanceTile = find.text('Appearance');
+        await Scrollable.ensureVisible(
+          tester.element(appearanceTile),
+          alignment: .2,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(appearanceTile);
         await tester.pumpAndSettle();
         expect(find.text('App navigation'), findsOneWidget);
         expect(find.text('Compact library navigation'), findsNothing);
