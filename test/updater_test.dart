@@ -500,14 +500,12 @@ void main() {
       );
       expect(calls, 0);
       final settingsCard = find.byType(UpdateSettings);
+      final actions = find.byKey(const ValueKey('update-settings-actions'));
       final download = find.descendant(
         of: settingsCard,
         matching: find.widgetWithText(FilledButton, 'Download 0.2.0'),
       );
-      expect(
-        tester.getSize(download).width,
-        tester.getSize(settingsCard).width,
-      );
+      expect(tester.getSize(download).width, tester.getSize(actions).width);
       expect(
         tester.getTopLeft(download).dy,
         greaterThan(tester.getRect(find.text('Check now')).bottom),
@@ -537,7 +535,7 @@ void main() {
       );
       expect(
         tester.getSize(settingsButton).width,
-        tester.getSize(settingsCard).width,
+        tester.getSize(actions).width,
       );
       for (final button in [bannerButton, settingsButton]) {
         await tester.ensureVisible(button);
