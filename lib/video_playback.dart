@@ -8,7 +8,6 @@ import 'dart:ui' as ui;
 import 'package:audio_session/audio_session.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
-import 'sync/media_identity.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart' as mpv;
@@ -20,6 +19,7 @@ import 'app_theme.dart';
 import 'discovery_widgets.dart';
 import 'models.dart';
 import 'player.dart';
+import 'sync/media_identity.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
 import 'video_files.dart' show storeVideoSnapshot;
@@ -66,6 +66,11 @@ Future<({Uint8List bytes, String? path})?> _pickVideoDocument(
   return (bytes: await file.readAsBytes(), path: file.path);
 }
 
+Future<String?> _identifyLocalVideo(Uri uri) async {
+  if (!Platform.isAndroid && !Platform.isWindows) return null;
+  return portableMediaFingerprint(uri);
+}
+
 class VideoPlayback extends StatefulWidget {
   const VideoPlayback({
     super.key,
@@ -90,6 +95,7 @@ class VideoPlayback extends StatefulWidget {
     this.onClose,
     this.onRelease,
     this.createController,
+    this.identifyLocalMedia = _identifyLocalVideo,
     this.watchElapsed,
   });
 
@@ -112,6 +118,8 @@ class VideoPlayback extends StatefulWidget {
   final ValueChanged<Future<void>>? onRelease;
   @visibleForTesting
   final VideoController Function()? createController;
+  @visibleForTesting
+  final Future<String?> Function(Uri) identifyLocalMedia;
   @visibleForTesting
   final Duration Function()? watchElapsed;
 
@@ -155,7 +163,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
   final _subscriptions = <StreamSubscription<dynamic>>[];
   final _changes = ValueNotifier(0);
   final _log = <String>[];
-  final _closing = Completer<Track?>();
+  Completer<Null>? _cancelSourceLookup;
   Future<void>? _openingTask, _releaseTask;
   late final _queue = List<VideoSource>.of(widget.sources);
   late int _index = widget.initialIndex;
@@ -273,7 +281,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.telegram.addListener(_authorizationChanged);
-    widget.music.audio.addListener(_musicChanged);
+    widget.music.viewChanges.addListener(_musicChanged);
     widget.music.releaseVideo = _releaseForExit;
     if (Platform.isAndroid) {
       _videoWindow.setMethodCallHandler(_windowEvent);
@@ -613,9 +621,11 @@ class _VideoPlaybackState extends State<VideoPlayback>
       if (!_source.canPlay) {
         throw const FormatException('Choose a Telegram or local video.');
       }
-      if (_source.uri case final Uri uri when Platform.isAndroid || Platform.isWindows) {
+      if (_source.uri case final Uri uri) {
         final id = _source.id;
-        final fingerprint = await portableMediaFingerprint(uri);
+        final fingerprint = await _resolveSource(
+          () => widget.identifyLocalMedia(uri),
+        );
         if (!_canPlay || _source.id != id) return;
         if (fingerprint != null) {
           _data.bindLocalMedia(id, fingerprint);
@@ -816,10 +826,9 @@ class _VideoPlaybackState extends State<VideoPlayback>
       if (source.telegram case final Track reference
           when offline == null &&
               (reference.fileId == null || refreshReference)) {
-        final restored = await Future.any([
-          widget.telegram.restoreVideo(reference),
-          _closing.future,
-        ]);
+        final restored = await _resolveSource(
+          () => widget.telegram.restoreVideo(reference),
+        );
         if (!_canPlay) return;
         if (restored == null) {
           throw const FormatException('This Telegram video is unavailable.');
@@ -877,8 +886,18 @@ class _VideoPlaybackState extends State<VideoPlayback>
       }
     } finally {
       _opening = _loading = false;
-      if (mounted && !_closed) setState(() {});
       _changed();
+    }
+  }
+
+  // Source lookups can outlive the route, for example when a file provider
+  // stalls. Release must not wait for work that owns no decoder or stream.
+  Future<T?> _resolveSource<T>(Future<T?> Function() lookup) async {
+    final canceled = _cancelSourceLookup = Completer<Null>();
+    try {
+      return await Future.any<T?>([lookup(), canceled.future]);
+    } finally {
+      _cancelSourceLookup = null;
     }
   }
 
@@ -1155,9 +1174,11 @@ class _VideoPlaybackState extends State<VideoPlayback>
     }
   }
 
-  Future<void> _resumeMusic() => widget.music.finishVideo(() async {
+  Future<void> _resumeMusic() => widget.music.finishVideo(_releaseAudioFocus);
+
+  Future<void> _releaseAudioFocus() async {
     await _session?.setActive(false);
-  });
+  }
 
   Future<void> _seek(Duration target) async {
     if (!_canPlay ||
@@ -1475,7 +1496,10 @@ class _VideoPlaybackState extends State<VideoPlayback>
         await scripts.delete(recursive: true);
       }, 'remove script cache');
     }
-    await _releaseStep(_resumeMusic, 'release audio focus');
+    await _releaseStep(
+      () => playback.music.finishVideo(_releaseAudioFocus),
+      'release audio focus',
+    );
     if (Platform.isAndroid) {
       await _releaseStep(_resetAndroidWindow, 'reset the Android video window');
     }
@@ -1509,14 +1533,14 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _saveProgress();
     _flushChannelSettings();
     _closed = true;
-    _closing.complete(null);
+    _cancelSourceLookup?.complete(null);
     _checkpoint?.cancel();
     _foregroundCheck?.cancel();
     _startupTimeout?.cancel();
     _episodePreviewDelay?.cancel();
     _sleepTimer?.cancel();
     _thermalTimer?.cancel();
-    widget.music.audio.removeListener(_musicChanged);
+    widget.music.viewChanges.removeListener(_musicChanged);
     widget.telegram.removeListener(_authorizationChanged);
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isAndroid) {
