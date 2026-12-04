@@ -143,7 +143,7 @@ Open **Now Playing** from the mini-player. Swipe between tracks on the artwork, 
 | Read lyrics or seek to a line | **Now Playing → Lyrics → Synced**. Use **Static** for selectable text. |
 | Supply your own lyrics | Use **Import .lrc file** or **Paste lyrics** in the Lyrics options. |
 | Find a better match | Open **Find lyrics online**. Hold or right-click it to search by an edited song name or artist. |
-| Choose translation languages | Open **Settings → Lyrics & artwork → Lyrics & translation → Direction**. The searchable dialog has source and target selectors, automatic source detection, and 119 languages. |
+| Choose translation languages | Open **Settings → Lyrics management → Lyrics & translation → Direction**. The searchable dialog has source and target selectors, automatic source detection, and 119 languages. |
 | Choose a translator | Set a primary provider and optional fallback. Auralis supports Google Translate, MyMemory and DeepL API Free, and can copy lyrics to the DeepL website. |
 | Keep a translated copy | Use **Add translation**, **Save song with lyrics**, or **Update Telegram song** for eligible posts. The Telegram update can also change the title or artist. |
 
