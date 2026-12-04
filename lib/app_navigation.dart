@@ -212,6 +212,7 @@ class DefaultInterfacePreference extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PreferenceChoice<AppInterface>(
     title: 'Open on startup',
+    icon: Icons.open_in_new_rounded,
     value: value,
     values: AppInterface.values,
     label: (mode) => mode.label,
@@ -232,6 +233,7 @@ class AppearancePreferences extends StatelessWidget {
     children: [
       PreferenceChoice<AppNavigationStyle>(
         title: 'App navigation',
+        icon: Icons.space_dashboard_outlined,
         value: settings.navigationStyle,
         values: AppNavigationStyle.values,
         label: (style) => style.label,
@@ -240,31 +242,24 @@ class AppearancePreferences extends StatelessWidget {
           onChanged();
         },
       ),
-      if (settings.navigationStyle != AppNavigationStyle.fullWidth) ...[
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            const Expanded(
-              flex: 2,
-              child: Text('Corner radius', style: TextStyle(fontSize: 13)),
+      if (settings.navigationStyle != AppNavigationStyle.fullWidth)
+        PreferenceCard(
+          child: PreferenceControl(
+            title: 'Corner radius',
+            icon: Icons.rounded_corner_rounded,
+            control: Slider(
+              value: settings.navigationRadius,
+              min: 0,
+              max: 40,
+              divisions: 8,
+              label: settings.navigationRadius.round().toString(),
+              onChanged: (v) {
+                settings.navigationRadius = v;
+                onChanged();
+              },
             ),
-            Expanded(
-              flex: 3,
-              child: Slider(
-                value: settings.navigationRadius,
-                min: 0,
-                max: 40,
-                divisions: 8,
-                label: settings.navigationRadius.round().toString(),
-                onChanged: (v) {
-                  settings.navigationRadius = v;
-                  onChanged();
-                },
-              ),
-            ),
-          ],
+          ),
         ),
-      ],
     ],
   );
 }
