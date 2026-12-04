@@ -1,0 +1,125 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import '../storage.dart';
+
+/// Small user-created payloads are split into bounded records. A revision is
+/// readable only after all of its parts arrive and the full digest matches.
+class PortableContent {
+  PortableContent(this.settings);
+
+  final AppSettings settings;
+  static const maxBytes = 2 * 1024 * 1024;
+  static const _partSize = 10000;
+  static String key(String kind, String id) =>
+      '$kind:${sha256.convert(utf8.encode(id))}';
+
+  String? revision(String id, {bool complete = false}) {
+    final header = settings.portableMedia['content']?[id];
+    if (header is! Map || header['digest'] is! String) return null;
+    final digest = header['digest'] as String;
+    if (!complete) return digest;
+    final count = header['parts'];
+    if (count is! int || count < 1 || count > maxBytes * 2 ~/ _partSize) {
+      return null;
+    }
+    final parts = settings.portableMedia['contentPart'];
+    for (var index = 0; index < count; index++) {
+      if (parts?['$digest:$index'] is! String) return null;
+    }
+    return digest;
+  }
+
+  Future<Uint8List?> read(String id) async {
+    final header = settings.portableMedia['content']?[id];
+    if (header is! Map ||
+        header['parts'] is! int ||
+        header['digest'] is! String) {
+      return null;
+    }
+    final count = header['parts'] as int;
+    final digest = header['digest'] as String;
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) return null;
+    if (count < 1 || count > (maxBytes * 2 ~/ _partSize)) return null;
+    final parts = <String>[];
+    for (var i = 0; i < count; i++) {
+      final part = settings.portableMedia['contentPart']?['$digest:$i'];
+      if (part is! String || part.isEmpty || part.length > _partSize) {
+        return null;
+      }
+      parts.add(part);
+    }
+    if (parts.length < 5) return _decode(parts, digest);
+    return Isolate.run(() => _decode(parts, digest));
+  }
+
+  static Uint8List? _decode(List<String> parts, String digest) {
+    try {
+      final encoded = base64Decode(parts.join());
+      if (sha256.convert(encoded).toString() != digest) return null;
+      // Chunk limits also apply to compressed input. Bound inflated output
+      // before materializing it.
+      final collector = _BoundedContent();
+      final sink = gzip.decoder.startChunkedConversion(collector);
+      sink.add(encoded);
+      sink.close();
+      return collector.bytes.takeBytes();
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<void> write(String id, List<int>? data) async {
+    final scope = settings.syncState['scope'];
+    if (data != null && data.length > maxBytes) return;
+    final encoded = data == null
+        ? null
+        : data.length < 20000
+        ? gzip.encode(data)
+        : await _compress(data);
+    if (scope != settings.syncState['scope']) return;
+    final headers = settings.portableMedia.putIfAbsent('content', () => {});
+    final chunks = settings.portableMedia.putIfAbsent('contentPart', () => {});
+    final previous = headers[id];
+    final digest = encoded == null ? null : sha256.convert(encoded).toString();
+    if (previous is Map && previous['digest'] == digest) return;
+    if (encoded == null && previous == null) return;
+    final base64 = encoded == null ? '' : base64Encode(encoded);
+    final count = (base64.length / _partSize).ceil();
+    for (var index = 0; index < count; index++) {
+      final offset = index * _partSize;
+      chunks['$digest:$index'] = base64.substring(
+        offset,
+        (offset + _partSize).clamp(0, base64.length),
+      );
+    }
+    if (encoded == null) {
+      headers.remove(id);
+    } else {
+      headers[id] = {'digest': digest, 'parts': count};
+    }
+    await settings.save();
+  }
+
+  static Future<List<int>> _compress(List<int> data) =>
+      Isolate.run(() => gzip.encode(data));
+}
+
+class _BoundedContent extends ByteConversionSink {
+  final bytes = BytesBuilder(copy: false);
+
+  @override
+  void add(List<int> chunk) {
+    if (bytes.length + chunk.length > PortableContent.maxBytes) {
+      throw const FormatException('Portable content exceeds its limit.');
+    }
+    bytes.add(chunk);
+  }
+
+  @override
+  void close() {}
+}
