@@ -8,8 +8,8 @@ A music and video player for **Android and Windows**, built with Flutter.<br>
 Browse your Telegram media, build playlists with custom photos, follow lyrics, or watch Telegram and local video files.
 
 <p>
-  <a href="https://github.com/Chowdhury-Siam/Auralis/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Chowdhury-Siam/Auralis?style=for-the-badge&color=BFA5F5&label=Latest"></a>
-  <a href="https://github.com/Chowdhury-Siam/Auralis"><img alt="Repository size" src="https://img.shields.io/github/repo-size/Chowdhury-Siam/Auralis?style=for-the-badge&color=E8DFF5"></a>
+  <a href="https://github.com/Siam19395/Auralis/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Siam19395/Auralis?style=for-the-badge&color=BFA5F5&label=Latest"></a>
+  <a href="https://github.com/Siam19395/Auralis"><img alt="Repository size" src="https://img.shields.io/github/repo-size/Siam19395/Auralis?style=for-the-badge&color=E8DFF5"></a>
   <a href="LICENSE"><img alt="AGPL-3.0-or-later license" src="https://img.shields.io/badge/License-AGPL--3.0--or--later-BFA5F5?style=for-the-badge"></a>
   <br>
   <a href="https://flutter.dev"><img alt="Flutter" src="https://img.shields.io/badge/Powered_by-Flutter-02569B?style=for-the-badge&logo=flutter&logoColor=white"></a>
@@ -17,7 +17,7 @@ Browse your Telegram media, build playlists with custom photos, follow lyrics, o
   <a href="https://core.telegram.org/tdlib"><img alt="Telegram connectivity through TDLib" src="https://img.shields.io/badge/Telegram-TDLib-2AABEE?style=for-the-badge&logo=telegram&logoColor=white"></a>
 </p>
 
-[**Download Latest**](https://github.com/Chowdhury-Siam/Auralis/releases/latest) · [**Setup Guide**](#get-started) · [**Report a Bug**](https://github.com/Chowdhury-Siam/Auralis/issues) · [**Build from Source**](#development)
+[**Download Latest**](https://github.com/Siam19395/Auralis/releases/latest) · [**Setup Guide**](#get-started) · [**Report a Bug**](https://github.com/Siam19395/Auralis/issues) · [**Build from Source**](#development)
 
 </div>
 
@@ -59,12 +59,20 @@ Music and Video keep independent Library sort choices, including in Settings.
 Changing one mode's order does not change the other. Video sorting is saved with
 its device-local settings; Music sorting keeps its existing backup and sync behavior.
 
-Version **0.1.229+230** restores video playback after backgrounding and adds separate
-Music and Video cache controls under **Settings → Cache management**. Video
-Library sorts season and episode numbers numerically. Videos are marked watched
-at 85%, and resume from the last saved position.
-See [gesture and translation details](docs/INPUT_AND_TRANSLATIONS.md) and the
-[performance audit, verification and profiling limits](docs/PERFORMANCE_0228.md).
+The current source version is **0.1.347+348**. Recent releases since 0.1.229 include:
+
+- **Video Library editions:** the former **All videos** collection is now called **Library**. Choose a season, movie, OVA, ONA, or special (labelled **Special**) from the edition selector, see that edition's poster and catalogue details, and click or tap the poster for a larger, uncropped preview.
+- **Smoother episode playback:** about 10 seconds of the next Telegram episode preloads once playback reaches 80%, and the redesigned player keeps its controls hidden until the first tap when a video opens or autoplays.
+- **Watching stats:** Video mode has its own Watching stats dashboard for watch time, plays, and videos marked watched, and watch time and video play counts sync across devices signed in to the same Auralis account — matching the Music Listening stats.
+- **Lyrics translation:** pick the source and target languages in a centered, searchable dialog with 119 language options. Translations already embedded in a song or held in the cache are reused, only lines that still need translating are sent to a provider, and English phrases inside Japanese lyrics stay in English while the Japanese text is translated at its original timestamp.
+- **Lyrics editing:** look up missing lyrics in more Japanese catalogs, and optionally update a song's title and artist when updating a Telegram song with lyrics.
+- **Visualizer:** bright flashes are reduced across all Visualizer presets and Spectrum styles while preserving darker detail.
+- **Polish and performance:** Music and Video share unified, centered dialogs and consistent option cards; Music Library uses compact playlist rows and individual song cards; and repeated sort, search, and refresh work is reused across both modes.
+
+Separate Music and Video cache controls remain under **Settings → Cache management**. Video Library sorts season and episode numbers numerically. Videos are marked watched at 85%, and resume from the last saved position.
+See [gesture and translation details](docs/INPUT_AND_TRANSLATIONS.md), the
+[performance audit, verification and profiling limits](docs/PERFORMANCE.md), and
+[CHANGELOG.md](CHANGELOG.md) for the full release history.
 
 Playback uses **libmpv**, and Telegram connectivity uses **TDLib**. Auralis streams the original file bytes without re-encoding; the source file and your audio device determine the resulting quality.
 
@@ -88,7 +96,7 @@ Add and reorder tracks, use Play next, shuffle upcoming songs, and repeat the qu
 
 ### 📝 Lyrics with the Music
 
-Follow line-synced lyrics with the highlighted line sharp and all other lines softly blurred. Line advances retain a brief motion-blur transition; reduced motion skips that animation. Click a line to seek, or switch to Static for clear selectable lyrics. Lyrics load automatically when playback starts, preferring saved or embedded words before the configured online sources. Translation auto-detects the source language and adds English alongside the original words, preserving timestamps. Provider order is configurable in Settings; the optional English-to-Japanese direction remains available. You can also import an `.lrc` file or paste lyrics.
+Follow line-synced lyrics with the highlighted line sharp and all other lines softly blurred. Line advances retain a brief motion-blur transition; reduced motion skips that animation. Click a line to seek, or switch to Static for clear selectable lyrics. Lyrics load automatically when playback starts, preferring saved or embedded words before the configured online sources. Translation auto-detects the source language by default, or you can choose the source and target languages yourself in a searchable dialog with 119 language options; the translation appears alongside the original words, preserving timestamps. Provider order is configurable in Settings. Translations already embedded in the song or saved in the cache are reused, and only lines that still need translating are sent to the provider. You can also import an `.lrc` file or paste lyrics.
 
 On Android and Windows, the screen stays awake while Music Lyrics is visible and the app is focused, even when paused or reading Static lyrics. Normal screen timeout resumes when you leave Lyrics, cover the page, minimize the app or switch away; video playback keeps its independent screen-awake ownership.
 
@@ -104,7 +112,7 @@ Engines and preset data initialize only when needed. Cached FFT tables, renderer
 
 Output analysis stays on the device: it never opens a microphone, records/uploads audio, or gives media URLs or account credentials to the renderer. Because analysis observes the output mix, other apps sharing that output can appear too. Android still requires the permission labeled “microphone” for its output Visualizer effect; declining it leaves Lyrics and playback usable, and Retry requests another attempt only when chosen. Windows observes the default render endpoint through WASAPI loopback; non-default output routing may not be reflected.
 
-On Windows, bringing another app in front no longer stops Spectrum or Visualizer; minimizing that front app does not restart capture. Minimizing/hiding Auralis itself still stops analysis and rendering. Android still stops on focus loss/backgrounding. Both platforms stop for pause, buffering, covered/hidden in-app routes or dialogs, disposal and reduced motion. Animated presets may flash: use Lyrics if sensitive. Rendering requires an up-to-date Android System WebView or Microsoft Edge WebView2 and a compatible GPU. Restricted Android devices may not support output visualization. Preferences are device-local and excluded from Music backup and Worker Sync. Bundled renderer licenses and exact upstream sources are documented in `third_party/visualizer/README.md`.
+On Windows, bringing another app in front no longer stops Spectrum or Visualizer; minimizing that front app does not restart capture. Minimizing/hiding Auralis itself still stops analysis and rendering. Android still stops on focus loss/backgrounding. Both platforms stop for pause, buffering, covered/hidden in-app routes or dialogs, disposal and reduced motion. Bright flashes are reduced across all presets and Spectrum styles, but animated presets may still flash: use Lyrics if sensitive. Rendering requires an up-to-date Android System WebView or Microsoft Edge WebView2 and a compatible GPU. Restricted Android devices may not support output visualization. Preferences are device-local and excluded from Music backup and Worker Sync. Bundled renderer licenses and exact upstream sources are documented in `third_party/visualizer/README.md`.
 
 Playback-position updates now refresh the seek bars, Lyrics and live stats locally instead of rebuilding the whole library/player shell. Windows mini-player expansion/collapse keeps its spring, blur and page state without synchronously capturing and blurring page bitmaps. Artwork, hover/swipe effects and all controls remain. See [performance changes and verification limits](docs/PERFORMANCE.md).
 
@@ -171,7 +179,7 @@ Back up stats, collections, selected channels, and preferences. Preview a restor
 
 ### Download and install
 
-Choose a matching asset from [the latest GitHub release](https://github.com/Chowdhury-Siam/Auralis/releases/latest). If an Android asset is not attached yet, check the successful **Android APK build** run's artifacts.
+Choose a matching asset from [the latest GitHub release](https://github.com/Siam19395/Auralis/releases/latest). If an Android asset is not attached yet, check the successful **Android APK build** run's artifacts.
 
 | Platform | Package | Installation |
 | --- | --- | --- |
@@ -219,9 +227,9 @@ Use **Refresh library** in Browse to discover more accessible channels, scan sel
 | **Playlists** | Named, ordered collections you can create, rename, and delete |
 | **Recently played** | The last 100 unique successfully opened tracks; Music has no Clear history button |
 
-Swipe between Library collections, tap a page indicator, or use the collection dropdown. Sort sits in the header; Browse owns channel counts and refresh. Music Home shows Daily Mix, recent songs and listening stats. Open Browse to search/select channels in a grid or list. On phones, open Settings from Library.
+Swipe between Library collections, tap a page indicator, or use the collection dropdown. Sort sits in the header; Browse owns channel counts and refresh. Music Home shows Daily Mix, recent songs and listening stats. Open Browse to search/select channels in the channel card grid; pull down to refresh it. On phones, open Settings from Library.
 
-Song rows keep only their three-dot actions menu: use **Options** for favorite, queue, Play next and playlist actions, or **Info** for duration and file details. The standalone row durations/queue shortcuts are removed. Sorting leaves saved playlist order unchanged; deleting a playlist does not delete Telegram media.
+Each song is shown as its own compact card with only its three-dot actions menu: use **Options** for favorite, queue, Play next and playlist actions, or **Info** for duration and file details. Playlists use compact rows with smaller covers and inline actions. The standalone row durations/queue shortcuts are removed. Sorting leaves saved playlist order unchanged; deleting a playlist does not delete Telegram media.
 
 Saved collections hold channel/message references. To play those tracks later, sign into the appropriate account, select the source channels, and load their messages. Optional private multi-device sync shares these collection references; the playback queue remains session-only.
 
@@ -247,7 +255,7 @@ The bottom player floats above the page, showing content through its margins and
 
 Embedded lyrics load when supported tags are available. Use **Lyrics options** to retry reading the music file, import `.lrc`, or paste text. If saved or embedded lyrics are missing, automatic lookup uses the source order in **Settings → Lyrics & artwork → Lyrics & translation**. The default lookup tries LRCLIB, then lyrics.ovh, then Japanese catalogs through LiriQo when fallback is enabled. You can also select Japanese catalogs as the first source or as the fallback. **Find lyrics** retries the lookup. Hold or right-click **Find lyrics online** in **Lyrics options** to search LRCLIB by song name or artist and choose a match. Back and the single options menu are at the top; the source footer is removed. **Follow song** returns to automatic scrolling after you browse elsewhere.
 
-Favorites, playlists, listening statistics, recent music, channels and shared preferences can sync across Android and Windows through your own Cloudflare Worker and Turso database. Open Settings → Data & sync → Account & sync to deploy, sign in with a username, switch accounts or recover access. Owner credentials enable automatic updates when an app bundles a newer Worker. See [multi-device sync setup](docs/SYNC.md). Artwork, original lyrics and translations have an account-scoped device cache and are excluded from backups. In-app translation runs automatically by default. Choose Any language → English or English → Japanese and set Google Translate, MyMemory, or DeepL API Free as a translator in Settings. The DeepL website shortcut is also available from Lyrics. Word-level karaoke is not included.
+Favorites, playlists, listening statistics, recent music, channels and shared preferences can sync across Android and Windows through your own Cloudflare Worker and Turso database. Open Settings → Data & sync → Account & sync to deploy, sign in with a username, switch accounts or recover access. Owner credentials enable automatic updates when an app bundles a newer Worker. See [multi-device sync setup](docs/SYNC.md). Artwork, original lyrics and translations have an account-scoped device cache and are excluded from backups. In-app translation runs automatically by default. Choose the source and target languages (119 options, with automatic source detection) and set Google Translate, MyMemory, or DeepL API Free as a translator in Settings. You can manage up to 10 labeled DeepL API Free keys there, with account quota and device usage shown per key. The DeepL website shortcut is also available from Lyrics. Word-level karaoke is not included.
 
 See the [lyrics guide](docs/GUIDE.md#now-playing-lyrics) and [audio-quality notes](docs/GUIDE.md#streaming-audio-quality).
 
@@ -259,12 +267,14 @@ See the [lyrics guide](docs/GUIDE.md#now-playing-lyrics) and [audio-quality note
 
 | Collection | What you can do |
 | --- | --- |
-| **All videos** | Browse the selected Telegram channel, sort, open item Options / Info, and mark episodes watched |
+| **Library** | Browse the selected Telegram channel, choose a season, movie, or **Special** edition, sort, open item Options / Info, and mark episodes watched |
 | **History** | Resume opened videos, see Telegram thumbnails, toggle watched status, remove entries or clear history |
 
 Search for channels in Browse, or use the channel details title picker to correct metadata. **Save video frame** writes a PNG directly to `Download/Snapshots` on Android or `Downloads/Snapshots` on Windows.
 
-The full player supports audio/subtitle track selection, external and secondary subtitles, chapters/bookmarks, speed, sleep timer, snapshots, video sizing, and picture-processing options. Japanese audio and English subtitles are preferred when available; manual choices apply to the current video. Android supports immersive full-player controls and picture in picture where the device permits it. Video settings and playback diagnostics stay separate from Music's Lyrics & artwork settings.
+The full player supports audio/subtitle track selection, external and secondary subtitles, chapters/bookmarks, speed, sleep timer, snapshots, video sizing, and picture-processing options. Open Chapters and bookmarks from the video title, and press and hold the title to add a bookmark.
+
+When a Telegram episode is playing smoothly, Auralis preloads about 10 seconds of the next episode in playback order once playback reaches 80%, starting the preload when playback resumes or buffering clears if needed. Background transfers pause while the current player is buffering. Japanese audio and English subtitles are preferred when available; manual choices apply to the current video. Android supports immersive full-player controls and picture in picture where the device permits it. Video settings and playback diagnostics stay separate from Music's Lyrics & artwork settings.
 
 **Skip intro/opening and ending/outro:** a skip button appears during recognized
 timed chapters, including OP/ED and common variants, without first importing
@@ -303,6 +313,7 @@ Long lists and grids have a gentle bounce for direct vertical drags. Mouse-wheel
 | Task | Where to go |
 | --- | --- |
 | View listening time, play counts, and all-time rankings | **Home → Listening stats** or **Settings → Data & sync → Listening stats** |
+| View watch time, video play counts, and videos marked watched | **Watching stats** in Video mode; watch time and play counts sync across devices on the same Auralis account |
 | Export or restore a backup | **Settings → Data & sync → Backup & Restore** |
 | Recover the data replaced by the last restore | **Restore recovery copy** in the backup section |
 
@@ -331,7 +342,7 @@ remain available from an open video's **More → Video settings** panel.
 | **General** | Choose playback repeat and library sort order |
 | **Appearance** | Choose phone navigation style and corner radius |
 | **Video settings** | Configure video playback and picture/subtitle options; open live diagnostics from the player |
-| **Lyrics & artwork → Lyrics & translation** | Automatic lookup and translation, direction, provider order, and DeepL API keys and quota |
+| **Lyrics & artwork → Lyrics & translation** | Automatic lookup and translation, source/target languages (119 options), provider order, and up to 10 labeled DeepL API Free keys with quota and device usage |
 | **Data & sync → Listening stats** | Review listening activity and rankings |
 | **Data & sync → Backup & Restore** | Save and recover your Telegram account, collections, stats, and preferences |
 | **App updates** | Check stable releases and choose whether to install |
@@ -352,7 +363,7 @@ Song artwork uses Telegram or embedded metadata; playlist photos are explicitly 
 Use **Flutter 3.47.1 / Dart 3.13.1**, matching the workflows. Keep the vendored `third_party/media_kit` runtime and `pubspec.lock` with the source.
 
 ```bash
-git clone https://github.com/Chowdhury-Siam/Auralis.git
+git clone https://github.com/Siam19395/Auralis.git
 cd Auralis
 flutter pub get --enforce-lockfile
 flutter analyze --no-pub --fatal-infos
@@ -406,7 +417,7 @@ See [build/publish/cleanup and release notes](docs/RELEASE_PIPELINE.md), [sync s
 | A second instance cannot open Telegram | Close the first instance; a session lock protects the account database |
 | An old Windows installation cannot apply an update | Install the latest setup manually; see [updater recovery](docs/UPDATES.md#recovery-from-the-v013-updater-failure) |
 
-When [reporting a bug](https://github.com/Chowdhury-Siam/Auralis/issues), include your platform, app version, steps, and expected result. Remove credentials, phone numbers, login codes, session files, and private channel details from attachments.
+When [reporting a bug](https://github.com/Siam19395/Auralis/issues), include your platform, app version, steps, and expected result. Remove credentials, phone numbers, login codes, session files, and private channel details from attachments.
 
 ---
 
@@ -414,7 +425,7 @@ When [reporting a bug](https://github.com/Chowdhury-Siam/Auralis/issues), includ
 
 ## 🚧 Project Status
 
-Auralis is under active development. This archive contains source version **0.1.198+199**, with [Video mode](docs/VIDEO_PORT.md), [multi-device sync](docs/SYNC.md), and [separate build, publish, and cleanup actions](docs/RELEASE_PIPELINE.md).
+Auralis is under active development. This archive contains source version **0.1.347+348**, with [Video mode](docs/VIDEO_PORT.md), [multi-device sync](docs/SYNC.md), and [separate build, publish, and cleanup actions](docs/RELEASE_PIPELINE.md).
 
 Automated tests cover UI layouts, player/queue behavior, storage, metadata readers, and simulated Telegram responses. Existing native smoke and CI results are recorded in [VERIFICATION.md](docs/VERIFICATION.md). **Live account authentication, real Telegram music playback, Android device behavior, and fresh-machine installation remain unverified in that record.**
 
