@@ -1489,9 +1489,11 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   void _notice(String value) {
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(value)));
+    if (!mounted) return;
+    if (destination == _Page.nowPlaying && showLyrics) {
+      showLyricsNotice(context, value);
+    } else {
+      showAuralisNotice(context, value);
     }
   }
 
@@ -2331,7 +2333,10 @@ class _PlayerShellState extends State<PlayerShell>
         showAuralisDialog<void>(
           context: context,
           builder: (context) => AuralisDialog(
-            title: const Text('Library cache'),
+            title: const AuralisDialogTitle(
+              'Library cache',
+              leading: AuralisDialogIcon(Icons.storage_rounded),
+            ),
             scrollable: issues.isEmpty,
             content: issues.isEmpty
                 ? Text(
@@ -2353,13 +2358,15 @@ class _PlayerShellState extends State<PlayerShell>
                         }
                         final issue = issues[index - 1];
                         final artist = issue.track.artist.trim();
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(issue.track.title),
-                          subtitle: Text(
-                            artist.isEmpty
-                                ? issue.details
-                                : '$artist\n${issue.details}',
+                        return AuralisOptionCard(
+                          child: ListTile(
+                            dense: true,
+                            title: Text(issue.track.title),
+                            subtitle: Text(
+                              artist.isEmpty
+                                  ? issue.details
+                                  : '$artist\n${issue.details}',
+                            ),
                           ),
                         );
                       },
@@ -2729,8 +2736,8 @@ class _PlayerShellState extends State<PlayerShell>
         title: track.title.isEmpty ? 'Untitled audio' : track.title,
         subtitle: [
           if (playCount != null) listeningPlayCount(playCount),
-          track.artist,
-          track.source,
+          if (track.artist.trim().isNotEmpty) track.artist,
+          if (track.source.trim().isNotEmpty) track.source,
         ].join(' · '),
         trailing: _trackActions(track, onPlay: onPlay),
       ),
@@ -3406,45 +3413,17 @@ class _PlayerShellState extends State<PlayerShell>
     String description, {
     Widget? action,
     double bottomPadding = 0,
-  }) => Center(
-    child: SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(0, 22, 0, 22 + bottomPadding),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 96,
-            height: 96,
-            decoration: BoxDecoration(
-              color: _colors.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(34),
-            ),
-            child: Icon(icon, size: 38, color: _colors.primary),
-          ),
-          const SizedBox(height: 22),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -.5,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            description,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: _colors.onSurfaceVariant,
-              height: 1.8,
-              fontSize: 12,
-            ),
-          ),
-          if (action != null) ...[const SizedBox(height: 24), action],
-        ],
+  }) => ListView(
+    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+    padding: EdgeInsets.only(top: 4, bottom: bottomPadding),
+    children: [
+      MediaStatusCard(
+        icon: icon,
+        title: title,
+        description: description,
+        actions: [?action],
       ),
-    ),
+    ],
   );
 
   Widget _transport() => Padding(
