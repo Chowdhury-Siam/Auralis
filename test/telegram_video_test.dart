@@ -686,7 +686,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byTooltip('Back to Settings'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('settings-media')), findsNothing);
       await tester.tap(find.text('General'));
