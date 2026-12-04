@@ -106,9 +106,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     if (!connected) await sync.rememberService(endpoint);
     if (!mounted) return;
     if (connected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sync Worker is reachable.')),
-      );
+      showAuralisNotice(context, 'Sync Worker is reachable.');
     } else {
       setState(() {
         _ownerCreated = h['ownerCreated'] as bool?;
