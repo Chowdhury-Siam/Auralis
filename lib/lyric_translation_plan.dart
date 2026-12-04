@@ -76,6 +76,34 @@ cute sorry myself ourselves yours mine own best cherish unreasonable things
         .split(RegExp(r'\s+'))
         .toSet();
 
+// These stems are used only for English interjections inside Japanese lyrics.
+const _extraEnglishStems = {
+  'survive',
+  'wander',
+  'glow',
+  'bloom',
+  'melt',
+  'drift',
+};
+final _shortKanji = RegExp(r'^\p{Script=Han}{1,10}\p{P}*$', unicode: true);
+
+bool _englishInflection(String word) {
+  final suffix = word.endsWith('ing')
+      ? 3
+      : word.endsWith('ed')
+      ? 2
+      : 0;
+  if (suffix == 0 || word.length - suffix < 3) return false;
+  final stem = word.substring(0, word.length - suffix);
+  bool known(String value) =>
+      _englishWords.contains(value) || _extraEnglishStems.contains(value);
+  return known(stem) ||
+      known('${stem}e') ||
+      (stem.length > 3 &&
+          stem[stem.length - 1] == stem[stem.length - 2] &&
+          known(stem.substring(0, stem.length - 1)));
+}
+
 final _romanizedJapanese =
     '''
 aishiteru anata arigatou arigato ashita boku bokura daijoubu daisuki demo desu
@@ -136,7 +164,11 @@ const _englishPairSignals = {
   'how',
 };
 
-bool _english(String text, {bool pairedWithJapanese = false}) {
+bool _english(
+  String text, {
+  bool pairedWithJapanese = false,
+  bool allowInflections = false,
+}) {
   if (_foreignMarks.hasMatch(text)) return false;
   final words = _latinWord
       .allMatches(text.toLowerCase().replaceAll('’', "'"))
@@ -165,6 +197,8 @@ bool _english(String text, {bool pairedWithJapanese = false}) {
   bool known(String word) =>
       _englishGrammar.contains(word) ||
       _englishWords.contains(word) ||
+      (allowInflections &&
+          (_extraEnglishStems.contains(word) || _englishInflection(word))) ||
       (word.length > 3 &&
           word.endsWith('s') &&
           _englishWords.contains(word.substring(0, word.length - 1)));
@@ -244,6 +278,8 @@ Lyrics cleanSyncedLyricTranslations(Lyrics source) {
   );
 }
 
+enum _InlineEnglish { strict, contextual, inflected }
+
 typedef LyricPiece = ({String text, String? context, String? mixedLine});
 
 class LyricTranslationPlan {
@@ -260,7 +296,7 @@ class LyricTranslationPlan {
   LyricTranslationPlan._(
     Lyrics source,
     this.direction, {
-    bool preserveInlineEnglish = true,
+    _InlineEnglish inlineEnglish = _InlineEnglish.inflected,
   }) : rows = source.lines.isEmpty
            ? source.plain.split('\n')
            : source.lines.map((line) => line.text).toList() {
@@ -272,10 +308,18 @@ class LyricTranslationPlan {
       for (final line in row.split('\n')) {
         final parts = paired.contains(index)
             ? [(literal: line, piece: null)]
-            : _line(line, preserveInlineEnglish: preserveInlineEnglish);
+            : _line(line, inlineEnglish: inlineEnglish);
         lines.add(parts);
         for (final part in parts) {
-          if (part.piece case final piece?) _pieces.add(piece);
+          if (part.piece case final piece?) {
+            _pieces.add(piece);
+            if (direction.to.isEnglish &&
+                piece.mixedLine != null &&
+                _shortKanji.hasMatch(piece.text) &&
+                _hasJapaneseContext(index)) {
+              _shortJapanesePieces.add(piece);
+            }
+          }
         }
       }
     }
@@ -287,14 +331,49 @@ class LyricTranslationPlan {
   final _pieces = <LyricPiece>{};
   final _plan = <List<List<({String literal, LyricPiece? piece})>>>[];
   Iterable<LyricPiece> get pieces => _pieces;
+  final _shortJapanesePieces = <LyricPiece>{};
   bool _expandedInlineEnglish = false;
-  bool get expandedInlineEnglish => _expandedInlineEnglish;
+  bool _expandedInflections = false;
 
-  List<LyricPiece> previousPieces(Lyrics source) => LyricTranslationPlan._(
-    source,
-    direction,
-    preserveInlineEnglish: false,
-  ).pieces.toList();
+  String get cacheVersion {
+    final base = hasPairedRows ? 'smart-v3' : 'smart-v1';
+    if (_expandedInflections) return '$base-inflected';
+    return _expandedInlineEnglish ? '$base-inline' : base;
+  }
+
+  Iterable<LyricTranslationPlan> previousPlans(Lyrics source) sync* {
+    if (_expandedInflections) {
+      final contextual = LyricTranslationPlan._(
+        source,
+        direction,
+        inlineEnglish: _InlineEnglish.contextual,
+      );
+      yield contextual;
+      if (!contextual._expandedInlineEnglish) return;
+    } else if (!_expandedInlineEnglish) {
+      return;
+    }
+    yield LyricTranslationPlan._(
+      source,
+      direction,
+      inlineEnglish: _InlineEnglish.strict,
+    );
+  }
+
+  bool hasJapaneseHint(LyricPiece piece) =>
+      _shortJapanesePieces.contains(piece);
+
+  bool _hasJapaneseContext(int index) {
+    if (direction.from == TranslationLanguage.japanese) return true;
+    if (!direction.isAutomatic) return false;
+    // A few nearby cues can disambiguate kanji that are also used in Chinese.
+    final start = index > 2 ? index - 2 : 0;
+    final end = index + 3 < rows.length ? index + 3 : rows.length;
+    for (var i = start; i < end; i++) {
+      if (_kana.hasMatch(rows[i])) return true;
+    }
+    return false;
+  }
 
   bool get modifiesClipboard =>
       _pieces.length != rows.length ||
@@ -363,7 +442,7 @@ class LyricTranslationPlan {
 
   List<({String literal, LyricPiece? piece})> _line(
     String original, {
-    bool preserveInlineEnglish = false,
+    _InlineEnglish inlineEnglish = _InlineEnglish.strict,
   }) {
     final line = original.replaceAll(_stamps, '');
     if (_annotation.hasMatch(line) ||
@@ -373,7 +452,7 @@ class LyricTranslationPlan {
       return [(literal: original, piece: null)];
     }
     final japaneseContext =
-        preserveInlineEnglish &&
+        inlineEnglish != _InlineEnglish.strict &&
         direction.to.isEnglish &&
         _japanese.hasMatch(line);
     final protected = direction.to.isEnglish
@@ -392,12 +471,17 @@ class LyricTranslationPlan {
             }
             final phrase = match[0]!;
             if (_english(phrase)) return true;
-            if (!japaneseContext ||
-                !_english(phrase, pairedWithJapanese: true)) {
-              return false;
+            if (!japaneseContext) return false;
+            if (_english(phrase, pairedWithJapanese: true)) {
+              _expandedInlineEnglish = true;
+              return true;
             }
-            _expandedInlineEnglish = true;
-            return true;
+            if (inlineEnglish == _InlineEnglish.inflected &&
+                _english(phrase, allowInflections: true)) {
+              _expandedInflections = true;
+              return true;
+            }
+            return false;
           }).toList()
         : direction.to == TranslationLanguage.japanese
         ? _japaneseTarget.allMatches(line).toList()
