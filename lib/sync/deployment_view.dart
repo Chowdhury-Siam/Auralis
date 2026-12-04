@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../app_popups.dart';
+import '../preference_widgets.dart';
+import '../settings_view.dart';
 
 import '../external_links.dart';
 import 'controller.dart';
@@ -242,8 +244,8 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
     IconData icon, {
     bool secret = false,
     String? hint,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
+  }) => PreferenceCard(
+    padding: const EdgeInsets.all(5),
     child: TextField(
       contextMenuBuilder: auralisTextContextMenu,
       key: ValueKey('deploy-$key'),
@@ -277,22 +279,12 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       ),
     ),
   );
-  Widget _step(String title, List<Widget> children) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 12),
-          ...children,
-        ],
-      ),
-    ),
+  Widget _step(String title, List<Widget> children) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      PreferenceSection(title: title),
+      ...children,
+    ],
   );
   @override
   void dispose() {
@@ -306,31 +298,23 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
   @override
   Widget build(BuildContext context) => PopScope<Object?>(
     canPop: !_busy,
-    child: Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Deploy Database'),
-            Text(
-              'Deploy the Auralis Worker from this app',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _step('1. Get your Cloudflare values', [
+    child: SettingsScaffold(
+      title: 'Deploy Database',
+      parent: 'Account & sync',
+      maxWidth: 680,
+      body: ListView(
+        key: const PageStorageKey('worker-deployment'),
+        padding: const EdgeInsets.only(bottom: 16),
+        children: [
+          _step('1. Get your Cloudflare values', [
+            PreferenceCard(
+              child: Column(
+                spacing: 4,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   const Text(
                     'Copy your Cloudflare Account ID and create an API token with Workers Scripts Edit permission. Your account must already have a workers.dev subdomain.',
                   ),
-                  const SizedBox(height: 12),
                   OutlinedButton.icon(
                     onPressed: _busy
                         ? null
@@ -338,12 +322,19 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
                     icon: const Icon(Icons.open_in_new_rounded),
                     label: const Text('Open Cloudflare'),
                   ),
-                ]),
-                _step('2. Get your Turso values', [
+                ],
+              ),
+            ),
+          ]),
+          _step('2. Get your Turso values', [
+            PreferenceCard(
+              child: Column(
+                spacing: 4,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   const Text(
                     'Create or open a Turso database. Copy its libsql://…turso.io URL and a read/write database authentication token. Auralis prepares the required tables during deployment.',
                   ),
-                  const SizedBox(height: 12),
                   OutlinedButton.icon(
                     onPressed: _busy
                         ? null
@@ -351,116 +342,98 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
                     icon: const Icon(Icons.open_in_new_rounded),
                     label: const Text('Open Turso'),
                   ),
-                ]),
-                _step('3. Enter deployment values', [
-                  const Text(
-                    'Auralis can protect deployment credentials on this device so your Worker updates automatically when an app update includes a newer Worker.',
-                  ),
-                  const SizedBox(height: 16),
-                  _field(
-                    'worker',
-                    'Cloudflare Worker name',
-                    Icons.cloud_rounded,
-                  ),
-                  _field(
-                    'account',
-                    'Cloudflare Account ID',
-                    Icons.badge_rounded,
-                  ),
-                  _field(
-                    'cloudflareToken',
-                    'Cloudflare API token',
-                    Icons.key_rounded,
-                    secret: true,
-                  ),
-                  _field(
-                    'database',
-                    'Turso Database URL',
-                    Icons.storage_rounded,
-                    hint: 'libsql://auralis-yourname.turso.io',
-                  ),
-                  _field(
-                    'databaseToken',
-                    'Turso auth token',
-                    Icons.key_rounded,
-                    secret: true,
-                  ),
-                  _field(
-                    'key',
-                    'JWT secret',
-                    Icons.shield_rounded,
-                    secret: true,
-                  ),
-                  TextButton.icon(
-                    onPressed:
-                        _busy ||
-                            _savedVersion != null ||
-                            widget.sync.serviceUrl.isNotEmpty
-                        ? null
-                        : () => setState(
-                            () => _fields['key']!.text = newSyncKey(),
-                          ),
-                    icon: const Icon(Icons.auto_awesome_rounded),
-                    label: const Text('Generate secure JWT secret'),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Keep the same secret, Worker name and database when redeploying. For an existing private-key Worker, use its existing sync key as the JWT secret.',
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'The first account becomes the administrator. Signing in as that owner after reinstalling recovers the saved deployment values from its encrypted Worker recovery vault.',
-                  ),
-                  const SizedBox(height: 12),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Automatic Worker updates'),
-                    subtitle: const Text(
-                      'Keep deployment credentials on this device and redeploy when this app contains a newer Worker.',
-                    ),
-                    value: _automatic,
-                    onChanged: _busy ? null : _setAutomatic,
-                  ),
-                  if (widget.sync.account?.admin == true)
-                    TextButton.icon(
-                      onPressed: _busy ? null : _recover,
-                      icon: const Icon(Icons.cloud_download_rounded),
-                      label: const Text('Recover saved deployment values'),
-                    ),
-                  TextButton.icon(
-                    onPressed: _busy ? null : _forget,
-                    icon: const Icon(Icons.delete_outline_rounded),
-                    label: const Text('Forget saved deployment credentials'),
-                  ),
-                ]),
-                if (_busy) const LinearProgressIndicator(),
-                const SizedBox(height: 8),
-                Text(_status),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: _busy || !_loaded ? null : _deploy,
-                  icon: const Icon(Icons.rocket_launch_rounded),
-                  label: const Text('Deploy Worker'),
-                ),
-                if (!_loaded)
-                  TextButton(
-                    onPressed: _busy ? null : _load,
-                    child: const Text('Retry loading'),
-                  ),
-              ],
+                ],
+              ),
             ),
+          ]),
+          _step('3. Enter deployment values', [
+            const Text(
+              'Auralis can protect deployment credentials on this device so your Worker updates automatically when an app update includes a newer Worker.',
+            ),
+            const SizedBox(height: 16),
+            _field('worker', 'Cloudflare Worker name', Icons.cloud_rounded),
+            _field('account', 'Cloudflare Account ID', Icons.badge_rounded),
+            _field(
+              'cloudflareToken',
+              'Cloudflare API token',
+              Icons.key_rounded,
+              secret: true,
+            ),
+            _field(
+              'database',
+              'Turso Database URL',
+              Icons.storage_rounded,
+              hint: 'libsql://auralis-yourname.turso.io',
+            ),
+            _field(
+              'databaseToken',
+              'Turso auth token',
+              Icons.key_rounded,
+              secret: true,
+            ),
+            _field('key', 'JWT secret', Icons.shield_rounded, secret: true),
+            TextButton.icon(
+              onPressed:
+                  _busy ||
+                      _savedVersion != null ||
+                      widget.sync.serviceUrl.isNotEmpty
+                  ? null
+                  : () => setState(() => _fields['key']!.text = newSyncKey()),
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: const Text('Generate secure JWT secret'),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Keep the same secret, Worker name and database when redeploying. For an existing private-key Worker, use its existing sync key as the JWT secret.',
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'The first account becomes the administrator. Signing in as that owner after reinstalling recovers the saved deployment values from its encrypted Worker recovery vault.',
+            ),
+            const SizedBox(height: 12),
+            PreferenceSwitch(
+              title: const Text('Automatic Worker updates'),
+              subtitle: const Text(
+                'Keep deployment credentials on this device and redeploy when this app contains a newer Worker.',
+              ),
+              value: _automatic,
+              onChanged: _busy ? null : _setAutomatic,
+            ),
+            if (widget.sync.account?.admin == true)
+              TextButton.icon(
+                onPressed: _busy ? null : _recover,
+                icon: const Icon(Icons.cloud_download_rounded),
+                label: const Text('Recover saved deployment values'),
+              ),
+            TextButton.icon(
+              onPressed: _busy ? null : _forget,
+              icon: const Icon(Icons.delete_outline_rounded),
+              label: const Text('Forget saved deployment credentials'),
+            ),
+          ]),
+          if (_busy) const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Text(_status),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _busy || !_loaded ? null : _deploy,
+            icon: const Icon(Icons.rocket_launch_rounded),
+            label: const Text('Deploy Worker'),
           ),
-        ),
+          if (!_loaded)
+            TextButton(
+              onPressed: _busy ? null : _load,
+              child: const Text('Retry loading'),
+            ),
+        ],
       ),
     ),
   );
