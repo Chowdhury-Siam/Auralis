@@ -198,7 +198,7 @@ void main() {
       await tester.tap(find.byTooltip('Settings').first);
       await tester.pumpAndSettle();
       expect(find.byType(PreferenceChoice<LyricsSource?>), findsNothing);
-      await tester.tap(find.text('Lyrics & artwork'));
+      await tester.tap(find.text('Lyrics management'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Lyrics & translation'));
       await tester.pumpAndSettle();
@@ -1082,7 +1082,7 @@ void main() {
     expect(find.text('Reduce motion'), findsNothing);
     expect(find.text('Use instant page transitions'), findsNothing);
     expect(find.text('Data & sync'), findsOneWidget);
-    expect(find.text('Lyrics & artwork'), findsOneWidget);
+    expect(find.text('Lyrics management'), findsOneWidget);
     await tester.tap(find.text('Data & sync'));
     await tester.pumpAndSettle();
     expect(find.text('Listening stats'), findsOneWidget);
