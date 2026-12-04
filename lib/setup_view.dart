@@ -279,14 +279,11 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
     String subtitle,
     bool value,
     ValueChanged<bool> change,
-  ) => Card.filled(
-    margin: const EdgeInsets.only(bottom: 8),
-    child: SwitchListTile(
-      title: Text(title),
-      subtitle: Text(subtitle),
-      value: value,
-      onChanged: _busy ? null : change,
-    ),
+  ) => PreferenceSwitch(
+    title: Text(title),
+    subtitle: Text(subtitle),
+    value: value,
+    onChanged: _busy ? null : change,
   );
   Widget _select<T>(
     String label,
@@ -294,28 +291,18 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
     List<T> values,
     String Function(T) name,
     ValueChanged<T> change,
-  ) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-          child: Text(
-            label,
-            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-          ),
-        ),
-        ChoiceMenu<T>(
-          key: ValueKey('setup-choice-$label'),
-          title: label,
-          value: value,
-          values: values,
-          label: name,
-          enabled: !_busy,
-          onSelected: change,
-        ),
-      ],
+  ) => PreferenceCard(
+    child: PreferenceControl(
+      title: label,
+      control: ChoiceMenu<T>(
+        key: ValueKey('setup-choice-$label'),
+        title: label,
+        value: value,
+        values: values,
+        label: name,
+        enabled: !_busy,
+        onSelected: change,
+      ),
     ),
   );
   Widget _button(String label, IconData icon, Future<void> Function() action) =>
@@ -468,7 +455,6 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
         ),
         TranslationDirectionPreference(
           triggerKey: const ValueKey('setup-choice-Direction'),
-          stacked: true,
           value: prefs.translationDirection,
           onChanged: _busy
               ? null
@@ -533,70 +519,55 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
           ),
         ),
         for (final style in AppNavigationStyle.values)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Material(
-              color: prefs.navigationStyle == style
-                  ? colors.primaryContainer
-                  : colors.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(24),
-              child: ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                title: Text(style.label),
-                subtitle: Text(switch (style) {
-                  AppNavigationStyle.expressive =>
-                    'Floating bar with labeled tabs.',
-                  AppNavigationStyle.classic => 'A compact row of icons.',
-                  AppNavigationStyle.fullWidth =>
-                    'Labels across the bottom of the screen.',
-                }),
-                selected: prefs.navigationStyle == style,
-                trailing: Icon(
-                  prefs.navigationStyle == style
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                ),
-                onTap: _busy
-                    ? null
-                    : () => _change(() => prefs.navigationStyle = style),
-              ),
-            ),
+          AuralisChoiceTile(
+            title: Text(style.label),
+            subtitle: Text(switch (style) {
+              AppNavigationStyle.expressive =>
+                'Floating bar with labeled tabs.',
+              AppNavigationStyle.classic => 'A compact row of icons.',
+              AppNavigationStyle.fullWidth =>
+                'Labels across the bottom of the screen.',
+            }),
+            selected: prefs.navigationStyle == style,
+            enabled: !_busy,
+            onTap: _busy
+                ? null
+                : () => _change(() => prefs.navigationStyle = style),
           ),
         if (prefs.navigationStyle != AppNavigationStyle.fullWidth) ...[
-          const Text('Corner radius'),
-          Slider(
-            value: prefs.navigationRadius,
-            min: 0,
-            max: 40,
-            divisions: 8,
-            label: prefs.navigationRadius.round().toString(),
-            onChanged: _busy
-                ? null
-                : (v) {
-                    setState(() => prefs.navigationRadius = v);
-                  },
-            onChangeEnd: (_) => _change(() {}),
+          PreferenceCard(
+            child: PreferenceControl(
+              title: 'Corner radius',
+              icon: Icons.rounded_corner_rounded,
+              control: Slider(
+                value: prefs.navigationRadius,
+                min: 0,
+                max: 40,
+                divisions: 8,
+                label: prefs.navigationRadius.round().toString(),
+                onChanged: _busy
+                    ? null
+                    : (v) {
+                        setState(() => prefs.navigationRadius = v);
+                      },
+                onChangeEnd: (_) => _change(() {}),
+              ),
+            ),
           ),
         ],
       ],
     ),
     _Step.playback => const Column(
       children: [
-        ListTile(
-          leading: Icon(Icons.bedtime_rounded),
-          title: Text('Wind down with a sleep timer'),
-          subtitle: Text(
-            'Open the clock control in Now Playing to stop after a duration or at the end of a song.',
-          ),
+        SettingsActionTile(
+          icon: Icons.bedtime_rounded,
+          title: 'Sleep timer',
+          subtitle: 'Open the clock control in Now Playing to stop after a duration or at the end of a song.',
         ),
-        ListTile(
-          leading: Icon(Icons.volume_up_rounded),
-          title: Text('Volume, your way'),
-          subtitle: Text(
-            'Use your phone’s volume buttons, or ↑ / ↓ on desktop.',
-          ),
+        SettingsActionTile(
+          icon: Icons.volume_up_rounded,
+          title: 'Volume',
+          subtitle: 'Use your phone’s volume buttons, or ↑ / ↓ on desktop.',
         ),
       ],
     ),
