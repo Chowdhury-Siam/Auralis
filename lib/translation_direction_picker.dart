@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
+import 'preference_widgets.dart';
 import 'translation_languages.dart';
 
 class TranslationDirectionPreference extends StatelessWidget {
@@ -9,13 +10,11 @@ class TranslationDirectionPreference extends StatelessWidget {
     this.triggerKey,
     required this.value,
     required this.onChanged,
-    this.stacked = false,
   });
 
   final Key? triggerKey;
   final TranslationDirection value;
   final ValueChanged<TranslationDirection>? onChanged;
-  final bool stacked;
 
   Future<void> _open(BuildContext context) async {
     final selection = await showAuralisDialog<TranslationDirection>(
@@ -30,13 +29,6 @@ class TranslationDirectionPreference extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final label = Text(
-      'Direction',
-      style: TextStyle(
-        fontSize: stacked ? 12 : 13,
-        color: stacked ? colors.onSurfaceVariant : colors.onSurface,
-      ),
-    );
     final button = Container(
       constraints: const BoxConstraints(minHeight: 48),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -59,8 +51,7 @@ class TranslationDirectionPreference extends StatelessWidget {
         ],
       ),
     );
-    return Padding(
-      padding: EdgeInsets.only(top: stacked ? 0 : 6, bottom: stacked ? 10 : 6),
+    return PreferenceCard(
       child: Semantics(
         button: true,
         enabled: onChanged != null,
@@ -68,24 +59,11 @@ class TranslationDirectionPreference extends StatelessWidget {
           key: triggerKey,
           borderRadius: BorderRadius.circular(14),
           onTap: onChanged == null ? null : () => _open(context),
-          child: stacked
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                      child: label,
-                    ),
-                    button,
-                  ],
-                )
-              : Row(
-                  children: [
-                    Expanded(flex: 2, child: label),
-                    const SizedBox(width: 12),
-                    Expanded(flex: 3, child: button),
-                  ],
-                ),
+          child: PreferenceControl(
+            title: 'Direction',
+            icon: Icons.swap_horiz_rounded,
+            control: button,
+          ),
         ),
       ),
     );
