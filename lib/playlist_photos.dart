@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_popups.dart';
 import 'playlist_photo_data.dart';
+import 'storage.dart';
 export 'playlist_photo_data.dart';
 
 class PlaylistPhotoStore {
@@ -133,6 +134,17 @@ class PlaylistPhotoStore {
       descriptor?.dispose();
       buffer.dispose();
     }
+  }
+
+  Future<void> install(String token, Uint8List bytes) async {
+    if (!PlaylistPhotos.validToken(token) ||
+        bytes.length > 1536 * 1024 ||
+        '${sha256.convert(bytes)}.png' != token) {
+      throw const FormatException('Invalid synced playlist photo.');
+    }
+    final target = await file(token);
+    if (await target.exists() && await target.length() == bytes.length) return;
+    await atomicWrite(target, bytes);
   }
 
   Future<void> discard(String? token, PlaylistPhotos photos) async {
