@@ -82,6 +82,16 @@ extension _DiscoveryPages on _PlayerShellState {
           children: [
             if (!desktop) ...[const HomeWordmark(), const SizedBox(height: 10)],
             _homeHero(daily, desktop: desktop),
+            if (player.queuedResumeTrack case final Track resume
+                when telegram.ready || telegram.offline.contains(resume.id, video: false))
+              PreferenceCard(
+                child: ListTile(
+                  leading: const Icon(Icons.play_circle_outline_rounded),
+                  title: const Text('Resume music'),
+                  subtitle: Text(resume.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => unawaited(player.setPlayback(true)),
+                ),
+              ),
             SizedBox(height: desktop ? 20 : 16),
             if (desktop)
               Row(
