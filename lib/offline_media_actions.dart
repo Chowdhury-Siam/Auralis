@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_popups.dart';
+
 import 'media_item_sheet.dart';
 import 'models.dart';
 import 'telegram/telegram_service.dart';
@@ -43,7 +45,7 @@ Future<void> changeOfflineMedia(
   final removing = telegram.offline.contains(track.id, video: video);
   void notice(String text) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    showAuralisNotice(context, text);
   }
 
   try {
