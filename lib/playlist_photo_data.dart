@@ -50,6 +50,20 @@ class PlaylistPhotos {
     set(mode, scope, name, null);
   }
 
+  String? photosByStorageKey(String key) => _photos[key];
+  void applyStorageKey(String key, String? token) {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(key)) return;
+    if (token == null) {
+      _photos.remove(key);
+    } else if (validToken(token)) {
+      _photos[key] = token;
+    }
+    _generations[key] = (_generations[key] ?? 0) + 1;
+  }
+
+  static String storageKey(String mode, String scope, String name) =>
+      _key(mode, scope, name);
+
   bool uses(String token) => _photos.containsValue(token);
   Map<String, String> toJson() => Map.of(_photos);
 
