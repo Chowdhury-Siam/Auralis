@@ -1,6 +1,6 @@
 # Account & sync
 
-Auralis 0.1.78 supports username/password accounts on a self-hosted Cloudflare
+Auralis supports username/password accounts on a self-hosted Cloudflare
 Worker with a Turso database. Open Settings → Data & sync → Account & sync to validate a Worker,
 deploy the service, and sign in or create an account. Other devices need the same
 Worker URL, username and password.
@@ -56,9 +56,9 @@ The first sign-in can merge an unassigned local library. Switching accounts load
 that account's saved snapshot and outbox or an empty library. It never uploads the
 previous user's favorites or statistics to the next user. Settings and pending
 operations are journaled in protected local storage before committing a switch;
-startup can recover an interrupted settings write. Device volume, music, playback
-and Telegram session keys remain on their own devices. Telegram account linking
-is synchronized separately, as described below.
+startup can recover an interrupted settings write. Device volume, physical
+media files and Telegram session keys remain local. Telegram account linking
+uses Telegram's native device sign-in.
 
 Switch account lists remembered users and Workers. Expired sign-ins require a
 password again. Forgetting a saved account is blocked while it has unsynced edits.
@@ -96,16 +96,78 @@ both the owner password and its recovery code has no application bypass.
 
 ## What syncs
 
-Favorites, playlists, recent music, listening statistics, selected channels,
-library sort and repeat preference, plus the linked Telegram identity and its
-application API details. Telegram auth keys and session databases, music bytes,
-device volume, downloads and live playback are excluded. Existing field clocks,
-tombstones, per-device listening counters and durable outboxes remain unchanged.
-Starting a track updates Recently played, and qualified plays sync as soon as they are counted. Listening time syncs at playback checkpoints about five seconds apart. WebSocket notifications refresh connected devices, and five-second polling catches up while a live connection is unavailable.
+| Category | Shared data |
+| --- | --- |
+| Preferences | Default mode, navigation, updates, translation and lyrics providers, Telegram channel choices and visibility, Music and Video sort, repeat, Spectrum and Visualizer choices, and portable video player controls and behavior |
+| Music | Favorites, playlists, playlist photos, recent Telegram tracks, listening totals and calendar buckets, Telegram resume queue and per-track positions |
+| Video | Telegram history and watched markers, exact resume positions, per-channel track choices, bookmarks, orientations, skip segments, manual channel metadata associations, and Watching Stats |
+| Lyrics | Imported and edited lyrics, added translations, and completed or saved partial Telegram translation results |
+| Offline | Downloaded-item records by device. Use **Download here** to save a separate physical copy |
+| Credentials | Linked Telegram identity and device authorization, plus up to 10 linked DeepL Free keys, selected key and recorded usage across linked devices |
 
-There is no hosted default cloud. The service limits accounts to 100 per Worker,
-saved sessions to 32 per account, live sockets to 32 per room and records to 50,000
-per account. Authentication attempts are limited by address and username.
+**Upgrade both devices and redeploy the existing Worker** with the same name,
+database, namespace and setup secret. The first connection reads the cloud
+records before sending initial values. Subsequent sync requests send changed
+records and receive pages from the last recorded revision. Changes made offline
+are kept in a local outbox. WebSocket notifications trigger pulls while
+connected, with polling as a fallback. The app resumes sync when it returns to
+the foreground. Last successful sync, pending operations, and active sessions
+are visible in **Settings → Data & sync → Account & sync**.
+
+**Link encrypted DeepL keys.** Create a credential sync code on one signed-in
+device, copy it to a password manager, and enter it on the other devices linked
+to the same account. The Worker receives a fingerprint and AES-GCM ciphertext.
+The code and API keys live in the Windows DPAPI or Android Keystore-protected
+vaults. The Auralis recovery code restores sign-in access. Keep the credential
+sync code separately to recover encrypted DeepL keys on a fresh installation.
+DeepL's account quota is fetched directly from DeepL. The usage totals under
+each key count requests recorded by linked Auralis devices.
+
+**Revoke a device** from Connected devices. Revocation invalidates its Auralis
+session and closes its live connection. It takes effect for future cloud access.
+A copy of data that was already downloaded stays on that device. Use Telegram's
+own Devices settings to revoke a separately authorized Telegram session.
+
+### Device-specific data and migration limits
+
+- Auralis shares progress for identical local audio and video copies after they
+  have been opened on each device. The app matches file length and sampled
+  SHA-256 fingerprints and keeps the path mapping locally. Different encodes
+  and providers without seekable file descriptors can keep separate positions.
+  Local audio favorites adopt the fingerprint when the matching file is opened
+  or its actions are viewed. Path-based playlist entries and historical rankings
+  retain their original local identifiers.
+- Local file paths, cache and download directories, OS permissions, volume,
+  output hardware, window state, visualizer rotation state, hardware rendering
+  features, native configuration files, and arbitrary native player commands
+  stay local. Native configuration can depend on drivers and external files.
+- Telegram auth keys, TDLib databases and phone verification credentials
+  stay with each Telegram session. Media bytes, search results and regenerable
+  artwork caches are device-local. Telegram message edits and embedded tags are
+  read from the underlying media or Telegram message.
+- Older Watching Stats saved cumulative totals without activity dates. Those
+  totals remain available under **All time**. New activity also contributes to
+  day, week, month and year views. Legacy pre-sync listening aggregates cannot
+  identify overlapping individual plays exactly and are merged conservatively.
+  Synced per-device counters use maxima on retry so duplicate transfers never
+  increase totals.
+- Music queue sync stores up to 70 Telegram entries with the selected track.
+  The queue is offered from Music Home when the device can resolve Telegram
+  media. Remote changes preserve playback already in progress.
+- Existing Telegram lyric imports and manual channel metadata are picked up when
+  opened. Edited lyrics require no migration of the rest of the media cache.
+  Local lyrics need a matching file identity. Compressed portable content is
+  limited to 2 MiB per item before compression. Replaced content chunks can
+  remain in the private sync room for devices processing earlier revisions.
+- Per-account user data transfers through HTTPS. General library data is held by
+  the user's private Worker and database. DeepL key payloads are encrypted
+  end-to-end. The existing Telegram linking service encrypts its profile and app
+  credentials with the Worker key. Encrypted backup and restore use their
+  existing format independently of sync.
+
+The Worker has no hosted default cloud. It supports up to 100 accounts, 32
+saved sessions per account, 32 live sockets per room and 50,000 records per
+account, including content chunks and deletion records.
 
 ## Include Telegram account
 
