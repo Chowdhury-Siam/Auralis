@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 
 import 'models.dart';
+import 'listening.dart' show listeningDate;
 import 'video_episode_title.dart';
 import 'video_gesture_options.dart';
 
@@ -347,16 +348,8 @@ enum VideoControlZone {
   ),
   bottomStart(
     'Bottom left',
-    [
-      VideoControl.lock,
-      VideoControl.orientation,
-      VideoControl.speed,
-    ],
-    [
-      VideoControl.lock,
-      VideoControl.orientation,
-      VideoControl.speed,
-    ],
+    [VideoControl.lock, VideoControl.orientation, VideoControl.speed],
+    [VideoControl.lock, VideoControl.orientation, VideoControl.speed],
   ),
   bottomEnd(
     'Bottom right',
@@ -453,12 +446,33 @@ class VideoPlaybackData {
   final _watchedFiles = <String>{};
   final _watchingOrigins = <String, String>{};
   final _watching = <String, Map<String, dynamic>>{};
+  final watchingDays = <String, Map<String, dynamic>>{};
   static final _localVideoId = RegExp(r'^file:[a-f0-9]{64}$');
   final channels = <String, VideoChannelSettings>{};
   final subtitleStyle = <String, String>{};
   bool snapshotSubtitles = true;
   String ambientMode = 'off';
   final positions = <String, Duration>{};
+  Map<String, String> localMediaLinks = {};
+  Map<String, Map<String, dynamic>> portableMedia = {};
+
+  Duration? resumePosition(String id) {
+    final fingerprint = localMediaLinks[id];
+    final remote = portableMedia['localVideo']?['$fingerprint:position'];
+    return remote is int ? Duration(milliseconds: remote) : positions[id];
+  }
+
+  void bindLocalMedia(String id, String fingerprint) {
+    localMediaLinks[id] = fingerprint;
+    final records = portableMedia.putIfAbsent('localVideo', () => {});
+    if (positions[id] case final Duration local) {
+      records.putIfAbsent('$fingerprint:position', () => local.inMilliseconds);
+    }
+    if (_watchedFiles.contains(id)) {
+      records.putIfAbsent('$fingerprint:watched', () => true);
+    }
+  }
+
   final _runtimes = <String, (int, Duration)>{};
   final bookmarks = <String, List<VideoBookmark>>{};
   final skipSegments = <String, List<VideoSkipSegment>>{};
@@ -541,10 +555,34 @@ class VideoPlaybackData {
   Duration get watchTime =>
       Duration(milliseconds: _watchingTotal('milliseconds'));
   int get videoPlays => _watchingTotal('plays');
-  int get watchedCount => _watched.length + _watchedFiles.length;
+  int get watchedCount {
+    final portable = portableMedia['localVideo'] ?? const {};
+    final shared = portable.entries
+        .where((entry) => entry.key.endsWith(':watched') && entry.value == true)
+        .length;
+    final local = _watchedFiles
+        .where((id) => !portable.containsKey('${localMediaLinks[id]}:watched'))
+        .length;
+    return _watched.length + shared + local;
+  }
 
-  ({int milliseconds, int plays}) watchingTotals({required bool telegram}) {
+  ({int milliseconds, int plays}) watchingTotals({
+    required bool telegram,
+    String? fromDay,
+  }) {
     final source = telegram ? 'telegram' : 'local';
+    if (fromDay != null) {
+      var milliseconds = 0, plays = 0;
+      for (final entry in watchingDays.entries) {
+        if (entry.key.substring(0, 10).compareTo(fromDay) < 0 ||
+            entry.value['source'] != source) {
+          continue;
+        }
+        milliseconds += entry.value['milliseconds'] as int;
+        plays += entry.value['plays'] as int;
+      }
+      return (milliseconds: milliseconds, plays: plays);
+    }
     return (
       milliseconds: _watchingTotal('milliseconds', source: source),
       plays: _watchingTotal('plays', source: source),
@@ -555,12 +593,32 @@ class VideoPlaybackData {
     VideoSource source,
     Duration time, {
     required bool newPlay,
+    DateTime? at,
   }) {
-    _addWatching(
-      source.telegram != null ? 'telegram' : 'local',
-      time.inMilliseconds,
-      newPlay ? 1 : 0,
-    );
+    final kind = source.telegram != null ? 'telegram' : 'local';
+    final ms = time.inMilliseconds;
+    _addWatching(kind, ms, newPlay ? 1 : 0);
+    final id = _watchingOrigins[kind];
+    if (id == null || (ms <= 0 && !newPlay)) return;
+    final end = (at ?? DateTime.now()).toUtc();
+    void add(DateTime date, int amount, int plays) {
+      final key = '${listeningDate(date)}:$id';
+      final value = watchingDays.putIfAbsent(
+        key,
+        () => {'source': kind, 'milliseconds': 0, 'plays': 0},
+      );
+      value['milliseconds'] = (value['milliseconds'] as int) + amount;
+      value['plays'] = (value['plays'] as int) + plays;
+    }
+
+    var cursor = end.subtract(time);
+    while (cursor.isBefore(end)) {
+      final midnight = DateTime.utc(cursor.year, cursor.month, cursor.day + 1);
+      final stop = midnight.isBefore(end) ? midnight : end;
+      add(cursor, stop.difference(cursor).inMilliseconds, 0);
+      cursor = stop;
+    }
+    if (newPlay) add(end, 0, 1);
   }
 
   void _addWatching(String source, int milliseconds, int plays) {
@@ -598,7 +656,9 @@ class VideoPlaybackData {
   }
 
   bool isWatched(VideoSource source) => source.telegram == null
-      ? _watchedFiles.contains(source.id)
+      ? (portableMedia['localVideo']?['${localMediaLinks[source.id]}:watched']
+                as bool? ??
+            _watchedFiles.contains(source.id))
       : _watched.contains(source.telegram!.id);
 
   bool setWatched(VideoSource source, bool watched) {
@@ -608,12 +668,22 @@ class VideoPlaybackData {
     }
     if (!source.canPlay) return false;
     final id = source.id;
-    if (!watched) return _watchedFiles.remove(id);
+    final old = isWatched(source);
+    if (localMediaLinks[id] case final String fingerprint) {
+      portableMedia.putIfAbsent(
+        'localVideo',
+        () => {},
+      )['$fingerprint:watched'] = watched;
+    }
+    if (!watched) {
+      _watchedFiles.remove(id);
+      return old;
+    }
     final added = _watchedFiles.add(id);
     if (_watchedFiles.length > _limit) {
       _watchedFiles.remove(_watchedFiles.first);
     }
-    return added;
+    return added || !old;
   }
 
   Map<String, dynamic> telegramActivity() => {
@@ -706,9 +776,18 @@ class VideoPlaybackData {
   void removeHistory(String id) {
     history.remove(id);
     positions.remove(id);
+    if (localMediaLinks[id] case final String fingerprint) {
+      portableMedia.putIfAbsent(
+        'localVideo',
+        () => {},
+      )['$fingerprint:position'] = 0;
+    }
   }
 
   void clearHistory() {
+    portableMedia['localVideo']?.updateAll(
+      (key, value) => key.endsWith(':position') ? 0 : value,
+    );
     history.clear();
     positions.clear();
   }
@@ -737,6 +816,15 @@ class VideoPlaybackData {
 
   void remember(String id, Duration position, Duration duration) {
     positions.remove(id);
+    if (localMediaLinks[id] case final String fingerprint) {
+      portableMedia.putIfAbsent(
+        'localVideo',
+        () => {},
+      )['$fingerprint:position'] = position.inMilliseconds.clamp(
+        0,
+        31536000000,
+      );
+    }
     if (position > Duration.zero) {
       _storePosition(
         id,
@@ -850,6 +938,15 @@ class VideoPlaybackData {
           if (VideoWatchingStats.isCounter(counter)) {
             data._addWatching(source, raw[0] as int, raw[1] as int);
           }
+        }
+      }
+    }
+    if (json['watchingDays'] case final Map days) {
+      for (final entry in days.entries) {
+        if (validWatchingDay(entry.key, entry.value)) {
+          data.watchingDays[entry.key as String] = Map<String, dynamic>.from(
+            entry.value as Map,
+          );
         }
       }
     }
@@ -1035,6 +1132,52 @@ class VideoPlaybackData {
   static String _configText(Object? value) =>
       value is String && value.length <= 32768 ? value : '';
 
+  static bool validWatchingDay(Object? id, Object? value) =>
+      id is String &&
+      RegExp(r'^\d{4}-\d{2}-\d{2}:[a-f0-9]{32}$').hasMatch(id) &&
+      VideoWatchingStats.isCounter(value);
+
+  void applyPortablePreferences(VideoPlaybackData other) {
+    librarySort = other.librarySort;
+    ambientMode = other.ambientMode;
+    snapshotSubtitles = other.snapshotSubtitles;
+    seekSeconds = other.seekSeconds;
+    gestures = other.gestures;
+    gestureOptions = other.gestureOptions;
+    strictDoubleTap = other.strictDoubleTap;
+    autoAdvance = other.autoAdvance;
+    background = other.background;
+    autoPip = other.autoPip;
+    volumeBoost = other.volumeBoost;
+    defaultVideoSpeed = other.defaultVideoSpeed;
+    audioPitchCorrection = other.audioPitchCorrection;
+    autoSkip = other.autoSkip;
+    autoplay = other.autoplay;
+    transparentControls = other.transparentControls;
+    animation = other.animation;
+    channels
+      ..clear()
+      ..addAll(other.channels);
+    subtitleStyle
+      ..clear()
+      ..addAll(other.subtitleStyle);
+    void mergeTelegram<T>(Map<String, T> local, Map<String, T> shared) {
+      local.removeWhere((id, _) => id.startsWith('telegram:'));
+      local.addEntries(
+        shared.entries.where((entry) => entry.key.startsWith('telegram:')),
+      );
+    }
+
+    mergeTelegram(positions, other.positions);
+    mergeTelegram(_runtimes, other._runtimes);
+    mergeTelegram(bookmarks, other.bookmarks);
+    mergeTelegram(orientations, other.orientations);
+    mergeTelegram(skipSegments, other.skipSegments);
+    _controlLayouts
+      ..clear()
+      ..addAll(other._controlLayouts);
+  }
+
   Map<String, dynamic> toJson() => {
     'librarySort': librarySort.name,
     'channelSettings': {
@@ -1044,6 +1187,7 @@ class VideoPlaybackData {
     'watchedFiles': _watchedFiles.toList(),
     VideoWatchingStats.key: watchingStats(),
     'watchingOrigins': {..._watchingOrigins},
+    'watchingDays': watchingDays,
     'ambientMode': ambientMode,
     'snapshotSubtitles': snapshotSubtitles,
     'subtitleStyle': subtitleStyle,
