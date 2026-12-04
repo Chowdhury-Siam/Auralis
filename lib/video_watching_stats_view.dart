@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'listening.dart' show listeningTime;
 import 'player.dart';
+import 'preference_widgets.dart';
 import 'stats_view.dart';
 import 'video_playback_data.dart';
 
@@ -13,7 +14,7 @@ class WatchingStatsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => StatsPage(
     title: 'Watching stats',
-    close: IconButton(
+    close: IconButton.filledTonal(
       tooltip: 'Close',
       onPressed: () => Navigator.pop(context),
       icon: const Icon(Icons.close_rounded, size: 20),
@@ -110,7 +111,7 @@ class _WatchingBreakdown extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return StatsPanel(
+    return PreferenceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
