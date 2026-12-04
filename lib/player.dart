@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
 
 import 'models.dart';
 import 'storage.dart';
+import 'sync/media_identity.dart';
 import 'data_backup.dart';
 import 'telegram/stream_proxy.dart';
 
@@ -19,6 +22,7 @@ abstract class AudioBackend extends ChangeNotifier {
   String? error;
   bool get starting => false;
   bool get completed => false;
+  Future<int?> visualizerSessionId() async => null;
   VoidCallback? onCompleted;
   Future<void> open(String uri, {bool play = true, Duration? start});
   Future<void> toggle();
@@ -82,6 +86,7 @@ class MpvBackend extends AudioBackend {
   final AudioSession? session;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   bool _starting = false;
+  int? _androidMusicSession;
 
   @override
   bool get starting => _starting && playing;
@@ -98,6 +103,35 @@ class MpvBackend extends AudioBackend {
     // Give a cold Telegram stream enough lead time to survive its first refill.
     await native.setProperty('cache-pause-wait', '3');
     await native.setProperty('cache-pause-initial', 'yes');
+    if (Platform.isAndroid) {
+      try {
+        const visualizer = MethodChannel('app.auralis/visualizer');
+        final id = await visualizer.invokeMethod<int>('prepareMusicSession');
+        if (id == null || id <= 0) return;
+        await native.setProperty('audiotrack-session-id', '$id');
+        if (await native.getProperty('options/audiotrack-session-id') !=
+            '$id') {
+          return;
+        }
+        // Only Music uses this session. Keep OpenSL ES available if this
+        // device or its current output route cannot open an AudioTrack.
+        await native.setProperty('ao', 'audiotrack,opensles');
+        _androidMusicSession = id;
+      } on PlatformException {
+        // The optional visualizer bridge cannot prevent music playback.
+      } on MissingPluginException {
+        // Headless/test engines may omit the capture plugin.
+      }
+    }
+  }
+
+  @override
+  Future<int?> visualizerSessionId() async {
+    if (_androidMusicSession == null) return null;
+    final native = _player.platform as NativePlayer;
+    return await native.getProperty('current-ao') == 'audiotrack'
+        ? _androidMusicSession
+        : null;
   }
 
   @override
@@ -180,8 +214,10 @@ class PlayerController extends ChangeNotifier {
     DateTime Function()? now,
     Duration Function()? elapsed,
     this.offlineUri,
+    this.restoreTrack,
   }) : _now = now ?? DateTime.now,
        _elapsedOverride = elapsed {
+    _restoreQueue();
     _lastViewState = _audioViewState;
     audio.addListener(_audioChanged);
     audio.onCompleted = () => unawaited(_completed());
@@ -191,6 +227,7 @@ class PlayerController extends ChangeNotifier {
     });
   }
   final Uri? Function(Track)? offlineUri;
+  final Future<Track?> Function(Track)? restoreTrack;
   final DateTime Function() _now;
   final Duration Function()? _elapsedOverride;
   final _watch = Stopwatch()..start();
@@ -308,6 +345,7 @@ class PlayerController extends ChangeNotifier {
         (playbackCheckpoint ||
             !_samplePlaying && wasPlaying ||
             elapsed - _lastStatsSave >= const Duration(seconds: 5))) {
+      _rememberMusicPosition();
       _lastStatsSave = elapsed;
       unawaited(_saveListening());
     }
@@ -326,10 +364,21 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> flushListeningStats({bool failOnError = false}) async {
     _recordListening();
+    final progress = _rememberMusicPosition();
+    if (progress && _statsRevision == _savedStatsRevision) {
+      await _persist();
+    }
     await _saveListening(failOnError: failOnError);
   }
 
+  int _visualizerSeek = 0;
+  bool _seekingForVisualizer = false;
+  bool get seekingForVisualizer => _seekingForVisualizer;
+
   Future<void> seek(Duration position) async {
+    final seek = ++_visualizerSeek;
+    _seekingForVisualizer = true;
+    _viewChanges.notifyListeners();
     _recordListening();
     _samplePlaying = false;
     try {
@@ -344,6 +393,11 @@ class PlayerController extends ChangeNotifier {
           audio.playing &&
           !audio.buffering &&
           audio.error == null;
+      if (seek == _visualizerSeek && !_closed) {
+        _seekingForVisualizer = false;
+        _viewChanges.notifyListeners();
+      }
+      if (_rememberMusicPosition()) await _persist();
     }
   }
 
@@ -375,6 +429,7 @@ class PlayerController extends ChangeNotifier {
 
   void refreshSettings() {
     if (_closed) return;
+    _restoreQueue();
     _playCountRevision++;
     notifyListeners();
   }
@@ -396,6 +451,18 @@ class PlayerController extends ChangeNotifier {
   Future<void> togglePlayback() => setPlayback(!audio.playing);
 
   Future<void> setPlayback(bool play) async {
+    if (play &&
+        current == null &&
+        queue.isNotEmpty &&
+        !_closed &&
+        !restoringData) {
+      final previous =
+          (settings.portableMedia['musicSession']?['queue']
+              as Map?)?['current'];
+      final resume = queue.indexWhere((track) => track.id == previous);
+      await playAt(resume < 0 ? 0 : resume);
+      return;
+    }
     if (_closed || (play && (restoringData || loading || current == null))) {
       return;
     }
@@ -412,6 +479,7 @@ class PlayerController extends ChangeNotifier {
     await _pausingForInterruption;
     if (_closed || generation != _generation) return;
     await audio.setPlaying(play, keepFocus: _videoInterrupted);
+    if (!play) await flushListeningStats();
   }
 
   Future<void> handleAudioInterruption(AudioInterruptionEvent event) async {
@@ -489,6 +557,105 @@ class PlayerController extends ChangeNotifier {
   Track? get current =>
       index >= 0 && index < queue.length ? queue[index] : null;
 
+  final _sharedTrackPattern = RegExp(r'^-?\d{1,19}:\d{1,19}$');
+  bool _sharedTrack(Track track) =>
+      track.localUri == null && _sharedTrackPattern.hasMatch(track.id);
+
+  String? _portableTrackId(Track track) {
+    if (_sharedTrack(track)) return track.id;
+    final fingerprint = settings.localMediaLinks[track.id];
+    return fingerprint == null ? null : 'media:$fingerprint';
+  }
+
+  Track? get queuedResumeTrack {
+    if (current != null || queue.isEmpty) return null;
+    final id =
+        (settings.portableMedia['musicSession']?['queue'] as Map?)?['current'];
+    return queue.where((track) => track.id == id).firstOrNull ?? queue.first;
+  }
+
+  bool _rememberMusicPosition() {
+    final track = _listeningTrack;
+    if (track == null || loading || restoringData) return false;
+    final id = _portableTrackId(track);
+    if (id == null) return false;
+    final positions = settings.portableMedia.putIfAbsent(
+      'musicPositions',
+      () => {},
+    );
+    final ms = audio.position.inMilliseconds.clamp(0, 31536000000);
+    if (positions[id] == ms || (ms == 0 && !positions.containsKey(id))) {
+      return false;
+    }
+    positions[id] = ms;
+    return true;
+  }
+
+  Duration? _musicStart(Track track) {
+    final id = _portableTrackId(track);
+    if (id == null) return null;
+    final ms = settings.portableMedia['musicPositions']?[id];
+    if (ms is! int || ms <= 0 || ms > 31536000000) return null;
+    if (track.duration > Duration.zero &&
+        ms >= track.duration.inMilliseconds - 500) {
+      return null;
+    }
+    return Duration(milliseconds: ms);
+  }
+
+  void _saveQueue() {
+    final existing = settings.portableMedia['musicSession']?['queue'] as Map?;
+    final tracks = queue
+        .where(_sharedTrack)
+        .take(70)
+        .map(
+          (track) => [
+            track.id,
+            String.fromCharCodes(track.title.runes.take(60)),
+            String.fromCharCodes(track.source.runes.take(36)),
+          ],
+        )
+        .toList();
+    if (tracks.isEmpty && existing == null) return;
+    final value = {
+      'tracks': tracks,
+      'current': current?.id,
+      'shuffle': shuffleEnabled,
+    };
+    settings.portableMedia.putIfAbsent('musicSession', () => {})['queue'] =
+        value;
+  }
+
+  void _restoreQueue() {
+    if (loading ||
+        audio.playing ||
+        current != null ||
+        _listeningTrack != null) {
+      return;
+    }
+    final value = settings.portableMedia['musicSession']?['queue'];
+    if (value is! Map || value['tracks'] is! List) return;
+    final tracks = <Track>[
+      for (final row in (value['tracks'] as List).take(70))
+        if (row is List &&
+            row.length == 3 &&
+            _sharedTrackPattern.hasMatch('${row[0]}') &&
+            row[1] is String &&
+            row[2] is String)
+          Track(
+            id: row[0] as String,
+            title: row[1] as String,
+            artist: '',
+            source: row[2] as String,
+          ),
+    ];
+    queue
+      ..clear()
+      ..addAll(tracks);
+    index = -1;
+    shuffleEnabled = value['shuffle'] == true;
+  }
+
   void toggleRepeat() {
     settings.repeatMode = PlaybackRepeat
         .values[(repeatMode.index + 1) % PlaybackRepeat.values.length];
@@ -525,12 +692,40 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
+  bool isFavorite(Track? track) {
+    if (track == null) return false;
+    final id = _portableTrackId(track);
+    return settings.favoriteIds.contains(track.id) ||
+        id != null && settings.favoriteIds.contains(id);
+  }
+
+  Future<void> prepareLocalTrackIdentity(
+    Track track, {
+    bool refresh = false,
+  }) async {
+    final uri = track.localUri;
+    if (uri == null || !(Platform.isAndroid || Platform.isWindows)) return;
+    if (!refresh && settings.localMediaLinks.containsKey(track.id)) return;
+    final fingerprint = await portableMediaFingerprint(uri);
+    if (_closed || fingerprint == null) return;
+    settings.localMediaLinks[track.id] = fingerprint;
+    if (settings.favoriteIds.remove(track.id)) {
+      settings.favoriteIds.add('media:$fingerprint');
+    }
+    unawaited(_persist());
+  }
+
   Future<void> toggleFavorite(Track track) async {
-    if (!settings.favoriteIds.remove(track.id)) {
+    await prepareLocalTrackIdentity(track);
+    final id = _portableTrackId(track) ?? track.id;
+    final removed = settings.favoriteIds.remove(id);
+    final removedLegacy =
+        id != track.id && settings.favoriteIds.remove(track.id);
+    if (!removed && !removedLegacy) {
       if (settings.favoriteIds.length >= 10000) {
         throw StateError('Favorites is full. Remove a track first.');
       }
-      settings.favoriteIds.add(track.id);
+      settings.favoriteIds.add(id);
     }
     notifyListeners();
     await _persist();
@@ -606,6 +801,8 @@ class PlayerController extends ChangeNotifier {
 
   void playNext(Track track) {
     queue.insert(index + 1, track);
+    _saveQueue();
+    unawaited(_persist());
     notifyListeners();
   }
 
@@ -734,7 +931,24 @@ class PlayerController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
+      if (track.fileId == null &&
+          _sharedTrack(track) &&
+          offlineUri?.call(track) == null &&
+          restoreTrack != null) {
+        final resolved = await restoreTrack!(track);
+        if (generation != _generation || _closed) return;
+        if (resolved == null) throw StateError('Saved track is unavailable.');
+        if (index >= 0 && index < queue.length && queue[index].id == track.id) {
+          queue[index] = resolved;
+        }
+        track = resolved;
+      }
       final Uri uri;
+      if (track.localUri != null &&
+          (Platform.isAndroid || Platform.isWindows)) {
+        await prepareLocalTrackIdentity(track, refresh: true);
+        if (generation != _generation || _closed) return;
+      }
       final local = track.localUri ?? offlineUri?.call(track);
       if (local != null) {
         await proxy.stop();
@@ -752,7 +966,7 @@ class PlayerController extends ChangeNotifier {
         await audio.open(
           uri.toString(),
           play: !_pauseAfterOpen && !_focusInterrupted && !_videoInterrupted,
-          start: start,
+          start: start ?? _musicStart(track),
         );
       } finally {
         opening.complete();
@@ -767,11 +981,14 @@ class PlayerController extends ChangeNotifier {
       await saving;
       if (generation != _generation || _closed) return;
       opened = true;
+      _saveQueue();
       if (track.localUri == null) {
         settings.recentIds = [
           track.id,
           ...settings.recentIds.where((id) => id != track.id),
         ].take(100).toList();
+        await _persist();
+      } else if (settings.localMediaLinks.containsKey(track.id)) {
         await _persist();
       }
     } catch (_) {
@@ -848,6 +1065,8 @@ class PlayerController extends ChangeNotifier {
 
   void enqueue(Track track) {
     queue.add(track);
+    _saveQueue();
+    unawaited(_persist());
     notifyListeners();
   }
 
@@ -880,6 +1099,8 @@ class PlayerController extends ChangeNotifier {
     } else if (oldIndex > index && newIndex <= index) {
       index++;
     }
+    _saveQueue();
+    unawaited(_persist());
     notifyListeners();
   }
 
@@ -906,6 +1127,8 @@ class PlayerController extends ChangeNotifier {
       queue.replaceRange(index + 1, queue.length, [...ordered, ...remaining]);
       _shuffleOrder = [];
     }
+    _saveQueue();
+    unawaited(_persist());
     notifyListeners();
   }
 
@@ -1002,6 +1225,8 @@ class PlayerController extends ChangeNotifier {
     shuffleEnabled = false;
     _shuffleOrder = [];
     index = -1;
+    _saveQueue();
+    await _persist();
     notifyListeners();
   }
 
