@@ -17,6 +17,7 @@ class OfflineMedia extends ChangeNotifier {
   OfflineMedia(this.directory);
 
   final Directory directory;
+  Future<void> Function(bool video, Track track, bool saved)? onRecord;
   final _entries = <(bool, String), Track>{};
   final _saving =
       <(bool, String), ({Future<void> job, ValueNotifier<double?> progress})>{};
@@ -37,8 +38,10 @@ class OfflineMedia extends ChangeNotifier {
   bool saving(String id, {required bool video}) =>
       _saving.containsKey((video, id));
 
-  ValueListenable<double?>? downloadProgress(String id, {required bool video}) =>
-      _saving[(video, id)]?.progress;
+  ValueListenable<double?>? downloadProgress(
+    String id, {
+    required bool video,
+  }) => _saving[(video, id)]?.progress;
 
   List<Track> tracks({required bool video}) => [
     for (final entry in _entries.entries)
@@ -109,16 +112,17 @@ class OfflineMedia extends ChangeNotifier {
     final key = (video, track.id);
     if (_saving[key] case final pending?) return pending.job;
     final progress = ValueNotifier<double?>(null);
-    final job = _save(
-      track,
-      video,
-      _removing[key],
-      (copy) => download(copy, (value) => progress.value = value),
-    ).whenComplete(() {
-      _saving.remove(key);
-      progress.dispose();
-      _changed();
-    });
+    final job =
+        _save(
+          track,
+          video,
+          _removing[key],
+          (copy) => download(copy, (value) => progress.value = value),
+        ).whenComplete(() {
+          _saving.remove(key);
+          progress.dispose();
+          _changed();
+        });
     _saving[key] = (job: job, progress: progress);
     _changed();
     return job;
@@ -131,7 +135,10 @@ class OfflineMedia extends ChangeNotifier {
     Future<void> Function(Future<void> Function(File)) download,
   ) async {
     await removing;
-    if (await uri(track.id, video: video) != null) return;
+    if (await uri(track.id, video: video) != null) {
+      await onRecord?.call(video, track, true);
+      return;
+    }
     final folder = _folder(video, track.id);
     await directory.create(recursive: true);
     final stage = await directory.createTemp('.partial-');
@@ -162,6 +169,9 @@ class OfflineMedia extends ChangeNotifier {
         await stage.rename(folder.path);
         _entries[(video, track.id)] = track;
       });
+      if (_entries.containsKey((video, track.id))) {
+        await onRecord?.call(video, track, true);
+      }
     } finally {
       await _delete(stage);
     }
@@ -169,13 +179,10 @@ class OfflineMedia extends ChangeNotifier {
 
   Future<void> remove(String id, {required bool video}) {
     final key = (video, id);
-    return _removing[key] ??= _remove(
-      id,
-      video,
-      _saving[key]?.job,
-    ).whenComplete(() {
-      _removing.remove(key);
-    });
+    return _removing[key] ??= _remove(id, video, _saving[key]?.job)
+        .whenComplete(() {
+          _removing.remove(key);
+        });
   }
 
   Future<void> _remove(String id, bool video, Future<void>? saving) async {
@@ -188,7 +195,8 @@ class OfflineMedia extends ChangeNotifier {
       await folder.rename(stage.path);
       await _delete(stage);
     }
-    _entries.remove((video, id));
+    final removed = _entries.remove((video, id));
+    if (removed != null) await onRecord?.call(video, removed, false);
     _changed();
   }
 
