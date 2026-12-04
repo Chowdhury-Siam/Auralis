@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import worker,{AuralisRoom,merge} from './worker.mjs';
+import worker,{AuralisRoom,merge,validate} from './worker.mjs';
 const actor='a'.repeat(32), other='b'.repeat(32), key=JSON.stringify;
 const r=(value,clock=1,device=actor)=>({value,clock,device});
 test('Most played sort is a valid synced Music preference',()=>{
@@ -121,4 +121,12 @@ test('SQLite failure rolls back the entire batch and revision',async()=>{
  const result=await sync(room,{[key(['favorite','one'])]:r(true),[key(['favorite','two'])]:r(true)});
  assert.equal(result.status,400);state.storage.sql.exec=original;
  const empty=await sync(room);assert.equal(Object.keys(empty.body.records).length,0);assert.equal(empty.body.cursor,0);db.close();
+});
+
+test('portable fields are capability-gated and encrypted fields reject cleartext',async()=>{
+ const record={clock:4,device:'a'.repeat(32),value:{secret:'test-key'}};
+ assert.throws(()=>validate(JSON.stringify(['portable','credential','one']),record),/encrypted/);
+ const opaque='A'.repeat(60);
+ const credential=JSON.stringify(['portable','credential','one']);
+ assert.deepEqual(merge(credential,null,{...record,value:opaque}),{...record,value:opaque});
 });
