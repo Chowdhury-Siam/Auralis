@@ -109,7 +109,7 @@ void main() {
     },
   );
 
-  test('equivalent CPU workloads (opt-in, not native frame profiling)', () {
+  test('equivalent CPU workloads produce benchmark diagnostics', () {
     final text = _lrc(2000);
     final stats = ListeningStats();
     final random = Random(37);
@@ -150,5 +150,5 @@ void main() {
       'topTrack(10000) ${beforeTop.toStringAsFixed(1)} -> ${afterTop.toStringAsFixed(1)}',
     );
     expect(sink, isNotNull);
-  }, skip: !const bool.fromEnvironment('AURALIS_BENCHMARK'));
+  });
 }
