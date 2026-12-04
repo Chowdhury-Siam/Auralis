@@ -10,7 +10,7 @@ import 'package:flutter/services.dart';
 
 import 'storage.dart';
 
-const currentReleaseVersion = '0.1.350';
+const currentReleaseVersion = '0.1.351';
 const _notesUnavailable =
     'Could not load release notes. Try opening the release.';
 
@@ -66,11 +66,7 @@ Future<void> showReleaseChanges(
               await openExternalLink(releasePage.toString());
             } catch (_) {
               if (c.mounted) {
-                ScaffoldMessenger.of(c).showSnackBar(
-                  const SnackBar(
-                    content: Text('Could not open GitHub Releases.'),
-                  ),
-                );
+                showAuralisNotice(c, 'Could not open GitHub Releases.');
               }
             }
           },
