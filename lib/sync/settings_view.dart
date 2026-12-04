@@ -66,6 +66,9 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     super.initState();
     _knownServiceUrl = sync.serviceUrl;
     sync.addListener(_serviceChanged);
+    if (sync.signedIn) {
+      sync.refreshDevices().catchError((Object _) {});
+    }
   }
 
   void _serviceChanged() {
@@ -767,13 +770,172 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
       ),
       const SizedBox(height: 12),
       Text(
-        'Favorites, playlists, listening history, watching stats, channels and shared preferences sync across your devices. Media files, volume and active playback stay on this device.',
+        sync.lastSync == null
+            ? 'Waiting for first sync'
+            : 'Last synced ${MaterialLocalizations.of(context).formatShortDate(sync.lastSync!)} '
+                  '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(sync.lastSync!))}',
+      ),
+      Text('${sync.pendingChanges} pending changes'),
+      const SizedBox(height: 8),
+      Text(
+        'Music and video activity, playlists, channels, preferences and linked credentials.',
         style: theme.textTheme.bodySmall?.copyWith(
           color: colors.onSurfaceVariant,
         ),
       ),
     ]);
   }
+
+  Future<void> _credentialLink({bool join = false}) async {
+    final input = TextEditingController();
+    try {
+      String? code;
+      if (join) {
+        code = await showAuralisDialog<String>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Enter credential sync code'),
+            content: TextField(
+              controller: input,
+              autocorrect: false,
+              enableSuggestions: false,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Sync code'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, input.text),
+                child: const Text('Link device'),
+              ),
+            ],
+          ),
+        );
+        if (code == null) return;
+      }
+      final pairing = await sync.linkCredentials(code: code);
+      if (!mounted || join) return;
+      await showAuralisDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Credential sync code'),
+          content: const Text(
+            'Keep this code in a password manager. On another device signed in to this account, enter it to sync DeepL keys.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Close'),
+            ),
+            FilledButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: pairing));
+                if (dialog.mounted) Navigator.pop(dialog);
+              },
+              icon: const Icon(Icons.copy_rounded),
+              label: const Text('Copy code'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      input.dispose();
+    }
+  }
+
+  String _deviceActivity(int seconds) {
+    final time = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    final format = MaterialLocalizations.of(context);
+    return '${format.formatShortDate(time)} '
+        '${format.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
+  }
+
+  Widget _devicesCard(bool disabled) => _card([
+    _sectionTitle(Icons.devices_rounded, 'Connected devices'),
+    for (final device in sync.devices)
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(device['name'] as String? ?? 'Auralis device'),
+        subtitle: Text(
+          [
+            if (device['platform'] case final String platform) platform,
+            if (device['current'] == true) 'This device',
+            if (device['seen'] case final int seen) _deviceActivity(seen),
+          ].join(' · '),
+        ),
+        trailing: device['current'] == true
+            ? null
+            : TextButton(
+                onPressed: disabled
+                    ? null
+                    : () => _run(() async {
+                        final confirmed = await showAuralisDialog<bool>(
+                          context: context,
+                          builder: (dialog) => AlertDialog(
+                            title: const Text('Revoke this device?'),
+                            content: const Text(
+                              'It will need to sign in again to access cloud sync.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dialog),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(dialog, true),
+                                child: const Text('Revoke'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirmed == true) {
+                          await sync.revokeDevice(device['id'] as String);
+                        }
+                      }),
+                child: const Text('Revoke'),
+              ),
+      ),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: disabled ? null : () => _run(sync.refreshDevices),
+        icon: const Icon(Icons.refresh_rounded),
+        label: const Text('Refresh devices'),
+      ),
+    ),
+  ]);
+
+  Widget _encryptedCard(bool disabled) => _card([
+    _sectionTitle(Icons.lock_outline_rounded, 'Encrypted DeepL keys'),
+    const SizedBox(height: 8),
+    Text(
+      sync.credentialCode == null
+          ? 'Create a sync code on the first device, then enter it on your other devices.'
+          : 'This device is linked for encrypted DeepL key sync.',
+    ),
+    const SizedBox(height: 6),
+    Wrap(
+      spacing: 8,
+      children: [
+        OutlinedButton(
+          onPressed: disabled ? null : () => _run(_credentialLink),
+          child: Text(
+            sync.credentialCode == null ? 'Create code' : 'Copy sync code',
+          ),
+        ),
+        if (sync.credentialCode == null)
+          TextButton(
+            onPressed: disabled
+                ? null
+                : () => _run(() => _credentialLink(join: true)),
+            child: const Text('Enter sync code'),
+          ),
+      ],
+    ),
+  ]);
 
   Widget _credentials(bool disabled) => _card([
     Text(
@@ -887,6 +1049,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
       final error =
           (_fromSetup && !connected ? null : _error) ??
           sync.error ??
+          sync.credentialError ??
           sync.deploymentError ??
           sync.workerUpdateError;
       final feedback = Column(
@@ -922,6 +1085,8 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
               final main = [
                 if (connected) ...[
                   _syncOverview(disabled, feedback),
+                  _devicesCard(disabled),
+                  if (sync.deepL != null) _encryptedCard(disabled),
                   if (sync.telegramSyncAvailable) _telegramCard(disabled),
                 ] else ...[
                   worker,
