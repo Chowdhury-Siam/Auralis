@@ -15,6 +15,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_popups.dart';
+import 'app_theme.dart';
+import 'discovery_widgets.dart';
 import 'models.dart';
 import 'player.dart';
 import 'telegram/stream_proxy.dart';
@@ -1408,10 +1410,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
 
   void _notice(String text) {
     if (!mounted || _closed) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+    showAuralisNotice(context, text, replace: true);
   }
 
   Future<void> _releaseStep(Future<void> Function() action, String step) async {
@@ -1550,15 +1549,21 @@ class _VideoPlaybackState extends State<VideoPlayback>
                       children: [
                         Center(
                           child: _error == null
-                              ? const CircularProgressIndicator()
-                              : _failure(context),
+                              ? const CircularProgressIndicator(
+                                  semanticsLabel: 'Opening video',
+                                )
+                              : _failure(),
                         ),
                         PositionedDirectional(
                           start: 12,
                           top: 6,
-                          child: BackButton(
-                            onPressed: widget.onBack,
-                            color: Theme.of(context).colorScheme.onSurface,
+                          child: IconButton.filledTonal(
+                            onPressed:
+                                widget.onBack ??
+                                () => Navigator.maybePop(context),
+                            tooltip: MaterialLocalizations.of(context)
+                                .backButtonTooltip,
+                            icon: const Icon(Icons.arrow_back_rounded),
                           ),
                         ),
                       ],
@@ -1646,25 +1651,38 @@ class _VideoPlaybackState extends State<VideoPlayback>
           return Material(
             key: const ValueKey('video-mini-player'),
             color: colors.surfaceContainerHigh,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
+            shape: auralisSurfaceShape(colors, radius: 20),
             clipBehavior: Clip.antiAlias,
             child: Row(
               children: [
                 Expanded(
                   child: ListTile(
-                    leading: Icon(
-                      Icons.smart_display_rounded,
-                      color: colors.primary,
+                    minTileHeight: 58,
+                    contentPadding: const EdgeInsetsDirectional.only(
+                      start: 8,
+                      end: 4,
+                    ),
+                    horizontalTitleGap: 8,
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: SizedBox.square(
+                        dimension: 38,
+                        child: _episodeArtwork(
+                          _source,
+                          decodeSize: videoRowDecodeSize(context),
+                        ),
+                      ),
                     ),
                     title: Text(
                       _displayTitle(_source),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
                     ),
                     subtitle: Text(
                       _error == null ? 'Video playback' : 'Playback error',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     onTap: widget.onExpand,
                   ),
@@ -1691,24 +1709,23 @@ class _VideoPlaybackState extends State<VideoPlayback>
     );
   }
 
-  Widget _failure(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(_error ?? '', textAlign: TextAlign.center),
-          if (_canPlay)
-            FilledButton.tonal(
-              onPressed: _recovering
-                  ? null
-                  : () => _retry(
-                      position: _position > Duration.zero ? _position : null,
-                    ),
-              child: const Text('Retry'),
-            ),
-        ],
-      ),
+  Widget _failure() => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(16, 54, 16, 12),
+    child: MediaStatusCard(
+      icon: Icons.error_outline_rounded,
+      title: _error ?? 'Playback error',
+      actions: [
+        if (_canPlay)
+          FilledButton.tonalIcon(
+            onPressed: _recovering
+                ? null
+                : () => _retry(
+                    position: _position > Duration.zero ? _position : null,
+                  ),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Retry'),
+          ),
+      ],
     ),
   );
 }
