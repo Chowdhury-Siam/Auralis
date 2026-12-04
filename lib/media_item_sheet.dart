@@ -94,21 +94,21 @@ class _MediaItemDialogState extends State<_MediaItemDialog> {
     final colors = Theme.of(context).colorScheme;
     Widget tab(String label, IconData icon, bool info) {
       final selected = _info == info;
+      final shape = auralisOptionShape(colors, selected: selected);
       return Semantics(
         selected: selected,
-        child: AuralisOptionCard(
-          selected: selected,
-          child: TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: selected
-                  ? colors.onPrimaryContainer
-                  : colors.onSurface,
-              shape: auralisOptionShape(colors, selected: selected),
-            ),
-            onPressed: () => setState(() => _info = info),
-            icon: Icon(icon, size: 16),
-            label: Text(label),
+        child: TextButton.icon(
+          style: TextButton.styleFrom(
+            backgroundColor: auralisOptionColor(colors, selected: selected),
+            foregroundColor: selected
+                ? colors.onPrimaryContainer
+                : colors.onSurface,
+            shape: shape,
+            side: shape.side,
           ),
+          onPressed: () => setState(() => _info = info),
+          icon: Icon(icon, size: 16),
+          label: Text(label),
         ),
       );
     }
@@ -124,32 +124,49 @@ class _MediaItemDialogState extends State<_MediaItemDialog> {
         ),
         actions: const [AuralisDialogClose(tooltip: 'Close actions')],
       ),
-      description: widget.subtitle.isEmpty
-          ? null
-          : Text(widget.subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+      description: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 6,
+        children: [
+          if (widget.subtitle.isNotEmpty)
+            Text(widget.subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+          Wrap(
+            spacing: 6,
+            children: [
+              tab('Options', Icons.tune_rounded, false),
+              tab('Info', Icons.info_outline_rounded, true),
+            ],
+          ),
+        ],
+      ),
       content: _info
           ? Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final (label, value) in widget.details)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 2,
-                      children: [
-                        Text(
-                          label,
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(color: colors.primary),
-                        ),
-                        widget.detailValues[label] ??
-                            SelectableText(
-                              value,
-                              contextMenuBuilder: auralisTextContextMenu,
-                            ),
-                      ],
+                  AuralisOptionCard(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            label,
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(color: colors.primary),
+                          ),
+                          widget.detailValues[label] ??
+                              SelectableText(
+                                value,
+                                contextMenuBuilder: auralisTextContextMenu,
+                              ),
+                        ],
+                      ),
                     ),
                   ),
               ],
@@ -169,10 +186,6 @@ class _MediaItemDialogState extends State<_MediaItemDialog> {
                   ),
               ],
             ),
-      actions: [
-        tab('Options', Icons.tune_rounded, false),
-        tab('Info', Icons.info_outline_rounded, true),
-      ],
     );
   }
 }
