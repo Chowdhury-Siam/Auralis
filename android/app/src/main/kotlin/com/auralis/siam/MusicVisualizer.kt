@@ -3,6 +3,7 @@ package com.auralis.siam
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.media.audiofx.Visualizer
 import android.os.Build
 import io.flutter.plugin.common.BinaryMessenger
@@ -16,11 +17,21 @@ class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger
     private var pending: MethodChannel.Result? = null
     private var foreground = true
     private var requested = false
+    private var requestedSession = 0
 
     init {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "prepareMusicSession" -> {
+                    try {
+                        result.success(musicSession(activity))
+                    } catch (_: Exception) {
+                        result.success(null)
+                    }
+                }
                 "start" -> {
+                    requestedSession = call.argument<Int>("sessionId")
+                        ?.takeIf { it > 0 && it == musicSessionId } ?: 0
                     requested = true
                     if (pending != null) {
                         result.error("busy", "Audio permission is already being requested.", null)
@@ -55,21 +66,34 @@ class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger
         // activity. Dart will explicitly start again when its view resumes.
         if (!foreground) { result.success(null); return }
         try {
-            // Session 0 observes the output mix. Android requires RECORD_AUDIO
-            // for this effect even though no microphone is recorded.
-            val effect = Visualizer(0)
-            visualizer = effect
-            val size = minOf(1024, Visualizer.getCaptureSizeRange()[1])
-            check(effect.setCaptureSize(size) == Visualizer.SUCCESS)
-            if (waveform.size != size) waveform = ByteArray(size)
-            // Preserve quiet/loud passages. NORMALIZED gain hides the song's
-            // real dynamics and makes a quiet verse look like a loud chorus.
-            check(effect.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) == Visualizer.SUCCESS)
-            check(effect.setEnabled(true) == Visualizer.SUCCESS)
+            // Keep the output-mix path available when the device cannot
+            // attach or enable an effect on the isolated music session.
+            visualizer = if (requestedSession == 0) {
+                openEffect(0)
+            } else try {
+                openEffect(requestedSession)
+            } catch (_: Exception) {
+                openEffect(0)
+            }
             result.success(null)
         } catch (_: Exception) {
             stop()
             result.error("unavailable", "This device does not allow output-audio visualization.", null)
+        }
+    }
+
+    private fun openEffect(session: Int): Visualizer {
+        val effect = Visualizer(session)
+        try {
+            val size = minOf(1024, Visualizer.getCaptureSizeRange()[1])
+            check(effect.setCaptureSize(size) == Visualizer.SUCCESS)
+            if (waveform.size != size) waveform = ByteArray(size)
+            check(effect.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED) == Visualizer.SUCCESS)
+            check(effect.setEnabled(true) == Visualizer.SUCCESS)
+            return effect
+        } catch (error: Exception) {
+            try { effect.release() } catch (_: Exception) {}
+            throw error
         }
     }
 
@@ -108,5 +132,16 @@ class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger
         channel.setMethodCallHandler(null)
     }
 
-    companion object { private const val REQUEST = 4190 }
+    companion object {
+        private const val REQUEST = 4190
+        private var musicSessionId = 0
+
+        private fun musicSession(activity: Activity): Int? {
+            if (musicSessionId <= 0) {
+                val manager = activity.getSystemService(AudioManager::class.java) ?: return null
+                musicSessionId = manager.generateAudioSessionId()
+            }
+            return musicSessionId.takeIf { it > 0 }
+        }
+    }
 }
