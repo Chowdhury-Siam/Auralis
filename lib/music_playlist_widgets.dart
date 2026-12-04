@@ -46,7 +46,6 @@ class MusicPlaylistsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return CustomScrollView(
       key: const PageStorageKey('music-playlists'),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -69,42 +68,17 @@ class MusicPlaylistsView extends StatelessWidget {
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             sliver: SliverToBoxAdapter(
-              child: DiscoveryCard(
+              child: MediaStatusCard(
                 key: const ValueKey('music-playlists-empty'),
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    Icon(
-                      searching
-                          ? Icons.search_off_rounded
-                          : Icons.queue_music_rounded,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            searching
-                                ? 'No playlists found'
-                                : 'Your playlists live here',
-                            style: Theme.of(context).textTheme.titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            searching
-                                ? 'Try another name or clear your search.'
-                                : 'Create a playlist, then add music using a track’s actions.',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colors.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                icon: searching
+                    ? Icons.search_off_rounded
+                    : Icons.queue_music_rounded,
+                title: searching
+                    ? 'No playlists found'
+                    : 'Your playlists live here',
+                description: searching
+                    ? 'Try another name or clear your search.'
+                    : 'Create a playlist, then add music using a track’s actions.',
               ),
             ),
           )
@@ -239,8 +213,9 @@ class MusicPlaylistCard extends StatelessWidget {
                         playlist.name,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       Text(
                         playlist.songCount == 0
