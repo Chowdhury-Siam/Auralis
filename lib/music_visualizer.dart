@@ -368,12 +368,9 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
       await widget.player.settings.save();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Visualizer changed for this session. Could not save preferences.',
-            ),
-          ),
+        showAuralisNotice(
+          context,
+          'Visualizer changed for this session. Could not save preferences.',
         );
       }
     }
