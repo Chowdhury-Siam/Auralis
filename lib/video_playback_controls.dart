@@ -1746,7 +1746,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                       minimum: const EdgeInsets.all(10),
                       child: Stack(
                         children: [
-                          session._failure(context),
+                          session._failure(),
                           _button(
                             'Back to videos',
                             Icons.arrow_back_rounded,
