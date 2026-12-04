@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
 import 'app_theme.dart';
+import 'preference_widgets.dart';
 
 import 'external_links.dart';
 import 'updater.dart';
@@ -33,13 +34,9 @@ class UpdateSettings extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (showHeading)
-          const Text(
-            'App updates',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
+        PreferenceSection(title: showHeading ? 'App updates' : 'Preferences'),
+        PreferenceSwitch(
+          icon: Icons.update_rounded,
           title: Text(
             updater.isAndroid
                 ? 'Check and download automatically'
@@ -53,20 +50,11 @@ class UpdateSettings extends StatelessWidget {
           value: updater.settings.automaticUpdates,
           onChanged: updater.setAutomatic,
         ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(14),
-          ),
+        const PreferenceSection(title: 'Update status'),
+        PreferenceCard(
           child: Row(
             children: [
-              Icon(
-                Icons.system_update_alt_rounded,
-                color: Theme.of(context).colorScheme.primary,
-                size: 22,
-              ),
+              const PreferenceIcon(Icons.system_update_alt_rounded),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -103,68 +91,73 @@ class UpdateSettings extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: LinearProgressIndicator(value: updater.progress),
           ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            FilledButton.tonalIcon(
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              onPressed:
-                  updater.checking || updater.downloading || updater.installing
-                  ? null
-                  : updater.check,
-              label: Text(updater.checking ? 'Checking…' : 'Check now'),
-            ),
-            if (updater.error != null)
-              TextButton.icon(
-                icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                onPressed: () async {
-                  try {
-                    await openExternalLink(updater.releasesPage.toString());
-                  } catch (_) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Could not open GitHub Releases.'),
-                        ),
-                      );
-                    }
-                  }
-                },
-                label: const Text('GitHub Releases'),
+        PreferenceCard(
+          child: Wrap(
+            key: const ValueKey('update-settings-actions'),
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                onPressed:
+                    updater.checking ||
+                        updater.downloading ||
+                        updater.installing
+                    ? null
+                    : updater.check,
+                label: Text(updater.checking ? 'Checking…' : 'Check now'),
               ),
-            if (updater.available case final release?)
-              TextButton(
-                onPressed: () => _showUpdateChanges(context, updater, release),
-                child: const Text('What changed'),
-              ),
-            if (updater.available != null || updater.downloaded != null)
-              LayoutBuilder(
-                builder: (context, constraints) => SizedBox(
-                  width: constraints.maxWidth < 480
-                      ? constraints.maxWidth
-                      : null,
-                  child: updater.downloaded != null
-                      ? FilledButton(
-                          onPressed: updater.installing || updater.checking
-                              ? null
-                              : () => confirmUpdate(context, updater),
-                          child: Text(updater.installLabel),
-                        )
-                      : FilledButton.tonal(
-                          onPressed: updater.downloading || updater.checking
-                              ? null
-                              : updater.download,
-                          child: Text(
-                            updater.downloading
-                                ? 'Downloading…'
-                                : 'Download ${updater.available!.version}',
+              if (updater.error != null)
+                TextButton.icon(
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  onPressed: () async {
+                    try {
+                      await openExternalLink(updater.releasesPage.toString());
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Could not open GitHub Releases.'),
                           ),
-                        ),
+                        );
+                      }
+                    }
+                  },
+                  label: const Text('GitHub Releases'),
                 ),
-              ),
-          ],
+              if (updater.available case final release?)
+                TextButton(
+                  onPressed: () =>
+                      _showUpdateChanges(context, updater, release),
+                  child: const Text('What changed'),
+                ),
+              if (updater.available != null || updater.downloaded != null)
+                LayoutBuilder(
+                  builder: (context, constraints) => SizedBox(
+                    width: constraints.maxWidth < 480
+                        ? constraints.maxWidth
+                        : null,
+                    child: updater.downloaded != null
+                        ? FilledButton(
+                            onPressed: updater.installing || updater.checking
+                                ? null
+                                : () => confirmUpdate(context, updater),
+                            child: Text(updater.installLabel),
+                          )
+                        : FilledButton.tonal(
+                            onPressed: updater.downloading || updater.checking
+                                ? null
+                                : updater.download,
+                            child: Text(
+                              updater.downloading
+                                  ? 'Downloading…'
+                                  : 'Download ${updater.available!.version}',
+                            ),
+                          ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     ),
