@@ -399,7 +399,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Settings').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Lyrics & artwork'));
+      await tester.tap(find.text('Lyrics management'));
       await tester.pumpAndSettle();
       final direction = find.text('Direction');
       await tester.ensureVisible(direction);
