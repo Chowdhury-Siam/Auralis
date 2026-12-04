@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'app_navigation.dart';
 import 'app_popups.dart';
 import 'app_theme.dart';
+import 'discovery_widgets.dart';
 import 'models.dart';
 import 'media_item_sheet.dart';
 import 'offline_media.dart';
@@ -76,7 +77,7 @@ class VideoRuntimeLabel extends StatelessWidget {
 }
 
 void _message(BuildContext context, String text) =>
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    showAuralisNotice(context, text);
 
 Future<bool> _confirm(
   BuildContext context,
