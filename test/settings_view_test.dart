@@ -7,9 +7,11 @@ import 'package:auralis/player.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/preference_widgets.dart';
 import 'package:auralis/settings_view.dart';
+import 'package:auralis/settings_licenses.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:auralis/updater.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -114,7 +116,8 @@ void main() {
     await tester.tap(find.byTooltip('Back to Settings'));
     await tester.pumpAndSettle();
     for (final section in SettingsSection.values.where(
-      (section) => section != SettingsSection.video && section != SettingsSection.cache,
+      (section) =>
+          section != SettingsSection.video && section != SettingsSection.cache,
     )) {
       await tester.ensureVisible(
         find.byKey(ValueKey('settings-${section.name}')),
@@ -269,7 +272,7 @@ void main() {
               )
               .dx,
         );
-        if (size.width == 390) {
+        Future<void> capture(String name) async {
           await tester.runAsync(() async {
             final render =
                 boundary.currentContext!.findRenderObject()!
@@ -278,11 +281,13 @@ void main() {
             final bytes = await image.toByteData(
               format: ui.ImageByteFormat.png,
             );
-            await File('docs/screenshots/settings-directory-390.png')
+            await File('docs/screenshots/$name.png')
                 .writeAsBytes(bytes!.buffer.asUint8List());
             image.dispose();
           });
         }
+
+        if (size.width == 390) await capture('settings-directory-390');
         expect(find.text('Lyrics & artwork'), findsOneWidget);
         expect(find.text('Data & sync'), findsOneWidget);
         if (!compact) {
@@ -300,6 +305,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Lyrics & translation'), findsOneWidget);
         expect(find.text('Find lyrics automatically'), findsOneWidget);
+        if (size.width == 390) await capture('lyrics-settings-390');
         expect(find.text('Preload artwork'), findsNothing);
         expect(find.byType(ErrorWidget), findsNothing);
         if (size.width == 320) {
@@ -372,4 +378,41 @@ void main() {
       },
     );
   }
+
+  testWidgets('settings licenses open details and adapt to a resized window', (
+    tester,
+  ) async {
+    LicenseRegistry.addLicense(() async* {
+      yield const LicenseEntryWithLineBreaks([
+        'Auralis license fixture',
+      ], 'Sample license text for the Settings route.');
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsLicenses(version: '0.1.350')),
+    );
+    final tile = find.widgetWithText(ListTile, 'Auralis license fixture');
+    final text = find.text('Sample license text for the Settings route.');
+    await pumpUntil(
+      tester,
+      () => tile.evaluate().isNotEmpty,
+      reason: 'The settings license directory did not finish loading.',
+    );
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(text.hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(tile.hitTestable(), findsOneWidget);
+
+    tester.view.physicalSize = const Size(1280, 720);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(text).dx, greaterThan(tester.getCenter(tile).dx));
+    expect(tester.takeException(), isNull);
+  });
 }
