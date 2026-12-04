@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:auralis/data_backup.dart';
+import 'package:auralis/deepl_api.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/sync/controller.dart';
@@ -69,6 +70,7 @@ class AccountClient extends Fake implements HttpClient {
   final Future<HttpClientRequest> Function()? openLive;
   bool owner = false, ownerCreated = true;
   Map<String, dynamic>? deployment;
+  String? credentialFingerprint;
   Response Function(AccountRequest, Map<String, dynamic>)? syncReply;
   @override
   Duration? connectionTimeout;
@@ -143,6 +145,13 @@ class AccountClient extends Fake implements HttpClient {
         'deployment': deployment,
         'version': currentSyncWorkerVersion,
       });
+    }
+    if (r.uri.path == '/v1/account/sync-key') {
+      final fingerprint = data['fingerprint'] as String;
+      credentialFingerprint ??= fingerprint;
+      return fingerprint == credentialFingerprint
+          ? response({'ok': true})
+          : response({'error': 'Wrong credential sync code'}, 400);
     }
     if (r.uri.path == '/v1/auth/logout') return response({'ok': true});
     if (r.uri.path == '/v1/sync') {
@@ -319,7 +328,10 @@ void main() {
       final cloud = SyncDocument({});
       final revisions = <String, int>{};
       var revision = 0;
-      var paginated = false, unavailable = false, watchingSupported = false;
+      var paginated = false,
+          unavailable = false,
+          watchingSupported = false,
+          portableSupported = false;
       final client = AccountClient()
         ..syncReply = (request, data) {
           expect(
@@ -356,6 +368,7 @@ void main() {
             utf8.encode(
               jsonEncode({
                 'cursor': cursor,
+                if (portableSupported) 'portableV1': true,
                 'more': cursor < revision,
                 if (watchingSupported) VideoWatchingStats.key: true,
                 'records': {
@@ -472,6 +485,12 @@ void main() {
           expect(desktop.listening.toJson(), phone.listening.toJson());
           expect(a.document.dirty, isEmpty);
           expect(b.document.dirty, isEmpty);
+          portableSupported = true;
+          desktop.navigationRadius = 18;
+          await desktop.save();
+          await a.flush();
+          await b.flush();
+          expect(phone.navigationRadius, 18);
           final total = desktop.listening.milliseconds;
           final plays = desktop.listening.plays;
           desktop.favoriteIds.add('desktop-pending');
@@ -537,6 +556,107 @@ void main() {
     key: 'd' * 64,
     automatic: false,
   ).toJson();
+
+  test(
+    'two signed-in devices share and delete ten encrypted DeepL keys',
+    () async {
+      final cloud = SyncDocument({'device': 'c' * 32});
+      final revisions = <String, int>{};
+      var revision = 0;
+      final client = AccountClient()
+        ..syncReply = (_, request) {
+          final ops = request['ops'] as Map<String, dynamic>;
+          for (final entry in ops.entries) {
+            final before = jsonEncode(cloud.records[entry.key]);
+            cloud.merge({entry.key: entry.value});
+            if (before != jsonEncode(cloud.records[entry.key])) {
+              revisions[entry.key] = ++revision;
+            }
+          }
+          return Response(
+            utf8.encode(
+              jsonEncode({
+                'cursor': revision,
+                'more': false,
+                'portableV1': true,
+                'records': {
+                  for (final entry in revisions.entries)
+                    if (entry.value > (request['cursor'] as int))
+                      entry.key: cloud.records[entry.key],
+                },
+              }),
+            ),
+          );
+        };
+      final keyVault = AccountVault()
+        ..data = {
+          'selected': 'label-0',
+          'keys': [
+            for (var n = 0; n < 10; n++)
+              {
+                'id': 'label-$n',
+                'label': 'DeepL key $n',
+                'secret': 'local-test-api-key-$n:fx',
+                'deviceCharacters': n + 10,
+                'counts': {'requests': n + 1},
+              },
+          ],
+        };
+      final aKeys = DeepLApi(keyVault), bKeys = DeepLApi(AccountVault());
+      await HttpOverrides.runZoned(() async {
+        var paused = true;
+        SyncController device(DeepLApi api) => SyncController(
+          AccountSettings(),
+          AccountVault(),
+          onApplied: () {},
+          paused: () => paused,
+          deepL: api,
+        );
+        final a = device(aKeys), b = device(bKeys);
+        try {
+          for (final sync in [a, b]) {
+            await sync.signIn('https://sync.example', 'alice', 'test-password');
+          }
+          paused = false;
+          await a.flush();
+          await b.flush();
+          final code = await a.linkCredentials();
+          await b.flush();
+          expect(bKeys.keys, isEmpty);
+          await b.linkCredentials(code: code);
+          expect(bKeys.keys, hasLength(10));
+          expect(
+            bKeys.keys
+                .firstWhere((key) => key.label == 'DeepL key 0')
+                .deviceCharacters,
+            10,
+          );
+          expect(
+            jsonEncode(cloud.records),
+            isNot(contains('local-test-api-key')),
+          );
+          expect(jsonEncode(cloud.records), isNot(contains(code)));
+          final removed = bKeys.keys.firstWhere(
+            (key) => key.label == 'DeepL key 0',
+          );
+          await bKeys.remove(removed.id);
+          await b.flush();
+          await a.flush();
+          expect(aKeys.keys, hasLength(9));
+          expect(
+            aKeys.keys.map((key) => key.label),
+            isNot(contains('DeepL key 0')),
+          );
+        } finally {
+          paused = true;
+          await a.close();
+          await b.close();
+        }
+      }, createHttpClient: (_) => client);
+      aKeys.dispose();
+      bKeys.dispose();
+    },
+  );
 
   test(
     'sync reports a Worker page that claims more without advancing its cursor',
