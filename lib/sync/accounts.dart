@@ -10,6 +10,7 @@ const _sharedFields = [
   'listening',
   'librarySort',
   'repeatMode',
+  ...PortableData.preferences,
 ];
 
 class SyncAccount {
@@ -155,6 +156,7 @@ extension AccountSync on SyncController {
               ? Map<String, dynamic>.from(active['snapshot'] as Map)
               : _emptyLibrary(),
         );
+        _restorePortableMedia(active['portableMedia']);
         settings.syncState = active['state'] is Map
             ? detached(Map<String, dynamic>.from(active['state'] as Map))
             : {'scope': expected};
@@ -181,6 +183,7 @@ extension AccountSync on SyncController {
   String _scope(SyncAccount user) =>
       sha256.convert(utf8.encode('${user.url}:${user.id}')).toString();
   Map<String, dynamic> _emptyLibrary() => {
+    ...AppSettings(settings.file).toJson(),
     'favoriteIds': <String>[],
     'playlists': <String, dynamic>{},
     'recentIds': <String>[],
@@ -207,11 +210,23 @@ extension AccountSync on SyncController {
     settings.applyJson(data);
   }
 
+  void _restorePortableMedia(Object? source) {
+    settings.portableMedia.clear();
+    if (source is! Map<String, dynamic>) return;
+    final copy = detached(source);
+    for (final entry in copy.entries) {
+      if (entry.value is Map<String, dynamic>) {
+        settings.portableMedia[entry.key] = entry.value as Map<String, dynamic>;
+      }
+    }
+  }
+
   void _stashCurrent() {
     if (_account == null) return;
     document.capture(settings.toJson());
     _account!.data['snapshot'] = detached(settings.toJson());
     _account!.data['state'] = detached(settings.syncState);
+    _account!.data['portableMedia'] = detached(settings.portableMedia);
   }
 
   Future<void> _pauseAccount() async {
@@ -279,7 +294,8 @@ extension AccountSync on SyncController {
         oldOwner = _localOwner,
         oldLegacy = _legacy,
         before = detached(settings.toJson()),
-        oldState = detached(settings.syncState);
+        oldState = detached(settings.syncState),
+        oldPortableMedia = detached(settings.portableMedia);
     final user = SyncAccount(incoming),
         previous = _profiles
             .where((p) => SyncAccount(p).identity == user.identity)
@@ -301,6 +317,7 @@ extension AccountSync on SyncController {
               ? Map<String, dynamic>.from(target['snapshot'] as Map)
               : _emptyLibrary(),
         );
+        _restorePortableMedia(target['portableMedia']);
         settings.syncState = target['state'] is Map
             ? detached(Map<String, dynamic>.from(target['state'] as Map))
             : <String, dynamic>{};
@@ -312,11 +329,15 @@ extension AccountSync on SyncController {
       _profiles.add(target);
       if (_legacy?['url'] == user.url) _legacy = null;
       if (settings.syncState['scope'] != _scope(user)) {
-        settings.syncState = {'scope': _scope(user)};
+        settings.syncState = {
+          'scope': _scope(user),
+          if (!initialMerge) 'skipOfflineMigration': true,
+        };
         document.capture(settings.toJson());
       }
       target['snapshot'] = detached(settings.toJson());
       target['state'] = detached(settings.syncState);
+      target['portableMedia'] = detached(settings.portableMedia);
       // Commit the protected journal first so interrupted settings writes can recover safely.
       await _saveAccounts();
       await settings.save();
@@ -330,6 +351,7 @@ extension AccountSync on SyncController {
       _account = null;
       _applyLibrary(before);
       settings.syncState = oldState;
+      _restorePortableMedia(oldPortableMedia);
       _localOwner = oldOwner;
       _legacy = oldLegacy;
       _profiles.remove(target);
@@ -478,6 +500,8 @@ extension AccountSync on SyncController {
       _account = null;
       _legacy = null;
       if (!keepLocal) {
+        settings.portableMedia.clear();
+        settings.videoPlayback.watchingDays.clear();
         _applyLibrary(_emptyLibrary());
         _localOwner = null;
       }
@@ -572,6 +596,8 @@ extension AccountSync on SyncController {
         rethrow;
       }
       _profiles.removeWhere((p) => SyncAccount(p).identity == identity);
+      settings.portableMedia.clear();
+      settings.videoPlayback.watchingDays.clear();
       _account = null;
       _localOwner = null;
       _applyLibrary(_emptyLibrary());
