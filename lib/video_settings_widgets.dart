@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
+import 'preference_widgets.dart';
 
 class VideoSettingsDialog extends StatelessWidget {
   const VideoSettingsDialog({
@@ -35,24 +36,6 @@ class VideoSettingsDialog extends StatelessWidget {
   );
 }
 
-class VideoSettingsIcon extends StatelessWidget {
-  const VideoSettingsIcon({super.key, required this.icon});
-  final IconData icon;
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      width: 44,
-      height: 44,
-      decoration: BoxDecoration(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(15),
-      ),
-      child: Icon(icon, size: 23, color: colors.onPrimaryContainer),
-    );
-  }
-}
-
 class VideoSettingsGroup extends StatelessWidget {
   const VideoSettingsGroup({
     super.key,
@@ -65,44 +48,12 @@ class VideoSettingsGroup extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Material(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              if (description != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  description!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              ...children,
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      PreferenceSection(title: title, description: description),
+      ...children,
+    ],
+  );
 }
