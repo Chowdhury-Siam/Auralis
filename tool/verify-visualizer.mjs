@@ -42,6 +42,7 @@ class Analyzer {
   constructor(_, options) {
     this.options = options;
     this._analyzer = [{}, {}];
+    this._bars = [{peak:[0,0],hold:[0,0],alpha:[0,0],value:[0,0]}];
     Analyzer.current = this;
   }
   registerGradient(name, options) { registered.set(name, options); }
@@ -156,6 +157,21 @@ api.feed(Buffer.alloc(1024,128).toString('base64'),44100);
 Analyzer.current._analyzer[0].getFloatFrequencyData(bins);
 assert(bins[peak]<attack && bins[peak]>-100,'Release must decay rather than flicker to silence');
 assert(Analyzer.current.running);
+const marker=Analyzer.current._bars[0];
+marker.peak[0]=.9;
+marker.hold[0]=30;
+advance(250);
+const sampleRate=48000, newFrequency=2200;
+const moved=new Float32Array(2048).map((_,i)=>
+  .35*Math.sin(2*Math.PI*newFrequency*i/sampleRate));
+api.feed(Buffer.from(moved.buffer).toString('base64'),sampleRate,{format:'float32le'});
+Analyzer.current._analyzer[0].getFloatFrequencyData(bins);
+const movedPeak=bins.indexOf(Math.max(...bins));
+assert(Math.abs(movedPeak*44100/1024-newFrequency)<45,
+  'A 48 kHz source must land in the correct labelled Spectrum band');
+assert(bins[peak]<-60 && marker.peak[0]===0 && marker.hold[0]===0,
+  'Data after a capture gap must drop old bins and peak markers');
+
 api.configure({mode:'spectrum',spectrum:'radial',palette:'classic',active:true});
 assert(Analyzer.current.options.radial);
 assert.equal(Analyzer.current.options.gradient,'classic');
