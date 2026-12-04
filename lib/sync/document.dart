@@ -1,14 +1,19 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
+
 import '../listening.dart';
 import '../models.dart';
 import '../video_playback_data.dart';
+import 'portable.dart';
+
+String _portableDigest(String value) => sha256.convert(utf8.encode(value)).toString();
 
 String newSyncKey() => List.generate(32, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 Map<String, dynamic> detached(Map<String, dynamic> data) => jsonDecode(jsonEncode(data)) as Map<String, dynamic>;
 
-/// Durable field operations and tombstones; playback and credentials are excluded.
+/// Durable field operations and tombstones.
 class SyncDocument {
   SyncDocument(this.state) {
     state.putIfAbsent('device', () => newSyncKey().substring(0, 32));
@@ -44,6 +49,10 @@ class SyncDocument {
     }
     final value = record['value'];
     switch (parts[0]) {
+      case 'portable':
+        if (parts.length != 3 || !PortableData.valid(parts[1] as String, parts[2] as String, value)) {
+          throw const FormatException('Invalid portable record.');
+        }
       case 'favorite' || 'playlist':
         if (parts.length != 2 || (value != true && value != null) || (parts[0] == 'playlist' && (parts[1] as String).length > 60)) throw const FormatException('Invalid collection.');
       case 'entry':
@@ -85,18 +94,64 @@ class SyncDocument {
         }
       default: throw const FormatException('Unsupported sync field.');
     }
-    if (jsonEncode(record).length > 16000) throw const FormatException('Sync record too large.');
+    if (utf8.encode(jsonEncode(record)).length > 16000) throw const FormatException('Sync record too large.');
   }
 
-  void _put(List<String> parts, dynamic value, bool seed) {
+  void put(List<String> parts, dynamic value, {bool seed = false}) {
     final k = key(parts);
-    if (jsonEncode((records[k] as Map?)?['value']) == jsonEncode(value)) return;
-    final clock = seed ? 0 : (state['clock'] as int) + 1;
+    final encoded = jsonEncode(value);
+    if (jsonEncode((records[k] as Map?)?['value']) == encoded) return;
+    final clock = seed ? 0 : max((state['clock'] as int) + 1, DateTime.now().millisecondsSinceEpoch);
     state['clock'] = max(state['clock'] as int, clock);
-    final record = <String, dynamic>{'clock': clock, 'device': device, 'value': value};
+    final record = <String, dynamic>{'clock': clock, 'device': device, 'value': jsonDecode(encoded)};
     validate(k, record);
     records[k] = record;
     dirty.add(k);
+  }
+
+  void _put(List<String> parts, dynamic value, bool seed) =>
+      put(parts, value, seed: seed);
+
+  void capturePortable(Iterable<(String, String, Object?)> fields, {
+    bool observeOnly = false,
+  }) {
+    final previous = state['portableObserved'] as Map? ?? const {};
+    final current = <String, String>{};
+    for (final (domain, id, value) in fields) {
+      final parts = ['portable', domain, id];
+      final field = key(parts);
+      if (domain == 'contentPart' && previous[field] is String &&
+          (records[field] as Map?)?['value'] == value) {
+        current[field] = previous[field] as String;
+        continue;
+      }
+      final encoded = jsonEncode(value);
+      // Skip a selectively unsupported item without blocking all writes.
+      if (utf8.encode(encoded).length > 15000) continue;
+      final digest = encoded.length <= 128
+          ? encoded : _portableDigest(encoded);
+      current[field] = digest;
+      if (!observeOnly && previous[field] != digest && PortableData.valid(domain, id, value)) {
+        put(parts, value, seed: !state.containsKey('portableObserved'));
+      }
+    }
+    if (!observeOnly) {
+      for (final field in previous.keys.cast<String>()) {
+        if (!current.containsKey(field)) {
+          put((jsonDecode(field) as List).cast<String>(), null);
+        }
+      }
+    }
+    state['portableObserved'] = current;
+    state['dirty'] = dirty.toList();
+  }
+
+  Iterable<(String, String, Object?)> portable(Iterable<String> keys) sync* {
+    for (final key in keys) {
+      if (!key.startsWith('["portable",')) continue;
+      final parts = jsonDecode(key) as List;
+      yield (parts[1] as String, parts[2] as String, (records[key] as Map?)?['value']);
+    }
   }
 
   void capture(Map<String, dynamic> snapshot) {
@@ -106,8 +161,10 @@ class SyncDocument {
     for (final field in ['favoriteIds','recentIds']) {
       final before = (old[field] as List? ?? []).cast<String>();
       final after = (snapshot[field] as List).cast<String>();
-      for (final id in {...before, ...after}) {
-        final a = after.indexOf(id), b = before.indexOf(id);
+      final beforeRanks = {for (final (rank, id) in before.indexed) id: rank};
+      final afterRanks = {for (final (rank, id) in after.indexed) id: rank};
+      for (final id in {...beforeRanks.keys, ...afterRanks.keys}) {
+        final a = afterRanks[id] ?? -1, b = beforeRanks[id] ?? -1;
         if (seed || a != b) {
           _put([field == 'favoriteIds' ? 'favorite' : 'recent', id], a < 0 ? null : field == 'favoriteIds' ? true : DateTime.now().millisecondsSinceEpoch - a, seed);
         }
@@ -119,9 +176,11 @@ class SyncDocument {
       if (seed || beforeLists.containsKey(name) != afterLists.containsKey(name)) _put(['playlist', name], afterLists.containsKey(name) ? true : null, seed);
       final before = (beforeLists[name] as List? ?? []).cast<String>();
       final after = (afterLists[name] as List? ?? []).cast<String>();
-      for (final id in {...before, ...after}) {
-        final a = after.indexOf(id);
-        if (seed || a != before.indexOf(id)) _put(['entry', name, id], a < 0 ? null : a, seed);
+      final beforeRanks = {for (final (rank, id) in before.indexed) id: rank};
+      final afterRanks = {for (final (rank, id) in after.indexed) id: rank};
+      for (final id in {...beforeRanks.keys, ...afterRanks.keys}) {
+        final index = afterRanks[id];
+        if (seed || index != beforeRanks[id]) _put(['entry', name, id], index, seed);
       }
     }
     Map<String, String> channels(Map data) => {for (final c in data['selectedChannels'] as List? ?? []) '${c['id']}': c['title'] as String};
@@ -228,9 +287,14 @@ class SyncDocument {
     for (final entry in incoming.entries) {
       final next = Map<String, dynamic>.from(entry.value as Map);
       final old = records[entry.key] as Map?;
+      final supersedesSeed = old?['clock'] == 0 && next['device'] != device &&
+          dirty.contains(entry.key) && entry.key.startsWith('["portable",');
+      if (supersedesSeed) dirty.remove(entry.key);
       final kind = (jsonDecode(entry.key) as List).first;
-      var result = old == null || compare(next, old) > 0 ? next : Map<String, dynamic>.from(old);
-      if (old != null && (kind == 'stats' || kind == 'day' || kind == 'videoStats')) {
+      var result = old == null || supersedesSeed || compare(next, old) > 0 ? next : Map<String, dynamic>.from(old);
+      if (old != null && (kind == 'stats' || kind == 'day' || kind == 'videoStats' ||
+          entry.key.startsWith('["portable","watchingDay",')) &&
+          old['value'] is Map && next['value'] is Map) {
         result = {...result, 'value': {...result['value'] as Map,
           for (final field in ['milliseconds','plays']) field: max((old['value'] as Map)[field] as int, (next['value'] as Map)[field] as int)}};
       }
