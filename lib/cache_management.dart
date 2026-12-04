@@ -265,22 +265,25 @@ class _CacheManagementState extends State<CacheManagement> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ListTile(
-                leading: PreferenceIcon(
-                  widget.video
-                      ? Icons.movie_outlined
-                      : Icons.music_note_rounded,
-                ),
-                title: Text('${_size(_total(_entries))} used'),
-                trailing: IconButton(
-                  tooltip: 'Refresh cache',
-                  icon: const Icon(Icons.refresh_rounded),
-                  onPressed: _busy
-                      ? null
-                      : () {
-                          setState(() => _busy = true);
-                          unawaited(_reload());
-                        },
+              PreferenceCard(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  leading: PreferenceIcon(
+                    widget.video
+                        ? Icons.movie_outlined
+                        : Icons.music_note_rounded,
+                  ),
+                  title: Text('${_size(_total(_entries))} used'),
+                  trailing: IconButton(
+                    tooltip: 'Refresh cache',
+                    icon: const Icon(Icons.refresh_rounded),
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            setState(() => _busy = true);
+                            unawaited(_reload());
+                          },
+                  ),
                 ),
               ),
               if (_busy) const LinearProgressIndicator(),
@@ -293,8 +296,8 @@ class _CacheManagementState extends State<CacheManagement> {
                   child: Text(message, style: theme.textTheme.bodySmall),
                 ),
               if (_entries.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
+                PreferenceCard(
+                  padding: const EdgeInsets.all(6),
                   child: TextField(
                     contextMenuBuilder: auralisTextContextMenu,
                     decoration: const InputDecoration(
@@ -336,25 +339,32 @@ class _CacheManagementState extends State<CacheManagement> {
         }
         final row = rows[index - 1];
         if (row is CacheEntry) {
-          return CheckboxListTile(
-            key: ValueKey(row.id),
-            dense: true,
-            contentPadding: const EdgeInsetsDirectional.only(start: 20, end: 8),
-            value: _selected.contains(row.id),
-            onChanged: _busy || row.inUse
-                ? null
-                : (checked) => _select([row], checked == true),
-            title: Text(
-              row.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              [
-                _size(row.bytes),
-                if (row.detail case final String value when value.isNotEmpty)
-                  value,
-              ].join(' · '),
+          return PreferenceCard(
+            padding: EdgeInsets.zero,
+            selected: _selected.contains(row.id),
+            child: CheckboxListTile(
+              key: ValueKey(row.id),
+              dense: true,
+              contentPadding: const EdgeInsetsDirectional.only(
+                start: 20,
+                end: 8,
+              ),
+              value: _selected.contains(row.id),
+              onChanged: _busy || row.inUse
+                  ? null
+                  : (checked) => _select([row], checked == true),
+              title: Text(
+                row.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                [
+                  _size(row.bytes),
+                  if (row.detail case final String value when value.isNotEmpty)
+                    value,
+                ].join(' · '),
+              ),
             ),
           );
         }
@@ -365,34 +375,38 @@ class _CacheManagementState extends State<CacheManagement> {
             .length;
         final checked = count > 0 && count == selectable.length;
         final expanded = _expanded.contains(category) || _query.isNotEmpty;
-        return ListTile(
-          key: ValueKey(category),
-          leading: Checkbox(
-            value: count == 0
-                ? false
-                : checked
-                ? true
-                : null,
-            tristate: true,
-            semanticLabel: 'Select ${category.label}',
-            onChanged: _busy || selectable.isEmpty
+        return PreferenceCard(
+          padding: EdgeInsets.zero,
+          selected: checked,
+          child: ListTile(
+            key: ValueKey(category),
+            leading: Checkbox(
+              value: count == 0
+                  ? false
+                  : checked
+                  ? true
+                  : null,
+              tristate: true,
+              semanticLabel: 'Select ${category.label}',
+              onChanged: _busy || selectable.isEmpty
+                  ? null
+                  : (_) => _select(selectable, !checked),
+            ),
+            title: Text(category.label),
+            subtitle: Text('${items.length} · ${_size(_total(items))}'),
+            trailing: Icon(
+              items.isEmpty
+                  ? category.icon
+                  : expanded
+                  ? Icons.expand_less
+                  : Icons.expand_more,
+            ),
+            onTap: items.isEmpty || _query.isNotEmpty
                 ? null
-                : (_) => _select(selectable, !checked),
+                : () => setState(() {
+                    if (!_expanded.add(category)) _expanded.remove(category);
+                  }),
           ),
-          title: Text(category.label),
-          subtitle: Text('${items.length} · ${_size(_total(items))}'),
-          trailing: Icon(
-            items.isEmpty
-                ? category.icon
-                : expanded
-                ? Icons.expand_less
-                : Icons.expand_more,
-          ),
-          onTap: items.isEmpty || _query.isNotEmpty
-              ? null
-              : () => setState(() {
-                  if (!_expanded.add(category)) _expanded.remove(category);
-                }),
         );
       },
     );
