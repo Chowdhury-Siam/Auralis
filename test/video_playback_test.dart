@@ -12,7 +12,8 @@ import 'package:auralis/video_files.dart';
 import 'package:auralis/video_playback.dart';
 import 'package:auralis/video_playback_data.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kDoubleTapTimeout;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -308,6 +309,61 @@ class _VideoController implements VideoController {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+Future<String?> _unidentifiedVideo(Uri _) async => null;
+
+Future<void> _drainVideoWork(WidgetTester tester, Future<void> work) async {
+  var finished = false;
+  (Object, StackTrace)? failure;
+  final observed = work.then<void>(
+    (_) => finished = true,
+    onError: (Object error, StackTrace stack) {
+      failure = (error, stack);
+      finished = true;
+    },
+  );
+  // Release spans the texture-detach frame and work scheduled by the fixture
+  // setup in runAsync. Drain both before the test binding shuts down.
+  for (var frame = 0; frame < 30 && !finished; frame++) {
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    tester.binding.scheduleFrame();
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(finished, isTrue, reason: 'Video cleanup did not complete.');
+  await observed;
+  if (failure case (final error, final stack)) {
+    Error.throwWithStackTrace(error, stack);
+  }
+}
+
+Future<void> _closePlayback(
+  WidgetTester tester,
+  PlayerController music,
+  TelegramStreamProxy proxy,
+  TelegramService telegram,
+) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  try {
+    await _drainVideoWork(tester, music.shutdown());
+  } finally {
+    await _drainVideoWork(tester, proxy.close());
+    await _drainVideoWork(tester, telegram.shutdown());
+  }
+}
+
+class _DelayedMusicResume extends FakeAudio {
+  final resuming = Completer<void>();
+  final allowResume = Completer<void>();
+
+  @override
+  Future<void> setPlaying(bool value, {bool keepFocus = false}) async {
+    if (value && !resuming.isCompleted) {
+      resuming.complete();
+      await allowResume.future;
+    }
+    await super.setPlaying(value, keepFocus: keepFocus);
+  }
+}
+
 class _SkipVideoFixture {
   _SkipVideoFixture({Directory? telegramDirectory})
     : telegram = TelegramService(
@@ -341,6 +397,7 @@ class _SkipVideoFixture {
     int? browsingChannelId,
     List<Track>? libraryOrder,
     bool settle = true,
+    Future<String?> Function(Uri) identifyLocalMedia = _unidentifiedVideo,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
@@ -362,6 +419,7 @@ class _SkipVideoFixture {
           proxy: proxy,
           onOpened: (_) {},
           createController: () => controller,
+          identifyLocalMedia: identifyLocalMedia,
           watchElapsed: watchElapsed,
           selectionRevision: selectionRevision,
           browsingChannelId: browsingChannelId,
@@ -377,17 +435,7 @@ class _SkipVideoFixture {
   }
 
   Future<void> close(WidgetTester tester) async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    var finished = false;
-    unawaited(music.shutdown().then((_) => finished = true));
-    for (var frame = 0; frame < 30 && !finished; frame++) {
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      tester.binding.scheduleFrame();
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    expect(finished, isTrue);
-    await proxy.close();
-    await telegram.shutdown();
+    await _closePlayback(tester, music, proxy, telegram);
     direction.dispose();
   }
 }
@@ -396,7 +444,9 @@ Future<void> _tapVideoSurface(WidgetTester tester) async {
   final surface = tester.getRect(
     find.byKey(const ValueKey('video-gesture-surface')),
   );
-  await tester.tapAt(Offset(surface.center.dx, surface.top + surface.height / 4));
+  await tester.tapAt(
+    Offset(surface.center.dx, surface.top + surface.height / 4),
+  );
   await tester.pump(kDoubleTapTimeout);
   await tester.pumpAndSettle();
 }
@@ -413,31 +463,129 @@ void _expectVideoControls(Matcher matcher) {
 }
 
 void main() {
-  for (final autoplay in [true, false]) {
-    testWidgets('a newly opened video waits for a tap with autoplay=$autoplay', (
+  testWidgets('a local identity sets the shared resume point before opening', (
+    tester,
+  ) async {
+    final fixture = _SkipVideoFixture();
+    final identity = Completer<String?>();
+    final fingerprint = 'a' * 64;
+    const position = Duration(seconds: 29, milliseconds: 125);
+    fixture.settings.portableMedia['localVideo'] = {
+      '$fingerprint:position': position.inMilliseconds,
+    };
+    try {
+      await fixture.mount(
+        tester,
+        settle: false,
+        identifyLocalMedia: (uri) {
+          expect(uri, fixture.source.uri);
+          return identity.future;
+        },
+      );
+      expect(find.bySemanticsLabel('Opening video'), findsOneWidget);
+      expect(fixture.native.opened, isEmpty);
+      identity.complete(fingerprint);
+      await tester.pumpAndSettle();
+      expect(fixture.native.opened.single.start, position);
+      expect(fixture.settings.localMediaLinks[fixture.source.id], fingerprint);
+    } finally {
+      await fixture.close(tester);
+    }
+  });
+
+  testWidgets('closing during source identification releases the player', (
+    tester,
+  ) async {
+    final fixture = _SkipVideoFixture();
+    final identity = Completer<String?>();
+    var started = false;
+    await fixture.mount(
       tester,
-    ) async {
-      final fixture = _SkipVideoFixture();
-      fixture.settings.videoPlayback.autoplay = autoplay;
-      fixture.settings.videoPlayback.gestureOptions.hideSeconds = 0;
-      try {
-        await fixture.mount(tester);
-        expect(fixture.native.state.playing, autoplay);
-        _expectVideoControls(findsNothing);
+      settle: false,
+      identifyLocalMedia: (_) {
+        started = true;
+        return identity.future;
+      },
+    );
+    expect(started, isTrue);
+    expect(find.bySemanticsLabel('Opening video'), findsOneWidget);
+    await fixture.close(tester);
+    expect(identity.isCompleted, isFalse);
+    identity.complete('b' * 64);
+    await tester.pump();
+    expect(fixture.native.opened, isEmpty);
+    expect(fixture.settings.localMediaLinks, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        await mouse.addPointer(location: const Offset(630, 200));
-        await mouse.moveTo(const Offset(640, 200));
-        await tester.pumpAndSettle();
-        _expectVideoControls(findsNothing);
-        await mouse.removePointer();
+  test(
+    'video replay waits for an in-flight music resume before taking audio',
+    () async {
+      final audio = _DelayedMusicResume();
+      final music = PlayerController(
+        audio,
+        _RecordingVideoProxy(),
+        MemorySettings(),
+      );
+      addTearDown(music.shutdown);
+      addTearDown(() {
+        if (!audio.allowResume.isCompleted) audio.allowResume.complete();
+      });
+      const song = Track(
+        id: 'song',
+        title: 'Song',
+        artist: '',
+        source: 'Music',
+        fileId: 1,
+        size: 100,
+      );
+      const position = Duration(seconds: 28);
+      await music.play(song);
+      await music.seek(position);
+      await music.pauseForVideo();
+      expect(audio.playing, isFalse);
+      final resume = music.finishVideo(() async {});
+      await audio.resuming.future;
+      final takeover = music.pauseForVideo();
+      audio.allowResume.complete();
+      await resume;
+      await takeover;
+      expect(music.videoOwnsAudio, isTrue);
+      expect(audio.playing, isFalse);
+      await music.finishVideo(() async {});
+      expect(audio.playing, isTrue);
+      expect(audio.position, position);
+    },
+  );
 
-        await _tapVideoSurface(tester);
-        _expectVideoControls(findsOneWidget);
-      } finally {
-        await fixture.close(tester);
-      }
-    });
+  for (final autoplay in [true, false]) {
+    testWidgets(
+      'a newly opened video waits for a tap with autoplay=$autoplay',
+      (tester) async {
+        final fixture = _SkipVideoFixture();
+        fixture.settings.videoPlayback.autoplay = autoplay;
+        fixture.settings.videoPlayback.gestureOptions.hideSeconds = 0;
+        try {
+          await fixture.mount(tester);
+          expect(fixture.native.state.playing, autoplay);
+          _expectVideoControls(findsNothing);
+
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: const Offset(630, 200));
+          await mouse.moveTo(const Offset(640, 200));
+          await tester.pumpAndSettle();
+          _expectVideoControls(findsNothing);
+          await mouse.removePointer();
+
+          await _tapVideoSurface(tester);
+          _expectVideoControls(findsOneWidget);
+        } finally {
+          await fixture.close(tester);
+        }
+      },
+    );
   }
 
   testWidgets('autoplay clears visible controls until the next tap', (
@@ -477,44 +625,47 @@ void main() {
       'a resumed episode shows its preview until startup with autoplay=$autoplay',
       (tester) async {
         final fixture = _SkipVideoFixture();
-        addTearDown(() => fixture.close(tester));
-        fixture.telegram.state = 'authorizationStateReady';
-        fixture.native.startOnOpen = false;
-        const position = Duration(seconds: 24);
-        final episode = VideoSource.telegram(
-          Track(
-            id: '-1001:1',
-            title: 'Episode',
-            artist: '',
-            source: 'Cinema',
-            fileId: 1,
-            size: 100,
-            coverPreview: base64Decode(
-              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8'
-              '/x8AAwMCAO+jKjAAAAAASUVORK5CYII=',
+        try {
+          fixture.telegram.state = 'authorizationStateReady';
+          fixture.native.startOnOpen = false;
+          const position = Duration(seconds: 24);
+          final episode = VideoSource.telegram(
+            Track(
+              id: '-1001:1',
+              title: 'Episode',
+              artist: '',
+              source: 'Cinema',
+              fileId: 1,
+              size: 100,
+              coverPreview: base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8'
+                '/x8AAwMCAO+jKjAAAAAASUVORK5CYII=',
+              ),
             ),
-          ),
-        );
-        fixture.settings.videoPlayback
-          ..autoplay = autoplay
-          ..remember(episode.id, position, const Duration(minutes: 2));
-        await fixture.mount(tester, videoSource: episode, settle: false);
+          );
+          fixture.settings.videoPlayback
+            ..autoplay = autoplay
+            ..remember(episode.id, position, const Duration(minutes: 2));
+          await fixture.mount(tester, videoSource: episode, settle: false);
 
-        final preview = find.byKey(const ValueKey('video-opening-preview'));
-        expect(fixture.native.opened.single.start, position);
-        expect(fixture.native.state.playing, autoplay);
-        expect(preview, findsOneWidget);
-        expect(
-          find.descendant(of: preview, matching: find.byType(Image)),
-          findsNothing,
-        );
-        await fixture.native.seek(position);
-        await tester.pump();
-        expect(preview, findsOneWidget);
+          final preview = find.byKey(const ValueKey('video-opening-preview'));
+          expect(fixture.native.opened.single.start, position);
+          expect(fixture.native.state.playing, autoplay);
+          expect(preview, findsOneWidget);
+          expect(
+            find.descendant(of: preview, matching: find.byType(Image)),
+            findsNothing,
+          );
+          await fixture.native.seek(position);
+          await tester.pump();
+          expect(preview, findsOneWidget);
 
-        fixture.native.startPlayback();
-        await tester.pumpAndSettle();
-        expect(preview, findsNothing);
+          fixture.native.startPlayback();
+          await tester.pumpAndSettle();
+          expect(preview, findsNothing);
+        } finally {
+          await fixture.close(tester);
+        }
       },
     );
   }
@@ -535,87 +686,94 @@ void main() {
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         fixture.settings.videoPlayback.gestureOptions.hideSeconds = 0;
-        addTearDown(() => fixture.close(tester));
-        await fixture.mount(tester);
-        tester.view.physicalSize = size;
-        await fixture.native.setVolume(50);
-        await tester.pumpAndSettle();
-        await _tapVideoSurface(tester);
-
-        final center = size.center(Offset.zero);
-        final transport = tester.getRect(find.byTooltip('Pause video'));
-        final initialVolume = fixture.native.state.volume;
-        Future<void> checkLevel({
-          required double x,
-          required IconData icon,
-          required bool meterOnRight,
-          required double Function() current,
-          required double initial,
-        }) async {
-          final gesture = await tester.startGesture(Offset(x, center.dy + 14));
-          await gesture.moveBy(const Offset(0, -25));
-          await gesture.moveBy(const Offset(0, -34));
-          await tester.pump();
-          final meter = find.byIcon(icon);
-          expect(meter, findsOneWidget);
-          expect(tester.getCenter(meter).dx > center.dx, meterOnRight);
-          final bar = find.byType(LinearProgressIndicator);
-          final firstValue = tester.widget<LinearProgressIndicator>(bar).value!;
-          expect(tester.getRect(bar).bottom, lessThan(transport.top));
-          expect(current(), greaterThan(initial));
-          await gesture.moveBy(const Offset(0, 64));
-          await tester.pump();
-          expect(
-            tester.widget<LinearProgressIndicator>(bar).value!,
-            lessThan(firstValue),
-          );
-          expect(current(), lessThan(initial));
-          await tester.pump(const Duration(milliseconds: 1100));
-          expect(meter, findsOneWidget);
-          await gesture.up();
-          await tester.pump(const Duration(milliseconds: 850));
+        try {
+          await fixture.mount(tester);
+          tester.view.physicalSize = size;
+          await fixture.native.setVolume(50);
           await tester.pumpAndSettle();
-          expect(meter, findsNothing);
-        }
+          await _tapVideoSurface(tester);
 
-        if (defaultTargetPlatform == TargetPlatform.android) {
+          final center = size.center(Offset.zero);
+          final transport = tester.getRect(find.byTooltip('Pause video'));
+          final initialVolume = fixture.native.state.volume;
+          Future<void> checkLevel({
+            required double x,
+            required IconData icon,
+            required bool meterOnRight,
+            required double Function() current,
+            required double initial,
+          }) async {
+            final gesture = await tester.startGesture(
+              Offset(x, center.dy + 14),
+            );
+            await gesture.moveBy(const Offset(0, -25));
+            await gesture.moveBy(const Offset(0, -34));
+            await tester.pump();
+            final meter = find.byIcon(icon);
+            expect(meter, findsOneWidget);
+            expect(tester.getCenter(meter).dx > center.dx, meterOnRight);
+            final bar = find.byType(LinearProgressIndicator);
+            final firstValue = tester
+                .widget<LinearProgressIndicator>(bar)
+                .value!;
+            expect(tester.getRect(bar).bottom, lessThan(transport.top));
+            expect(current(), greaterThan(initial));
+            await gesture.moveBy(const Offset(0, 64));
+            await tester.pump();
+            expect(
+              tester.widget<LinearProgressIndicator>(bar).value!,
+              lessThan(firstValue),
+            );
+            expect(current(), lessThan(initial));
+            await tester.pump(const Duration(milliseconds: 1100));
+            expect(meter, findsOneWidget);
+            await gesture.up();
+            await tester.pump(const Duration(milliseconds: 850));
+            await tester.pumpAndSettle();
+            expect(meter, findsNothing);
+          }
+
+          if (defaultTargetPlatform == TargetPlatform.android) {
+            await checkLevel(
+              x: 78,
+              icon: Icons.brightness_6_rounded,
+              meterOnRight: true,
+              current: () => brightnessChanges.last,
+              initial: .5,
+            );
+          } else {
+            await tester.dragFrom(
+              Offset(78, center.dy + 14),
+              const Offset(0, -60),
+            );
+            await tester.pumpAndSettle();
+            expect(brightnessChanges, isEmpty);
+            expect(find.byType(LinearProgressIndicator), findsNothing);
+          }
+          expect(fixture.native.state.volume, initialVolume);
+          final brightnessCount = brightnessChanges.length;
           await checkLevel(
-            x: 78,
-            icon: Icons.brightness_6_rounded,
-            meterOnRight: true,
-            current: () => brightnessChanges.last,
-            initial: .5,
+            x: size.width - 78,
+            icon: Icons.volume_up_rounded,
+            meterOnRight: false,
+            current: () => fixture.native.state.volume,
+            initial: initialVolume,
           );
-        } else {
-          await tester.dragFrom(
-            Offset(78, center.dy + 14),
-            const Offset(0, -60),
-          );
-          await tester.pumpAndSettle();
-          expect(brightnessChanges, isEmpty);
-          expect(find.byType(LinearProgressIndicator), findsNothing);
-        }
-        expect(fixture.native.state.volume, initialVolume);
-        final brightnessCount = brightnessChanges.length;
-        await checkLevel(
-          x: size.width - 78,
-          icon: Icons.volume_up_rounded,
-          meterOnRight: false,
-          current: () => fixture.native.state.volume,
-          initial: initialVolume,
-        );
-        expect(brightnessChanges, hasLength(brightnessCount));
-        expect(fixture.native.seeks, isEmpty);
+          expect(brightnessChanges, hasLength(brightnessCount));
+          expect(fixture.native.seeks, isEmpty);
 
-        final seek = await tester.startGesture(Offset(78, center.dy + 14));
-        await seek.moveBy(const Offset(30, 0));
-        await seek.moveBy(const Offset(55, 0));
-        await tester.pump();
-        expect(find.byType(LinearProgressIndicator), findsNothing);
-        await seek.up();
-        await tester.pumpAndSettle();
-        expect(fixture.native.seeks.last, greaterThan(Duration.zero));
-        expect(brightnessChanges, hasLength(brightnessCount));
+          final seek = await tester.startGesture(Offset(78, center.dy + 14));
+          await seek.moveBy(const Offset(30, 0));
+          await seek.moveBy(const Offset(55, 0));
+          await tester.pump();
+          expect(find.byType(LinearProgressIndicator), findsNothing);
+          await seek.up();
+          await tester.pumpAndSettle();
+          expect(fixture.native.seeks.last, greaterThan(Duration.zero));
+          expect(brightnessChanges, hasLength(brightnessCount));
+        } finally {
+          await fixture.close(tester);
+        }
       },
       variant: const TargetPlatformVariant({
         TargetPlatform.android,
@@ -632,27 +790,30 @@ void main() {
       'current-vo': 'gpu-next',
       'target-colorspace-hint': 'no',
     });
-    addTearDown(() => fixture.close(tester));
-    await fixture.mount(tester);
-    await _tapVideoSurface(tester);
+    try {
+      await fixture.mount(tester);
+      await _tapVideoSurface(tester);
 
-    await tester.tap(find.byTooltip('More player controls'));
-    await tester.pumpAndSettle();
-    final picture = find.text('Picture & display');
-    await tester.ensureVisible(picture);
-    await tester.tap(picture);
-    await tester.pumpAndSettle();
-    expect(find.text('Anime4K'), findsNothing);
-    expect(find.text('Ambient lighting'), findsOneWidget);
+      await tester.tap(find.byTooltip('More player controls'));
+      await tester.pumpAndSettle();
+      final picture = find.text('Picture & display');
+      await tester.ensureVisible(picture);
+      await tester.tap(picture);
+      await tester.pumpAndSettle();
+      expect(find.text('Anime4K'), findsNothing);
+      expect(find.text('Ambient lighting'), findsOneWidget);
 
-    final hdr = find.text('HDR processing');
-    await tester.ensureVisible(hdr);
-    await tester.tap(hdr);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Linear HDR'));
-    await tester.pumpAndSettle();
-    expect(fixture.settings.videoPlayback.hdrProfile, VideoHdrProfile.linear);
-    expect(fixture.native.properties['target-colorspace-hint'], 'yes');
+      final hdr = find.text('HDR processing');
+      await tester.ensureVisible(hdr);
+      await tester.tap(hdr);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Linear HDR'));
+      await tester.pumpAndSettle();
+      expect(fixture.settings.videoPlayback.hdrProfile, VideoHdrProfile.linear);
+      expect(fixture.native.properties['target-colorspace-hint'], 'yes');
+    } finally {
+      await fixture.close(tester);
+    }
   });
 
   test(
@@ -2151,8 +2312,6 @@ void main() {
       );
       final source = VideoSource.file(Uri.file('/movies/one.mp4'), 'One video');
       final opened = <VideoSource>[];
-      addTearDown(proxy.close);
-      addTearDown(telegram.shutdown);
       try {
         await tester.pumpWidget(
           MaterialApp(
@@ -2164,6 +2323,7 @@ void main() {
               proxy: proxy,
               onOpened: opened.add,
               createController: () => _VideoController(native),
+              identifyLocalMedia: _unidentifiedVideo,
             ),
           ),
         );
@@ -2188,15 +2348,7 @@ void main() {
         expect(native.state.playing, isTrue);
         expect(find.text('Retry'), findsNothing);
       } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        var shutdown = false;
-        unawaited(music.shutdown().then((_) => shutdown = true));
-        for (var frame = 0; frame < 20 && !shutdown; frame++) {
-          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-          tester.binding.scheduleFrame();
-          await tester.pump(const Duration(milliseconds: 16));
-        }
-        expect(shutdown, isTrue);
+        await _closePlayback(tester, music, proxy, telegram);
       }
     },
   );
@@ -2209,7 +2361,7 @@ void main() {
     final audio = FakeAudio();
     final music = PlayerController(
       audio,
-      TelegramStreamProxy((_) async => {}),
+      _RecordingVideoProxy(),
       MemorySettings(),
     );
     final telegram = TelegramService(
@@ -2226,51 +2378,46 @@ void main() {
       size: 100,
     );
     final video = VideoSource.file(Uri.file('/movies/one.mp4'), 'One video');
-    addTearDown(proxy.close);
-    addTearDown(telegram.shutdown);
-    addTearDown(music.shutdown);
-    await tester.runAsync(() => music.play(song));
-    const position = Duration(seconds: 28);
-    await music.seek(position);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: VideoPlayback(
-          sources: [video],
-          initialIndex: 0,
-          telegram: telegram,
-          music: music,
-          proxy: proxy,
-          onOpened: (_) {},
-          createController: () => _VideoController(native),
-          minimized: true,
-          onBack: () {},
+    try {
+      await music.play(song);
+      const position = Duration(seconds: 28);
+      await music.seek(position);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: VideoPlayback(
+            sources: [video],
+            initialIndex: 0,
+            telegram: telegram,
+            music: music,
+            proxy: proxy,
+            onOpened: (_) {},
+            createController: () => _VideoController(native),
+            identifyLocalMedia: _unidentifiedVideo,
+            minimized: true,
+            onBack: () {},
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(native.state.playing, isTrue);
-    expect(audio.playing, isFalse);
-    native.complete();
-    await tester.pumpAndSettle();
-    expect(audio.playing, isTrue);
-    expect(audio.position, position);
+      );
+      await tester.pumpAndSettle();
+      expect(native.state.playing, isTrue);
+      expect(audio.playing, isFalse);
+      native.complete();
+      await tester.pumpAndSettle();
+      expect(audio.playing, isTrue);
+      expect(audio.position, position);
 
-    await tester.tap(find.byTooltip('Play video'));
-    await tester.pumpAndSettle();
-    expect(native.state.playing, isTrue);
-    expect(audio.playing, isFalse);
-    final release = music.releaseVideo!();
-    await tester.pumpWidget(const SizedBox.shrink());
-    var released = false;
-    unawaited(release.then((_) => released = true));
-    for (var frame = 0; frame < 30 && !released; frame++) {
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      tester.binding.scheduleFrame();
-      await tester.pump(const Duration(milliseconds: 16));
+      await tester.tap(find.byTooltip('Play video'));
+      await tester.pumpAndSettle();
+      expect(native.state.playing, isTrue);
+      expect(audio.playing, isFalse);
+      final release = music.releaseVideo!();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _drainVideoWork(tester, release);
+      expect(audio.playing, isTrue);
+      expect(audio.position, position);
+    } finally {
+      await _closePlayback(tester, music, proxy, telegram);
     }
-    expect(released, isTrue);
-    expect(audio.playing, isTrue);
-    expect(audio.position, position);
   });
 
   testWidgets(
@@ -2289,8 +2436,6 @@ void main() {
         MemoryVault(),
         transport: FakeTd(),
       )..state = 'authorizationStateReady';
-      addTearDown(proxy.close);
-      addTearDown(telegram.shutdown);
       VideoSource episode(int channel, int fileId) => VideoSource.telegram(
         Track(
           id: '$channel:$fileId',
@@ -2321,6 +2466,7 @@ void main() {
               proxy: proxy,
               onOpened: (_) {},
               createController: () => _VideoController(native),
+              identifyLocalMedia: _unidentifiedVideo,
             ),
           ),
         );
@@ -2347,15 +2493,7 @@ void main() {
         expect(native.state.volume, 95);
         expect(double.parse(native.properties['brightness']!), 24);
       } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        var shutdown = false;
-        unawaited(music.shutdown().then((_) => shutdown = true));
-        for (var frame = 0; frame < 20 && !shutdown; frame++) {
-          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-          tester.binding.scheduleFrame();
-          await tester.pump(const Duration(milliseconds: 16));
-        }
-        expect(shutdown, isTrue);
+        await _closePlayback(tester, music, proxy, telegram);
       }
     },
   );
@@ -2389,8 +2527,6 @@ void main() {
         MemoryVault(),
         transport: FakeTd(),
       );
-      addTearDown(proxy.close);
-      addTearDown(telegram.shutdown);
       final first = VideoSource.file(
         Uri.file('/movies/first.mp4'),
         'First video',
@@ -2424,6 +2560,7 @@ void main() {
               proxy: proxy,
               onOpened: (_) {},
               createController: () => _VideoController(native),
+              identifyLocalMedia: _unidentifiedVideo,
             ),
           ),
         );
@@ -2472,15 +2609,7 @@ void main() {
         expect(native.state.track.subtitle.id, '2');
         expect(tester.takeException(), isNull);
       } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        var shutdown = false;
-        unawaited(music.shutdown().then((_) => shutdown = true));
-        for (var frame = 0; frame < 20 && !shutdown; frame++) {
-          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-          tester.binding.scheduleFrame();
-          await tester.pump(const Duration(milliseconds: 16));
-        }
-        expect(shutdown, isTrue);
+        await _closePlayback(tester, music, proxy, telegram);
       }
     });
   }
@@ -2506,8 +2635,6 @@ void main() {
         MemoryVault(),
         transport: FakeTd(),
       );
-      addTearDown(proxy.close);
-      addTearDown(telegram.shutdown);
       final first = VideoSource.file(
         Uri.file('/movies/first.mp4'),
         'First video',
@@ -2535,7 +2662,7 @@ void main() {
 
       Future<bool> pumpUntil(bool Function() ready) async {
         for (var frame = 0; frame < 20 && !ready(); frame++) {
-          // Service real-zone futures and the frame awaited by player shutdown.
+          // Service pending work and the frame that detaches the texture.
           await tester.runAsync(() => Future<void>.delayed(Duration.zero));
           tester.binding.scheduleFrame();
           await tester.pump(const Duration(milliseconds: 16));
@@ -2575,6 +2702,7 @@ void main() {
                     onMinimize: () => update(() => minimized = true),
                     onExpand: () => update(() => minimized = false),
                     createController: () => surface,
+                    identifyLocalMedia: _unidentifiedVideo,
                   ),
                 ],
               ),
@@ -2888,12 +3016,16 @@ void main() {
           await tester.pumpWidget(const SizedBox.shrink());
         } finally {
           decoderReleased.complete();
-          unawaited(
-            music.shutdown().then((_) {
-              shutdownFinished = true;
-            }),
-          );
-          await pumpUntil(() => shutdownFinished);
+          try {
+            await _drainVideoWork(tester, music.shutdown());
+            shutdownFinished = true;
+          } finally {
+            // Only record the release of the active video. Closing the proxy
+            // itself also stops it when disposing the fixture.
+            proxy.onStop = null;
+            await _drainVideoWork(tester, proxy.close());
+            await _drainVideoWork(tester, telegram.shutdown());
+          }
         }
       }
       expect(
