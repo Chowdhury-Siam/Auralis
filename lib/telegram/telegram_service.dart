@@ -46,6 +46,7 @@ class TelegramService extends ChangeNotifier {
     File(p.join(directory.path, 'video-resume.cache')),
     namespace: () => _secrets['databaseKey']?.toString() ?? '',
   );
+  bool Function(String id, bool video)? remoteOfflineRecord;
   late final offline = OfflineMedia(
     Directory(p.join(directory.path, 'offline')),
   )..addListener(notifyListeners);
@@ -1836,6 +1837,17 @@ class TelegramService extends ChangeNotifier {
       }
     }();
     return _videoArtworkTracks[reference.id] = pending;
+  }
+
+  Future<Track?> restoreMusic(Track reference) async {
+    final parts = reference.id.split(':').map(int.tryParse).toList();
+    if (!ready || parts.length != 2 || parts.any((part) => part == null)) return null;
+    final client = transport;
+    final message = await client.request({
+      '@type': 'getMessage', 'chat_id': parts[0], 'message_id': parts[1],
+    });
+    if (!ready || !identical(client, transport)) return null;
+    return Track.fromMessage(message, reference.source);
   }
 
   Future<Track?> restoreVideo(Track reference) async {
