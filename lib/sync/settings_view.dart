@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../external_links.dart';
 import '../preference_widgets.dart';
+import '../settings_view.dart';
 import 'controller.dart';
 import 'deployment_view.dart';
 
@@ -15,16 +16,13 @@ class SyncSettings extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    builder: (context, _) => ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: const PreferenceIcon(Icons.cloud_sync_rounded),
-      title: const Text('Account & sync'),
-      subtitle: Text(
-        controller.signedIn
-            ? '${controller.account!.username} · ${controller.status}'
-            : 'Sign in to sync your library across devices',
-      ),
-      trailing: const Icon(Icons.chevron_right_rounded),
+    builder: (context, _) => SettingsActionTile(
+      icon: Icons.cloud_sync_rounded,
+      title: 'Account & sync',
+      subtitle: controller.signedIn
+          ? '${controller.account!.username} · ${controller.status}'
+          : 'Sign in to sync your library across devices',
+      accent: controller.signedIn,
       onTap: () => Navigator.push(
         context,
         MaterialPageRoute<void>(
@@ -409,16 +407,13 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     }
   }
 
-  Widget _card(List<Widget> children) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
+  Widget _card(List<Widget> children) => PreferenceCard(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
     ),
   );
+
   Future<void> _approveTelegram(String id) async {
     final code = TextEditingController();
     final entered = await showAuralisDialog<String>(
@@ -463,122 +458,129 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     }
   }
 
-  Widget _telegramCard(bool disabled) => _card([
-    _sectionTitle(Icons.send_rounded, 'Telegram on your devices'),
-    const SizedBox(height: 4),
-    SwitchListTile(
-      contentPadding: EdgeInsets.zero,
-      title: const Text('Include Telegram account'),
-      subtitle: const Text(
-        'Connect the same Telegram account on your other devices when you sign in to Auralis.',
-      ),
-      value: sync.telegramIncluded,
-      onChanged: disabled
-          ? null
-          : (value) => _run(() => sync.setTelegramIncluded(value)),
-    ),
-    if (sync.linkedTelegram case final profile?)
-      Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          profile['name'] as String,
-          style: Theme.of(context).textTheme.titleMedium,
+  Widget _telegramCard(bool disabled) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const PreferenceSection(title: 'Telegram on your devices'),
+      PreferenceSwitch(
+        icon: Icons.send_rounded,
+        title: const Text('Include Telegram account'),
+        subtitle: const Text(
+          'Connect the same Telegram account on your other devices when you sign in to Auralis.',
         ),
+        value: sync.telegramIncluded,
+        onChanged: disabled
+            ? null
+            : (value) => _run(() => sync.setTelegramIncluded(value)),
       ),
-    Text(sync.telegramSyncStatus),
-    if (sync.telegramPairCode case final code?)
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Center(
-          child: SelectableText(
-            code,
-            contextMenuBuilder: auralisTextContextMenu,
-            style: const TextStyle(
-              fontSize: 32,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 7,
+      _card([
+        if (sync.linkedTelegram case final profile?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              profile['name'] as String,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
           ),
-        ),
-      ),
-    if (sync.telegram?.state == 'authorizationStateWaitOtherDeviceConfirmation')
-      TextButton(
-        onPressed: disabled ? null : () => _run(sync.useTelegramPhoneSignIn),
-        child: const Text('Use phone sign-in instead'),
-      ),
-    if (sync.telegramNeedsPassword) ...[
-      const SizedBox(height: 12),
-      TextField(
-        contextMenuBuilder: auralisTextContextMenu,
-        controller: _telegramPassword,
-        obscureText: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        enabled: !disabled,
-        decoration: const InputDecoration(
-          labelText: 'Telegram two-step password',
-        ),
-        onSubmitted: (value) => disabled
-            ? null
-            : _run(() async {
-                await sync.submitTelegramPassword(value);
-                if (mounted) _telegramPassword.clear();
-              }),
-      ),
-      const SizedBox(height: 8),
-      FilledButton(
-        onPressed: disabled
-            ? null
-            : () => _run(() async {
-                await sync.submitTelegramPassword(_telegramPassword.text);
-                if (mounted) _telegramPassword.clear();
-              }),
-        child: const Text('Finish Telegram sign-in'),
-      ),
-    ],
-    for (final request in sync.telegramDeviceRequests)
-      Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: OutlinedButton.icon(
-          onPressed: disabled
-              ? null
-              : () => _approveTelegram(request['id'] as String),
-          icon: const Icon(Icons.phonelink_lock_rounded),
-          label: const Text('Approve new Telegram device'),
-        ),
-      ),
-    if (sync.telegramSyncError case final error?)
-      Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: Text(
-          error,
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
-      ),
-    const SizedBox(height: 8),
-    Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      children: [
-        TextButton.icon(
-          onPressed: disabled ? null : () => _run(sync.syncTelegramAccount),
-          icon: const Icon(Icons.sync_rounded),
-          label: const Text('Check Telegram sync'),
-        ),
-        if (sync.linkedTelegram == null && sync.telegram?.ready == true)
+        Text(sync.telegramSyncStatus),
+        if (sync.telegramPairCode case final code?)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child: SelectableText(
+                code,
+                contextMenuBuilder: auralisTextContextMenu,
+                style: const TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 7,
+                ),
+              ),
+            ),
+          ),
+        if (sync.telegram?.state ==
+            'authorizationStateWaitOtherDeviceConfirmation')
           TextButton(
             onPressed: disabled
                 ? null
-                : () => _run(() => sync.setTelegramIncluded(true)),
-            child: const Text('Link this Telegram account'),
+                : () => _run(sync.useTelegramPhoneSignIn),
+            child: const Text('Use phone sign-in instead'),
           ),
-      ],
-    ),
-    if (sync.telegramIncluded)
-      const Text(
-        'Keep Auralis open on a device already connected to Telegram, or use phone sign-in.',
-      ),
-  ]);
+        if (sync.telegramNeedsPassword) ...[
+          const SizedBox(height: 12),
+          TextField(
+            contextMenuBuilder: auralisTextContextMenu,
+            controller: _telegramPassword,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            enabled: !disabled,
+            decoration: const InputDecoration(
+              labelText: 'Telegram two-step password',
+            ),
+            onSubmitted: (value) => disabled
+                ? null
+                : _run(() async {
+                    await sync.submitTelegramPassword(value);
+                    if (mounted) _telegramPassword.clear();
+                  }),
+          ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: disabled
+                ? null
+                : () => _run(() async {
+                    await sync.submitTelegramPassword(_telegramPassword.text);
+                    if (mounted) _telegramPassword.clear();
+                  }),
+            child: const Text('Finish Telegram sign-in'),
+          ),
+        ],
+        for (final request in sync.telegramDeviceRequests)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: OutlinedButton.icon(
+              onPressed: disabled
+                  ? null
+                  : () => _approveTelegram(request['id'] as String),
+              icon: const Icon(Icons.phonelink_lock_rounded),
+              label: const Text('Approve new Telegram device'),
+            ),
+          ),
+        if (sync.telegramSyncError case final error?)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: disabled ? null : () => _run(sync.syncTelegramAccount),
+              icon: const Icon(Icons.sync_rounded),
+              label: const Text('Check Telegram sync'),
+            ),
+            if (sync.linkedTelegram == null && sync.telegram?.ready == true)
+              TextButton(
+                onPressed: disabled
+                    ? null
+                    : () => _run(() => sync.setTelegramIncluded(true)),
+                child: const Text('Link this Telegram account'),
+              ),
+          ],
+        ),
+        if (sync.telegramIncluded)
+          const Text(
+            'Keep Auralis open on a device already connected to Telegram, or use phone sign-in.',
+          ),
+      ]),
+    ],
+  );
   @override
   void dispose() {
     sync.removeListener(_serviceChanged);
@@ -685,43 +687,35 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     label: const Text('Account recovery & administration'),
   );
 
-  Widget _accountActions(bool disabled) => _card([
-    _sectionTitle(Icons.manage_accounts_outlined, 'Manage account'),
-    const SizedBox(height: 8),
-    Wrap(
-      spacing: 4,
-      runSpacing: 4,
-      children: [
-        TextButton.icon(
-          onPressed: disabled ? null : _switch,
-          icon: const Icon(Icons.swap_horiz_rounded),
-          label: const Text('Switch account'),
-        ),
-        TextButton.icon(
-          onPressed: disabled ? null : _signOut,
-          icon: const Icon(Icons.logout_rounded),
-          label: const Text('Sign out'),
-        ),
-      ],
-    ),
-    if (sync.serviceUrl.isNotEmpty)
-      Align(
-        alignment: Alignment.centerLeft,
-        child: _profileLink(disabled, sync.serviceUrl),
+  Widget _accountActions(bool disabled) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const PreferenceSection(title: 'Manage account'),
+      SettingsActionTile(
+        onTap: disabled ? null : _switch,
+        icon: Icons.swap_horiz_rounded,
+        title: 'Switch account',
       ),
-    const Divider(height: 16),
-    Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton.icon(
-        onPressed: disabled ? null : _delete,
-        style: TextButton.styleFrom(
-          foregroundColor: Theme.of(context).colorScheme.error,
-        ),
-        icon: const Icon(Icons.delete_outline_rounded),
-        label: const Text('Delete account'),
+      SettingsActionTile(
+        onTap: disabled ? null : _signOut,
+        icon: Icons.logout_rounded,
+        title: 'Sign out',
       ),
-    ),
-  ]);
+      if (sync.serviceUrl.isNotEmpty)
+        PreferenceCard(
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _profileLink(disabled, sync.serviceUrl),
+          ),
+        ),
+      SettingsActionTile(
+        onTap: disabled ? null : _delete,
+        destructive: true,
+        icon: Icons.delete_outline_rounded,
+        title: 'Delete account',
+      ),
+    ],
+  );
 
   Widget _syncOverview(bool disabled, Widget feedback) {
     final account = sync.account!;
@@ -731,17 +725,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: colors.primaryContainer,
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Icon(
-              Icons.cloud_sync_rounded,
-              color: colors.onPrimaryContainer,
-            ),
-          ),
+          const PreferenceIcon(Icons.cloud_sync_rounded),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -930,58 +914,51 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
       );
       return PopScope<Object?>(
         canPop: !disabled,
-        child: Scaffold(
-          appBar: AppBar(
-            title: Text(_fromSetup ? 'Connect Worker Sync' : 'Account & sync'),
-          ),
-          body: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: connected ? 1080 : 620),
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    final worker = _workerCard(disabled, connected: connected);
-                    final main = [
-                      if (connected) ...[
-                        _syncOverview(disabled, feedback),
-                        if (sync.telegramSyncAvailable) _telegramCard(disabled),
-                      ] else ...[
-                        worker,
-                        feedback,
-                        _credentials(disabled),
-                        if (sync.serviceUrl.isNotEmpty)
-                          _profileLink(disabled, _url.text),
-                      ],
-                    ];
-                    final secondary = [
-                      worker,
-                      if (connected) _accountActions(disabled),
-                    ];
-                    return ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        child: SettingsScaffold(
+          title: _fromSetup ? 'Connect Worker Sync' : 'Account & sync',
+          parent: _fromSetup ? 'Set up Auralis' : 'Data & sync',
+          maxWidth: connected ? 1000 : 660,
+          body: LayoutBuilder(
+            builder: (context, box) {
+              final worker = _workerCard(disabled, connected: connected);
+              final main = [
+                if (connected) ...[
+                  _syncOverview(disabled, feedback),
+                  if (sync.telegramSyncAvailable) _telegramCard(disabled),
+                ] else ...[
+                  worker,
+                  feedback,
+                  _credentials(disabled),
+                  if (sync.serviceUrl.isNotEmpty)
+                    _profileLink(disabled, _url.text),
+                ],
+              ];
+              final secondary = [
+                worker,
+                if (connected) _accountActions(disabled),
+              ];
+              return ListView(
+                key: const PageStorageKey('account-settings'),
+                padding: const EdgeInsets.only(bottom: 16),
+                children: [
+                  if (connected &&
+                      box.maxWidth >= 800 &&
+                      MediaQuery.textScalerOf(context).scale(16) <= 24)
+                    Row(
+                      spacing: 10,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (connected && box.maxWidth >= 820)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(flex: 6, child: Column(children: main)),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                flex: 4,
-                                child: Column(children: secondary),
-                              ),
-                            ],
-                          )
-                        else ...[
-                          ...main,
-                          if (connected) ...secondary,
-                        ],
+                        Expanded(flex: 6, child: Column(children: main)),
+                        Expanded(flex: 4, child: Column(children: secondary)),
                       ],
-                    );
-                  },
-                ),
-              ),
-            ),
+                    )
+                  else ...[
+                    ...main,
+                    if (connected) ...secondary,
+                  ],
+                ],
+              );
+            },
           ),
         ),
       );
