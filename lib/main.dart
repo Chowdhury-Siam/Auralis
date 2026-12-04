@@ -31,6 +31,7 @@ import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
 import 'updater.dart';
 import 'sync/controller.dart';
+import 'sync/content.dart';
 import 'visualizer_licenses.dart';
 
 Future<void> main() async {
@@ -90,6 +91,7 @@ Future<void> main() async {
         releaseAudio: telegram.releaseAudio,
       ),
       settings,
+      restoreTrack: telegram.restoreMusic,
       offlineUri: (track) =>
           telegram.offline.availableUri(track.id, video: false),
     );
@@ -136,6 +138,7 @@ Future<void> main() async {
       settings,
       syncVault,
       telegram: telegram,
+      deepL: deepL,
       onApplied: player.refreshSettings,
       paused: () => player.restoringData,
       deploymentVault: Platform.isAndroid
@@ -148,16 +151,18 @@ Future<void> main() async {
     telegram.hasActiveStream = () => player.proxy.hasActiveSource;
     final channelMetadata = ChannelMetadataRepository(
       Directory(p.join(root.path, 'channel-metadata')),
+      portable: PortableContent(settings),
     );
     AppUpdater? updater;
     Future<void>? shutdownFuture;
     Future<void> shutdown() => shutdownFuture ??= () async {
       telegram.onAppBackgrounded();
-      deepL.dispose();
-      translationUsage.dispose();
+
       try {
         await player.flushListeningStats();
         await sync.close();
+        deepL.dispose();
+        translationUsage.dispose();
         await handler?.close();
         await player.shutdown();
       } finally {
