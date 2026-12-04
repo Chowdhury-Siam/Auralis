@@ -1,5 +1,11 @@
 # Auralis changes
 
+## 0.1.355
+
+- Let video playback close promptly while a local file or Telegram source is being identified.
+- Serialize video audio handoffs so replay cannot compete with an interrupted song resuming.
+- Make video playback tests deterministic on Windows and run the CPU workload benchmark in the default suite.
+
 ## 0.1.354
 
 - Track the current song more closely in Spectrum and Visualizer, with isolated music capture where supported and a faster response to changes in frequency and level.
