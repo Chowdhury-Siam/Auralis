@@ -64,6 +64,8 @@
     marine:['#374ac6','#008b96','#44ffd6'],
     sand:['#b46b43','#eda961','#fff1b1'],
   };
+  const analysisRate=44100;
+  let spectrumRate=analysisRate;
   const waveform = new Uint8Array(1024).fill(128);
   const renderInput={elapsedTime:0,audioLevels:{
     timeByteArray:waveform,timeByteArrayL:waveform,timeByteArrayR:waveform,
@@ -124,7 +126,7 @@
     status.textContent = 'This visualizer is unavailable. Return to Lyrics or try another mode.';
     send({type:'error', message:String(error && error.message || error).slice(0,300)});
   }
-  function fft(mean) {
+  function fft(mean,elapsed) {
     // Bit reversal is its own inverse. The first butterfly has a unit
     // twiddle and zero imaginary inputs, so write it straight from the signal.
     imag.fill(0);
@@ -145,17 +147,20 @@
       }
     }
     if (options.mode==='spectrum') {
+      // A missed renderer frame cannot make the reaction slower or hold a
+      // previous frequency. Attack and fall use elapsed capture time.
+      const attack=1-Math.exp(-elapsed/8), release=1-Math.exp(-elapsed/50);
       for (let i=0;i<512;i++) {
         const power=real[i]*real[i]+imag[i]*imag[i];
         const db=power<=.0000065536?-100:10*Math.log10(power/65536);
-        smooth[i]+=(db>smooth[i]?.85:.3)*(db-smooth[i]);
+        smooth[i]+=(db>smooth[i]?attack:release)*(db-smooth[i]);
       }
       return;
     }
     bandRms.fill(0);
     flux.fill(0);bandMagnitude.fill(0);
     for (let i=0;i<512;i++) {
-      const power=real[i]*real[i]+imag[i]*imag[i], hz=i*44100/1024;
+      const power=real[i]*real[i]+imag[i]*imag[i], hz=i*analysisRate/1024;
       const magnitude=Math.sqrt(power)/256;
       if (hz>=20 && hz<11025) {
         const band=hz<320?0:hz<2800?1:2;
@@ -171,7 +176,7 @@
       flux[i]/=bandMagnitude[i]+.02;
     }
   }
-  function react(time,mean) {
+  function react(time,mean,elapsed,captureGap) {
     let energy=0;
     for (let i=0;i<1024;i++) {
       const sample=signal[i]-mean;
@@ -180,10 +185,9 @@
     const previousEnergy=energyRms;
     energyRms=energy=Math.sqrt(energy/1024);
     const bass=bandRms[0], high=Math.hypot(bandRms[1],bandRms[2]);
-    const elapsed=Number.isFinite(lastAudio)?Math.max(0,time-lastAudio):33;
     // A native output buffer may straddle a software-volume update. Allow it
     // to settle without interpreting the gain adjustment as a musical attack.
-    const gainSettling=time-gainChangedAt<100;
+    const gainSettling=time-gainChangedAt<100 || captureGap;
     let strongOnset=false;
     for (let i=0;i<3;i++) {
       impulses[i]*=Math.exp(-Math.min(elapsed,250)/110);
@@ -333,7 +337,9 @@
     // One compositor transform/opacity, no extra canvas, shader pass or FFT.
     // Preset feedback can keep moving on its own; this response remains tied
     // to the actual audio regardless of which preset is selected.
-    const target=energyRms>=.006?Math.min(1,3*Math.sqrt(energyRms))*fresh:0;
+    // Maintain visible differences across loud tracks. The previous curve
+    // became a constant 1 once RMS reached about 0.11.
+    const target=energyRms>=.006?Math.log1p(12*energyRms)/Math.log(13)*fresh:0;
     const weight=1-Math.exp(-elapsed/(target>outputEnergy?30:160));
     outputEnergy+=weight*(target-outputEnergy);
     // Keep quiet music visible. Only real silence or missing capture fades the
@@ -356,7 +362,8 @@
     const progress=blendDuration>0?blendElapsed/blendDuration:1;
     blendElapsed=Math.min(blendDuration,blendElapsed+elapsed);
     const shade=1-1.28*progress*(1-progress);
-    const opacity=outputPresence*(.84+.16*outputEnergy)*shade;
+    const opacity=outputPresence*(.82+.14*outputEnergy+
+      .04*Math.max(bass,mid,treble))*shade;
     // Keep the compositor's scale at or above one to cover the full panel.
     const nextOpacity=opacity.toFixed(3);
     const nextTransform=`scale(${(1+pulse).toFixed(4)})`;
@@ -366,7 +373,10 @@
   function ensureSpectrum() {
     if (analyzer) return;
     if (typeof AudioMotionAnalyzer==='undefined') library('audiomotion');
-    audioContext = new (window.AudioContext || window.webkitAudioContext)({sampleRate:44100});
+    audioContext = new (window.AudioContext || window.webkitAudioContext)({sampleRate:analysisRate});
+    // The analyser labels its bins with the context's actual rate.
+    if (audioContext.sampleRate>=8000 && audioContext.sampleRate<=192000)
+      spectrumRate=audioContext.sampleRate;
     analyzer = new AudioMotionAnalyzer(spectrum, {
       audioCtx:audioContext, connectSpeakers:false, start:false, fftSize:1024,
       overlay:true, showBgColor:false, bgAlpha:0, maxFPS:options.fps,
@@ -383,7 +393,7 @@
       node.getFloatFrequencyData = target => {
         const now=performance.now(), age=now-lastAudio;
         spectrumBinsAt=now;
-        const fade=age<=180?1:Math.max(0,1-(age-180)/180);
+        const fade=age<=90?1:Math.max(0,1-(age-90)/150);
         if (fade===1) { target.set(smooth); return; }
         if (fade===0) { target.fill(-100); return; }
         for (let i=0;i<target.length;i++) target[i]=-100+(smooth[i]+100)*fade;
@@ -593,10 +603,21 @@
     silent=true;
     audioRevision++;
   }
+  function clearSpectrum() {
+    smooth.fill(-100);
+    // audioMotion stores peak markers outside its analyser buffers.
+    // Clear those markers too when the playback position changes.
+    for (const bar of analyzer?._bars ?? []) {
+      bar.peak.fill(0);
+      bar.hold.fill(0);
+      bar.alpha.fill(0);
+      bar.value.fill(0);
+    }
+  }
   function stop() {
     cancelAnimationFrame(request);request=0;
     if (analyzer) analyzer.stop();
-    clearWaveform();smooth.fill(-100);lastAudio=-Infinity;
+    clearWaveform();clearSpectrum();lastAudio=-Infinity;
     gainChangedAt=-Infinity;
     energyRms=0;lastEnergyRender=0;bandRms.fill(0);bandAverage.fill(0);bandRelease.fill(0);
     previousMagnitude.fill(0);previousBandRms.fill(0);
@@ -814,9 +835,22 @@
       // Preserve full native precision through gain compensation and FFT.
       // Only Butterchurn's pinned waveform API needs unsigned 8-bit samples.
       const animated=options.mode==='visualizer';
-      const sampleStep=rate/44100;
+      const targetRate=animated?analysisRate:spectrumRate;
+      const sampleStep=rate/targetRate;
+      const captureInterval=Number.isFinite(lastAudio)?time-lastAudio:33;
+      const captureGap=captureInterval>180;
+      const elapsed=Math.min(100,Math.max(1,captureInterval));
+      if (captureGap) {
+        clearSpectrum();
+        lastBeat=-Infinity;
+        impulses.fill(0);impulseAt.fill(-Infinity);
+        previousMagnitude.fill(0);previousBandRms.fill(0);
+        energyAverage=bassAverage=highAverage=0;
+        bandAverage.fill(0);
+        sectionShiftMs=sectionSwitchDeadline=0;
+      }
       let sum=0;
-      if (stride===1 && rate===44100 && gain===1 && count>=1024) {
+      if (stride===1 && rate===targetRate && gain===1 && count>=1024) {
         // Android commonly provides an as-played 8-bit 44.1 kHz waveform.
         // Byte samples are already bounded, and need no resampling or gain.
         const start=count-1024;
@@ -828,11 +862,17 @@
           if (animated) waveform[i]=byte;
         }
       } else {
+        const readSample=stride===4 ? index=>captureView.getFloat32(index*4,true)
+          : index=>(bytes.charCodeAt(index)-128)/128;
         for (let i=0;i<1024;i++) {
           const source=count-1-(1023-i)*sampleStep;
-          const index=Math.round(source);
-          const sample=source<0?0:stride===4
-            ?captureView.getFloat32(index*4,true):(bytes.charCodeAt(index)-128)/128;
+          let sample=0;
+          if (source>=0) {
+            const index=Math.floor(source);
+            sample=readSample(index);
+            if (source!==index && index+1<count)
+              sample+=(readSample(index+1)-sample)*(source-index);
+          }
           const value=gain>0 && Number.isFinite(sample)?sample/gain:0;
           signal[i]=Math.max(-1,Math.min(1,value));
           sum+=signal[i];
@@ -842,8 +882,8 @@
       audioRevision++;
       silent=false;
       const mean=sum/1024;
-      fft(mean);
-      if (animated) react(time,mean);
+      fft(mean,elapsed);
+      if (animated) react(time,mean,elapsed,captureGap);
       lastAudio=time;
     },
     step(direction) {
