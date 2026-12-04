@@ -37,6 +37,7 @@ class TelegramVideoView extends StatefulWidget {
     required this.music,
     this.onMusic,
     this.channelMetadata,
+    this.syncRevision = 0,
     this.onSettings,
     this.onConnect,
     this.incoming,
@@ -45,6 +46,7 @@ class TelegramVideoView extends StatefulWidget {
 
   final TelegramService telegram;
   final ChannelMetadataRepository? channelMetadata;
+  final int syncRevision;
   final PlayerController music;
   final VoidCallback? onMusic, onSettings, onConnect;
   final List<VideoSource>? incoming;
@@ -153,6 +155,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   final _videoCounts = <int, int>{};
   final _videoMetadata =
       <int, ({Future<MetadataMatch> future, MetadataMatch? match})>{};
+  final _sharedMetaStamps = <int, String?>{};
   final _animeEpisodeEditions = <AnimeEpisodeQuery, AnimeEpisodeEdition?>{};
   var _pendingAnimeEditions = <AnimeEpisodeQuery>{};
   final _episodeChanges = ValueNotifier(0);
@@ -230,6 +233,22 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   void didUpdateWidget(covariant TelegramVideoView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(widget.incoming, oldWidget.incoming)) _acceptIncoming();
+    if (widget.channelMetadata case final ChannelMetadataRepository repository
+        when oldWidget.syncRevision != widget.syncRevision) {
+      for (final channel in _videoMetadata.keys.toList()) {
+        final revision = repository.sharedRevision(channel);
+        if (_sharedMetaStamps[channel] == revision) continue;
+        _sharedMetaStamps[channel] = revision;
+        _resetEpisodeEditions();
+        final saved = _readVideoMetadata(
+          channel,
+          repository.identifySaved(channel),
+        );
+        if (_library case final results? when results.channel.id == channel) {
+          results.metadata = saved;
+        }
+      }
+    }
     if (oldWidget.channelMetadata != widget.channelMetadata) {
       _videoMetadata.clear();
       _resetEpisodeEditions();
