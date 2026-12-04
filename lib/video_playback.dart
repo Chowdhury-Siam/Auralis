@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:audio_session/audio_session.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
+import 'sync/media_identity.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart' as mpv;
@@ -591,7 +592,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _automaticAudio = _automaticSubtitles = true;
     _positionReady = false;
     _reachedWatchedThreshold = false;
-    final savedPosition = resume ? _data.positions[_source.id] : null;
+    Duration? savedPosition = resume ? _data.resumePosition(_source.id) : null;
     _error = null;
     _chapters = const [];
     _chapterSegments = const [];
@@ -611,6 +612,15 @@ class _VideoPlaybackState extends State<VideoPlayback>
       if (!_canPlay) return;
       if (!_source.canPlay) {
         throw const FormatException('Choose a Telegram or local video.');
+      }
+      if (_source.uri case final Uri uri when Platform.isAndroid || Platform.isWindows) {
+        final id = _source.id;
+        final fingerprint = await portableMediaFingerprint(uri);
+        if (!_canPlay || _source.id != id) return;
+        if (fingerprint != null) {
+          _data.bindLocalMedia(id, fingerprint);
+          if (resume) savedPosition = _data.resumePosition(id);
+        }
       }
       if (_player == null) {
         final video = _video =
