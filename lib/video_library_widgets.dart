@@ -34,10 +34,13 @@ class _VideoHistoryLayout extends StatelessWidget {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.all(8),
-                    child: Text(
-                      'Video history',
-                      style: Theme.of(context).textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'Video history',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ),
                 ),
@@ -64,40 +67,12 @@ class _EmptyVideoHistory extends StatelessWidget {
   const _EmptyVideoHistory();
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      key: const ValueKey('video-collection-empty'),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.history_rounded, size: 24, color: colors.primary),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'A fresh start',
-                  style: Theme.of(context).textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Videos you open will appear here, with watched status and saved resume points.',
-                  style: TextStyle(color: colors.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => const MediaStatusCard(
+    key: ValueKey('video-collection-empty'),
+    icon: Icons.history_rounded,
+    title: 'A fresh start',
+    description: 'Videos you open will appear here, with watched status and saved resume points.',
+  );
 }
 
 class VideoEpisodePlaceholder extends StatelessWidget {
