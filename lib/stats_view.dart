@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
+import 'preference_widgets.dart';
+import 'settings_view.dart';
 
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -49,7 +51,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
   @override
   void initState() {
     super.initState();
-    _snapshot();
+    if (!widget.openBackupSection) _snapshot();
     player.addListener(_refreshSyncedStats);
   }
 
@@ -59,6 +61,9 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     if (oldWidget.player != player) {
       oldWidget.player.removeListener(_refreshSyncedStats);
       player.addListener(_refreshSyncedStats);
+    }
+    if (!widget.openBackupSection &&
+        (oldWidget.player != player || oldWidget.openBackupSection)) {
       _snapshot();
     }
   }
@@ -478,7 +483,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     for (final point in points) {
       if (amount(point) > (peak == null ? 0 : amount(peak))) peak = point;
     }
-    return StatsPanel(
+    return PreferenceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -572,7 +577,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
       'Saturday',
       'Sunday',
     ][byWeekday.indexOf(peak)];
-    return StatsPanel(
+    return PreferenceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -649,7 +654,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
       _showArtists,
       _rankByTime,
     ), () => _rankedRows(tracksByTime));
-    return StatsPanel(
+    return PreferenceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -712,11 +717,8 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
           for (final (index, (name, detail, value)) in rows.indexed)
             Padding(
               padding: const EdgeInsets.only(top: 8, bottom: 4),
-              child: StatsPanel(
-                radius: 16,
-                color: index == 0
-                    ? colors.primaryContainer.withValues(alpha: .4)
-                    : colors.surfaceContainer,
+              child: PreferenceCard(
+                selected: index == 0,
                 padding: const EdgeInsets.all(14),
                 child: Column(
                   children: [
@@ -801,7 +803,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
         .fold(0, (sum, track) => sum + track.value.milliseconds);
     final fraction = total == 0 ? 0.0 : time / total;
     final colors = Theme.of(context).colorScheme;
-    return StatsPanel(
+    return PreferenceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -861,7 +863,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
         ? _stats.plays
         : days.values.fold(0, (sum, day) => sum + day.plays);
     final ranking = tracks.isEmpty
-        ? StatsPanel(
+        ? PreferenceCard(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 20),
               child: Column(
@@ -890,42 +892,15 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          key: const ValueKey('stats-intro'),
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primaryContainer
-                .withValues(alpha: .4),
-            borderRadius: BorderRadius.circular(26),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'YOUR LISTENING',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.primary,
-                  letterSpacing: 1.6,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Your music, in numbers.',
-                style: Theme.of(context).textTheme.headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
-              Text(
+        const PreferenceCard(
+          key: ValueKey('stats-intro'),
+          child: PreferenceSection(
+            title: 'Your music, in numbers.',
+            description:
                 'Listening time, favorite tracks and everyday rhythms.',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
           ),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 6),
         Wrap(
           key: const ValueKey('stats-range-tabs'),
           spacing: 6,
@@ -1103,7 +1078,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
           : () => _run(() => player.flushListeningStats(failOnError: true)),
       icon: const Icon(Icons.refresh_rounded, size: 20),
     );
-    final close = IconButton(
+    final close = IconButton.filledTonal(
       tooltip: 'Close',
       onPressed: _busy ? null : () => Navigator.pop(context),
       icon: const Icon(Icons.close_rounded, size: 20),
@@ -1398,16 +1373,13 @@ class StatsPage extends StatelessWidget {
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title), leading: close, actions: actions),
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1120),
-          child: SizedBox.expand(child: child),
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => SettingsScaffold(
+    title: title,
+    parent: 'Data & sync',
+    leading: close,
+    actions: actions,
+    maxWidth: 1152,
+    body: SizedBox.expand(child: child),
   );
 }
 
@@ -1430,70 +1402,37 @@ class StatsMetricCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final accent = secondary ? colors.tertiary : colors.primary;
-    return StatsPanel(
-      color: highlighted
-          ? colors.primaryContainer.withValues(alpha: .4)
-          : colors.surfaceContainerLow,
-      radius: highlighted ? 26 : 24,
+    return PreferenceCard(
+      selected: highlighted,
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 5,
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: accent, size: 22),
+          Row(
+            spacing: 8,
+            children: [
+              Icon(icon, color: accent, size: 20),
+              Expanded(
+                child: Text(
+                  label,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            label,
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 4),
           Text(
             value,
             style:
                 (highlighted
-                        ? theme.textTheme.headlineLarge
-                        : theme.textTheme.headlineMedium)
-                    ?.copyWith(
-                      color: colors.onSurface,
-                      fontWeight: FontWeight.w800,
-                    ),
+                        ? theme.textTheme.headlineMedium
+                        : theme.textTheme.titleLarge)
+                    ?.copyWith(fontWeight: FontWeight.w800),
           ),
         ],
       ),
     );
   }
-}
-
-class StatsPanel extends StatelessWidget {
-  const StatsPanel({
-    super.key,
-    required this.child,
-    this.color,
-    this.radius = 24,
-    this.padding = const EdgeInsets.all(20),
-  });
-  final Widget child;
-  final Color? color;
-  final double radius;
-  final EdgeInsets padding;
-
-  @override
-  Widget build(BuildContext context) => Material(
-    color: color ?? Theme.of(context).colorScheme.surfaceContainerLow,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radius),
-      side: BorderSide(
-        color: Theme.of(context).colorScheme.outlineVariant
-            .withValues(alpha: .3),
-      ),
-    ),
-    child: Padding(padding: padding, child: child),
-  );
 }
