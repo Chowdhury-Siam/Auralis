@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_popups.dart';
 import 'playlist_photo_data.dart';
 export 'playlist_photo_data.dart';
 
@@ -234,12 +235,9 @@ Future<void> editPlaylistPhoto({
   } catch (_) {
     await files.discard(token, photos);
     if (context.mounted && valid()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Could not change the playlist photo. Try another image.',
-          ),
-        ),
+      showAuralisNotice(
+        context,
+        'Could not change the playlist photo. Try another image.',
       );
     }
   }
