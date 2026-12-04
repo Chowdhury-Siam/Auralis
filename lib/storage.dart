@@ -131,16 +131,40 @@ Future<void> atomicWrite(File file, List<int> data) async {
 }
 
 class AppSettings {
-  AppSettings(this.file);
+  AppSettings(this.file) {
+    videoPlayback = _videoPlayback;
+  }
   final File file;
   Map<String, dynamic> syncState = {};
+  final portableMedia = <String, Map<String, dynamic>>{};
+  final localMediaLinks = <String, String>{};
+
+  void applyPortableVisualizer(Map<String, dynamic> visualizer) {
+    final updated = MusicVisualizerSettings.fromJson(visualizer);
+    musicVisualizer
+      ..spectrum = updated.spectrum
+      ..palette = updated.palette
+      ..preset = updated.preset
+      ..cycle = updated.cycle
+      ..songMotion = updated.songMotion
+      ..fps = updated.fps
+      ..cycleSeconds = updated.cycleSeconds;
+  }
+
   String? lastSeenRelease;
   bool setupComplete = false;
   AppInterface defaultInterface = AppInterface.music;
   int? videoChannelId;
   final hiddenMusicChannelIds = <int>{};
   final hiddenVideoChannelIds = <int>{};
-  VideoPlaybackData videoPlayback = VideoPlaybackData();
+  VideoPlaybackData _videoPlayback = VideoPlaybackData();
+  VideoPlaybackData get videoPlayback => _videoPlayback;
+  set videoPlayback(VideoPlaybackData value) {
+    _videoPlayback = value
+      ..localMediaLinks = localMediaLinks
+      ..portableMedia = portableMedia;
+  }
+
   MusicVisualizerSettings musicVisualizer = MusicVisualizerSettings();
   void Function(Map<String, dynamic>)? captureSync;
   void Function()? onSaved;
@@ -207,6 +231,20 @@ class AppSettings {
     syncState = json['_sync'] is Map<String, dynamic>
         ? json['_sync'] as Map<String, dynamic>
         : {};
+    if (json['_localMediaLinks'] case final Map links) {
+      for (final entry in links.entries) {
+        if (entry.key is String && entry.value is String) {
+          localMediaLinks[entry.key as String] = entry.value as String;
+        }
+      }
+    }
+    if (json['_portableMedia'] case final Map<String, dynamic> entries) {
+      portableMedia.addAll({
+        for (final entry in entries.entries)
+          if (entry.value is Map<String, dynamic>)
+            entry.key: entry.value as Map<String, dynamic>,
+      });
+    }
     lastSeenRelease = json['_lastSeenRelease'] as String?;
     // Existing installations keep their library; only a fresh install starts setup.
     setupComplete = json['_setupComplete'] != false;
@@ -215,6 +253,8 @@ class AppSettings {
   Map<String, dynamic> _diskJson(Map<String, dynamic> snapshot) => {
     ...snapshot,
     '_sync': syncState,
+    '_portableMedia': portableMedia,
+    '_localMediaLinks': localMediaLinks,
     '_hiddenMusicChannelIds': hiddenMusicChannelIds.toList(),
     '_hiddenVideoChannelIds': hiddenVideoChannelIds.toList(),
     '_videoPlayback': videoPlayback.toJson(),
