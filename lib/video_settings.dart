@@ -42,9 +42,7 @@ void _saveVideoSettings(
   unawaited(
     settings.save().catchError((Object _) {
       if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('Could not save video settings.')),
-        );
+        showAuralisNotice(context, 'Could not save video settings.');
       }
     }),
   );
