@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {butterchurnAudio} from './visualizer-audio-fixture.mjs';
 import inspectPreset from './visualizer-preset-quality.cjs';
@@ -616,6 +617,28 @@ assert.equal(messages.at(-1).name,'Imported 1','Missing preset data preserves th
 secondSession.configure({song:'saved retired preset',cycle:false,preset:removedStock});
 assert.equal(messages.at(-1).name,presetA,'A retired saved preset falls back to the curated default');
 secondSession.destroy();
+
+// Use the shipped shader to catch feedback regressions independently of the
+// final CSS highlight filter. Keep preset data and authored effects intact.
+const require = createRequire(import.meta.url);
+const fractalDrop = 'Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)';
+const stockFractalDrop = require('../assets/visualizer/presets.js').getPresets()[fractalDrop];
+const originalFractalDrop = JSON.stringify(stockFractalDrop);
+testPresets[fractalDrop] = stockFractalDrop;
+vm.runInNewContext(source,sandbox);
+const feedback = sandbox.window.auralisVisuals;
+feedback.configure({mode:'visualizer', active:true, preset:fractalDrop, songMotion:false});
+const originalWarp = stockFractalDrop.warp.replace(/}\s*$/, '').trim();
+assert(lastPreset.warp.trim().startsWith(originalWarp));
+assert.match(lastPreset.warp, /ret \*= mix\(1\.0, 0\.42, smoothstep\(0\.22, 0\.78, auralisFeedbackPeak\)\)/);
+assert.equal(lastPreset.comp,stockFractalDrop.comp);
+assert.equal(lastPreset.frame_eqs_str,stockFractalDrop.frame_eqs_str);
+feedback.configure({songMotion:true});
+assert.match(lastPreset.warp, /auralisFeedbackPeak/);
+assert.equal(JSON.stringify(stockFractalDrop),originalFractalDrop);
+feedback.configure({preset:presetA});
+assert.equal(lastPreset.warp,testPresets[presetA].warp);
+feedback.destroy();
 
 const packDirectory=`${root}assets/visualizer/projectm`;
 const readJson=path=>JSON.parse(fs.readFileSync(path,'utf8'));
