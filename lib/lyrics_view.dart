@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart' show Wakelock;
 
 import 'app_popups.dart';
+import 'discovery_widgets.dart';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,20 @@ import 'wave_seek_bar.dart';
 import 'now_playing_effects.dart';
 import 'music_visualizer.dart';
 import 'music_visualizer_data.dart';
+
+/// Keeps feedback clear of the immersive transport dock.
+void showLyricsNotice(BuildContext context, String message) {
+  final media = MediaQuery.of(context);
+  showAuralisNotice(
+    context,
+    message,
+    bottomPadding: media.viewInsets.bottom > 0
+        ? 12
+        : 110 +
+              media.padding.bottom +
+              math.max(0.0, media.textScaler.scale(16) - 16) * 3,
+  );
+}
 
 class LyricsView extends StatefulWidget {
   const LyricsView({
@@ -127,20 +142,21 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
           runSpacing: 4,
           children: [
             for (final panel in MusicPanel.values)
-              ChoiceChip(
+              AuralisChoiceChip(
                 key: ValueKey('music-panel-${panel.name}'),
-                avatar: Icon(switch (panel) {
+                icon: switch (panel) {
                   MusicPanel.lyrics => Icons.lyrics_outlined,
                   MusicPanel.spectrum => Icons.graphic_eq_rounded,
                   MusicPanel.visualizer => Icons.auto_awesome_rounded,
-                }, size: 18),
-                label: Text(switch (panel) {
+                },
+                label: switch (panel) {
                   MusicPanel.lyrics => 'Lyrics',
                   MusicPanel.spectrum => 'Spectrum',
                   MusicPanel.visualizer => 'Visualizer',
-                }),
+                },
                 selected: _panel == panel,
-                onSelected: (_) => setState(() {
+                showCheckmark: false,
+                onSelected: () => setState(() {
                   _panel = panel;
                   if (panel == MusicPanel.lyrics) _expandedVisualizer = false;
                 }),
@@ -374,12 +390,9 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       _useLyrics(track, lyrics);
     } catch (_) {
       if (mounted && generation == _generation) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Could not import lyrics. Choose a UTF-8 or UTF-16 .lrc file up to 256 KiB with at most 2000 lines.',
-            ),
-          ),
+        showLyricsNotice(
+          context,
+          'Could not import lyrics. Choose a UTF-8 or UTF-16 .lrc file up to 256 KiB with at most 2000 lines.',
         );
       }
     } finally {
@@ -678,14 +691,11 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       });
     } catch (error) {
       if (!mounted || !active() || automatic) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            error is TranslationFailure
-                ? error.message
-                : 'Could not translate. Try again later.',
-          ),
-        ),
+      showLyricsNotice(
+        context,
+        error is TranslationFailure
+            ? error.message
+            : 'Could not translate. Try again later.',
       );
     } finally {
       if (active()) setState(() => _translating = false);
@@ -760,19 +770,15 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       await widget.openLink('https://www.deepl.com/en/translator');
       if (!mounted || !active()) return;
       _filteredDeepL = filtered ? (track, source, direction) : null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Lyrics copied. Paste them into DeepL to translate.'),
-        ),
+      showLyricsNotice(
+        context,
+        'Lyrics copied. Paste them into DeepL to translate.',
       );
     } catch (_) {
       if (!mounted || !active()) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Could not copy lyrics or open DeepL. Please try again.',
-          ),
-        ),
+      showLyricsNotice(
+        context,
+        'Could not copy lyrics or open DeepL. Please try again.',
       );
     } finally {
       if (mounted) setState(() => _openingDeepL = false);
@@ -908,14 +914,11 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       }
     } catch (failure) {
       if (mounted && active()) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              failure is FormatException
-                  ? failure.message
-                  : 'Could not add this translation. Please try again.',
-            ),
-          ),
+        showLyricsNotice(
+          context,
+          failure is FormatException
+              ? failure.message
+              : 'Could not add this translation. Please try again.',
         );
       }
     } finally {
@@ -1193,29 +1196,19 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     if (lyrics == null) {
       return Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.lyrics_rounded, size: 44, color: _colors.primary),
-              const SizedBox(height: 12),
-              Text(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: MediaStatusCard(
+            icon: Icons.lyrics_rounded,
+            title:
                 _error ??
-                    (_looked
-                        ? 'No lyrics found for this song.'
-                        : 'Lyrics are unavailable.'),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 16),
-              // Keep recovery actions ahead of the longer explanation so
-              // taller fallback fonts do not push Import beneath transport.
-              FilledButton.icon(
+                (_looked
+                    ? 'No lyrics found for this song.'
+                    : 'Lyrics are unavailable.'),
+            description: 'Online lookup uses your selected lyric sources. It sends the song title, artist and duration.',
+            actions: [
+              FilledButton.tonalIcon(
                 onPressed: _load,
-                icon: const Icon(Icons.search),
+                icon: const Icon(Icons.search_rounded, size: 18),
                 label: const Text('Find lyrics'),
               ),
               TextButton.icon(
@@ -1226,14 +1219,6 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
               TextButton(
                 onPressed: _paste,
                 child: const Text('Paste lyrics instead'),
-              ),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
-                child: const Text(
-                  'Online lookup uses your selected lyric sources, including Japanese catalogs through LiriQo when fallback is enabled. Only the song title, artist and duration are sent. You can retry, import a file or paste lyrics.',
-                  textAlign: TextAlign.center,
-                ),
               ),
             ],
           ),
@@ -1484,11 +1469,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                   await player.togglePlayback();
                 } catch (_) {
                   if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Could not change playback.'),
-                      ),
-                    );
+                    showLyricsNotice(context, 'Could not change playback.');
                   }
                 }
               },
@@ -1561,12 +1542,9 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                           );
                         } catch (_) {
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Could not seek to this position.',
-                                ),
-                              ),
+                            showLyricsNotice(
+                              context,
+                              'Could not seek to this position.',
                             );
                           }
                         }
@@ -1592,6 +1570,12 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     final player = widget.player;
     final canPlay = _track != null && !player.restoringData;
     final showModes = _lyrics != null && !_lyrics!.instrumental;
+    final scale = MediaQuery.textScalerOf(context);
+    final stackModes =
+        showModes &&
+        (wide
+            ? scale.scale(14) > 23
+            : MediaQuery.sizeOf(context).width < 205 + scale.scale(106));
     final controls = Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -1647,7 +1631,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       ),
       child: Padding(
         padding: EdgeInsets.fromLTRB(wide ? 22 : 12, 4, wide ? 22 : 12, 4),
-        child: wide
+        child: wide && !stackModes
             ? Row(
                 children: [
                   if (showModes) const Spacer(),
@@ -1678,16 +1662,25 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      controls,
-                      if (showModes) ...[
-                        const SizedBox(width: 4),
-                        Flexible(child: modes),
+                  if (stackModes) ...[
+                    controls,
+                    Align(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 360),
+                        child: modes,
+                      ),
+                    ),
+                  ] else
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        controls,
+                        if (showModes) ...[
+                          const SizedBox(width: 4),
+                          Flexible(child: modes),
+                        ],
                       ],
-                    ],
-                  ),
+                    ),
                   _seekBar(reduced),
                 ],
               ),
@@ -1984,12 +1977,9 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
                                 }
                               } catch (_) {
                                 if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Could not seek to this lyric.',
-                                      ),
-                                    ),
+                                  showLyricsNotice(
+                                    context,
+                                    'Could not seek to this lyric.',
                                   );
                                 }
                               }
@@ -2000,7 +1990,7 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
                               ),
                               child: ImageFiltered(
                                 key: ValueKey('lyric-focus-$index'),
-                                enabled: !current,
+                                enabled: !current && _follow,
                                 imageFilter: ui.ImageFilter.blur(
                                   sigmaX: waiting ? 5 : .9,
                                   sigmaY: waiting ? 5 : .9,
