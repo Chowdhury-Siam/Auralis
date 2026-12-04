@@ -21,6 +21,7 @@ typedef DeepLKeyUsage = ({
   int deviceCharacters,
   TranslationCounts counts,
   DeepLQuota? quota,
+  bool includesSyncedUsage,
   String? refreshError,
 });
 
@@ -32,7 +33,7 @@ typedef _Credential = ({
   TranslationCounts counts,
 });
 
-/// DeepL API Free credentials and usage are kept outside synced settings.
+/// DeepL secrets and device usage are stored in the OS-protected vault.
 class DeepLApi extends ChangeNotifier {
   DeepLApi(this._vault, {HttpClient Function()? createClient})
     : _createClient = createClient ?? HttpClient.new;
@@ -44,6 +45,24 @@ class DeepLApi extends ChangeNotifier {
   final HttpClient Function() _createClient;
   final _clients = <HttpClient>{};
   final _quota = <String, DeepLQuota>{};
+  Map<String, Map<String, int>> _sharedUsage = {};
+
+  Map<String, Map<String, int>> get syncUsage => {
+    for (final key in _credentials)
+      key.secret: {
+        'billed': key.deviceCharacters,
+        ...translationCountsToJson(key.counts),
+      },
+  };
+
+  void applySharedUsage(Map<String, Map<String, int>> values) {
+    if (jsonEncode(_sharedUsage) == jsonEncode(values)) return;
+    _sharedUsage = values;
+    if (!_closed) notifyListeners();
+  }
+
+  int _total(_Credential key, String field, int local) =>
+      local + (_sharedUsage[key.secret]?[field] ?? 0);
   final _refreshErrors = <String, String>{};
   List<_Credential> _credentials = [];
   Future<void>? _loading;
@@ -51,6 +70,87 @@ class DeepLApi extends ChangeNotifier {
   Future<void> _translations = Future.value();
   final _rateLimited = <String, DateTime>{};
   String? _selectedId;
+  String? _syncScope;
+  String? get boundScope => _syncScope;
+
+  List<Map<String, dynamic>> get syncConfiguration => [
+    for (final key in _credentials)
+      {
+        'label': key.label,
+        'secret': key.secret,
+        'selected': key.id == _selectedId,
+      },
+  ];
+
+  Future<void> bindSyncScope(String scope) async {
+    await load();
+    await _write(() async {
+      if (_syncScope != null && _syncScope != scope) {
+        throw const DeepLApiFailure(
+          'The vault belongs to another Auralis account.',
+        );
+      }
+      final previous = _syncScope;
+      _syncScope = scope;
+      try {
+        await _save(_credentials, _selectedId);
+      } catch (_) {
+        _syncScope = previous;
+        rethrow;
+      }
+    });
+  }
+
+  Future<bool> applySyncConfiguration(
+    Iterable<Map<String, dynamic>> entries, {
+    required String? selected,
+    required String ifUnchanged,
+  }) async {
+    bool applied = false;
+    await _write(() async {
+      if (jsonEncode(syncConfiguration) != ifUnchanged) return;
+      final old = {for (final key in _credentials) key.secret: key};
+      final keys = <_Credential>[];
+      for (final entry in entries) {
+        final secret = entry['secret'],
+            label = entry['label'],
+            id = entry['id'];
+        if (secret is! String ||
+            !_freeKey.hasMatch(secret) ||
+            label is! String ||
+            label.isEmpty ||
+            label.length > 60 ||
+            id is! String ||
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(id) ||
+            keys.any((key) => key.secret == secret) ||
+            keys.length >= maxKeys) {
+          throw const DeepLApiFailure('Invalid encrypted DeepL configuration.');
+        }
+        keys.add((
+          id: old[secret]?.id ?? id,
+          label: label,
+          secret: secret,
+          deviceCharacters: old[secret]?.deviceCharacters ?? 0,
+          counts: old[secret]?.counts ?? emptyTranslationCounts,
+        ));
+      }
+      final choice =
+          keys.where((key) => key.secret == selected).firstOrNull?.id ??
+          keys.firstOrNull?.id;
+      final next = [
+        for (final key in keys)
+          {
+            'label': key.label,
+            'secret': key.secret,
+            'selected': key.id == choice,
+          },
+      ];
+      if (jsonEncode(next) != ifUnchanged) await _save(keys, choice);
+      applied = true;
+    });
+    return applied;
+  }
+
   bool _loaded = false, _closed = false;
 
   String? get selectedId => _selectedId;
@@ -59,8 +159,21 @@ class DeepLApi extends ChangeNotifier {
       (
         id: key.id,
         label: key.label,
-        deviceCharacters: key.deviceCharacters,
-        counts: key.counts,
+        deviceCharacters: _total(key, 'billed', key.deviceCharacters),
+        counts: (
+          submittedCharacters: _total(
+            key,
+            'submittedCharacters',
+            key.counts.submittedCharacters,
+          ),
+          requests: _total(key, 'requests', key.counts.requests),
+          translatedSegments: _total(
+            key,
+            'translatedSegments',
+            key.counts.translatedSegments,
+          ),
+        ),
+        includesSyncedUsage: _sharedUsage.containsKey(key.secret),
         quota: _quota[key.id],
         refreshError: _refreshErrors[key.id],
       ),
@@ -73,6 +186,7 @@ class DeepLApi extends ChangeNotifier {
   Future<void> _read() async {
     try {
       final data = await _vault.read();
+      _syncScope = data['syncScope'] as String?;
       final entries = data['keys'] as List? ?? const [];
       if (entries.length > maxKeys) throw const FormatException();
       final keys = <_Credential>[];
@@ -179,6 +293,7 @@ class DeepLApi extends ChangeNotifier {
     try {
       await _vault.write({
         'selected': selected,
+        if (_syncScope != null) 'syncScope': _syncScope,
         'keys': [
           for (final key in keys)
             {
