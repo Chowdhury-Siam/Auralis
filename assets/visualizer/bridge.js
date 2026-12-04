@@ -85,6 +85,7 @@
     cosine[i]=Math.cos(-2*Math.PI*i/1024);
     sine[i]=Math.sin(-2*Math.PI*i/1024);
   }
+  const fractalDrop='Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)';
   let presets, builtInNames=[], names=[];
   function library(name) {
     const script=document.getElementById('library-'+name);
@@ -105,7 +106,7 @@
       "Eo.S. + Zylot - skylight (Stained Glass Majesty mix)",
       "Geiss - Spiral Artifact",
       "martin - reflections on black tiles",
-      "Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)",
+      fractalDrop,
       "suksma - Rovastar - Sunflower Passion (Enlightment Mix)_Phat_edit + flexi und martin shaders - circumflex in character classes in regular expression",
     ].filter(name => Object.prototype.hasOwnProperty.call(presets,name));
     names=[...builtInNames,...projectmIndexes.keys()];
@@ -506,6 +507,15 @@
         shapes:(source.shapes||[]).map(item=>({...item,baseVals:{...item.baseVals}})),
         waves:(source.waves||[]).map(item=>({...item,baseVals:{...item.baseVals}})),
       };
+      if (name===fractalDrop) {
+        // Large additive shapes sample the previous frame. Reduce highlights
+        // before the warp re-enters that loop so they do not accumulate into
+        // a solid field. The normal output filter sees only the final pixels.
+        preset.warp=preset.warp.replace(/}\s*$/, `
+          float auralisFeedbackPeak = max(ret.r, max(ret.g, ret.b));
+          ret *= mix(1.0, 0.42, smoothstep(0.22, 0.78, auralisFeedbackPeak));
+        }`);
+      }
       if (options.songMotion && typeof source.frame_eqs_str==='string') {
         preset.frame_eqs_str=`
           const __auralisBass=Math.min(1,Math.max(0,a.bass-a.bass_att));
