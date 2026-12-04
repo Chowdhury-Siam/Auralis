@@ -2466,7 +2466,9 @@ class _PlayerShellState extends State<PlayerShell>
       collections: _libraryCollections,
       index: index,
       onSelected: select,
-      collectionAction: _librarySortButton(),
+      collectionAction: collection == 'Recently played'
+          ? null
+          : _librarySortButton(),
       searchButton: _librarySearchOpen
           ? null
           : IconButton(
