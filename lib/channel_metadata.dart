@@ -1,3 +1,5 @@
+import 'sync/content.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -274,11 +276,18 @@ class ChannelMetadataRepository {
   ChannelMetadataRepository(
     this.directory, {
     MetadataFetch? fetch,
+    this.portable,
     DateTime Function()? now,
   }) : _customFetch = fetch,
        _now = now ?? DateTime.now;
   final Directory directory;
   final MetadataFetch? _customFetch;
+  final PortableContent? portable;
+
+  String? sharedRevision(int channel) => portable?.revision(
+    PortableContent.key('metadata', 'channel-$channel'),
+    complete: true,
+  );
   final DateTime Function() _now;
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   final _identifying = <(int, String), Future<MetadataMatch>>{};
@@ -297,8 +306,12 @@ class ChannelMetadataRepository {
 
   Future<Map<String, dynamic>?> _read(String key) async {
     try {
-      return jsonDecode(await _file(key).readAsString())
-          as Map<String, dynamic>;
+      final shared = key.startsWith('channel-')
+          ? await portable?.read(PortableContent.key('metadata', key))
+          : null;
+      return jsonDecode(
+        shared == null ? await _file(key).readAsString() : utf8.decode(shared),
+      ) as Map<String, dynamic>;
     } catch (_) {
       return null;
     }
@@ -479,6 +492,10 @@ class ChannelMetadataRepository {
       }
     } catch (_) {}
     if (cached?['manual'] == true && previous != null) {
+      final key = PortableContent.key('metadata', 'channel-$id');
+      if (portable?.revision(key) == null) {
+        await portable?.write(key, utf8.encode(jsonEncode(cached)));
+      }
       return MetadataMatch(selected: previous, manual: true);
     }
     final at = DateTime.tryParse(cached?['at'] as String? ?? '');
@@ -525,12 +542,17 @@ class ChannelMetadataRepository {
     _revisions[id] = revision;
     title = await _enrich(title);
     if (_closed || _revisions[id] != revision) return;
-    await _write('channel-$id', {
+    final value = {
       'name': name,
       'at': _now().toIso8601String(),
       'manual': true,
       'selected': title.toJson(),
-    });
+    };
+    await _write('channel-$id', value);
+    await portable?.write(
+      PortableContent.key('metadata', 'channel-$id'),
+      utf8.encode(jsonEncode(value)),
+    );
   }
 
   Future<List<ChannelTitle>> _anime(
