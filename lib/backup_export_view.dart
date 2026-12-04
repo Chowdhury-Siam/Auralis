@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'app_theme.dart';
+import 'preference_widgets.dart';
+import 'settings_view.dart';
 
 import 'data_backup.dart';
 
@@ -63,48 +64,13 @@ class _BackupExportPageState extends State<BackupExportPage> {
     required String description,
     required bool selected,
     required ValueChanged<bool>? onChanged,
-  }) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final shape = auralisSurfaceShape(colors);
-    final selectedShape = shape.copyWith(
-      side: BorderSide(color: colors.primary, width: 2),
-    );
-    return Material(
-      color: colors.surfaceContainerLow,
-      shape: selected ? selectedShape : shape,
-      clipBehavior: Clip.antiAlias,
-      child: SwitchListTile(
-        value: selected,
-        onChanged: _busy ? null : onChanged,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        secondary: Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            color: selected
-                ? colors.secondaryContainer
-                : colors.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(15),
-          ),
-          child: Icon(
-            icon,
-            size: 22,
-            color: selected
-                ? colors.onSecondaryContainer
-                : colors.onSurfaceVariant,
-          ),
-        ),
-        title: Text(
-          title,
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        subtitle: Text(description),
-      ),
-    );
-  }
+  }) => PreferenceSwitch(
+    icon: icon,
+    title: Text(title),
+    subtitle: Text(description),
+    value: selected,
+    onChanged: _busy ? null : onChanged,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -112,107 +78,63 @@ class _BackupExportPageState extends State<BackupExportPage> {
     final colors = theme.colorScheme;
     return PopScope<void>(
       canPop: !_busy,
-      child: Scaffold(
-        appBar: AppBar(
-          backgroundColor: colors.surfaceContainer,
-          centerTitle: true,
-          toolbarHeight: 64,
-          leading: Padding(
-            padding: const EdgeInsetsDirectional.only(start: 8),
-            child: Center(
-              child: IconButton.filledTonal(
-                tooltip: 'Close export',
-                onPressed: _busy ? null : () => Navigator.pop(context),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ),
-          ),
-          title: Text(
-            'Export Backup',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
+      child: SettingsScaffold(
+        title: 'Export Backup',
+        parent: 'Backup & Restore',
+        maxWidth: 680,
+        leading: IconButton.filledTonal(
+          tooltip: 'Close export',
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          icon: const Icon(Icons.close_rounded),
         ),
-        body: SafeArea(
-          bottom: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Card.filled(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Choose what to include in your backup.',
-                            ),
-                            const SizedBox(height: 6),
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                '$_selected of $_available sections selected',
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: colors.primary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    for (final section in BackupSection.values) ...[
-                      _section(
-                        icon: switch (section) {
-                          BackupSection.playlists => Icons.playlist_play_rounded,
-                          BackupSection.preferences => Icons.settings_outlined,
-                          BackupSection.favorites =>
-                            Icons.favorite_border_rounded,
-                          BackupSection.recent => Icons.history_rounded,
-                          BackupSection.listening => Icons.insights_rounded,
-                          BackupSection.channels => Icons.campaign_outlined,
-                        },
-                        title: section.label,
-                        description: section.description,
-                        selected: _sections.contains(section),
-                        onChanged: (selected) => setState(() {
-                          if (selected) {
-                            _sections.add(section);
-                          } else {
-                            _sections.remove(section);
-                          }
-                        }),
-                      ),
-                      const SizedBox(height: 9),
-                    ],
-                    if (widget.showTelegram)
-                      _section(
-                        icon: Icons.lock_outline_rounded,
-                        title: 'Include Telegram account',
-                        description: widget.telegramAvailable
-                            ? 'Adds your sign-in in a password-protected backup. Playback briefly pauses.'
-                            : 'Connect Telegram to include your sign-in.',
-                        selected: _includeTelegram,
-                        onChanged: widget.telegramAvailable
-                            ? (selected) =>
-                                  setState(() => _includeTelegram = selected)
-                            : null,
-                      ),
-                  ],
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PreferenceSection(
+                title: 'Choose what to include in your backup.',
+                description: '$_selected of $_available sections selected',
+              ),
+              for (final section in BackupSection.values) ...[
+                _section(
+                  icon: switch (section) {
+                    BackupSection.playlists => Icons.playlist_play_rounded,
+                    BackupSection.preferences => Icons.settings_outlined,
+                    BackupSection.favorites => Icons.favorite_border_rounded,
+                    BackupSection.recent => Icons.history_rounded,
+                    BackupSection.listening => Icons.insights_rounded,
+                    BackupSection.channels => Icons.campaign_outlined,
+                  },
+                  title: section.label,
+                  description: section.description,
+                  selected: _sections.contains(section),
+                  onChanged: (selected) => setState(() {
+                    if (selected) {
+                      _sections.add(section);
+                    } else {
+                      _sections.remove(section);
+                    }
+                  }),
                 ),
-              ),
-            ),
+              ],
+              if (widget.showTelegram)
+                _section(
+                  icon: Icons.lock_outline_rounded,
+                  title: 'Include Telegram account',
+                  description: widget.telegramAvailable
+                      ? 'Adds your sign-in in a password-protected backup. Playback briefly pauses.'
+                      : 'Connect Telegram to include your sign-in.',
+                  selected: _includeTelegram,
+                  onChanged: widget.telegramAvailable
+                      ? (selected) =>
+                            setState(() => _includeTelegram = selected)
+                      : null,
+                ),
+            ],
           ),
         ),
-        bottomNavigationBar: Material(
+        footer: Material(
           color: colors.surfaceContainer,
           child: SafeArea(
             top: false,
