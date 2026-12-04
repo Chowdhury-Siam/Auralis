@@ -190,3 +190,25 @@ test('password recovery retains the Telegram profile and requires re-linking for
    assert.equal((await s.call(root+'/requests',{token:login.token,data:{link:tgLink}})).status,200);
  }finally{s.close();}
 });
+
+test('credential fingerprint registration and selective device revocation are account-scoped',async()=>{
+ const s=service();try{
+ const first=(await register(s)).data;
+ const second=(await s.call('/v1/auth/login',{data:{username:'alice',password:'test-password'}})).data;
+ const other=(await register(s,'bob','')).data;
+ const fingerprint='a'.repeat(64);
+ const pin=(token,value)=>s.call('/v1/account/sync-key',{method:'PUT',token,data:{fingerprint:value}});
+ assert.equal((await pin(first.token,fingerprint)).status,200);
+ assert.equal((await pin(second.token,'b'.repeat(64))).status,400);
+ assert.equal((await pin(second.token,fingerprint)).status,200);
+ assert.equal((await pin(other.token,'b'.repeat(64))).status,200);
+ const devices=await s.call('/v1/account/devices',{token:first.token});
+ assert.equal(devices.data.devices.length,2);
+ const target=devices.data.devices.find(device=>!device.current);
+ assert.equal((await s.call('/v1/account/devices',{method:'DELETE',token:other.token,data:{id:target.id}})).status,200);
+ assert.equal((await s.call('/v1/account',{token:second.token})).status,200);
+ assert.equal((await s.call('/v1/account/devices',{method:'DELETE',token:first.token,data:{id:target.id}})).status,200);
+ assert.equal((await s.call('/v1/sync',{token:second.token,data:{cursor:0,ops:{}}})).status,401);
+ assert.equal((await s.call('/v1/account/devices',{token:first.token})).data.devices.length,1);
+ }finally{s.close();}
+});
