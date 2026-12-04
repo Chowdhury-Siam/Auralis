@@ -1,5 +1,16 @@
 # Auralis changes
 
+## 0.1.354
+
+- Track the current song more closely in Spectrum and Visualizer, with isolated music capture where supported and a faster response to changes in frequency and level.
+- Drop outdated audio frames and reset the analysis when seeking.
+
+## 0.1.353
+
+- Share portable settings, Telegram media progress, lyrics, playlist photos, artwork associations, and offline download records across devices.
+- Add encrypted DeepL key and usage sync, connected device management, and Watching Stats date ranges.
+- Match copies of local videos by media fingerprints to share position and watched status.
+
 ## 0.1.351
 
 - Rename Lyrics & artwork to Lyrics management.
