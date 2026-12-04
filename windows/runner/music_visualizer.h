@@ -10,7 +10,7 @@
 #include <thread>
 #include <vector>
 
-// WASAPI render-endpoint loopback. No microphone or audio playback device is opened.
+// WASAPI process loopback with an endpoint fallback on older systems.
 class MusicVisualizer {
  public:
   explicit MusicVisualizer(flutter::BinaryMessenger* messenger);
