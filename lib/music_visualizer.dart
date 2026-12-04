@@ -45,6 +45,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
   late final _web = widget.webController ?? MusicVisualizerWebController();
   late final _capture = MusicVisualizerCapture(
     canRead: () => !_sending && _ready && _active,
+    sessionId: () => widget.player.audio.visualizerSessionId(),
     onFrame: (samples, rate, format) {
       if (!_ready || !_active || _sending) return;
       // Desktop mpv applies a cubic software volume curve. Restore the song's
@@ -96,6 +97,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
           _lifecycle == AppLifecycleState.resumed ||
           (_windows && _lifecycle == AppLifecycleState.inactive)) &&
       !widget.player.loading &&
+      !widget.player.seekingForVisualizer &&
       widget.player.audio.playing &&
       !widget.player.audio.buffering;
 
@@ -163,6 +165,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
     widget.player.audio.playing,
     widget.player.audio.buffering,
     widget.player.loading,
+    widget.player.seekingForVisualizer,
     widget.player.playbackRevision,
     widget.player.settings.reducedMotion,
     _settings.fps,
