@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.376
+
+- Show automatic Worker update progress and make deployment controls available when the operation finishes.
+- Keep Worker update checks connected during library sync retries.
+
 ## 0.1.375
 
 - Keep Listen Together room requests connected when background sync retries.
