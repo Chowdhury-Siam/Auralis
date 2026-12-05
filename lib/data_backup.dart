@@ -23,6 +23,7 @@ enum BackupSection {
       'automaticUpdates',
       'volume',
       'automaticLyrics',
+      'autoMix',
       'automaticTranslation',
       'keepArtwork',
       'artworkPreload',
@@ -153,6 +154,7 @@ class DataBackup {
     }
     for (final name in [
       'automaticLyrics',
+      'autoMix',
       'automaticTranslation',
       'keepArtwork',
     ]) {
