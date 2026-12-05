@@ -1,6 +1,13 @@
 {
-  "current": "0.1.374",
+  "current": "0.1.375",
   "releases": [
+    {
+      "version": "0.1.375",
+      "changes": [
+        "Keep Listen Together room requests connected when background sync retries.",
+        "Show specific connection and Worker errors when a room cannot open."
+      ]
+    },
     {
       "version": "0.1.374",
       "changes": [
