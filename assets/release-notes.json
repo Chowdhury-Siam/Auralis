@@ -1,6 +1,12 @@
 {
-  "current": "0.1.377",
+  "current": "0.1.378",
   "releases": [
+    {
+      "version": "0.1.378",
+      "changes": [
+        "Keep video resume bytes when the cache is still writing the video header."
+      ]
+    },
     {
       "version": "0.1.377",
       "changes": [
