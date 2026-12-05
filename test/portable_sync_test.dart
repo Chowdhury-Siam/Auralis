@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:auralis/lyrics.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/storage.dart';
 import 'package:auralis/sync/content.dart';
@@ -164,6 +165,56 @@ void main() {
       CredentialCipher('a' * 64, 'another-account').open('key-id', encrypted),
       throwsA(isA<Exception>()),
     );
+  });
+
+  test('local lyric translations follow the media fingerprint across devices', () {
+    final phone = AppSettings(File('android'));
+    final desktop = AppSettings(File('windows'));
+    final a = PortableContent(phone), b = PortableContent(desktop);
+    Track copy(String id) => Track(
+      id: id,
+      title: 'Song',
+      artist: 'Artist',
+      source: 'Local',
+      localUri: Uri.parse('file:///music/$id.mp3'),
+    );
+    const variant = 'translation-en-fixture';
+    expect(a.trackKey('translation', copy('phone'), variant: variant), isNull);
+    phone.localMediaLinks['phone'] = 'a' * 64;
+    desktop.localMediaLinks['desktop'] = 'a' * 64;
+    desktop.localMediaLinks['other'] = 'b' * 64;
+    final shared = a.trackKey('translation', copy('phone'), variant: variant);
+    expect(shared, isNotNull);
+    expect(b.trackKey('translation', copy('desktop'), variant: variant), shared);
+    expect(b.trackKey('translation', copy('other'), variant: variant), isNot(shared));
+  });
+
+  test('saved lyrics arrive automatically and refreshed lyrics preserve imports', () async {
+    final dir = await Directory.systemTemp.createTemp('auralis-lyrics-sync-');
+    addTearDown(() => dir.delete(recursive: true));
+    final a = AppSettings(File('${dir.path}/android.json'));
+    final b = AppSettings(File('${dir.path}/windows.json'));
+    final phone = LyricsRepository(preferences: a);
+    final desktop = LyricsRepository(preferences: b);
+    addTearDown(phone.dispose);
+    addTearDown(desktop.dispose);
+    const song = Track(id: '-12:19', title: 'Song', artist: 'Artist', source: 'Music');
+    final phoneDoc = capture(a), desktopDoc = capture(b);
+
+    await phone.save(song, Lyrics.parse('From the catalog', online: true));
+    capture(a);
+    receive(b, desktopDoc, detached(phoneDoc.records));
+    expect((await desktop.loadCached(song))?.plain, 'From the catalog');
+
+    await desktop.save(song, Lyrics.parse('My lyrics', imported: true));
+    capture(b);
+    await phone.save(song, Lyrics.parse('Updated from the catalog', online: true));
+    capture(a);
+    receive(a, phoneDoc, detached(desktopDoc.records));
+    receive(b, desktopDoc, detached(phoneDoc.records));
+    await phone.applySharedLyrics(song);
+    expect(phone.cached(song)?.plain, 'My lyrics');
+    expect((await desktop.loadCached(song))?.plain, 'My lyrics');
   });
 
   test('content pages can arrive out of order and concurrent replacements stay intact', () async {
