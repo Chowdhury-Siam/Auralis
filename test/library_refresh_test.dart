@@ -300,6 +300,7 @@ void main() {
       await until(
         () => find.text('Artwork 45/45 · Lyrics 44/45').evaluate().isNotEmpty,
       );
+      expect(await tester.runAsync(() => lyricPath.exists()), isTrue);
       await tester.tap(find.byKey(const ValueKey('browse-cache-status')));
       await tester.pumpAndSettle();
       expect(find.text('Library cache'), findsOneWidget);
@@ -311,6 +312,7 @@ void main() {
       await until(
         () => find.text('Artwork 45/45 · Lyrics 45/45').evaluate().isNotEmpty,
       );
+      expect(await tester.runAsync(() => File(lyricPath.path).exists()), isTrue);
       expect(telegram.lyricRequests.where((id) => id == '44'), hasLength(1));
       expect(tester.takeException(), isNull);
       // Exercise teardown with disk work that originates in the fake clock too.
