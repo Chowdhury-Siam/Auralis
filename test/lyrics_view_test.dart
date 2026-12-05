@@ -1119,7 +1119,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final entries = find.byType(PopupMenuItem<String>);
-    expect(entries, findsNWidgets(9));
+    expect(entries, findsNWidgets(10));
     expect(find.byType(PopupMenuDivider), findsNWidgets(2));
     expect(
       find.text('Current: LRCLIB · Hold for search options.'),
@@ -1127,11 +1127,12 @@ void main() {
     );
     expect(find.text('Save song with lyrics'), findsOneWidget);
     expect(find.text('Update Telegram song'), findsOneWidget);
+    expect(find.text('Find word timing').hitTestable(), findsOneWidget);
     expect(
       tester.getRect(entries.last).bottom - tester.getRect(entries.first).top,
       lessThanOrEqualTo(500),
     );
-    expect(entries.hitTestable(), findsNWidgets(9));
+    expect(entries.hitTestable(), findsNWidgets(10));
     await tester.tap(find.byTooltip('Search by song name or artist'));
     await tester.pumpAndSettle();
     expect(find.text('Search lyrics by'), findsOneWidget);
