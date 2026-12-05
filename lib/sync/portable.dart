@@ -1,4 +1,5 @@
 import '../storage.dart';
+import '../artist_merges.dart';
 import '../playlist_photo_data.dart';
 import '../video_playback_data.dart';
 
@@ -7,9 +8,11 @@ import '../video_playback_data.dart';
 /// (e.g. no translation fallback) is distinct from a record deletion.
 class PortableData {
   static const capability = 'portableV1';
+  static const artistMergeCapability = 'artistMergesV1';
   static const preferences = {
     'automaticUpdates',
     'automaticLyrics',
+    'autoMix',
     'automaticTranslation',
     'lyricsFirst',
     'lyricsFallback',
@@ -66,6 +69,7 @@ class PortableData {
     'playlistPhoto',
     'offline',
     'credential',
+    ArtistMerges.domain,
   };
 
   static bool valid(String domain, String id, Object? value) {
@@ -96,6 +100,7 @@ class PortableData {
                     value >= 0 &&
                     value <= 31536000000 ||
                 id.endsWith(':watched') && value is bool),
+      ArtistMerges.domain => ArtistMerges.valid(value),
       'playlistPhoto' => value is String && PlaylistPhotos.validToken(value),
       'watchingDay' => VideoPlaybackData.validWatchingDay(id, value),
       'credential' =>
@@ -110,6 +115,8 @@ class PortableData {
     Map<String, dynamic> snapshot,
   ) sync* {
     for (final field in preferences) {
+      if (field == 'autoMix' && snapshot[field] != true &&
+          settings.syncState[artistMergeCapability] != true) continue;
       yield ('app', field, {'v': snapshot[field]});
     }
     for (final id in settings.hiddenMusicChannelIds) {
