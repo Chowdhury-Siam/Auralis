@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 import 'dart:io' show Platform;
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +10,6 @@ import 'package:media_kit/media_kit.dart' hide Track;
 
 import 'models.dart';
 import 'storage.dart';
-import 'sync/media_identity.dart';
 import 'data_backup.dart';
 import 'telegram/stream_proxy.dart';
 
@@ -39,49 +38,63 @@ abstract class AudioBackend extends ChangeNotifier {
 class MpvBackend extends AudioBackend {
   MpvBackend({this.session}) {
     MediaKit.ensureInitialized();
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        title: 'Auralis',
-        bufferSize: 8 * 1024 * 1024,
-      ),
-    );
+    _player = _newPlayer();
+    _bindPlayer();
+  }
+
+  Player _newPlayer() => Player(
+    configuration: const PlayerConfiguration(
+      title: 'Auralis',
+      bufferSize: 8 * 1024 * 1024,
+    ),
+  );
+
+  void _bindPlayer() {
+    final player = _player;
     _subscriptions.addAll([
-      _player.stream.playing.listen((v) {
+      player.stream.playing.listen((v) {
+        if (!identical(player, _player)) return;
         if (playing == v) return;
         playing = v;
         notifyListeners();
       }),
-      _player.stream.buffering.listen((v) {
+      player.stream.buffering.listen((v) {
+        if (!identical(player, _player)) return;
         if (buffering == v) return;
         buffering = v;
         notifyListeners();
       }),
-      _player.stream.position.listen((v) {
+      player.stream.position.listen((v) {
+        if (!identical(player, _player)) return;
         if (v > Duration.zero) _starting = false;
         position = v;
         notifyListeners();
       }),
-      _player.stream.duration.listen((v) {
+      player.stream.duration.listen((v) {
+        if (!identical(player, _player)) return;
         if (duration == v) return;
         duration = v;
         notifyListeners();
       }),
-      _player.stream.buffer.listen((v) {
+      player.stream.buffer.listen((v) {
+        if (!identical(player, _player)) return;
         if (buffered == v) return;
         buffered = v;
         notifyListeners();
       }),
-      _player.stream.error.listen((_) {
+      player.stream.error.listen((_) {
+        if (!identical(player, _player)) return;
         _starting = false;
         error = 'Audio could not be decoded or the source is unavailable.';
         notifyListeners();
       }),
-      _player.stream.completed.listen((v) {
-        if (v && _player.state.completed) onCompleted?.call();
+      player.stream.completed.listen((v) {
+        if (!identical(player, _player)) return;
+        if (v && player.state.completed) onCompleted?.call();
       }),
     ]);
   }
-  late final Player _player;
+  late Player _player;
   late final Future<void> _configuration = _configure();
   final AudioSession? session;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
@@ -93,8 +106,8 @@ class MpvBackend extends AudioBackend {
   @override
   bool get completed => _player.state.completed;
 
-  Future<void> _configure() async {
-    final native = _player.platform as NativePlayer;
+  Future<void> _configure([Player? player]) async {
+    final native = (player ?? _player).platform as NativePlayer;
     // media_kit defaults to five seconds. An uncached Telegram seek can need
     // longer before the loopback proxy receives its first bytes.
     await native.setProperty('network-timeout', '60');
@@ -125,6 +138,161 @@ class MpvBackend extends AudioBackend {
     }
   }
 
+  ({String uri, Player player})? _preparedMix;
+  Future<void> _mixPreparation = Future.value();
+  Future<bool>? _mixFade;
+  int _mixRevision = 0;
+  double _outputVolume = 100;
+
+  Future<void> prepareMix(String? uri) {
+    final revision = ++_mixRevision;
+    final previous = _mixPreparation, fade = _mixFade;
+    final task = () async {
+      await previous;
+      await fade;
+      if (revision != _mixRevision) return;
+      final old = _preparedMix;
+      _preparedMix = null;
+      try {
+        await old?.player.dispose();
+        if (uri == null || revision != _mixRevision) return;
+        final prepared = _newPlayer();
+        try {
+          await _configure(prepared);
+          await prepared.setVolume(0);
+          await prepared.open(Media(uri), play: false);
+          if (revision == _mixRevision) {
+            _preparedMix = (uri: uri, player: prepared);
+            return;
+          }
+        } catch (_) {
+          // The normal single-player path can still open the next item.
+        }
+        await prepared.dispose();
+      } catch (_) {
+        // Preloading is optional and may finish during shutdown.
+      }
+    }();
+    return _mixPreparation = task;
+  }
+
+  Future<void> _cancelMix() async {
+    if (_mixFade == null && _preparedMix == null) {
+      ++_mixRevision;
+      return;
+    }
+    await prepareMix(null);
+  }
+
+  Future<double?> _bpm(Player player) async {
+    try {
+      final native = player.platform as NativePlayer;
+      for (final field in ['BPM', 'TBPM']) {
+        final value = await native.getProperty('metadata/by-key/$field').timeout(
+          const Duration(milliseconds: 200),
+          onTimeout: () => '',
+        );
+        final bpm = double.tryParse(value);
+        if (bpm != null && bpm >= 55 && bpm <= 200) return bpm;
+      }
+    } catch (_) {
+      // Many music files have no tempo tag.
+    }
+    return null;
+  }
+
+  Future<bool> fadeToMix(String uri, bool Function() active) async {
+    final prepared = _preparedMix;
+    if (prepared == null || prepared.uri != uri || _mixFade != null ||
+        prepared.player.state.duration < const Duration(seconds: 10)) return false;
+    final task = _fadeTo(prepared.player, _mixRevision, active);
+    _mixFade = task;
+    try {
+      return await task;
+    } finally {
+      if (identical(_mixFade, task)) _mixFade = null;
+    }
+  }
+
+  Future<bool> _fadeTo(Player incoming, int revision, bool Function() active) async {
+    final outgoing = _player;
+    bool current() => revision == _mixRevision && active();
+    var transferred = false;
+    try {
+      final bpm = await _bpm(outgoing);
+      final nextBpm = await _bpm(incoming);
+      if (!current() || (bpm != null && nextBpm != null &&
+          (nextBpm - bpm).abs() / bpm > .16)) return false;
+      final beatLength = bpm == null ? null : 60000 / bpm;
+      final requested = beatLength == null ? 1600 : (beatLength * (bpm! < 100 ? 2 : 4)).round();
+      final remaining = (duration - position).inMilliseconds - 200;
+      final span = min(remaining, requested).clamp(0, 2400);
+      if (span < 550) return false;
+
+      await incoming.play();
+      final ready = Stopwatch()..start();
+      while (current() && ready.elapsedMilliseconds < 200 &&
+          (incoming.state.position == Duration.zero || incoming.state.buffering)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      if (!current() || incoming.state.position == Duration.zero ||
+          incoming.state.buffering) return false;
+
+      final fade = Stopwatch()..start();
+      while (current() && !incoming.state.buffering) {
+        final progress = min(1.0, fade.elapsedMilliseconds / span);
+        final radians = progress * pi / 2;
+        await Future.wait([
+          outgoing.setVolume(_outputVolume * pow(cos(radians), 1 / 3).toDouble()),
+          incoming.setVolume(_outputVolume * pow(sin(radians), 1 / 3).toDouble()),
+        ]);
+        if (progress >= 1) break;
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      if (!current() || incoming.state.buffering) return false;
+
+      final subscriptions = _subscriptions.toList();
+      _subscriptions.clear();
+      _preparedMix = null;
+      _player = incoming;
+      transferred = true;
+      _starting = false;
+      error = null;
+      final state = incoming.state;
+      playing = state.playing;
+      buffering = state.buffering;
+      position = state.position;
+      duration = state.duration;
+      buffered = state.buffer;
+      _bindPlayer();
+      notifyListeners();
+      unawaited(() async {
+        try {
+          for (final subscription in subscriptions) {
+            await subscription.cancel();
+          }
+          await outgoing.dispose();
+        } catch (_) {
+          // The next player is already supplying audio.
+        }
+      }());
+      return true;
+    } catch (_) {
+      return transferred;
+    } finally {
+      if (!transferred) {
+        try {
+          await outgoing.setVolume(_outputVolume);
+          await incoming.setVolume(0);
+          await incoming.pause();
+          await incoming.seek(Duration.zero);
+        } catch (_) {
+          // Cancellation must not turn a prepared player into a second source.
+        }
+      }
+    }
+  }
+
   @override
   Future<int?> visualizerSessionId() async {
     if (_androidMusicSession == null) return null;
@@ -137,6 +305,7 @@ class MpvBackend extends AudioBackend {
   @override
   Future<void> open(String uri, {bool play = true, Duration? start}) async {
     await _configuration;
+    await _cancelMix();
     if (play) await _focus();
     error = null;
     position = start ?? Duration.zero;
@@ -161,6 +330,7 @@ class MpvBackend extends AudioBackend {
         if (!keepFocus) await _focus();
         await _player.play();
       } else {
+        await _cancelMix();
         await _player.pause();
         if (!keepFocus) await session?.setActive(false);
       }
@@ -179,17 +349,20 @@ class MpvBackend extends AudioBackend {
 
   @override
   Future<void> seek(Duration value) async {
+    await _cancelMix();
     await _player.seek(value);
     position = value;
     notifyListeners();
   }
 
   @override
-  Future<void> volume(double value) => _player.setVolume(
-    defaultTargetPlatform == TargetPlatform.android ? 100 : value,
-  );
+  Future<void> volume(double value) async {
+    _outputVolume = defaultTargetPlatform == TargetPlatform.android ? 100 : value;
+    if (_mixFade == null) await _player.setVolume(_outputVolume);
+  }
   @override
   Future<void> stop() async {
+    await _cancelMix();
     _starting = false;
     await _player.stop();
     await session?.setActive(false);
@@ -197,6 +370,7 @@ class MpvBackend extends AudioBackend {
 
   @override
   Future<void> shutdown() async {
+    await prepareMix(null);
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
@@ -278,6 +452,7 @@ class PlayerController extends ChangeNotifier {
   void _audioChanged() {
     _recordListening();
     if (_closed) return;
+    _updateAutoMix();
     final state = _audioViewState;
     final changed = state != _lastViewState;
     _lastViewState = state;
@@ -375,7 +550,8 @@ class PlayerController extends ChangeNotifier {
   bool _seekingForVisualizer = false;
   bool get seekingForVisualizer => _seekingForVisualizer;
 
-  Future<void> seek(Duration position) async {
+  Future<void> seek(Duration position, {bool fromRoom = false}) async {
+    if (followingRoom && !fromRoom) return;
     final seek = ++_visualizerSeek;
     _seekingForVisualizer = true;
     _viewChanges.notifyListeners();
@@ -451,6 +627,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> togglePlayback() => setPlayback(!audio.playing);
 
   Future<void> setPlayback(bool play) async {
+    if (followingRoom) return;
     if (play &&
         current == null &&
         queue.isNotEmpty &&
@@ -486,7 +663,12 @@ class PlayerController extends ChangeNotifier {
     if (_closed) return;
     if (event.begin) {
       if (event.type == AudioInterruptionType.unknown) {
-        await setPlayback(false);
+        if (followingRoom) {
+          _focusInterrupted = true;
+          await pauseRoomPlayback();
+        } else {
+          await setPlayback(false);
+        }
       } else {
         _focusInterrupted = true;
         await _pauseForInterruption();
@@ -585,6 +767,175 @@ class PlayerController extends ChangeNotifier {
   bool _sharedTrack(Track track) =>
       track.localUri == null && _sharedTrackPattern.hasMatch(track.id);
 
+  ({List<Track> queue, bool shuffle, List<Track> originalOrder})? _beforeRoom;
+  bool get followingRoom => _beforeRoom != null;
+  bool hostingRoom = false;
+  bool _autoMixing = false;
+  (String, String?, int?)? _nextMix;
+
+  void _updateAutoMix() {
+    if (_closed || loading || _autoMixing) return;
+    final remaining = audio.duration - audio.position;
+    final nextIndex = index + 1 < queue.length ? index + 1 :
+        repeatMode == PlaybackRepeat.all && queue.length > 1 ? 0 : -1;
+    final active = settings.autoMix && !followingRoom && !hostingRoom &&
+        !restoringData && !videoOwnsAudio && !sleepAfterTrack &&
+        !seekingForVisualizer && audio.playing && !audio.buffering &&
+        repeatMode != PlaybackRepeat.one && current != null && nextIndex >= 0 &&
+        audio.duration > const Duration(seconds: 20) && remaining > Duration.zero &&
+        remaining < const Duration(seconds: 24);
+    final backend = audio;
+    if (!active) {
+      if (_nextMix != null && !audio.completed) {
+        _nextMix = null;
+        unawaited(proxy.preload(null));
+        if (backend is MpvBackend) unawaited(backend.prepareMix(null));
+      }
+      return;
+    }
+    final next = queue[nextIndex];
+    if (next.localUri != null) return;
+    final uri = offlineUri?.call(next)?.toString();
+    final candidate = (next.id, uri, next.fileId);
+    if (_nextMix != candidate) {
+      _nextMix = candidate;
+      unawaited(proxy.preload(uri == null && next.fileId != current?.fileId ? next : null));
+      if (backend is MpvBackend) unawaited(backend.prepareMix(uri));
+    }
+    if (backend is MpvBackend && uri != null &&
+        remaining <= const Duration(milliseconds: 2800) &&
+        remaining >= const Duration(milliseconds: 850) &&
+        _lastMixAttempt != (_generation, candidate)) {
+      _lastMixAttempt = (_generation, candidate);
+      unawaited(_finishAutoMix(backend, next, nextIndex, uri));
+    }
+  }
+
+  (int, (String, String?, int?))? _lastMixAttempt;
+
+  Future<void> _finishAutoMix(MpvBackend backend, Track next, int target, String uri) async {
+    final generation = _generation;
+    bool active() => !_closed && generation == _generation &&
+        !videoOwnsAudio && !_focusInterrupted && !seekingForVisualizer &&
+        !hostingRoom && !followingRoom && !sleepAfterTrack &&
+        settings.autoMix && audio.playing && !audio.buffering &&
+        target < queue.length && identical(queue[target], next);
+    _autoMixing = true;
+    try {
+      if (!await backend.fadeToMix(uri, active) || generation != _generation || _closed) return;
+      final oldStats = flushListeningStats();
+      ++_generation;
+      ++_playbackRevision;
+      index = target;
+      _listeningTrack = next;
+      _sessionListened = 0;
+      _qualifiedPlay = false;
+      _sampleElapsed = _elapsed;
+      _samplePosition = audio.position;
+      _samplePlaying = audio.playing;
+      _nextMix = null;
+      unawaited(proxy.stop().catchError((Object _) {}));
+      settings.recentIds = [
+        next.id,
+        ...settings.recentIds.where((id) => id != next.id),
+      ].take(100).toList();
+      _saveQueue();
+      await oldStats;
+      await _persist();
+      if (!_closed) notifyListeners();
+    } catch (_) {
+      // The adopted native player keeps playing if the library cannot save.
+    } finally {
+      _autoMixing = false;
+      if (!_closed && audio.completed && generation == _generation) unawaited(_completed());
+    }
+  }
+
+  Future<void> pauseRoomPlayback() async {
+    if (followingRoom && audio.playing) await audio.setPlaying(false);
+  }
+
+  Map<String, dynamic> roomPlaybackState() {
+    final available = [
+      for (final (offset, track) in queue.indexed)
+        if (_sharedTrack(track)) (offset: offset, id: track.id),
+    ];
+    final selected = available.indexWhere((item) => item.offset == index);
+    final first = selected < 65 ? 0 : selected - 60;
+    return {
+      'queue': available.skip(first).take(70).map((item) => item.id).toList(),
+      'index': selected < 0 ? -1 : selected - first,
+      'playing': audio.playing && !audio.buffering && !loading,
+      'position': audio.position.inMilliseconds.clamp(0, 86400000),
+    };
+  }
+
+  Future<void> followRoomQueue(
+    List<String> ids,
+    int activeIndex,
+    Duration Function() position,
+    bool play,
+    Track? Function(String) findTrack,
+  ) async {
+    if (_closed || restoringData || videoOwnsAudio || _focusInterrupted || loading) return;
+    _beforeRoom ??= (queue: List<Track>.of(queue), shuffle: shuffleEnabled, originalOrder: List<Track>.of(_shuffleOrder));
+    final existing = {for (final track in queue) track.id: track};
+    final sameQueue = listEquals(queue.map((track) => track.id).toList(), ids);
+    final sameTrack = activeIndex >= 0 && _listeningTrack?.id == ids[activeIndex];
+    if (!sameQueue) {
+      queue
+        ..clear()
+        ..addAll([
+          for (final id in ids)
+            existing[id] ?? findTrack(id) ?? Track(id: id, title: 'Telegram track', artist: '', source: 'Telegram'),
+        ]);
+    }
+    index = activeIndex;
+    if (activeIndex < 0) {
+      if (audio.playing) await audio.setPlaying(false);
+      notifyListeners();
+      return;
+    }
+    if (!sameTrack) {
+      await _open(queue[index], start: position(), play: play);
+      if (_listeningTrack?.id != ids[activeIndex]) {
+        throw const FormatException('This song is unavailable on your Telegram account.');
+      }
+    } else if (!sameQueue) {
+      notifyListeners();
+    }
+    if (_closed || !followingRoom || audio.buffering) return;
+    final requested = position();
+    final target = audio.duration > Duration.zero && requested > audio.duration
+        ? audio.duration : requested;
+    if ((audio.position - target).inMilliseconds.abs() > (play ? 450 : 160)) {
+      await seek(target, fromRoom: true);
+    }
+    if (audio.playing != play &&
+        (!play || audio.duration == Duration.zero || target < audio.duration)) {
+      await audio.setPlaying(play);
+    }
+  }
+
+  Future<void> leaveRoomPlayback() async {
+    final previous = _beforeRoom;
+    if (previous == null) return;
+    try {
+      await clear();
+    } finally {
+      _beforeRoom = null;
+      if (!_closed) {
+        queue
+          ..clear()
+          ..addAll(previous.queue);
+        index = -1;
+        shuffleEnabled = previous.shuffle;
+        _shuffleOrder = previous.originalOrder;
+        notifyListeners();
+      }
+    }
+  }
+
   String? _portableTrackId(Track track) {
     if (_sharedTrack(track)) return track.id;
     final fingerprint = settings.localMediaLinks[track.id];
@@ -628,6 +979,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _saveQueue() {
+    if (followingRoom) return;
     final existing = settings.portableMedia['musicSession']?['queue'] as Map?;
     final tracks = queue
         .where(_sharedTrack)
@@ -723,24 +1075,7 @@ class PlayerController extends ChangeNotifier {
         id != null && settings.favoriteIds.contains(id);
   }
 
-  Future<void> prepareLocalTrackIdentity(
-    Track track, {
-    bool refresh = false,
-  }) async {
-    final uri = track.localUri;
-    if (uri == null || !(Platform.isAndroid || Platform.isWindows)) return;
-    if (!refresh && settings.localMediaLinks.containsKey(track.id)) return;
-    final fingerprint = await portableMediaFingerprint(uri);
-    if (_closed || fingerprint == null) return;
-    settings.localMediaLinks[track.id] = fingerprint;
-    if (settings.favoriteIds.remove(track.id)) {
-      settings.favoriteIds.add('media:$fingerprint');
-    }
-    unawaited(_persist());
-  }
-
   Future<void> toggleFavorite(Track track) async {
-    await prepareLocalTrackIdentity(track);
     final id = _portableTrackId(track) ?? track.id;
     final removed = settings.favoriteIds.remove(id);
     final removedLegacy =
@@ -824,6 +1159,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   void playNext(Track track) {
+    if (followingRoom || track.localUri != null) return;
     queue.insert(index + 1, track);
     _saveQueue();
     unawaited(_persist());
@@ -869,7 +1205,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> _completed() async {
-    if (_closed || loading || _clearing != null || restoringData) {
+    if (followingRoom || _autoMixing || _closed || loading || _clearing != null || restoringData) {
       return;
     }
     final generation = _generation;
@@ -899,9 +1235,10 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> playAt(int target) async {
+    if (followingRoom) return;
     if (_clearing case final pending?) await pending;
     if (_closed || restoringData) return;
-    if (target < 0 || target >= queue.length) return;
+    if (target < 0 || target >= queue.length || queue[target].localUri != null) return;
     if (_startingTrack && target == index) return;
     _videoInterrupted = false;
     _resumeAfterInterruption = _focusInterrupted;
@@ -910,6 +1247,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> play(Track track, {List<Track>? from}) async {
+    if (followingRoom || track.localUri != null) return;
     if (_clearing case final pending?) await pending;
     if (_closed || restoringData) return;
     if (_startingTrack && track.id == current?.id) return;
@@ -918,7 +1256,7 @@ class PlayerController extends ChangeNotifier {
     if (from != null) {
       queue
         ..clear()
-        ..addAll(from);
+        ..addAll(from.where((item) => item.localUri == null));
       index = queue.indexWhere((t) => t.id == track.id);
     } else {
       index = queue.indexWhere((t) => t.id == track.id);
@@ -928,10 +1266,6 @@ class PlayerController extends ChangeNotifier {
       }
     }
     if (index < 0) return;
-    if (from != null && track.localUri != null) {
-      shuffleEnabled = false;
-      _shuffleOrder = [];
-    }
     if (from != null && shuffleEnabled) _shuffleUpcoming();
     await _open(track);
   }
@@ -945,6 +1279,7 @@ class PlayerController extends ChangeNotifier {
       qualified: false,
     ),
   }) async {
+    if (track.localUri != null) return;
     final saving = flushListeningStats();
     _samplePlaying = false;
     _listeningTrack = null;
@@ -961,22 +1296,19 @@ class PlayerController extends ChangeNotifier {
           restoreTrack != null) {
         final resolved = await restoreTrack!(track);
         if (generation != _generation || _closed) return;
-        if (resolved == null) throw StateError('Saved track is unavailable.');
+        if (resolved == null || resolved.localUri != null) {
+          throw StateError('Saved track is unavailable.');
+        }
         if (index >= 0 && index < queue.length && queue[index].id == track.id) {
           queue[index] = resolved;
         }
         track = resolved;
       }
       final Uri uri;
-      if (track.localUri != null &&
-          (Platform.isAndroid || Platform.isWindows)) {
-        await prepareLocalTrackIdentity(track, refresh: true);
-        if (generation != _generation || _closed) return;
-      }
-      final local = track.localUri ?? offlineUri?.call(track);
-      if (local != null) {
+      final download = offlineUri?.call(track);
+      if (download != null) {
         await proxy.stop();
-        uri = local;
+        uri = download;
       } else {
         uri = await proxy.uri(track);
       }
@@ -1006,20 +1338,14 @@ class PlayerController extends ChangeNotifier {
       if (generation != _generation || _closed) return;
       opened = true;
       _saveQueue();
-      if (track.localUri == null) {
-        settings.recentIds = [
-          track.id,
-          ...settings.recentIds.where((id) => id != track.id),
-        ].take(100).toList();
-        await _persist();
-      } else if (settings.localMediaLinks.containsKey(track.id)) {
-        await _persist();
-      }
+      settings.recentIds = [
+        track.id,
+        ...settings.recentIds.where((id) => id != track.id),
+      ].take(100).toList();
+      await _persist();
     } catch (_) {
       if (generation == _generation) {
-        error = track.localUri == null
-            ? 'Could not open this track. Check the Telegram connection and native libraries.'
-            : 'Could not open this audio file. Check that it is still available.';
+        error = 'Could not open this track. Check the Telegram connection and native libraries.';
       }
     } finally {
       if (generation == _generation) {
@@ -1088,6 +1414,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   void enqueue(Track track) {
+    if (followingRoom || track.localUri != null) return;
     queue.add(track);
     _saveQueue();
     unawaited(_persist());
@@ -1114,6 +1441,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   void reorder(int oldIndex, int newIndex) {
+    if (followingRoom) return;
     final item = queue.removeAt(oldIndex);
     queue.insert(newIndex, item);
     if (index == oldIndex) {
@@ -1138,6 +1466,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   void shuffle() {
+    if (followingRoom) return;
     shuffleEnabled = !shuffleEnabled;
     if (shuffleEnabled) {
       _shuffleUpcoming();
@@ -1170,6 +1499,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<AsyncCallback?> dismissQueue() async {
+    if (followingRoom) return null;
     final track = current;
     if (track == null || _closed || restoringData || _clearing != null) {
       return null;
