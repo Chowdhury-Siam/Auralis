@@ -239,10 +239,11 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       final data = VideoPlaybackData();
-      final source = VideoSource.file(
-        Uri.file('/movies/episode.mp4'),
-        'Episode',
+      const source = VideoSource.telegram(
+        Track(id: '-100:17', title: 'Episode', artist: '', source: 'Channel'),
       );
+      final local = VideoSource.file(Uri.file('/movies/private.mp4'), 'Private');
+      data.recordVideo(local);
       data.recordVideo(source);
       VideoSelection? selected;
       await tester.pumpWidget(
@@ -257,6 +258,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Private'), findsNothing);
+      expect(data.history.containsKey(local.id), isTrue);
       await tester.tap(find.text('Episode'));
       await tester.pumpAndSettle();
       expect(selected!.$1, [source]);
