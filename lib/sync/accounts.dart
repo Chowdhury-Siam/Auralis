@@ -169,6 +169,7 @@ extension AccountSync on SyncController {
             : {'scope': expected};
         await settings.save();
       }
+      await _selectCredentialVault(user);
       if (!user.expired && user.token.isNotEmpty) {
         _account = user;
         _activate(user.url, user.token);
@@ -357,6 +358,7 @@ extension AccountSync on SyncController {
       await settings.save();
       _activate(user.url, user.token);
       await settings.save();
+      await _selectCredentialVault(user);
       deploymentError = null;
       _resetTelegramSync();
       revision++;
