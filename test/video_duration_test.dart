@@ -158,7 +158,7 @@ void main() {
 
   for (final width in [320.0, 1280.0]) {
     testWidgets(
-      'Video Home shows resume for a watched local video at width $width',
+      'Video Home shows resume for a watched Telegram video at width $width',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(width, 800);
@@ -172,22 +172,32 @@ void main() {
           Directory('unused'),
           MemoryVault(),
           transport: FakeTd(),
-        );
+        )..state = 'authorizationStateReady';
         final settings = MemorySettings()
-          ..defaultInterface = AppInterface.video;
-        final source = VideoSource.file(
-          Uri.file('/movies/Episode.mp4'),
-          'Local episode',
+          ..defaultInterface = AppInterface.video
+          ..selectedChannels = [channel];
+        final source = VideoSource.telegram(
+          Track.fromVideoMessage(post(18, 'Saved screening.mp4'), channel.title)!,
+        );
+        final legacy = VideoSource.file(
+          Uri.file('/movies/Legacy.mp4'),
+          'Legacy episode',
         );
         settings.videoPlayback
-          ..recordVideo(source)
+          ..recordVideo(source, at: DateTime.utc(2026))
           ..setWatched(source, true)
           ..remember(
             source.id,
             const Duration(minutes: 9),
             const Duration(minutes: 10),
           )
-          ..rememberDuration(source, const Duration(minutes: 10));
+          ..rememberDuration(source, const Duration(minutes: 10))
+          ..recordVideo(legacy, at: DateTime.utc(2026, 1, 2))
+          ..remember(
+            legacy.id,
+            const Duration(minutes: 2),
+            const Duration(minutes: 10),
+          );
         final player = PlayerController(
           FakeAudio(),
           TelegramStreamProxy(telegram.request),
@@ -201,7 +211,8 @@ void main() {
         await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
         await tester.pumpAndSettle();
         expect(find.text('Continue watching'), findsOneWidget);
-        expect(find.text('Local episode'), findsOneWidget);
+        expect(find.text('Saved screening'), findsOneWidget);
+        expect(find.text('Legacy episode'), findsNothing);
         expect(find.text('Resume at 9:00'), findsOneWidget);
         expect(find.text('10:00 total'), findsOneWidget);
         final progress = find.byKey(
@@ -225,7 +236,9 @@ void main() {
         await tester.tap(find.byTooltip('Show History'));
         await tester.pumpAndSettle();
         expect(find.text('Video history'), findsOneWidget);
-        expect(find.text('Local episode'), findsOneWidget);
+        expect(find.text('Saved screening'), findsOneWidget);
+        expect(find.text('Legacy episode'), findsNothing);
+        expect(settings.videoPlayback.history, contains(legacy.id));
       },
     );
   }
