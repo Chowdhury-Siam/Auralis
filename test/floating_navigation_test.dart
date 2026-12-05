@@ -35,6 +35,57 @@ class NavigationTelegram extends TelegramService {
 }
 
 void main() {
+  testWidgets('Resume opens the saved track from the Music Home header', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    const tracks = [
+      Track(id: '1:1', title: 'First track', artist: 'Artist', source: 'Music'),
+      Track(id: '1:2', title: 'Saved track', artist: 'Artist', source: 'Music'),
+    ];
+    const position = Duration(seconds: 42);
+    final settings = MemorySettings()
+      ..reducedMotion = true
+      ..automaticLyrics = false
+      ..selectedChannels = [const MusicChat(1, 'Music')];
+    final audio = FakeAudio();
+    final player = PlayerController(
+      audio,
+      TelegramStreamProxy((_) async => {}),
+      settings,
+      offlineUri: (_) => Uri.file('/music/saved.mp3'),
+    )..queue.addAll(tracks);
+    settings.portableMedia['musicSession'] = {
+      'queue': {'current': tracks.last.id},
+    };
+    settings.portableMedia['musicPositions'] = {
+      tracks.last.id: position.inMilliseconds,
+    };
+    final telegram = NavigationTelegram(tracks);
+    addTearDown(player.shutdown);
+    addTearDown(telegram.shutdown);
+    await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
+    await tester.pumpAndSettle();
+
+    final resume = find.byTooltip('Resume Saved track');
+    final hero = find.byType(DiscoveryHero);
+    expect(resume.hitTestable(), findsOneWidget);
+    expect(tester.getRect(resume).bottom, lessThan(tester.getRect(hero).top));
+
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: hero, matching: resume), findsOneWidget);
+    await tester.tap(resume);
+    await tester.pumpAndSettle();
+    expect(player.current, same(tracks.last));
+    expect(audio.position, position);
+    expect(audio.playing, isTrue);
+    expect(resume, findsNothing);
+  });
+
   testWidgets('Listen Together opens from the Music Home header', (
     tester,
   ) async {
