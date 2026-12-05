@@ -1421,7 +1421,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     VideoPlayback playback, {
     required bool detachSurface,
   }) async {
-    if (Platform.isAndroid) {
+    if (!detachSurface || _opening || Platform.isAndroid) {
       // Close active HTTP sockets so mpv can abort a read during shutdown.
       // Keep the Telegram file buffer until the decoder has stopped.
       await _releaseStep(playback.proxy.interrupt, 'interrupt video reads');
