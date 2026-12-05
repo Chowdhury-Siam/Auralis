@@ -51,8 +51,9 @@ extension AccountSync on SyncController {
     String? token,
     Map<String, dynamic>? data,
     String method = 'POST',
+    HttpClient? client,
   }) async {
-    final request = await _client
+    final request = await (client ?? _client)
         .openUrl(
           method,
           Uri.parse('${SyncController.normalize(endpoint ?? url)}$path'),
@@ -75,16 +76,27 @@ extension AccountSync on SyncController {
       }
       bytes.addAll(chunk);
     }
-    final result = jsonDecode(utf8.decode(bytes));
+    final failed = response.statusCode < 200 || response.statusCode >= 300;
+    final statusError = 'The sync Worker returned HTTP ${response.statusCode}.';
+    Object? result;
+    try {
+      result = jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      if (!failed) rethrow;
+      throw _AccountRequestFailure(response.statusCode, statusError);
+    }
     if (result is! Map<String, dynamic>) {
+      if (failed) {
+        throw _AccountRequestFailure(response.statusCode, statusError);
+      }
       throw const FormatException('Invalid account response.');
     }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    if (failed) {
       throw _AccountRequestFailure(
         response.statusCode,
         result['error'] is String
             ? result['error'] as String
-            : 'Account request failed.',
+            : statusError,
       );
     }
     return result;
