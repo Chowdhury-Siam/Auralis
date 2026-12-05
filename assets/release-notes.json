@@ -1,6 +1,12 @@
 {
-  "current": "0.1.360",
+  "current": "0.1.361",
   "releases": [
+    {
+      "version": "0.1.361",
+      "changes": [
+        "Add the missing description to the Find word timing menu item and fix analyzer warnings in lyrics, playback, and sync."
+      ]
+    },
     {
       "version": "0.1.360",
       "changes": [
