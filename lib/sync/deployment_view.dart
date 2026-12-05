@@ -31,7 +31,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       key: TextEditingController(),
   };
   final _visible = <String>{};
-  final _deployment = SyncDeployment();
+  late final _deployment = SyncDeployment(version: widget.sync.workerVersion);
   bool _busy = true, _loaded = false, _automatic = true;
   String? _error, _savedVersion;
   String _status = 'Loading saved deployment…';
@@ -77,7 +77,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
         _error = null;
         _status = _savedVersion == null
             ? 'Ready to deploy your Auralis Worker.'
-            : 'Saved Worker $_savedVersion · bundled Worker $currentSyncWorkerVersion';
+            : 'Saved Worker $_savedVersion · bundled Worker ${_deployment.version}';
       });
     } catch (_) {
       if (mounted) {
@@ -125,7 +125,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
           profile = {
             ...config.toJson(),
             'url': url,
-            'version': currentSyncWorkerVersion,
+            'version': _deployment.version,
           };
       await widget.sync.saveDeploymentProfile(profile);
       await widget.sync.rememberService(url);
@@ -136,7 +136,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       }
       if (mounted) {
         setState(() {
-          _savedVersion = currentSyncWorkerVersion;
+          _savedVersion = _deployment.version;
           _status = widget.sync.signedIn && widget.sync.url == url
               ? 'Worker updated. Your account remains signed in.'
               : 'Deployed. Return to Account & sync to create the owner account or sign in.';
@@ -351,7 +351,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
           ]),
           _step('3. Enter deployment values', [
             const Text(
-              'Auralis can protect deployment credentials on this device so your Worker updates automatically when an app update includes a newer Worker.',
+              'With automatic updates enabled, Auralis updates your linked Worker the first time you open a newer app version with your saved deployment credentials.',
             ),
             const SizedBox(height: 16),
             _field('worker', 'Cloudflare Worker name', Icons.cloud_rounded),
