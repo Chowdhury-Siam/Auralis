@@ -790,6 +790,7 @@ extension AccountSync on SyncController {
 
   void endWorkerOperation() {
     workerUpdating = false;
+    workerUpdateProgress = null;
     _changed();
   }
 
@@ -803,9 +804,12 @@ extension AccountSync on SyncController {
       return;
     }
     workerUpdating = true;
+    workerUpdateProgress = 'Checking for Worker updates…';
     workerUpdateError = null;
     _changed();
-    final deployment = SyncDeployment(version: workerVersion);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    final deployment = SyncDeployment(client: client, version: workerVersion);
+    String? updatedEndpoint;
     try {
       final profile = await deploymentProfile(endpoint);
       if (profile['locked'] == true ||
@@ -818,6 +822,7 @@ extension AccountSync on SyncController {
         endpoint: endpoint,
         token: '',
         method: 'GET',
+        client: client,
       );
       if (h['service'] != 'auralis-sync' ||
           !deployment.updateAvailable(h['version'])) {
@@ -828,7 +833,10 @@ extension AccountSync on SyncController {
       _changed();
       final deployed = await deployment.deploy(
         config,
-        (_) {},
+        (progress) {
+          workerUpdateProgress = progress;
+          _changed();
+        },
         updateEndpoint: endpoint,
       );
       await saveDeploymentProfile({
@@ -837,9 +845,11 @@ extension AccountSync on SyncController {
         'version': workerVersion,
       });
       status = 'Sync Worker updated.';
-      if (url == deployed) await uploadLocalChanges();
-    } catch (_) {
-      workerUpdateError = 'Could not check or update the Worker. You can validate the connection here or retry the update in Deploy Database.';
+      updatedEndpoint = deployed;
+    } catch (failure) {
+      workerUpdateError = failure is FormatException
+          ? failure.message
+          : 'Could not check or update the Worker. You can validate the connection here or retry the update in Deploy Database.';
       if (status == 'Updating your sync Worker…') {
         status = 'Worker update could not finish.';
       }
@@ -847,5 +857,6 @@ extension AccountSync on SyncController {
       deployment.close();
       endWorkerOperation();
     }
+    if (updatedEndpoint == url) await uploadLocalChanges();
   }
 }
