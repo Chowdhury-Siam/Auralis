@@ -312,6 +312,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     bool embedded = false,
     bool online = true,
     bool preferCache = false,
+    bool detailed = false,
   }) async {
     final track = _track;
     if (track == null || _loading) return;
@@ -342,9 +343,15 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         lyrics = null;
       }
       if (lyrics == null && online) {
-        lyrics = await widget.repository.find(track, refresh: !preferCache);
+        lyrics = detailed
+            ? await widget.repository.findDetailedTiming(track)
+            : await widget.repository.find(track, refresh: !preferCache);
       }
       if (!mounted || generation != _generation) return;
+      if (detailed && lyrics?.lines.any((line) => line.segments.isNotEmpty) != true) {
+        showLyricsNotice(context, 'Word timing is unavailable for this recording.');
+        if (_lyrics != null) return;
+      }
       final result = lyrics;
       setState(() {
         if (result != null) {
@@ -1112,6 +1119,8 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         unawaited(_saveTaggedSong(publish: value == 'publish-tagged'));
       } else if (value == 'find-by') {
         unawaited(_searchOnline());
+      } else if (value == 'find-timed') {
+        unawaited(_load(detailed: true));
       } else {
         unawaited(value == 'paste' ? _paste() : _load());
       }
@@ -1143,6 +1152,12 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         subtitle: _lyrics?.provider == null
             ? 'Hold for search options.'
             : 'Current: ${_lyrics!.provider} · Hold for search options.',
+      ),
+      _menuAction(
+        value: 'find-timed',
+        enabled: _track != null && !_loading,
+        icon: Icons.graphic_eq_rounded,
+        title: 'Find word timing',
       ),
       _menuAction(
         value: 'paste',
@@ -1799,6 +1814,33 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
   TextStyle? _style;
   TextDirection? _direction;
   final _heights = <double>[], _offsets = <double>[];
+
+  Widget _lyricText(LyricLine line, bool current) {
+    if (!current || line.segments.isEmpty) {
+      return Text(line.text.isEmpty ? '♪' : line.text, textAlign: TextAlign.center);
+    }
+    final position = widget.player.audio.position.inMilliseconds;
+    final spans = <TextSpan>[];
+    var offset = 0;
+    for (final part in line.segments) {
+      if (offset < part.from) {
+        spans.add(TextSpan(text: line.text.substring(offset, part.from)));
+      }
+      final begun = position >= part.start;
+      final singing = begun && (part.end == null || position < part.end!);
+      spans.add(TextSpan(
+        text: line.text.substring(part.from, part.to),
+        style: TextStyle(color: singing
+            ? _colors.primary
+            : begun ? _colors.onSurface : _colors.onSurfaceVariant),
+      ));
+      offset = part.to;
+    }
+    if (offset < line.text.length) {
+      spans.add(TextSpan(text: line.text.substring(offset)));
+    }
+    return Text.rich(TextSpan(children: spans), textAlign: TextAlign.center);
+  }
   @override
   void dispose() {
     _lineMotion.dispose();
@@ -2011,12 +2053,7 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
                                                 : (distance <= 1 ? .54 : .30),
                                           ),
                                   ),
-                                  child: Center(
-                                    child: Text(
-                                      line.text.isEmpty ? '♪' : line.text,
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ),
+                                  child: Center(child: _lyricText(line, current)),
                                 ),
                               ),
                             ),
