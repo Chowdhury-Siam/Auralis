@@ -25,7 +25,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
 import 'telegram_video_test.dart' show channel, post;
-import 'video_playback_test.dart' show createFakeVideoController;
+import 'video_playback_test.dart' show createFakeVideoController, drainVideoWork;
 
 final _editionSelector = find.byKey(const ValueKey('channel-edition-select'));
 
@@ -1054,12 +1054,9 @@ void main() {
         TelegramStreamProxy(telegram.request),
         settings,
       );
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox());
-        await player.shutdown();
-        await telegram.shutdown();
-        metadata.close();
-      });
+      addTearDown(metadata.close);
+      addTearDown(telegram.shutdown);
+      addTearDown(player.shutdown);
       await tester.pumpWidget(
         AuralisApp(
           player: player,
@@ -1139,16 +1136,27 @@ void main() {
       expect(find.text(first.description), findsOneWidget);
 
       await _pickEdition(tester, 'Season 2');
-      await tester.tap(find.byKey(const ValueKey('channel-metadata-play')));
-      await tester.pump();
-      await tester.pump();
-      final playback = tester.widget<VideoPlayback>(find.byType(VideoPlayback));
-      expect(playback.createController, same(createFakeVideoController));
-      expect(playback.sources.map((source) => source.telegram?.id), [
-        '${channel.id}:32',
-        '${channel.id}:33',
-      ]);
-      expect(tester.takeException(), isNull);
+      final playbackFinder = find.byType(VideoPlayback);
+      try {
+        await tester.tap(find.byKey(const ValueKey('channel-metadata-play')));
+        await tester.pump();
+        await tester.pump();
+        final playback = tester.widget<VideoPlayback>(playbackFinder);
+        expect(playback.createController, same(createFakeVideoController));
+        expect(playback.sources.map((source) => source.telegram?.id), [
+          '${channel.id}:32',
+          '${channel.id}:33',
+        ]);
+        expect(playback.proxy.hasActiveSource, isTrue);
+        expect(tester.takeException(), isNull);
+      } finally {
+        final playback = tester
+            .widgetList<VideoPlayback>(playbackFinder)
+            .singleOrNull;
+        final closed = playback?.proxy.errors.drain<void>();
+        await tester.pumpWidget(const SizedBox.shrink());
+        if (closed != null) await drainVideoWork(tester, closed);
+      }
     },
   );
 
