@@ -708,6 +708,39 @@ void main() {
       expect(service.channels, isEmpty);
     },
   );
+  test('chat-list updates and refresh discover empty joined channels', () async {
+    final dir = await Directory.systemTemp.createTemp('auralis-live-channels-');
+    addTearDown(() => dir.delete(recursive: true));
+    final td = FakeTd();
+    final service = TelegramService(dir, MemoryVault(), transport: td);
+    addTearDown(service.shutdown);
+    td.onRequest = (request) async => switch (request['@type']) {
+      'getChat' => {
+        '@type': 'chat',
+        'id': request['chat_id'],
+        'title': 'New channel',
+        'type': {'@type': 'chatTypeSupergroup', 'is_channel': true},
+      },
+      'getChats' => {'@type': 'chats', 'chat_ids': [-10022]},
+      _ => null,
+    };
+    await service.start(apiId: 12345, apiHash: 'abcdef0123456789abcdef0123456789');
+    td.auth('authorizationStateReady');
+    await Future<void>.delayed(Duration.zero);
+    td.events.add({
+      '@type': 'updateChatAddedToList',
+      'chat_id': -10021,
+      'chat_list': {'@type': 'chatListMain'},
+    });
+    await Future<void>.delayed(Duration.zero);
+    final joined = service.channels.single;
+    expect(joined.id, -10021);
+    expect(service.browseChannelMatches(joined, mode: AppInterface.music), isTrue);
+
+    await service.refreshChats();
+    expect(service.channels.map((chat) => chat.id), containsAll([-10021, -10022]));
+  });
+
   test(
     'invalid credentials fail before any native client is started',
     () async {
