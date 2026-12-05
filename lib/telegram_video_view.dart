@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:media_kit_video/media_kit_video.dart' show VideoController;
 
 import 'models.dart';
 import 'channel_metadata.dart';
@@ -34,6 +35,7 @@ class TelegramVideoView extends StatefulWidget {
     super.key,
     required this.telegram,
     required this.music,
+    this.createVideoController,
     this.onMusic,
     this.channelMetadata,
     this.syncRevision = 0,
@@ -45,6 +47,7 @@ class TelegramVideoView extends StatefulWidget {
   final ChannelMetadataRepository? channelMetadata;
   final int syncRevision;
   final PlayerController music;
+  final VideoController Function()? createVideoController;
   final VoidCallback? onMusic, onSettings, onConnect;
 
   @override
@@ -1134,6 +1137,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
             telegram: _telegram,
             music: widget.music,
             proxy: _proxy,
+            createController: widget.createVideoController,
             displayTitle: _displayTitle,
             episodeArtwork: _episodeArtwork,
             episodeChanges: _episodeChanges,
