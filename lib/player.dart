@@ -203,8 +203,12 @@ class MpvBackend extends AudioBackend {
 
   Future<bool> fadeToMix(String uri, bool Function() active) async {
     final prepared = _preparedMix;
-    if (prepared == null || prepared.uri != uri || _mixFade != null ||
-        prepared.player.state.duration < const Duration(seconds: 10)) return false;
+    if (prepared == null ||
+        prepared.uri != uri ||
+        _mixFade != null ||
+        prepared.player.state.duration < const Duration(seconds: 10)) {
+      return false;
+    }
     final task = _fadeTo(prepared.player, _mixRevision, active);
     _mixFade = task;
     try {
@@ -221,8 +225,10 @@ class MpvBackend extends AudioBackend {
     try {
       final bpm = await _bpm(outgoing);
       final nextBpm = await _bpm(incoming);
-      if (!current() || (bpm != null && nextBpm != null &&
-          (nextBpm - bpm).abs() / bpm > .16)) return false;
+      if (!current() ||
+          (bpm != null && nextBpm != null && (nextBpm - bpm).abs() / bpm > .16)) {
+        return false;
+      }
       final beatLength = bpm == null ? null : 60000 / bpm;
       final requested = beatLength == null ? 1600 : (beatLength * (bpm! < 100 ? 2 : 4)).round();
       final remaining = (duration - position).inMilliseconds - 200;
@@ -235,8 +241,11 @@ class MpvBackend extends AudioBackend {
           (incoming.state.position == Duration.zero || incoming.state.buffering)) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
-      if (!current() || incoming.state.position == Duration.zero ||
-          incoming.state.buffering) return false;
+      if (!current() ||
+          incoming.state.position == Duration.zero ||
+          incoming.state.buffering) {
+        return false;
+      }
 
       final fade = Stopwatch()..start();
       while (current() && !incoming.state.buffering) {
