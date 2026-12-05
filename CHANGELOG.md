@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.375
+
+- Keep Listen Together room requests connected when background sync retries.
+- Show specific connection and Worker errors when a room cannot open.
+
 ## 0.1.374
 
 - Let guests join Listen Together without an Auralis account and let signed-in participants share playback controls.
