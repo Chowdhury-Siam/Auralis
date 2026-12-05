@@ -256,7 +256,7 @@ void main() {
       await vault.file.writeAsBytes(damaged);
       await expectLater(vault.read(), throwsA(isA<FileSystemException>()));
     },
-    skip: !Platform.isWindows,
+    skip: Platform.isWindows ? false : 'Requires Windows DPAPI.',
   );
 
   test('queue advances across duplicate tracks, preserves playing item on reorder, and clears', () async {
