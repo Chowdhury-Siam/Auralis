@@ -207,7 +207,9 @@ class PortableData {
         case 'playlistPhoto':
           settings.playlistPhotos.applyStorageKey(id, value as String?);
         case 'watchingDay':
-          if (value is Map<String, dynamic>) {
+          if (value == null) {
+            settings.videoPlayback.watchingDays.remove(id);
+          } else if (value is Map<String, dynamic>) {
             settings.videoPlayback.watchingDays[id] = value;
           }
         case 'credential':
