@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.365
+
+- Close the Telegram video stream cleanly when leaving the player during startup or playback.
+- Fit all lyrics options in a shorter desktop menu.
+
 ## 0.1.364
 
 - Fix the analyzer lint for optional media IDs in the lyrics cache.
