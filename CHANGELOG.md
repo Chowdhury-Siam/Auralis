@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.371
+
+- Redesign Listen Together with distinct create, join, and active room layouts.
+
 ## 0.1.370
 
 - Check the selected Cloudflare Worker before generating a JWT secret, even when another Worker is already linked.
