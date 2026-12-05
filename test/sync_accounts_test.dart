@@ -55,7 +55,7 @@ class AccountRequest extends Fake implements HttpClientRequest {
   final String method;
   @override
   final Uri uri;
-  final Response Function(AccountRequest) reply;
+  final FutureOr<Response> Function(AccountRequest) reply;
   final bytes = <int>[];
   @override
   final headers = AccountHeaders();
@@ -72,10 +72,11 @@ class AccountClient extends Fake implements HttpClient {
   final Future<HttpClientRequest> Function()? openLive;
   bool owner = false, ownerCreated = true;
   bool supportsCredentialSync = true;
+  bool closed = false;
   Map<String, dynamic>? deployment;
   final credentialKeys = <String, String>{};
   Response Function(AccountRequest, Map<String, dynamic>)? syncReply;
-  Response Function(AccountRequest, Map<String, dynamic>)? roomReply;
+  FutureOr<Response> Function(AccountRequest, Map<String, dynamic>)? roomReply;
   @override
   Duration? connectionTimeout;
   final requests = <AccountRequest>[];
@@ -92,7 +93,7 @@ class AccountClient extends Fake implements HttpClient {
 
   @override
   Future<HttpClientRequest> postUrl(Uri uri) => openUrl('POST', uri);
-  Response _reply(AccountRequest r) {
+  FutureOr<Response> _reply(AccountRequest r) {
     Response response(Map<String, dynamic> v, [int code = 200]) =>
         Response(utf8.encode(jsonEncode(v)), statusCode: code);
     final data = r.bytes.isEmpty
@@ -175,7 +176,7 @@ class AccountClient extends Fake implements HttpClient {
   }
 
   @override
-  void close({bool force = false}) {}
+  void close({bool force = false}) => closed = true;
 }
 
 class LoopbackHttpOverrides extends HttpOverrides {}
@@ -674,6 +675,78 @@ void main() {
       bKeys.dispose();
     },
   );
+
+  test('room creation survives a background sync connection reset', () async {
+    const endpoint = 'https://sync.example';
+    const code = '0123456789abcdef0123';
+    final posted = Completer<AccountClient>();
+    final releaseResponse = Completer<void>();
+    var gatewayError = true;
+    AccountClient connect(SecurityContext? _) {
+      final client = AccountClient()
+        ..syncReply = (_, _) => Response(
+          utf8.encode('{"error":"Sync unavailable"}'),
+          statusCode: 503,
+        );
+      client.roomReply = (_, data) async {
+        if (gatewayError) {
+          return Response(utf8.encode('<h1>Bad gateway</h1>'), statusCode: 502);
+        }
+        posted.complete(client);
+        await releaseResponse.future;
+        if (client.closed) throw const HttpException('Connection closed');
+        final now = DateTime.now().millisecondsSinceEpoch;
+        return Response(utf8.encode(jsonEncode({
+          'code': code,
+          'host': true,
+          'canControl': true,
+          'now': now,
+          'state': {...data, 'revision': 0, 'updatedAt': now},
+        })), statusCode: 201);
+      };
+      return client;
+    }
+    await HttpOverrides.runZoned(() async {
+      var paused = true;
+      final settings = AccountSettings();
+      final sync = SyncController(
+        settings,
+        AccountVault(),
+        onApplied: () {},
+        paused: () => paused,
+      );
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy((_) async => {}),
+        settings,
+      );
+      final room = ListeningRoom(sync, player, (_) => null);
+      try {
+        await sync.signIn(endpoint, 'alice', 'test-password');
+        await room.enter();
+        expect(room.error, 'The sync Worker returned HTTP 502.');
+        expect(room.code, isNull);
+
+        gatewayError = false;
+        final opening = room.enter();
+        final roomConnection = await posted.future;
+        paused = false;
+        await sync.flush();
+        paused = true;
+        expect(sync.error, contains('HTTP 503'));
+        releaseResponse.complete();
+        await opening;
+        expect(roomConnection.closed, isFalse);
+        expect(room.error, isNull);
+        expect(room.inviteLink, '$endpoint/v1/listen/$code');
+      } finally {
+        if (!releaseResponse.isCompleted) releaseResponse.complete();
+        room.dispose();
+        await player.shutdown();
+        await sync.close();
+      }
+    }, createHttpClient: connect);
+  });
 
   test('guests follow a room and signed-in listeners share playback controls', () async {
     const endpoint = 'https://sync.example';
