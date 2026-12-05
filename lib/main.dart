@@ -134,6 +134,7 @@ Future<void> main() async {
     final sync = SyncController(
       settings,
       syncVault,
+      workerVersion: package.version,
       telegram: telegram,
       deepL: deepL,
       onApplied: player.refreshSettings,
