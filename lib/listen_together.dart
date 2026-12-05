@@ -81,8 +81,13 @@ class ListeningRoom extends ChangeNotifier {
 
   void _poll() {
     final room = code, user = _account;
-    if (_closed || room == null || user == null || _update != null ||
-        (host && player.loading)) return;
+    if (_closed ||
+        room == null ||
+        user == null ||
+        _update != null ||
+        (host && player.loading)) {
+      return;
+    }
     final watch = Stopwatch()..start();
     _update = () async {
       try {
