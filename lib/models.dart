@@ -8,7 +8,6 @@ import 'video_episode_title.dart';
 
 export 'translation_languages.dart';
 
-typedef LocalMediaFolder = ({String location, String name});
 
 Uint8List? decodePreview(dynamic value) {
   if (value is! String || value.length > 64 * 1024) return null;
@@ -173,7 +172,7 @@ class Track {
 enum LyricsSource {
   lrclib('LRCLIB'),
   lyricsOvh('lyrics.ovh'),
-  japaneseCatalogs('Japanese catalogs');
+  japaneseCatalogs('Karaoke catalogs');
 
   const LyricsSource(this.label);
   final String label;
