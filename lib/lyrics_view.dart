@@ -1158,6 +1158,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         enabled: _track != null && !_loading,
         icon: Icons.graphic_eq_rounded,
         title: 'Find word timing',
+        subtitle: 'Search for lyrics with word or syllable timing.',
       ),
       _menuAction(
         value: 'paste',
