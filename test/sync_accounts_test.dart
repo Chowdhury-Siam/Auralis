@@ -70,7 +70,7 @@ class AccountClient extends Fake implements HttpClient {
   final Future<HttpClientRequest> Function()? openLive;
   bool owner = false, ownerCreated = true;
   Map<String, dynamic>? deployment;
-  String? credentialFingerprint;
+  final credentialKeys = <String, String>{};
   Response Function(AccountRequest, Map<String, dynamic>)? syncReply;
   @override
   Duration? connectionTimeout;
@@ -147,11 +147,12 @@ class AccountClient extends Fake implements HttpClient {
       });
     }
     if (r.uri.path == '/v1/account/sync-key') {
-      final fingerprint = data['fingerprint'] as String;
-      credentialFingerprint ??= fingerprint;
-      return fingerprint == credentialFingerprint
-          ? response({'ok': true})
-          : response({'error': 'Wrong credential sync code'}, 400);
+      final authorization = r.headers.value('authorization')!;
+      final code = credentialKeys.putIfAbsent(
+        authorization,
+        () => data['code'] as String,
+      );
+      return response({'status': 'ready', 'code': code});
     }
     if (r.uri.path == '/v1/auth/logout') return response({'ok': true});
     if (r.uri.path == '/v1/sync') {
@@ -558,7 +559,7 @@ void main() {
   ).toJson();
 
   test(
-    'two signed-in devices share and delete ten encrypted DeepL keys',
+    'two signed-in devices automatically share and delete ten encrypted DeepL keys',
     () async {
       final cloud = SyncDocument({'device': 'c' * 32});
       final revisions = <String, int>{};
@@ -620,10 +621,8 @@ void main() {
           paused = false;
           await a.flush();
           await b.flush();
-          final code = await a.linkCredentials();
-          await b.flush();
-          expect(bKeys.keys, isEmpty);
-          await b.linkCredentials(code: code);
+          expect(a.credentialSyncReady, isTrue);
+          expect(b.credentialSyncReady, isTrue);
           expect(bKeys.keys, hasLength(10));
           expect(
             bKeys.keys
@@ -635,7 +634,10 @@ void main() {
             jsonEncode(cloud.records),
             isNot(contains('local-test-api-key')),
           );
-          expect(jsonEncode(cloud.records), isNot(contains(code)));
+          expect(
+            jsonEncode(cloud.records),
+            isNot(contains(client.credentialKeys.values.single)),
+          );
           final removed = bKeys.keys.firstWhere(
             (key) => key.label == 'DeepL key 0',
           );
