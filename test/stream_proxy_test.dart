@@ -337,6 +337,20 @@ void main() {
     expect(fixture.downloads.last['file_id'], 2);
   });
 
+  test('the cache retains a resume range while its header is being written', () async {
+    final fixture = await _VideoRanges.create();
+    final episode = _episode(1);
+    final key = fixture.cache.keyFor(episode);
+    final offset = episode.size * 9 ~/ 10;
+    final header = Uint8List.fromList(_VideoRanges.bytes(0, 1024));
+    final resume = Uint8List.fromList(_VideoRanges.bytes(offset, 512));
+    fixture.cache.store(key, 0, header);
+    fixture.cache.store(key, offset, resume);
+
+    expect(await fixture.cache.read(key, offset + 8, 504), resume.sublist(8));
+    expect(await fixture.cache.read(key, 0, 1024), header);
+  });
+
   test(
     'a fresh proxy reuses header and resume bytes from a previous launch',
     () async {
