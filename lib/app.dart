@@ -367,7 +367,7 @@ class _PlayerShellState extends State<PlayerShell>
       .drive(CurveTween(curve: const Interval(.32, .83)));
   final _dockKey = GlobalKey();
   final _surfaceKey = GlobalKey();
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _queueUndoNotice;
+  AuralisNotice? _queueUndoNotice;
   static const _miniPlayerRadius = 28.0;
   Rect? _dockBounds;
   Size? _dockViewport;
@@ -1490,12 +1490,7 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   void _notice(String value) {
-    if (!mounted) return;
-    if (destination == _Page.nowPlaying && showLyrics) {
-      showLyricsNotice(context, value);
-    } else {
-      showAuralisNotice(context, value);
-    }
+    if (mounted) showAuralisNotice(context, value);
   }
 
   @override
@@ -3444,31 +3439,18 @@ class _PlayerShellState extends State<PlayerShell>
           controller.queue.isNotEmpty) {
         return;
       }
-      final size = MediaQuery.sizeOf(context);
-      final inset = math.max(12.0, (size.width - 440) / 2);
-      final bottom = _mobileNavigation
-          ? 80 + MediaQuery.paddingOf(context).bottom
-          : 12.0;
-      final messenger = ScaffoldMessenger.of(context)..removeCurrentSnackBar();
-      final notice = messenger.showSnackBar(
-        SnackBar(
-          content: const Text('Queue dismissed'),
-          behavior: SnackBarBehavior.floating,
-          margin: EdgeInsets.fromLTRB(inset, 0, inset, bottom),
-          duration: const Duration(seconds: 6),
-          showCloseIcon: true,
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () {
-              _queueUndoNotice = null;
-              unawaited(undo());
-            },
-          ),
-        ),
-        snackBarAnimationStyle: _reducedPlayerMotion
-            ? AnimationStyle.noAnimation
-            : null,
+      final notice = showAuralisNotice(
+        context,
+        'Queue dismissed',
+        replace: true,
+        duration: const Duration(seconds: 6),
+        actionLabel: 'Undo',
+        onAction: () {
+          _queueUndoNotice = null;
+          unawaited(undo());
+        },
       );
+      if (notice == null) return;
       _queueUndoNotice = notice;
       unawaited(
         notice.closed.then((_) {
