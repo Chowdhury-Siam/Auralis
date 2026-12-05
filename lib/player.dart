@@ -13,6 +13,10 @@ import 'storage.dart';
 import 'data_backup.dart';
 import 'telegram/stream_proxy.dart';
 
+typedef RoomPlaybackChange = Map<String, dynamic> Function(
+  Map<String, dynamic> state,
+);
+
 abstract class AudioBackend extends ChangeNotifier {
   bool playing = false, buffering = false;
   Duration position = Duration.zero,
@@ -560,6 +564,13 @@ class PlayerController extends ChangeNotifier {
   bool get seekingForVisualizer => _seekingForVisualizer;
 
   Future<void> seek(Duration position, {bool fromRoom = false}) async {
+    if (roomPlaybackControl case final control? when !fromRoom) {
+      await control((state) => {
+        ...state,
+        'position': position.inMilliseconds.clamp(0, 86400000),
+      });
+      return;
+    }
     if (followingRoom && !fromRoom) return;
     final seek = ++_visualizerSeek;
     _seekingForVisualizer = true;
@@ -636,7 +647,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> togglePlayback() => setPlayback(!audio.playing);
 
   Future<void> setPlayback(bool play) async {
-    if (followingRoom) return;
+    if (followingRoom && roomPlaybackControl == null) return;
     if (play &&
         current == null &&
         queue.isNotEmpty &&
@@ -647,6 +658,23 @@ class PlayerController extends ChangeNotifier {
               as Map?)?['current'];
       final resume = queue.indexWhere((track) => track.id == previous);
       await playAt(resume < 0 ? 0 : resume);
+      return;
+    }
+    if (roomPlaybackControl case final control?) {
+      final finished = play && audio.duration > Duration.zero &&
+          (audio.completed || audio.position >= audio.duration)
+          ? current?.id
+          : null;
+      await control((state) {
+        final selected = state['index'] as int;
+        final tracks = state['queue'] as List;
+        return {
+          ...state,
+          'playing': play,
+          if (finished != null && selected >= 0 && tracks[selected] == finished)
+            'position': 0,
+        };
+      });
       return;
     }
     if (_closed || (play && (restoringData || loading || current == null))) {
@@ -779,6 +807,15 @@ class PlayerController extends ChangeNotifier {
   ({List<Track> queue, bool shuffle, List<Track> originalOrder})? _beforeRoom;
   bool get followingRoom => _beforeRoom != null;
   bool hostingRoom = false;
+  bool _roomCanControlPlayback = false;
+  Future<void> Function(RoomPlaybackChange)? roomPlaybackControl;
+  bool get roomPlaybackReadOnly =>
+      (followingRoom || roomPlaybackControl != null) && !_roomCanControlPlayback;
+  set roomCanControlPlayback(bool value) {
+    if (_roomCanControlPlayback == value) return;
+    _roomCanControlPlayback = value;
+    if (!_closed) notifyListeners();
+  }
   bool _autoMixing = false;
   (String, String?, int?)? _nextMix;
 
@@ -864,19 +901,47 @@ class PlayerController extends ChangeNotifier {
     if (followingRoom && audio.playing) await audio.setPlaying(false);
   }
 
-  Map<String, dynamic> roomPlaybackState() {
+  Map<String, dynamic> _roomQueue(List<Track> tracks, int activeIndex) {
     final available = [
-      for (final (offset, track) in queue.indexed)
+      for (final (offset, track) in tracks.indexed)
         if (_sharedTrack(track)) (offset: offset, id: track.id),
     ];
-    final selected = available.indexWhere((item) => item.offset == index);
+    final selected = available.indexWhere((item) => item.offset == activeIndex);
     final first = selected < 65 ? 0 : selected - 60;
     return {
       'queue': available.skip(first).take(70).map((item) => item.id).toList(),
       'index': selected < 0 ? -1 : selected - first,
-      'playing': audio.playing && !audio.buffering && !loading,
-      'position': audio.position.inMilliseconds.clamp(0, 86400000),
     };
+  }
+
+  Map<String, dynamic> roomPlaybackState() => {
+    ..._roomQueue(queue, index),
+    'playing': audio.playing && !audio.buffering && !loading,
+    'position': audio.position.inMilliseconds.clamp(0, 86400000),
+  };
+
+  void _publishHostQueue() {
+    final control = roomPlaybackControl;
+    if (!hostingRoom || control == null) return;
+    final ids = _roomQueue(queue, index)['queue'] as List<String>;
+    unawaited(control((state) {
+      final previous = state['queue'] as List;
+      final selected = state['index'] as int;
+      final active = selected < 0 ? -1 : ids.indexOf(previous[selected]);
+      return active < 0 && selected >= 0
+          ? state
+          : {...state, 'queue': ids, 'index': active};
+    }));
+  }
+
+  Future<void> _selectRoomTrack(
+    Future<void> Function(RoomPlaybackChange) control,
+    List<Track> tracks,
+    int selected,
+  ) async {
+    final next = _roomQueue(tracks, selected);
+    if (next['index'] == -1) return;
+    await control((state) => {...state, ...next, 'playing': true, 'position': 0});
   }
 
   Future<void> followRoomQueue(
@@ -884,10 +949,18 @@ class PlayerController extends ChangeNotifier {
     int activeIndex,
     Duration Function() position,
     bool play,
-    Track? Function(String) findTrack,
-  ) async {
+    Track? Function(String) findTrack, {
+    bool asHost = false,
+  }) async {
+    if (_closed) return;
+    if (!asHost) {
+      _beforeRoom ??= (
+        queue: List<Track>.of(queue),
+        shuffle: shuffleEnabled,
+        originalOrder: List<Track>.of(_shuffleOrder),
+      );
+    }
     if (_closed || restoringData || videoOwnsAudio || _focusInterrupted || loading) return;
-    _beforeRoom ??= (queue: List<Track>.of(queue), shuffle: shuffleEnabled, originalOrder: List<Track>.of(_shuffleOrder));
     final existing = {for (final track in queue) track.id: track};
     final sameQueue = listEquals(queue.map((track) => track.id).toList(), ids);
     final sameTrack = activeIndex >= 0 && _listeningTrack?.id == ids[activeIndex];
@@ -913,7 +986,7 @@ class PlayerController extends ChangeNotifier {
     } else if (!sameQueue) {
       notifyListeners();
     }
-    if (_closed || !followingRoom || audio.buffering) return;
+    if (_closed || (!asHost && !followingRoom) || audio.buffering) return;
     final requested = position();
     final target = audio.duration > Duration.zero && requested > audio.duration
         ? audio.duration : requested;
@@ -1012,7 +1085,9 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _restoreQueue() {
-    if (loading ||
+    if (followingRoom ||
+        roomPlaybackControl != null ||
+        loading ||
         audio.playing ||
         current != null ||
         _listeningTrack != null) {
@@ -1239,11 +1314,22 @@ class PlayerController extends ChangeNotifier {
         }
       }
     } else {
-      await next(automatic: true);
+      if (hostingRoom && roomPlaybackControl != null &&
+          index + 1 >= queue.length && repeatMode == PlaybackRepeat.off) {
+        await setPlayback(false);
+      } else {
+        await next(automatic: true);
+      }
     }
   }
 
   Future<void> playAt(int target) async {
+    if (roomPlaybackControl case final control?) {
+      if (target >= 0 && target < queue.length) {
+        await _selectRoomTrack(control, queue, target);
+      }
+      return;
+    }
     if (followingRoom) return;
     if (_clearing case final pending?) await pending;
     if (_closed || restoringData) return;
@@ -1256,6 +1342,15 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> play(Track track, {List<Track>? from}) async {
+    if (roomPlaybackControl case final control?) {
+      if (!_sharedTrack(track)) return;
+      final tracks = from ?? queue;
+      final selected = tracks.indexWhere((item) => item.id == track.id);
+      await (selected < 0
+          ? _selectRoomTrack(control, [...tracks, track], tracks.length)
+          : _selectRoomTrack(control, tracks, selected));
+      return;
+    }
     if (followingRoom || track.localUri != null) return;
     if (_clearing case final pending?) await pending;
     if (_closed || restoringData) return;
@@ -1425,6 +1520,7 @@ class PlayerController extends ChangeNotifier {
   void enqueue(Track track) {
     if (followingRoom || track.localUri != null) return;
     queue.add(track);
+    _publishHostQueue();
     _saveQueue();
     unawaited(_persist());
     notifyListeners();
@@ -1460,6 +1556,7 @@ class PlayerController extends ChangeNotifier {
     } else if (oldIndex > index && newIndex <= index) {
       index++;
     }
+    _publishHostQueue();
     _saveQueue();
     unawaited(_persist());
     notifyListeners();
@@ -1489,6 +1586,7 @@ class PlayerController extends ChangeNotifier {
       queue.replaceRange(index + 1, queue.length, [...ordered, ...remaining]);
       _shuffleOrder = [];
     }
+    _publishHostQueue();
     _saveQueue();
     unawaited(_persist());
     notifyListeners();
@@ -1509,6 +1607,10 @@ class PlayerController extends ChangeNotifier {
 
   Future<AsyncCallback?> dismissQueue() async {
     if (followingRoom) return null;
+    if (roomPlaybackControl != null) {
+      await setPlayback(false);
+      return null;
+    }
     final track = current;
     if (track == null || _closed || restoringData || _clearing != null) {
       return null;
