@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.368
+
+- Move Resume music into the Music Home header.
+
 ## 0.1.367
 
 - Remove Geiss - Spiral Artifact from the Visualizer picker and rotation.
