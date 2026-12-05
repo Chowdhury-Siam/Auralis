@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'powershell_support.dart';
+
 void main() {
   test(
     'release packaging uses pubspec version and rejects mismatched tags',
@@ -111,6 +113,6 @@ void main() {
       expect(hashes, contains('auralis-0.9.0-source.zip'));
       expect(hashes, isNot(contains('0.1.0')));
     },
-    skip: !Platform.isWindows,
+    skip: powerShellSkip(),
   );
 }
