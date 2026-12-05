@@ -93,6 +93,7 @@ class SyncController extends ChangeNotifier {
   final TelegramService? telegram;
   final DeepLApi? deepL;
   String? credentialError;
+  bool credentialWorkerUpdateNeeded = false;
   DateTime? _credentialRetryAfter;
   List<Map<String, dynamic>> devices = [];
   String get devicePlatform => Platform.isAndroid ? 'Android' : 'Windows';
@@ -264,6 +265,7 @@ class SyncController extends ChangeNotifier {
     _retry?.cancel();
     devices = [];
     credentialError = null;
+    credentialWorkerUpdateNeeded = false;
     _credentialRetryAfter = null;
     _url = endpoint;
     _key = key;
@@ -749,10 +751,11 @@ class SyncController extends ChangeNotifier {
     }
   }
 
-  Future<void> flush() async {
+  Future<void> flush({bool retryCredentials = false}) async {
     if (_closed || !connected || paused()) return;
     final running = _running;
     if (running != null) await running;
+    if (retryCredentials) _credentialRetryAfter = null;
     await sync();
   }
 
