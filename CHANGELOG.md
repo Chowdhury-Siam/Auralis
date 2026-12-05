@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.369
+
+- Deploy the bundled Sync Worker from the owner’s Auralis app after each app update.
+
 ## 0.1.368
 
 - Move Resume music into the Music Home header.
