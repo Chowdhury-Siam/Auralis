@@ -80,32 +80,37 @@ extension _DiscoveryPages on _PlayerShellState {
           key: const PageStorageKey('home-scroll'),
           padding: EdgeInsets.only(bottom: _dockPadding),
           children: [
-            if (!desktop) ...[const HomeWordmark(), const SizedBox(height: 10)],
+            if (!desktop) ...[
+              if (_room case final room?)
+                Row(
+                  children: [
+                    const Expanded(child: HomeWordmark()),
+                    _homeRoomAction(room, compact: true),
+                  ],
+                )
+              else
+                const HomeWordmark(),
+              const SizedBox(height: 10),
+            ],
             _homeHero(daily, desktop: desktop),
             TelegramDownloads(
               downloads: telegram.offline,
               video: false,
-              onPlay: (tracks, index) => player.play(tracks[index], from: tracks),
+              onPlay: (tracks, index) =>
+                  player.play(tracks[index], from: tracks),
             ),
-            if (_room case final room?)
-              ListenableBuilder(
-                listenable: room,
-                builder: (context, _) => PreferenceCard(
-                  child: ListTile(
-                    leading: const Icon(Icons.groups_rounded),
-                    title: const Text('Listen Together'),
-                    subtitle: room.code == null ? null : Text(room.host ? 'Hosting a room' : 'Listening with the host'),
-                    onTap: () => unawaited(showListeningRoom(context, room)),
-                  ),
-                ),
-              ),
             if (player.queuedResumeTrack case final Track resume
-                when telegram.ready || telegram.offline.contains(resume.id, video: false))
+                when telegram.ready ||
+                    telegram.offline.contains(resume.id, video: false))
               PreferenceCard(
                 child: ListTile(
                   leading: const Icon(Icons.play_circle_outline_rounded),
                   title: const Text('Resume music'),
-                  subtitle: Text(resume.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(
+                    resume.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   onTap: () => unawaited(player.setPlayback(true)),
                 ),
               ),
@@ -130,6 +135,36 @@ extension _DiscoveryPages on _PlayerShellState {
     );
   }
 
+  Widget _homeRoomAction(ListeningRoom room, {bool compact = false}) =>
+      ListenableBuilder(
+        listenable: room,
+        builder: (context, _) {
+          final status = room.code == null
+              ? null
+              : room.host
+              ? 'Hosting a room'
+              : 'Listening with the host';
+          final icon = Badge(
+            isLabelVisible: status != null,
+            backgroundColor: _colors.primary,
+            child: const Icon(Icons.groups_rounded),
+          );
+          void open() => unawaited(showListeningRoom(context, room));
+          return Tooltip(
+            message: status == null
+                ? 'Listen Together'
+                : 'Listen Together · $status',
+            child: compact
+                ? IconButton.filledTonal(onPressed: open, icon: icon)
+                : FilledButton.tonalIcon(
+                    onPressed: open,
+                    icon: icon,
+                    label: const Text('Listen Together'),
+                  ),
+          );
+        },
+      );
+
   Widget _homeHero(List<Track> daily, {required bool desktop}) {
     final settings = player.settings;
     final hasMusic = daily.isNotEmpty;
@@ -148,6 +183,40 @@ extension _DiscoveryPages on _PlayerShellState {
       unawaited(player.play(shuffled.first, from: shuffled));
     }
 
+    final action = hasMusic
+        ? desktop
+              ? FilledButton.icon(
+                  onPressed: shuffle,
+                  icon: const Icon(Icons.shuffle_rounded),
+                  label: const Text('Shuffle Daily Mix'),
+                )
+              : IconButton.filled(
+                  tooltip: 'Shuffle Daily Mix',
+                  onPressed: shuffle,
+                  style: IconButton.styleFrom(minimumSize: const Size(60, 60)),
+                  icon: const Icon(Icons.shuffle_rounded, size: 26),
+                )
+        : telegram.reconnecting
+        ? const SizedBox.square(
+            dimension: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : FilledButton.tonalIcon(
+            onPressed: !telegram.ready ? _openTelegram : _openMusicChannels,
+            icon: Icon(
+              !telegram.ready
+                  ? Icons.send_rounded
+                  : Icons.library_music_rounded,
+            ),
+            label: Text(
+              !telegram.ready
+                  ? 'Connect Telegram'
+                  : settings.musicChannels.isEmpty
+                  ? 'Choose channels'
+                  : 'Open Browse',
+            ),
+          );
+    final room = _room;
     return DiscoveryHero(
       desktop: desktop,
       tracks: daily.take(4).toList(),
@@ -158,41 +227,14 @@ extension _DiscoveryPages on _PlayerShellState {
         decodeWidth: decodeWidth,
       ),
       description: hasMusic ? 'A daily mix from your music library.' : prompt,
-      action: hasMusic
-          ? desktop
-                ? FilledButton.icon(
-                    onPressed: shuffle,
-                    icon: const Icon(Icons.shuffle_rounded),
-                    label: const Text('Shuffle Daily Mix'),
-                  )
-                : IconButton.filled(
-                    tooltip: 'Shuffle Daily Mix',
-                    onPressed: shuffle,
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(60, 60),
-                    ),
-                    icon: const Icon(Icons.shuffle_rounded, size: 26),
-                  )
-          : telegram.reconnecting
-          ? const SizedBox.square(
-              dimension: 22,
-              child: CircularProgressIndicator(strokeWidth: 2),
+      action: desktop && room != null
+          ? Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [action, _homeRoomAction(room)],
             )
-          : FilledButton.tonalIcon(
-              onPressed: !telegram.ready ? _openTelegram : _openMusicChannels,
-              icon: Icon(
-                !telegram.ready
-                    ? Icons.send_rounded
-                    : Icons.library_music_rounded,
-              ),
-              label: Text(
-                !telegram.ready
-                    ? 'Connect Telegram'
-                    : settings.musicChannels.isEmpty
-                    ? 'Choose channels'
-                    : 'Open Browse',
-              ),
-            ),
+          : action,
     );
   }
 
