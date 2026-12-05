@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-const currentSyncWorkerVersion = '0.1.353';
+const currentSyncWorkerVersion = '0.1.359';
 
 class SyncDeploymentConfig {
   SyncDeploymentConfig({
