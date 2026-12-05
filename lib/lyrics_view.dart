@@ -24,20 +24,6 @@ import 'now_playing_effects.dart';
 import 'music_visualizer.dart';
 import 'music_visualizer_data.dart';
 
-/// Keeps feedback clear of the immersive transport dock.
-void showLyricsNotice(BuildContext context, String message) {
-  final media = MediaQuery.of(context);
-  showAuralisNotice(
-    context,
-    message,
-    bottomPadding: media.viewInsets.bottom > 0
-        ? 12
-        : 110 +
-              media.padding.bottom +
-              math.max(0.0, media.textScaler.scale(16) - 16) * 3,
-  );
-}
-
 class LyricsView extends StatefulWidget {
   const LyricsView({
     super.key,
@@ -349,7 +335,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       }
       if (!mounted || generation != _generation) return;
       if (detailed && lyrics?.lines.any((line) => line.segments.isNotEmpty) != true) {
-        showLyricsNotice(context, 'Word timing is unavailable for this recording.');
+        showAuralisNotice(context, 'Word timing is unavailable for this recording.');
         if (_lyrics != null) return;
       }
       final result = lyrics;
@@ -397,7 +383,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       _useLyrics(track, lyrics);
     } catch (_) {
       if (mounted && generation == _generation) {
-        showLyricsNotice(
+        showAuralisNotice(
           context,
           'Could not import lyrics. Choose a UTF-8 or UTF-16 .lrc file up to 256 KiB with at most 2000 lines.',
         );
@@ -698,7 +684,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       });
     } catch (error) {
       if (!mounted || !active() || automatic) return;
-      showLyricsNotice(
+      showAuralisNotice(
         context,
         error is TranslationFailure
             ? error.message
@@ -777,13 +763,13 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       await widget.openLink('https://www.deepl.com/en/translator');
       if (!mounted || !active()) return;
       _filteredDeepL = filtered ? (track, source, direction) : null;
-      showLyricsNotice(
+      showAuralisNotice(
         context,
         'Lyrics copied. Paste them into DeepL to translate.',
       );
     } catch (_) {
       if (!mounted || !active()) return;
-      showLyricsNotice(
+      showAuralisNotice(
         context,
         'Could not copy lyrics or open DeepL. Please try again.',
       );
@@ -921,7 +907,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       }
     } catch (failure) {
       if (mounted && active()) {
-        showLyricsNotice(
+        showAuralisNotice(
           context,
           failure is FormatException
               ? failure.message
@@ -1485,7 +1471,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                   await player.togglePlayback();
                 } catch (_) {
                   if (mounted) {
-                    showLyricsNotice(context, 'Could not change playback.');
+                    showAuralisNotice(context, 'Could not change playback.');
                   }
                 }
               },
@@ -1558,7 +1544,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                           );
                         } catch (_) {
                           if (mounted) {
-                            showLyricsNotice(
+                            showAuralisNotice(
                               context,
                               'Could not seek to this position.',
                             );
@@ -2020,7 +2006,7 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
                                 }
                               } catch (_) {
                                 if (context.mounted) {
-                                  showLyricsNotice(
+                                  showAuralisNotice(
                                     context,
                                     'Could not seek to this lyric.',
                                   );
