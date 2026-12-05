@@ -1,6 +1,13 @@
 {
-  "current": "0.1.364",
+  "current": "0.1.365",
   "releases": [
+    {
+      "version": "0.1.365",
+      "changes": [
+        "Close the Telegram video stream cleanly when leaving the player during startup or playback.",
+        "Fit all lyrics options in a shorter desktop menu."
+      ]
+    },
     {
       "version": "0.1.364",
       "changes": [
