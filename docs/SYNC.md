@@ -81,9 +81,11 @@ AES-GCM. Passwords use salted, peppered PBKDF2 SHA-256 hashes. Signed tokens exp
 after 30 days and every HTTP request checks the revocable session registry.
 Logout and recovery close the affected live sockets; expiry closes notifications.
 
-Automatic Worker updates redeploy only when the installed app bundles a newer
-Worker. Checks run at startup, after sign-in and on resume. They preserve the
-secret, name, database and namespace. Manual deployment and automatic updates
+With automatic updates enabled, Auralis deploys the Worker bundled in each new
+app release when the owner opens the updated app with saved deployment credentials.
+Checks run at startup, after sign-in and on resume. Auralis compares the installed
+release with the linked Worker’s version and updates older Workers in place,
+preserving the secret, name, database and namespace. Manual deployment and automatic updates
 share an operation lock. Values and the automatic-update preference are stored
 per Worker. Failures keep the local library and credentials for retry. Forget
 saved deployment credentials removes the local values and, for a signed-in owner,
@@ -222,31 +224,9 @@ https://core.telegram.org/tdlib/docs/classtd_1_1td__api_1_1request_qr_code_authe
 
 ## Deployment and validation
 
-**Deploy Auralis sync service** runs automatically when changes to `pubspec.yaml`,
-`cloud/worker/`, or its workflow reach `main`. Each run tests the current Worker
-code, updates the existing Cloudflare Worker, and checks `/health` for the app
-version from `pubspec.yaml`. Use **Run workflow** for an initial deployment or a
-manual retry.
-
-In the GitHub repository, set the following Actions secrets with the existing
-deployment values. Keep the same database and private sync key when updating.
-
-| Repository secret | Value |
-| --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Cloudflare token with Workers Scripts Edit access |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account that owns the Worker |
-| `TURSO_DATABASE_URL` | URL of the Worker's existing Turso database |
-| `TURSO_AUTH_TOKEN` | Read/write token for that database |
-| `AURALIS_SYNC_KEY` | Existing private sync key, also used as `JWT_SECRET` |
-
-Set the repository Actions variable `CLOUDFLARE_WORKER_NAME` when your Cloudflare
-Worker uses a different name from the repository default. `Chowdhury-Siam/Auralis`
-defaults to `auralis`. Other repositories default to `auralis-sync`. Automatic
-runs require an existing Auralis Worker with the configured database and key.
-
-The workflow uploads `worker.mjs`, `turso.mjs` and `accounts.mjs` together with
-their bindings. Automatic updates preserve the owner’s saved deployment settings.
-Manual deployments save recovery credentials after verification.
+The GitHub deployment workflow uploads worker.mjs, turso.mjs and accounts.mjs,
+retaining AURALIS_SYNC_KEY as JWT_SECRET. It installs both bindings in the same
+upload and saves owner recovery credentials after verification.
 
 Run `node --test cloud/worker/*.test.mjs` for handler, migration, isolation,
 recovery, revocation and deployment checks. Flutter tests cover switching, offline
