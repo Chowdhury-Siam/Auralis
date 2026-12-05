@@ -1,6 +1,6 @@
 # Windows shutdown patch
 
-Vendored Dart runtime source of media_kit 1.2.6 from the pub.dev package archive, under its original MIT license (see LICENSE). Copyright headers are retained. Publisher screenshots and the optional web HLS asset are omitted for this Windows application. This is third-party code, distinct from Auralis's AGPL application code. No mpvRx or PixelPlayer code is involved.
+Vendored Dart runtime source of media_kit 1.2.6 from the pub.dev package archive, under its original MIT license (see LICENSE). Copyright headers are retained. Publisher screenshots and the optional web HLS asset are omitted for this Windows application. This is third-party code, distinct from Auralis's AGPL application code.
 
 Changes by Auralis contributors, 19 October 2026:
 
