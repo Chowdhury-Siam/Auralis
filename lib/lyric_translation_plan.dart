@@ -246,8 +246,7 @@ LyricLine _cleanSyncedCue(LyricLine cue) {
     if (sameTranslation(words(items[index]), saved)) duplicates.add(index);
   }
   if (duplicates.isEmpty) return cue;
-  return LyricLine(
-    cue.time,
+  return cue.withText(
     [
       for (final (index, item) in items.indexed)
         if (!duplicates.contains(index)) item,
@@ -603,7 +602,7 @@ class LyricTranslationPlan {
     ];
     return Lyrics(complete.join('\n'), [
       for (final (index, line) in source.lines.indexed)
-        LyricLine(line.time, complete[index]),
+        line.withText(complete[index]),
     ]).timestampedText;
   }
 }
