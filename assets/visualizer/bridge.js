@@ -27,6 +27,7 @@
   const sectionRecent=new Float32Array(5), sectionReference=new Float32Array(5);
   const sectionMinAudioMs=9000, sectionHoldMs=1600;
   let blendElapsed=0, blendDuration=0;
+  let spectrumLift=0;
   let energyRms=0, lastEnergyRender=0;
   let outputEnergy=0, outputPresence=0;
   const motionPulse=new Float32Array(3);
@@ -75,6 +76,7 @@
   const captureView = new DataView(captureBytes.buffer);
   const real = new Float64Array(1024), imag = new Float64Array(1024);
   const smooth = new Float32Array(512).fill(-100);
+  const spectrumDb = new Float32Array(512);
   const hann=new Float64Array(1024), cosine=new Float64Array(512), sine=new Float64Array(512);
   const reversed=new Uint16Array(1024);
   for (let i=0;i<1024;i++) {
@@ -126,7 +128,7 @@
     status.textContent = 'This visualizer is unavailable. Return to Lyrics or try another mode.';
     send({type:'error', message:String(error && error.message || error).slice(0,300)});
   }
-  function fft(mean,elapsed) {
+  function fft(mean,elapsed,quantized) {
     // Bit reversal is its own inverse. The first butterfly has a unit
     // twiddle and zero imaginary inputs, so write it straight from the signal.
     imag.fill(0);
@@ -149,10 +151,26 @@
     if (options.mode==='spectrum') {
       // A missed renderer frame cannot make the reaction slower or hold a
       // previous frequency. Attack and fall use elapsed capture time.
-      const attack=1-Math.exp(-elapsed/8), release=1-Math.exp(-elapsed/50);
+      const attack=1-Math.exp(-elapsed/6), release=1-Math.exp(-elapsed/42);
+      const lastVisibleBin=Math.min(511,Math.floor(16000*1024/spectrumRate));
+      let strongest=-100, bandPower=0;
       for (let i=0;i<512;i++) {
         const power=real[i]*real[i]+imag[i]*imag[i];
-        const db=power<=.0000065536?-100:10*Math.log10(power/65536);
+        spectrumDb[i]=power<=.0000065536?-100:10*Math.log10(power/65536);
+        if (i>0 && i<=lastVisibleBin) {
+          strongest=Math.max(strongest,spectrumDb[i]);
+          bandPower+=power;
+        }
+      }
+      // Keep headroom for loud music. Lift quiet material gradually, and
+      // taper bins around the floor so that quantization noise cannot fill the ring.
+      const noise=quantized && strongest<-54 && bandPower/196416<.00010;
+      const lift=!noise && strongest>-68?Math.min(12,Math.max(0,(-36-strongest)*.55)):0;
+      spectrumLift+=(lift-spectrumLift)*(1-Math.exp(-elapsed/180));
+      const floor=noise?0:Math.max(-78,strongest-56);
+      for (let i=0;i<512;i++) {
+        const visible=Math.min(1,Math.max(0,(spectrumDb[i]-floor)/12));
+        const db=-100+visible*(100+spectrumDb[i]+spectrumLift);
         smooth[i]+=(db>smooth[i]?attack:release)*(db-smooth[i]);
       }
       return;
@@ -195,10 +213,10 @@
       // music with nearly constant overall RMS. No oscillator/BPM clock.
       // Compare adjacent captures so a held note above its slow average does
       // not retrigger every 100 ms while that average is catching up.
-      const rise=(bandRms[i]-previousBandRms[i])/Math.max(.006,bandAverage[i]);
-      const novelty=Math.max((flux[i]-.18)*1.6,(rise-.18)*.65);
+      const rise=(bandRms[i]-previousBandRms[i])/Math.max(.004,bandAverage[i]);
+      const novelty=Math.max((flux[i]-.16)*1.7,(rise-.15)*.72);
       previousBandRms[i]=bandRms[i];
-      if (!gainSettling && energy>.008 && bandRms[i]>.004 && novelty>0 &&
+      if (!gainSettling && energy>.005 && bandRms[i]>.003 && novelty>0 &&
           time-impulseAt[i]>100) {
         impulses[i]=Math.max(impulses[i],Math.min(1,novelty));
         impulseAt[i]=time;
@@ -356,14 +374,14 @@
       motionPulse[i]+=weight*(attack-motionPulse[i]);
     }
     const bass=motionPulse[0], mid=motionPulse[1], treble=motionPulse[2];
-    const pulse=Math.min(.065,Math.max(.060*bass,.042*mid,.030*treble)
-      +.008*Math.min(bass,mid));
+    const pulse=Math.min(.08,Math.max(.074*bass,.054*mid,.038*treble)
+      +.010*Math.min(bass,mid));
     // Dim the middle of the native crossfade without a readback or extra pass.
     const progress=blendDuration>0?blendElapsed/blendDuration:1;
     blendElapsed=Math.min(blendDuration,blendElapsed+elapsed);
-    const shade=1-1.28*progress*(1-progress);
-    const opacity=outputPresence*(.82+.14*outputEnergy+
-      .04*Math.max(bass,mid,treble))*shade;
+    const shade=1-.40*progress*(1-progress);
+    const opacity=outputPresence*(.94+.045*outputEnergy+
+      .015*Math.max(bass,mid,treble))*shade;
     // Keep the compositor's scale at or above one to cover the full panel.
     const nextOpacity=opacity.toFixed(3);
     const nextTransform=`scale(${(1+pulse).toFixed(4)})`;
@@ -380,7 +398,7 @@
     analyzer = new AudioMotionAnalyzer(spectrum, {
       audioCtx:audioContext, connectSpeakers:false, start:false, fftSize:1024,
       overlay:true, showBgColor:false, bgAlpha:0, maxFPS:options.fps,
-      minFreq:30, maxFreq:16000, minDecibels:-85, maxDecibels:-10,
+      minFreq:30, maxFreq:16000, minDecibels:-68, maxDecibels:-3,
       showScaleX:true, showPeaks:true, smoothing:.5, loRes:options.mobile,
     });
     // Samples come from native output capture, not a Web Audio graph.
@@ -523,7 +541,7 @@
         // a solid field. The normal output filter sees only the final pixels.
         preset.warp=preset.warp.replace(/}\s*$/, `
           float auralisFeedbackPeak = max(ret.r, max(ret.g, ret.b));
-          ret *= mix(1.0, 0.42, smoothstep(0.22, 0.78, auralisFeedbackPeak));
+          ret *= mix(1.0, 0.48, smoothstep(0.32, 0.82, auralisFeedbackPeak));
         }`);
       }
       if (options.songMotion && typeof source.frame_eqs_str==='string') {
@@ -605,6 +623,7 @@
   }
   function clearSpectrum() {
     smooth.fill(-100);
+    spectrumLift=0;
     // audioMotion stores peak markers outside its analyser buffers.
     // Clear those markers too when the playback position changes.
     for (const bar of analyzer?._bars ?? []) {
@@ -882,7 +901,7 @@
       audioRevision++;
       silent=false;
       const mean=sum/1024;
-      fft(mean,elapsed);
+      fft(mean,elapsed,stride===1);
       if (animated) react(time,mean,elapsed,captureGap);
       lastAudio=time;
     },
