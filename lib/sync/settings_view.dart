@@ -834,16 +834,6 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     ),
   ]);
 
-  Widget _encryptedCard() => _card([
-    _sectionTitle(Icons.lock_outline_rounded, 'DeepL key sync'),
-    const SizedBox(height: 8),
-    Text(
-      sync.credentialSyncReady
-          ? 'DeepL keys and usage sync automatically with this Auralis account.'
-          : 'Auralis connects encrypted DeepL key sync in the background.',
-    ),
-  ]);
-
   Widget _credentials(bool disabled) => _card([
     Text(
       _register
@@ -993,7 +983,6 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
                 if (connected) ...[
                   _syncOverview(disabled, feedback),
                   _devicesCard(disabled),
-                  if (sync.deepL != null) _encryptedCard(),
                   if (sync.telegramSyncAvailable) _telegramCard(disabled),
                 ] else ...[
                   worker,
