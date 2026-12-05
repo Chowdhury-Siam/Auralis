@@ -2,8 +2,7 @@ part of 'controller.dart';
 
 extension CredentialSync on SyncController {
   bool get credentialSyncReady =>
-      _account?.data['credentialManaged'] == true &&
-      _credentialCipher != null;
+      _account?.data['credentialManaged'] == true && _credentialCipher != null;
 
   Future<void> _ensureCredentialSync(int generation) async {
     final user = _account, api = deepL;
@@ -20,7 +19,8 @@ extension CredentialSync on SyncController {
       if (!active()) return;
       final scope = _scope(user);
       if (api.boundScope case final String owner when owner != scope) {
-        credentialError = 'This device’s DeepL vault belongs to another Auralis account.';
+        credentialError =
+            'This device’s DeepL vault belongs to another Auralis account.';
         return;
       }
       final existing = user.data['credentialCode'];
@@ -31,13 +31,15 @@ extension CredentialSync on SyncController {
         data: {'code': existing ?? newSyncKey(), 'scope': scope},
       );
       if (!active()) return;
+      credentialWorkerUpdateNeeded = false;
       if (reply['status'] == 'migrationPending') {
         credentialError = 'Open the updated Auralis app on a previously linked device once to move its encrypted DeepL keys.';
         _credentialRetryAfter = DateTime.now().add(const Duration(seconds: 10));
         return;
       }
       if (reply['status'] == 'differentWorkerUrl') {
-        credentialError = 'Use the same Worker URL as your other devices to sync DeepL keys.';
+        credentialError =
+            'Use the same Worker URL as your other devices to sync DeepL keys.';
         _credentialRetryAfter = DateTime.now().add(const Duration(seconds: 30));
         return;
       }
@@ -67,9 +69,16 @@ extension CredentialSync on SyncController {
       if (!active()) return;
       document.state['retryCredentials'] = true;
       credentialError = null;
-    } catch (_) {
+    } catch (failure) {
       if (!active()) return;
-      credentialError = 'DeepL key sync is pending. Auralis will retry. Check that the sync Worker is up to date.';
+      if (failure case _AccountRequestFailure(statusCode: 404 || 405)) {
+        credentialWorkerUpdateNeeded = true;
+        credentialError = user.admin
+            ? 'Update the sync Worker to enable encrypted DeepL key sync.'
+            : 'Ask the Worker owner to update it for encrypted DeepL key sync.';
+      } else {
+        credentialError = 'DeepL key sync is pending. Auralis will retry.';
+      }
       _credentialRetryAfter = DateTime.now().add(const Duration(seconds: 30));
     }
   }
