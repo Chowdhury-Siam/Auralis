@@ -35,6 +35,15 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
   bool _busy = true, _loaded = false, _automatic = true;
   String? _error, _keyError, _savedVersion;
   String _status = 'Loading saved deployment…';
+  bool get _controlsBusy => _busy || widget.sync.busy;
+  String get _visibleStatus => !_busy && widget.sync.busy
+      ? widget.sync.workerUpdateProgress ??
+            (widget.sync.workerUpdating
+                ? 'Finishing Worker operation…'
+                : 'Finishing account operation…')
+      : _status;
+  String? get _visibleError =>
+      _controlsBusy ? null : _error ?? widget.sync.workerUpdateError;
   @override
   void initState() {
     super.initState();
@@ -91,13 +100,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
     }
   }
 
-  bool _begin() {
-    if (widget.sync.beginWorkerOperation()) return true;
-    setState(
-      () => _error = 'Wait for the current account or Worker operation.',
-    );
-    return false;
-  }
+  bool _begin() => widget.sync.beginWorkerOperation();
 
   SyncDeploymentConfig _config() => SyncDeploymentConfig(
     worker: _fields['worker']!.text,
@@ -134,6 +137,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
   Future<void> _deploy() async {
     if (!_begin()) return;
     final config = _config();
+    var syncAfterDeployment = false;
     setState(() {
       _busy = true;
       _error = null;
@@ -157,13 +161,11 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       await widget.sync.rememberService(url);
       await widget.sync.saveRecoveryDeployment(profile);
       widget.sync.workerUpdateError = null;
-      if (widget.sync.signedIn && widget.sync.url == url) {
-        await widget.sync.uploadLocalChanges();
-      }
+      syncAfterDeployment = widget.sync.signedIn && widget.sync.url == url;
       if (mounted) {
         setState(() {
           _savedVersion = _deployment.version;
-          _status = widget.sync.signedIn && widget.sync.url == url
+          _status = syncAfterDeployment
               ? 'Worker updated. Your account remains signed in.'
               : 'Deployed. Return to Account & sync to create the owner account or sign in.';
         });
@@ -180,6 +182,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       widget.sync.endWorkerOperation();
       if (mounted) setState(() => _busy = false);
     }
+    if (syncAfterDeployment) await widget.sync.uploadLocalChanges();
   }
 
   Future<void> _setAutomatic(bool value) async {
@@ -284,7 +287,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       contextMenuBuilder: auralisTextContextMenu,
       key: ValueKey('deploy-$key'),
       controller: _fields[key],
-      enabled: !_busy,
+      enabled: !_controlsBusy,
       obscureText: secret && !_visible.contains(key),
       autocorrect: false,
       enableSuggestions: false,
@@ -330,7 +333,12 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope<Object?>(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.sync,
+    builder: _buildPage,
+  );
+
+  Widget _buildPage(BuildContext context, Widget? child) => PopScope<Object?>(
     canPop: !_busy,
     child: SettingsScaffold(
       title: 'Deploy Database',
@@ -407,7 +415,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
             ),
             _field('key', 'JWT secret', Icons.shield_rounded, secret: true),
             TextButton.icon(
-              onPressed: _busy || !_loaded ? null : _generateKey,
+              onPressed: _controlsBusy || !_loaded ? null : _generateKey,
               icon: const Icon(Icons.auto_awesome_rounded),
               label: const Text('Generate secure JWT secret'),
             ),
@@ -431,34 +439,34 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
                 'Keep deployment credentials on this device and redeploy when this app contains a newer Worker.',
               ),
               value: _automatic,
-              onChanged: _busy ? null : _setAutomatic,
+              onChanged: _controlsBusy ? null : _setAutomatic,
             ),
             if (widget.sync.account?.admin == true)
               TextButton.icon(
-                onPressed: _busy ? null : _recover,
+                onPressed: _controlsBusy ? null : _recover,
                 icon: const Icon(Icons.cloud_download_rounded),
                 label: const Text('Recover saved deployment values'),
               ),
             TextButton.icon(
-              onPressed: _busy ? null : _forget,
+              onPressed: _controlsBusy ? null : _forget,
               icon: const Icon(Icons.delete_outline_rounded),
               label: const Text('Forget saved deployment credentials'),
             ),
           ]),
-          if (_busy) const LinearProgressIndicator(),
+          if (_controlsBusy) const LinearProgressIndicator(),
           const SizedBox(height: 8),
-          Text(_status),
-          if (_error != null)
+          Semantics(liveRegion: true, child: Text(_visibleStatus)),
+          if (_visibleError case final error?)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
-                _error!,
+                error,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),
           const SizedBox(height: 12),
           FilledButton.icon(
-            onPressed: _busy || !_loaded ? null : _deploy,
+            onPressed: _controlsBusy || !_loaded ? null : _deploy,
             icon: const Icon(Icons.rocket_launch_rounded),
             label: const Text('Deploy Worker'),
           ),
