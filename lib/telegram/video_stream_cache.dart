@@ -10,6 +10,7 @@ import '../models.dart';
 typedef VideoCacheKey = ({Digest identity, int size});
 typedef _Page = (VideoCacheKey, int);
 typedef _Slice = ({int slot, int offset, int length, Digest digest});
+typedef _CacheWrite = ({_Page page, int offset, Uint8List data});
 
 /// Keeps recently streamed video ranges in a bounded file across app launches.
 class VideoStreamCache {
@@ -33,6 +34,7 @@ class VideoStreamCache {
   RandomAccessFile? _writer;
   Future<void>? _loading, _writing, _maintenance;
   _Page? _writingPage;
+  _CacheWrite? _pendingWrite;
   bool _loaded = false, _hasIndex = false;
   int _writeOrder = 0;
 
@@ -196,7 +198,7 @@ class VideoStreamCache {
     if (_maintenance != null || count <= 0 || offset < 0) return null;
     await _ensureLoaded();
     final page = (key, offset ~/ pageSize);
-    if (_writingPage == page) await _writing;
+    if (_writingPage == page || _pendingWrite?.page == page) await _writing;
     if (_maintenance != null) return null;
     final entries = _entries(page);
     final slice = entries[page];
@@ -234,17 +236,32 @@ class VideoStreamCache {
   }
 
   void store(VideoCacheKey key, int offset, Uint8List data) {
-    // One best-effort write at a time. A slow disk never queues video data.
-    if (_writing != null ||
-        _maintenance != null ||
-        !_validRange(key.size, offset, data.length)) {
+    if (_maintenance != null || !_validRange(key.size, offset, data.length)) {
       return;
     }
-    final page = _writingPage = (key, offset ~/ pageSize);
-    _writing = _store(page, offset, data).whenComplete(() {
+    final write = (page: (key, offset ~/ pageSize), offset: offset, data: data);
+    if (_writing != null) {
+      // Keep one recent range waiting for disk, bounded to one cache page.
+      _pendingWrite = write;
+      return;
+    }
+    _writing = _drainWrites(write);
+  }
+
+  Future<void> _drainWrites(_CacheWrite first) async {
+    try {
+      _CacheWrite? write = first;
+      while (write != null) {
+        _writingPage = write.page;
+        await _store(write.page, write.offset, write.data);
+        write = _pendingWrite;
+        _pendingWrite = null;
+      }
+    } finally {
+      _pendingWrite = null;
       _writingPage = null;
       _writing = null;
-    });
+    }
   }
 
   Future<void> _store(_Page page, int offset, Uint8List data) async {
