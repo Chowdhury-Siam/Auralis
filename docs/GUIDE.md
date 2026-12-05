@@ -111,8 +111,9 @@ The top controls open decoder, audio, subtitle, and **More** panels. Use **Now p
 
 **More → Minimize video** keeps the current video session active while you browse Video mode. Tap the dock to expand the player, pause or resume, or close the session. With background playback enabled, **Back** also minimizes the player. Video playback pauses music while preserving its queue and position. Video resume points and bookmarks are saved on this device.
 
-- **Save video frame** saves a PNG directly to `Download/Snapshots` on Android or `Downloads/Snapshots` on Windows. Android accepts local videos through **Open with** and **Share**.
-- Telegram episodes are marked watched when playback finishes. Use the check control beside an episode to mark it watched or unwatched. **Recently opened**, resume positions, and watched status sync when both devices use the same Auralis account and an updated sync Worker. Local video files and their paths stay on this device.
+- **Home → Downloaded videos** opens Telegram copies saved in Auralis. Music Home offers the same access through **Downloaded music**.
+- **Save video frame** saves a PNG directly to `Download/Snapshots` on Android or `Downloads/Snapshots` on Windows.
+- Telegram episodes are marked watched when playback finishes. Use the check control beside an episode to mark it watched or unwatched. **Recently opened**, resume positions, and watched status sync when both devices use the same Auralis account and an updated sync Worker.
 - **More → HDR processing** includes BT.2100 PQ, BT.2100 HLG, BT.2020 gamut mapping, and Linear HDR when libmpv reports GPU-next. On Android, enable **GPU-next renderer** under **Player settings** and reopen playback. These profiles change color processing in the player. Native HDR display output depends on the renderer and display path. **Match video frame rate** requests a compatible refresh mode on Android.
 
 - Use **Subtitles → Search subtitles with Wyzie** with a TMDB or IMDb ID and a Wyzie API key. **More → Skip segments** lets you mark start and end times or look up AniSkip segments by MyAnimeList ID and episode. The seekbar shows saved segment boundaries.
