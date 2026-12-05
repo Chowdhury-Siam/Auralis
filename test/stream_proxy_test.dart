@@ -547,6 +547,25 @@ void main() {
     },
   );
 
+  test('closing a proxy during bind joins startup and rejects new sources', () async {
+    final proxy = TelegramStreamProxy((_) async => {});
+    const track = Track(
+      id: 'pending',
+      title: 'Pending',
+      artist: '',
+      source: 'Cinema',
+      fileId: 1,
+      size: 16,
+    );
+    final opening = expectLater(proxy.uri(track), throwsStateError);
+    final closing = proxy.close();
+    expect(proxy.close(), same(closing));
+    await closing;
+    expect(proxy.hasActiveSource, isFalse);
+    await opening;
+    await expectLater(proxy.uri(track), throwsStateError);
+  });
+
   test('interrupting a video after many chunks releases its socket before its cache', () async {
     const stallOffset = 128 * 1024 * 24;
     const fileSize = stallOffset + 4;
