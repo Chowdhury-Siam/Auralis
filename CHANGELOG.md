@@ -1,5 +1,11 @@
 # Auralis changes
 
+## 0.1.374
+
+- Let guests join Listen Together without an Auralis account and let signed-in participants share playback controls.
+- Share Listen Together rooms using an invite link or QR code.
+- Fix encrypted DeepL key sync when switching accounts and remove the informational sync card.
+
 ## 0.1.371
 
 - Redesign Listen Together with distinct create, join, and active room layouts.
