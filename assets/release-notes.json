@@ -1,6 +1,12 @@
 {
-  "current": "0.1.367",
+  "current": "0.1.368",
   "releases": [
+    {
+      "version": "0.1.368",
+      "changes": [
+        "Move Resume music into the Music Home header."
+      ]
+    },
     {
       "version": "0.1.367",
       "changes": [
