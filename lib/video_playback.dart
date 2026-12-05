@@ -19,7 +19,6 @@ import 'app_theme.dart';
 import 'discovery_widgets.dart';
 import 'models.dart';
 import 'player.dart';
-import 'sync/media_identity.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
 import 'video_files.dart' show storeVideoSnapshot;
@@ -66,11 +65,6 @@ Future<({Uint8List bytes, String? path})?> _pickVideoDocument(
   return (bytes: await file.readAsBytes(), path: file.path);
 }
 
-Future<String?> _identifyLocalVideo(Uri uri) async {
-  if (!Platform.isAndroid && !Platform.isWindows) return null;
-  return portableMediaFingerprint(uri);
-}
-
 class VideoPlayback extends StatefulWidget {
   const VideoPlayback({
     super.key,
@@ -95,7 +89,6 @@ class VideoPlayback extends StatefulWidget {
     this.onClose,
     this.onRelease,
     this.createController,
-    this.identifyLocalMedia = _identifyLocalVideo,
     this.watchElapsed,
   });
 
@@ -119,7 +112,6 @@ class VideoPlayback extends StatefulWidget {
   @visibleForTesting
   final VideoController Function()? createController;
   @visibleForTesting
-  final Future<String?> Function(Uri) identifyLocalMedia;
   @visibleForTesting
   final Duration Function()? watchElapsed;
 
@@ -176,8 +168,6 @@ class _VideoPlaybackState extends State<VideoPlayback>
   bool _queueGrid = false;
   String _audioChannels = 'auto-safe';
   final _activeAudioFilters = <String>{};
-  // Keep Android's content URI descriptor alive while mpv can read the track.
-  final _externalAudio = <mpv.Media>[];
   VideoSource get _source => _queue[_index];
   String _displayTitle(VideoSource source) =>
       widget.displayTitle?.call(source) ?? source.displayTitle();
@@ -254,8 +244,8 @@ class _VideoPlaybackState extends State<VideoPlayback>
       mounted &&
       !_closed &&
       !_invalidated &&
-      (_source.telegram == null ||
-          widget.telegram.ready ||
+      _source.canPlay &&
+      (widget.telegram.ready ||
           _usingOfflineVideo ||
           widget.telegram.offline.contains(_source.telegram!.id, video: true));
   mpv.NativePlayer get _native => _player!.platform as mpv.NativePlayer;
@@ -563,6 +553,12 @@ class _VideoPlaybackState extends State<VideoPlayback>
     bool switchingEpisode = false,
     bool hideControlsUntilTap = false,
   }) {
+    if (!_source.canPlay) {
+      _error = 'Choose a video from Telegram.';
+      _loading = _waitingForVideo = false;
+      _changed();
+      return Future<void>.value();
+    }
     if (_opening || !_canPlay) return Future<void>.value();
     if (hideControlsUntilTap) {
       _awaitingControlsTap = true;
@@ -600,7 +596,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _automaticAudio = _automaticSubtitles = true;
     _positionReady = false;
     _reachedWatchedThreshold = false;
-    Duration? savedPosition = resume ? _data.resumePosition(_source.id) : null;
+    final savedPosition = resume ? _data.resumePosition(_source.id) : null;
     _error = null;
     _chapters = const [];
     _chapterSegments = const [];
@@ -618,20 +614,6 @@ class _VideoPlaybackState extends State<VideoPlayback>
     try {
       await _trackUpdates;
       if (!_canPlay) return;
-      if (!_source.canPlay) {
-        throw const FormatException('Choose a Telegram or local video.');
-      }
-      if (_source.uri case final Uri uri) {
-        final id = _source.id;
-        final fingerprint = await _resolveSource(
-          () => widget.identifyLocalMedia(uri),
-        );
-        if (!_canPlay || _source.id != id) return;
-        if (fingerprint != null) {
-          _data.bindLocalMedia(id, fingerprint);
-          if (resume) savedPosition = _data.resumePosition(id);
-        }
-      }
       if (_player == null) {
         final video = _video =
             widget.createController?.call() ?? _createController();
@@ -782,13 +764,11 @@ class _VideoPlaybackState extends State<VideoPlayback>
           await _setOption(entry.key, entry.value);
         }
       } else {
-        // The native open already stops the old file. Keep the explicit stop
-        // for recovery and when releasing an external audio descriptor.
-        if (!switchingEpisode || _externalAudio.isNotEmpty) {
+        // The native open stops the old video on an episode switch.
+        if (!switchingEpisode) {
           widget.proxy.endVideoReads();
           await _player!.stop();
         }
-        _externalAudio.clear();
         if (_cropped) {
           await _native.command(['vf', 'remove', '@auralis-crop']);
           _cropped = false;
@@ -810,40 +790,29 @@ class _VideoPlaybackState extends State<VideoPlayback>
         );
       }
       var source = _source;
-      final offline = source.telegram == null
-          ? null
-          : widget.telegram.offline.availableUri(
-              source.telegram!.id,
-              video: true,
-            );
+      final reference = source.telegram!;
+      final offline = widget.telegram.offline.availableUri(reference.id, video: true);
       if (!_canPlay) return;
       _usingOfflineVideo = offline != null;
-      if (offline == null &&
-          source.telegram != null &&
-          !widget.telegram.ready) {
+      if (offline == null && !widget.telegram.ready) {
         throw const FormatException('The offline copy is unavailable.');
       }
-      if (source.telegram case final Track reference
-          when offline == null &&
-              (reference.fileId == null || refreshReference)) {
+      if (offline == null && (reference.fileId == null || refreshReference)) {
         final restored = await _resolveSource(
           () => widget.telegram.restoreVideo(reference),
         );
         if (!_canPlay) return;
-        if (restored == null) {
+        if (restored == null || restored.localUri != null) {
           throw const FormatException('This Telegram video is unavailable.');
         }
         _queue[_index] = source = VideoSource.telegram(restored);
         _changed();
       }
-      final track = source.telegram;
-      final local = offline ?? source.uri;
       final start = position ?? savedPosition;
-      if (local != null) await widget.proxy.stop();
-      final uri =
-          local ??
+      if (offline != null) await widget.proxy.stop();
+      final uri = offline ??
           await widget.proxy.uri(
-            track!,
+            source.telegram!,
             warmStart:
                 switchingEpisode &&
                 play &&
@@ -1048,19 +1017,16 @@ class _VideoPlaybackState extends State<VideoPlayback>
         index == _index) {
       return;
     }
-    final track = _queue[index].telegram;
-    if (track != null &&
-        !widget.telegram.ready &&
+    final next = _queue[index];
+    final track = next.telegram;
+    if (!next.canPlay || track == null) return;
+    if (!widget.telegram.ready &&
         !widget.telegram.offline.contains(track.id, video: true)) {
       _notice('Reconnect Telegram to play this video.');
       return;
     }
     _saveProgress();
-    final switchingEpisode =
-        !_waitingForVideo &&
-        _error == null &&
-        track != null &&
-        _source.telegram != null;
+    final switchingEpisode = !_waitingForVideo && _error == null && _source.canPlay;
     _index = index;
     _refreshedReference = false;
     _countedVideoPlay = false;
@@ -1485,7 +1451,6 @@ class _VideoPlaybackState extends State<VideoPlayback>
     await _releaseStep(() async {
       await _player?.dispose();
     }, 'release the decoder');
-    _externalAudio.clear();
     // The decoder may still be reading the proxy while it stops.
     await _releaseStep(
       () => playback.proxy.stop(keepPreload: detachSurface && _error == null),
