@@ -313,6 +313,7 @@ void main() {
     await tester.tap(find.text('Open actions'));
     await tester.pumpAndSettle();
     expect(find.text('Add to playlist'), findsNothing);
+    expect(find.text('Play'), findsNothing);
     expect(find.text('Play next'), findsNothing);
     expect(find.text('Mark as watched'), findsOneWidget);
     expect(find.text('Remove from queue'), findsNothing);
