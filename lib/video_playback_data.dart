@@ -877,6 +877,7 @@ class VideoPlaybackData {
     } else {
       _watching.removeWhere((_, counter) => counter['source'] == 'telegram');
       _watchingOrigins.remove('telegram');
+      watchingDays.removeWhere((_, counter) => counter['source'] == 'telegram');
       _watched.clear();
       history.removeWhere((_, entry) => entry.source.telegram != null);
       positions.removeWhere((id, _) => id.startsWith('telegram:'));
