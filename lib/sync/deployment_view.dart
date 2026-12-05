@@ -33,7 +33,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
   final _visible = <String>{};
   late final _deployment = SyncDeployment(version: widget.sync.workerVersion);
   bool _busy = true, _loaded = false, _automatic = true;
-  String? _error, _savedVersion;
+  String? _error, _keyError, _savedVersion;
   String _status = 'Loading saved deployment…';
   @override
   void initState() {
@@ -75,6 +75,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       setState(() {
         _loaded = true;
         _error = null;
+        _keyError = null;
         _status = _savedVersion == null
             ? 'Ready to deploy your Auralis Worker.'
             : 'Saved Worker $_savedVersion · bundled Worker ${_deployment.version}';
@@ -98,20 +99,45 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
     return false;
   }
 
+  SyncDeploymentConfig _config() => SyncDeploymentConfig(
+    worker: _fields['worker']!.text,
+    account: _fields['account']!.text,
+    cloudflareToken: _fields['cloudflareToken']!.text,
+    database: _fields['database']!.text,
+    databaseToken: _fields['databaseToken']!.text,
+    key: _fields['key']!.text,
+    automatic: _automatic,
+  );
+
+  Future<void> _generateKey() async {
+    if (!_begin()) return;
+    final config = _config();
+    setState(() {
+      _busy = true;
+      _keyError = null;
+    });
+    try {
+      await _deployment.checkNewWorker(config);
+      if (mounted) _fields['key']!.text = newSyncKey();
+    } on FormatException catch (e) {
+      if (mounted) setState(() => _keyError = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _keyError = 'Could not check Cloudflare. Try again.');
+      }
+    } finally {
+      widget.sync.endWorkerOperation();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _deploy() async {
     if (!_begin()) return;
-    final config = SyncDeploymentConfig(
-      worker: _fields['worker']!.text,
-      account: _fields['account']!.text,
-      cloudflareToken: _fields['cloudflareToken']!.text,
-      database: _fields['database']!.text,
-      databaseToken: _fields['databaseToken']!.text,
-      key: _fields['key']!.text,
-      automatic: _automatic,
-    );
+    final config = _config();
     setState(() {
       _busy = true;
       _error = null;
+      _keyError = null;
     });
     try {
       config.validate();
@@ -217,6 +243,11 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
     try {
       await widget.sync.recoverDeploymentCredentials();
       await _load();
+      if (mounted && _loaded && _fields['key']!.text.isEmpty) {
+        setState(
+          () => _keyError = 'No saved JWT secret was found. Enter the original secret from this Worker’s deployment.',
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(
@@ -376,18 +407,18 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
             ),
             _field('key', 'JWT secret', Icons.shield_rounded, secret: true),
             TextButton.icon(
-              onPressed:
-                  _busy ||
-                      _savedVersion != null ||
-                      widget.sync.serviceUrl.isNotEmpty
-                  ? null
-                  : () => setState(() => _fields['key']!.text = newSyncKey()),
+              onPressed: _busy || !_loaded ? null : _generateKey,
               icon: const Icon(Icons.auto_awesome_rounded),
               label: const Text('Generate secure JWT secret'),
             ),
+            if (_keyError case final error?)
+              Text(
+                error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
             const SizedBox(height: 12),
             const Text(
-              'Keep the same secret, Worker name and database when redeploying. For an existing private-key Worker, use its existing sync key as the JWT secret.',
+              'Generate a secret for a new Worker. When updating a Worker, use its original JWT secret or private sync key and keep the same Worker name and database.',
             ),
             const SizedBox(height: 12),
             const Text(
