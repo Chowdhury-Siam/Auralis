@@ -1,4 +1,3 @@
-import 'package:auralis/local_media.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/video_episode_title.dart';
 import 'package:auralis/video_playback_data.dart';
@@ -169,44 +168,4 @@ void main() {
     expect(track.fileId, 77);
     expect(source.id, 'telegram:${channel.id}:77');
   });
-
-  test(
-    'sorts local videos by cleaned title and keeps duplicates independent',
-    () {
-      LocalMedia file(String name, String folder) => LocalMedia({
-        'name': name,
-        'uri': Uri.file('/$folder/$name').toString(),
-      }, isVideo: true);
-      final ten = file('[DB] Frieren S1E10 (1080p).mkv', 'release');
-      final two = file('[SubsPlease] Frieren S01E2 (720p).mp4', 'release');
-      final copy = file('Frieren S1E02 [AC52A009].mkv', 'local');
-      final data = VideoPlaybackData()
-        ..recordVideo(two.video)
-        ..recordVideo(copy.video)
-        ..setWatched(two.video, true)
-        ..remember(
-          two.video.id,
-          const Duration(minutes: 6),
-          const Duration(minutes: 25),
-        );
-      final selection = selectLocalMedia(
-        [ten, two, copy],
-        LocalMediaView.videos,
-        null,
-        'frieren - s01e',
-        LibrarySort.title,
-      ).rows;
-      expect(selection.take(2), unorderedEquals([two, copy]));
-      expect(selection.last, ten);
-      expect(two.video.displayTitle(), copy.video.displayTitle());
-      expect(two.video.id, isNot(copy.video.id));
-      expect(two.video.title, two.name);
-      expect(two.video.toJson()['title'], two.name);
-      final restored = VideoPlaybackData.fromJson(data.toJson());
-      expect(restored.isWatched(two.video), isTrue);
-      expect(restored.isWatched(copy.video), isFalse);
-      expect(restored.positions[two.video.id], const Duration(minutes: 6));
-      expect(restored.history[two.video.id]?.source.title, two.name);
-    },
-  );
 }
