@@ -131,6 +131,9 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       await widget.sync.rememberService(url);
       await widget.sync.saveRecoveryDeployment(profile);
       widget.sync.workerUpdateError = null;
+      if (widget.sync.signedIn && widget.sync.url == url) {
+        await widget.sync.uploadLocalChanges();
+      }
       if (mounted) {
         setState(() {
           _savedVersion = currentSyncWorkerVersion;
