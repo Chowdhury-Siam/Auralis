@@ -71,6 +71,7 @@ class DeepLApi extends ChangeNotifier {
   final _rateLimited = <String, DateTime>{};
   String? _selectedId;
   String? _syncScope;
+  Map<String, dynamic> _inactiveProfiles = {};
   String? get boundScope => _syncScope;
 
   List<Map<String, dynamic>> get syncConfiguration => [
@@ -82,24 +83,32 @@ class DeepLApi extends ChangeNotifier {
       },
   ];
 
-  Future<void> bindSyncScope(String scope) async {
+  Future<void> useSyncScope(String scope) => _queueRequest(() async {
     await load();
+    if (_syncScope == scope) return;
     await _write(() async {
-      if (_syncScope != null && _syncScope != scope) {
-        throw const DeepLApiFailure(
-          'The vault belongs to another Auralis account.',
-        );
-      }
-      final previous = _syncScope;
+      final previousScope = _syncScope;
+      final inactive = Map<String, dynamic>.of(_inactiveProfiles);
+      final current = _encodeProfile(_credentials, _selectedId);
+      // Only keys that have never been bound can follow the first sign-in.
+      final next = previousScope == null
+          ? current
+          : (inactive.remove(scope) as Map<String, dynamic>? ?? {});
+      final (keys, selected) = _decodeProfile(next);
+      if (previousScope != null) inactive[previousScope] = current;
+      await _writeVault(next, scope, inactive);
+      _credentials = keys;
+      _selectedId = selected;
       _syncScope = scope;
-      try {
-        await _save(_credentials, _selectedId);
-      } catch (_) {
-        _syncScope = previous;
-        rethrow;
+      _inactiveProfiles = inactive;
+      if (previousScope != null) {
+        _quota.clear();
+        _refreshErrors.clear();
+        _rateLimited.clear();
+        _sharedUsage = {};
       }
     });
-  }
+  });
 
   Future<bool> applySyncConfiguration(
     Iterable<Map<String, dynamic>> entries, {
@@ -186,41 +195,49 @@ class DeepLApi extends ChangeNotifier {
   Future<void> _read() async {
     try {
       final data = await _vault.read();
+      final (keys, selected) = _decodeProfile(data);
+      final inactive = data['inactiveProfiles'] as Map<String, dynamic>?;
       _syncScope = data['syncScope'] as String?;
-      final entries = data['keys'] as List? ?? const [];
-      if (entries.length > maxKeys) throw const FormatException();
-      final keys = <_Credential>[];
-      for (final entry in entries) {
-        final id = entry['id'] as String;
-        final label = entry['label'] as String;
-        final secret = entry['secret'] as String;
-        final count = entry['deviceCharacters'] as int;
-        if (id.isEmpty ||
-            label.isEmpty ||
-            label.length > 60 ||
-            count < 0 ||
-            !_freeKey.hasMatch(secret) ||
-            keys.any((key) => key.id == id || key.secret == secret)) {
-          throw const FormatException();
-        }
-        keys.add((
-          id: id,
-          label: label,
-          secret: secret,
-          deviceCharacters: count,
-          counts: translationCountsFromJson(entry['counts']),
-        ));
-      }
-      final selected = data['selected'] as String?;
-      _selectedId = keys.any((key) => key.id == selected)
-          ? selected
-          : keys.firstOrNull?.id;
+      _inactiveProfiles = inactive ?? {};
+      _selectedId = selected;
       _credentials = keys;
       _loaded = true;
       if (!_closed) notifyListeners();
     } catch (_) {
       throw const DeepLApiFailure('Could not open the saved DeepL keys.');
     }
+  }
+
+  (List<_Credential>, String?) _decodeProfile(Map<String, dynamic> data) {
+    final entries = data['keys'] as List? ?? const [];
+    if (entries.length > maxKeys) throw const FormatException();
+    final keys = <_Credential>[];
+    for (final entry in entries) {
+      final id = entry['id'] as String;
+      final label = entry['label'] as String;
+      final secret = entry['secret'] as String;
+      final count = entry['deviceCharacters'] as int;
+      if (id.isEmpty ||
+          label.isEmpty ||
+          label.length > 60 ||
+          count < 0 ||
+          !_freeKey.hasMatch(secret) ||
+          keys.any((key) => key.id == id || key.secret == secret)) {
+        throw const FormatException();
+      }
+      keys.add((
+        id: id,
+        label: label,
+        secret: secret,
+        deviceCharacters: count,
+        counts: translationCountsFromJson(entry['counts']),
+      ));
+    }
+    final selected = data['selected'] as String?;
+    return (
+      keys,
+      keys.any((key) => key.id == selected) ? selected : keys.firstOrNull?.id,
+    );
   }
 
   Future<void> add(String label, String secret) async {
@@ -244,9 +261,15 @@ class DeepLApi extends ChangeNotifier {
       }
     }
 
+    final scope = _syncScope;
     checkSlot();
     final usage = await _getQuota(secret);
     await _write(() async {
+      if (_syncScope != scope) {
+        throw const DeepLApiFailure(
+          'The Auralis account changed. Add the key again.',
+        );
+      }
       checkSlot();
       final key = (
         id: SecretVault.newDatabaseKey(),
@@ -289,27 +312,47 @@ class DeepLApi extends ChangeNotifier {
     return pending;
   }
 
-  Future<void> _save(List<_Credential> keys, String? selected) async {
+  Map<String, dynamic> _encodeProfile(
+    List<_Credential> keys,
+    String? selected,
+  ) => {
+    'selected': selected,
+    'keys': [
+      for (final key in keys)
+        {
+          'id': key.id,
+          'label': key.label,
+          'secret': key.secret,
+          'deviceCharacters': key.deviceCharacters,
+          'counts': translationCountsToJson(key.counts),
+        },
+    ],
+  };
+
+  Future<void> _writeVault(
+    Map<String, dynamic> profile,
+    String? scope,
+    Map<String, dynamic> inactive,
+  ) async {
     try {
       await _vault.write({
-        'selected': selected,
-        if (_syncScope != null) 'syncScope': _syncScope,
-        'keys': [
-          for (final key in keys)
-            {
-              'id': key.id,
-              'label': key.label,
-              'secret': key.secret,
-              'deviceCharacters': key.deviceCharacters,
-              'counts': translationCountsToJson(key.counts),
-            },
-        ],
+        ...profile,
+        'syncScope': ?scope,
+        if (inactive.isNotEmpty) 'inactiveProfiles': inactive,
       });
     } catch (_) {
       throw const DeepLApiFailure(
         'Could not save the DeepL keys or usage on this device.',
       );
     }
+  }
+
+  Future<void> _save(List<_Credential> keys, String? selected) async {
+    await _writeVault(
+      _encodeProfile(keys, selected),
+      _syncScope,
+      _inactiveProfiles,
+    );
     _credentials = keys;
     _selectedId = selected;
   }
