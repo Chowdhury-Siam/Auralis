@@ -82,6 +82,23 @@ extension _DiscoveryPages on _PlayerShellState {
           children: [
             if (!desktop) ...[const HomeWordmark(), const SizedBox(height: 10)],
             _homeHero(daily, desktop: desktop),
+            TelegramDownloads(
+              downloads: telegram.offline,
+              video: false,
+              onPlay: (tracks, index) => player.play(tracks[index], from: tracks),
+            ),
+            if (_room case final room?)
+              ListenableBuilder(
+                listenable: room,
+                builder: (context, _) => PreferenceCard(
+                  child: ListTile(
+                    leading: const Icon(Icons.groups_rounded),
+                    title: const Text('Listen Together'),
+                    subtitle: room.code == null ? null : Text(room.host ? 'Hosting a room' : 'Listening with the host'),
+                    onTap: () => unawaited(showListeningRoom(context, room)),
+                  ),
+                ),
+              ),
             if (player.queuedResumeTrack case final Track resume
                 when telegram.ready || telegram.offline.contains(resume.id, video: false))
               PreferenceCard(
@@ -509,17 +526,13 @@ extension _DiscoveryPages on _PlayerShellState {
   }
 
   Future<void> _refreshMusicBrowse() async {
-    if (!telegram.ready ||
-        telegram.busy ||
-        library.saving ||
-        library.loading ||
-        _cachingLibrary) {
+    if (!telegram.ready || telegram.busy) {
       return;
     }
     telegram.clearChannelMediaCounts(video: false);
     await Future.wait([
       telegram.action(telegram.refreshChats),
-      _refreshLibrary(),
+      if (!library.saving && !library.loading && !_cachingLibrary) _refreshLibrary(),
     ]);
   }
 
@@ -676,9 +689,157 @@ extension _DiscoveryPages on _PlayerShellState {
     await library.hide(channel);
   }
 
-  String _artistName(Track track) {
-    final name = track.artist.trim();
-    return name.isEmpty ? 'Unknown artist' : name;
+  ArtistMerges get _artistMerges => ArtistMerges(
+    player.settings.portableMedia[ArtistMerges.domain] ?? const {},
+  );
+
+  String _artistName(Track track, Map<String, String> aliases) {
+    final name = ArtistMerges.rawName(track.artist);
+    return aliases[ArtistMerges.key(name)] ?? name;
+  }
+
+  Future<void> _mergeArtists() async {
+    final aliases = _artistMerges.resolve();
+    final available = <String, String>{};
+    for (final track in library.tracks.where((track) => track.artist.trim().isNotEmpty)) {
+      final name = _artistName(track, aliases);
+      available.putIfAbsent(ArtistMerges.key(name), () => name);
+    }
+    final names = available.values.toList()
+      ..sort((a, b) => ArtistMerges.key(a).compareTo(ArtistMerges.key(b)));
+    if (names.length < 2) {
+      _notice('Add music from at least two artists first.');
+      return;
+    }
+    final selected = <String>{};
+    String filter = '';
+    String? target;
+    final merge = await showAuralisDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, update) {
+          final matches = names.where((name) => ArtistMerges.key(name).contains(filter)).toList();
+          return AlertDialog(
+            title: const Text('Merge artists'),
+            content: SizedBox(
+              width: 440,
+              height: MediaQuery.sizeOf(context).height * .50,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    decoration: const InputDecoration(labelText: 'Find artists'),
+                    onChanged: (value) => update(() => filter = ArtistMerges.key(value)),
+                  ),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: matches.length,
+                      itemBuilder: (_, index) {
+                        final name = matches[index];
+                        return CheckboxListTile(
+                          title: Text(name),
+                          value: selected.contains(name),
+                          onChanged: (value) => update(() {
+                            if (value == true && selected.length < 41) {
+                              selected.add(name);
+                              target ??= name;
+                            } else if (value == false) {
+                              selected.remove(name);
+                              if (target == name) target = selected.firstOrNull;
+                            }
+                          }),
+                        );
+                      },
+                    ),
+                  ),
+                  if (selected.length >= 2)
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(target),
+                      initialValue: target,
+                      decoration: const InputDecoration(labelText: 'Keep artist name'),
+                      isExpanded: true,
+                      items: [
+                        for (final name in selected)
+                          DropdownMenuItem(value: name, child: Text(name)),
+                      ],
+                      onChanged: (value) => update(() => target = value),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: selected.length >= 2 && target != null
+                    ? () => Navigator.pop(dialog, {
+                          'target': target,
+                          'aliases': selected.where((name) => name != target).toList(),
+                        })
+                    : null,
+                child: const Text('Merge'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || !ArtistMerges.valid(merge)) return;
+    final id = '${DateTime.now().microsecondsSinceEpoch.toString().padLeft(16, '0')}-${newSyncKey().substring(0, 16)}';
+    await _saveArtistMerge(id, merge);
+  }
+
+  Future<void> _undoArtistMerge() async {
+    final operations = _artistMerges.operations;
+    final ids = operations.keys.where((id) => ArtistMerges.valid(operations[id])).toList()
+      ..sort((a, b) => b.compareTo(a));
+    final id = await showAuralisDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Undo artist merge'),
+        content: SizedBox(
+          width: 440,
+          height: MediaQuery.sizeOf(dialog).height * .45,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: ids.length,
+            itemBuilder: (_, index) {
+              final item = operations[ids[index]] as Map;
+              return ListTile(
+                leading: const Icon(Icons.undo_rounded),
+                title: Text(item['target'] as String),
+                subtitle: Text((item['aliases'] as List).join(', ')),
+                onTap: () => Navigator.pop(dialog, ids[index]),
+              );
+            },
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel'))],
+      ),
+    );
+    if (mounted && id != null) await _saveArtistMerge(id, null);
+  }
+
+  Future<void> _saveArtistMerge(String id, Map<String, dynamic>? operation) async {
+    final settings = player.settings;
+    final operations = settings.portableMedia.putIfAbsent(ArtistMerges.domain, () => {});
+    final previous = operations[id];
+    if (operation == null) {
+      operations.remove(id);
+    } else {
+      operations[id] = operation;
+    }
+    try {
+      await settings.save();
+      if (mounted) _selectArtist(null);
+    } catch (_) {
+      if (previous == null) {
+        operations.remove(id);
+      } else {
+        operations[id] = previous;
+      }
+      if (mounted) _notice('Could not save the artist change.');
+    }
   }
 
   Widget _musicArtists(List<Track> tracks) {
@@ -686,10 +847,14 @@ extension _DiscoveryPages on _PlayerShellState {
     final sort = player.settings.librarySort;
     final playCount = player.settings.listening.playCount;
     final artists = <String, ({String name, int? rank, int songCount})>{};
+    final aliases = _artistMerges.resolve();
+    final matching = <String>{};
     for (final track in tracks) {
-      final name = _artistName(track);
+      final name = _artistName(track, aliases);
       final key = name.toLowerCase();
-      if (!key.contains(query)) continue;
+      if (key.contains(query) || ArtistMerges.key(track.artist).contains(query)) {
+        matching.add(key);
+      }
       final previous = artists[key];
       final previousRank = previous?.rank;
       final rank = switch (sort) {
@@ -714,14 +879,14 @@ extension _DiscoveryPages on _PlayerShellState {
         songCount: (previous?.songCount ?? 0) + 1,
       );
     }
-    if (artists.isEmpty) {
+    if (matching.isEmpty) {
       return _empty(
         Icons.person_search_rounded,
         'No matching artists',
         'Try another artist name.',
       );
     }
-    final keys = artists.keys.toList()
+    final keys = matching.toList()
       ..sort((a, b) {
         final order = switch ((artists[a]!.rank, artists[b]!.rank)) {
           (final int left, final int right) => left.compareTo(right),
