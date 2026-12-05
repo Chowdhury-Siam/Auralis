@@ -17,10 +17,47 @@ import 'media_cache.dart';
 import 'lyrics_added_translation.dart';
 import 'json_processing.dart';
 
+typedef LyricSegment = ({int from, int to, int start, int? end});
+
 class LyricLine {
-  const LyricLine(this.time, this.text);
+  const LyricLine(this.time, this.text, {this.segments = const []});
   final Duration time;
   final String text;
+  final List<LyricSegment> segments;
+
+  LyricLine withText(String value) => LyricLine(
+    time,
+    value,
+    segments: segments.where((part) => part.to <= value.length &&
+        text.substring(part.from, part.to) == value.substring(part.from, part.to)).toList(),
+  );
+
+  static List<LyricSegment> readSegments(Object? raw, String text) {
+    if (raw is! List || raw.length > 512) return const [];
+    final parts = <LyricSegment>[];
+    for (final row in raw) {
+      if (row is! List || row.length != 4 ||
+          row[0] is! int || row[1] is! int || row[2] is! int ||
+          (row[3] != null && row[3] is! int)) return const [];
+      final from = row[0] as int, to = row[1] as int, start = row[2] as int;
+      final end = row[3] as int?;
+      if (from < (parts.lastOrNull?.to ?? 0) || to <= from || to > text.length ||
+          start < 0 || start > 86400000 ||
+          start < (parts.lastOrNull?.start ?? 0) ||
+          (end != null && (end <= start || end > 86400000))) return const [];
+      parts.add((from: from, to: to, start: start, end: end));
+    }
+    return List.unmodifiable(parts);
+  }
+
+  static LyricLine fromRecord(List<dynamic> record) {
+    final text = record[1] as String;
+    return LyricLine(
+      Duration(milliseconds: record[0] as int),
+      text,
+      segments: readSegments(record.length > 2 ? record[2] : null, text),
+    );
+  }
 }
 
 class Lyrics {
@@ -115,12 +152,13 @@ class Lyrics {
     ).firstMatch(text);
     final offset = int.tryParse(offsetTag?[1] ?? '') ?? 0;
     final stamp = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]');
-    final byTime = <Duration, List<String>>{};
+    final byTime = <Duration, List<LyricLine>>{};
     var lineCount = 0;
-    final wordStamp = RegExp(r'<\d+:\d+(?:\.\d+)?>');
+    final wordStamp = RegExp(r'<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>');
     for (final row in rows) {
       final times = stamp.allMatches(row).toList();
-      final words = row.replaceAll(stamp, '').replaceAll(wordStamp, '').trim();
+      final source = row.replaceAll(stamp, '').trim();
+      final words = source.replaceAll(wordStamp, '').trim();
       for (final time in times) {
         final seconds = int.parse(time[2]!);
         if (seconds >= 60) continue;
@@ -133,7 +171,23 @@ class Lyrics {
         final timeKey = Duration(
           milliseconds: ms.clamp(0, 24 * 60 * 60 * 1000),
         );
-        byTime.putIfAbsent(timeKey, () => []).add(words);
+        final segments = <List<int?>>[];
+        final tags = wordStamp.allMatches(source).take(513).toList();
+        var cursor = 0;
+        for (final (index, tag) in tags.indexed) {
+          final next = index + 1 < tags.length ? tags[index + 1] : null;
+          final fragment = source.substring(tag.end, next?.start ?? source.length);
+          final from = words.indexOf(fragment.trim(), cursor);
+          if (fragment.trim().isEmpty || from < 0) continue;
+          final end = from + fragment.trim().length;
+          final startMs = _lrcTime(tag, offset);
+          final endMs = next == null ? null : _lrcTime(next, offset);
+          segments.add([from, end, startMs, endMs != null && endMs > startMs ? endMs : null]);
+          cursor = end;
+        }
+        byTime.putIfAbsent(timeKey, () => []).add(
+          LyricLine(timeKey, words, segments: LyricLine.readSegments(segments, words)),
+        );
         if (++lineCount > 2000) {
           throw const FormatException('Too many lyric lines.');
         }
@@ -143,7 +197,9 @@ class Lyrics {
     final times = byTime.keys.toList()..sort();
     final grouped = <LyricLine>[
       for (final time in times)
-        LyricLine(time, byTime[time]!.join('\n').trim()),
+        byTime[time]!.first.withText(
+          byTime[time]!.map((line) => line.text).join('\n').trim(),
+        ),
     ];
     final fallback = grouped.isEmpty
         ? rows
@@ -168,6 +224,11 @@ class Lyrics {
     );
     return embedded || imported ? result.cleanSyncedTranslations() : result;
   }
+
+  static int _lrcTime(Match stamp, int offset) => (
+    int.parse(stamp[1]!) * 60000 + int.parse(stamp[2]!) * 1000 +
+    int.parse((stamp[3] ?? '').padRight(3, '0')) + offset
+  ).clamp(0, 86400000);
 
   Lyrics cleanSyncedTranslations() => cleanSyncedLyricTranslations(this);
 
@@ -214,20 +275,30 @@ class LyricsRepository extends ChangeNotifier {
   late final _portable = preferences == null
       ? null
       : PortableContent(preferences!);
-  final _portableVersions = <String, String?>{};
+  final _portableVersions = <String, (String?, String?)?>{};
 
-  String? _contentId(Track track, String kind) {
-    if (track.localUri == null) return PortableContent.key(kind, track.id);
-    final fingerprint = preferences?.localMediaLinks[track.id];
-    return fingerprint == null
-        ? null
-        : PortableContent.key(kind, 'media:$fingerprint');
-  }
+  String? _contentId(Track track, String kind) =>
+      _portable?.trackKey(kind, track);
 
-  Future<Uint8List?> _sharedLyrics(Track track) async {
-    final id = _contentId(track, 'lyrics');
+  Future<Uint8List?> _sharedLyrics(Track track, String kind) async {
+    final id = _contentId(track, kind);
     if (id == null) return null;
     return _portable?.read(id);
+  }
+
+  String _lyricsKind(Track track, Lyrics value) =>
+      value.imported || value.edited || addedTranslation(track, value) != null
+      ? 'lyrics'
+      : 'lyricsCache';
+
+  (String?, String?)? _sharedVersion(Track track) {
+    final edited = _contentId(track, 'lyrics');
+    final cached = _contentId(track, 'lyricsCache');
+    final revisions = (
+      edited == null ? null : _portable?.revision(edited, complete: true),
+      cached == null ? null : _portable?.revision(cached, complete: true),
+    );
+    return revisions == (null, null) ? null : revisions;
   }
 
   MediaCache? _cacheFor(Track track) =>
@@ -382,8 +453,7 @@ class LyricsRepository extends ChangeNotifier {
   }
 
   Future<Lyrics?> loadCached(Track track) async {
-    final id = _contentId(track, 'lyrics');
-    final stamp = id == null ? null : _portable?.revision(id, complete: true);
+    final stamp = _sharedVersion(track);
     final keyNow = _key(track);
     if (_portableVersions[keyNow] != stamp) {
       _cache.remove(keyNow);
@@ -404,26 +474,19 @@ class LyricsRepository extends ChangeNotifier {
       _cache[key] = saved;
       if (_cache.length > 32) _cache.remove(_cache.keys.first);
     }
-    // Adopt existing imported or edited Telegram lyrics only once. Device
-    // cache identities predate the portable store.
     final value = cached(track);
-    if (id != null &&
-        _portable?.revision(id) == null &&
-        value != null &&
-        (value.imported ||
-            value.edited ||
-            addedTranslation(track, value) != null)) {
-      await persist(track, value);
+    if (value != null) {
+      final id = _contentId(track, _lyricsKind(track, value));
+      if (id != null && _portable?.revision(id) == null) {
+        await persist(track, value);
+      }
     }
     return value;
   }
 
   Future<void> applySharedLyrics(Track? track) async {
     if (_closed || track == null) return;
-    final id = _contentId(track, 'lyrics');
-    if (id == null ||
-        _portableVersions[_key(track)] ==
-            _portable?.revision(id, complete: true)) {
+    if (_portableVersions[_key(track)] == _sharedVersion(track)) {
       return;
     }
     await loadCached(track);
@@ -435,24 +498,21 @@ class LyricsRepository extends ChangeNotifier {
 
   Future<Lyrics?> _readSavedLyrics(Track track) async {
     final disk = _cacheFor(track);
+    final key = _key(track);
     final generation = _cacheGeneration;
-    final shared = _portable != null && _contentId(track, 'lyrics') != null
-        ? await _sharedLyrics(track)
-        : null;
-    final bytes = shared ?? await disk?.read(track, 'lyrics', 2 * 1024 * 1024);
+    final bytes = await _sharedLyrics(track, 'lyrics') ??
+        await disk?.read(track, 'lyrics', 2 * 1024 * 1024) ??
+        await _sharedLyrics(track, 'lyricsCache');
     if (bytes == null ||
         _closed ||
         generation != _cacheGeneration ||
-        _cacheFor(track)?.directory?.path != disk?.directory?.path) {
+        _key(track) != key) {
       return null;
     }
     try {
       final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
       final lines = (data['lines'] as List)
-          .map(
-            (v) =>
-                LyricLine(Duration(milliseconds: v[0] as int), v[1] as String),
-          )
+          .map((v) => LyricLine.fromRecord(v as List<dynamic>))
           .toList();
       if (lines.length > 2000) return null;
       final result = Lyrics(
@@ -493,12 +553,18 @@ class LyricsRepository extends ChangeNotifier {
   }
 
   Future<void> persist(Track track, Lyrics value) async {
+    final key = _key(track);
     final bytes = utf8.encode(
       jsonEncode({
         'plain': value.plain,
         'provider': value.provider,
         'lines': [
-          for (final line in value.lines) [line.time.inMilliseconds, line.text],
+          for (final line in value.lines) [
+            line.time.inMilliseconds,
+            line.text,
+            if (line.segments.isNotEmpty)
+              [for (final token in line.segments) [token.from, token.to, token.start, token.end]],
+          ],
         ],
         'instrumental': value.instrumental,
         'online': value.online,
@@ -511,16 +577,10 @@ class LyricsRepository extends ChangeNotifier {
       }),
     );
     final diskWrite = _cacheFor(track)?.write(track, 'lyrics', bytes);
-    final id = _contentId(track, 'lyrics');
-    if (id != null &&
-        _portable != null &&
-        (value.imported ||
-            value.edited ||
-            _addedTranslations.containsKey(
-              _addedTranslationKey(track, value),
-            ))) {
+    final id = _contentId(track, _lyricsKind(track, value));
+    if (id != null && _portable != null) {
       await _portable.write(id, bytes);
-      _portableVersions[_key(track)] = _portable.revision(id);
+      if (_key(track) == key) _portableVersions[key] = _sharedVersion(track);
     }
     await diskWrite;
   }
@@ -532,6 +592,7 @@ class LyricsRepository extends ChangeNotifier {
   final _clients = <HttpClient>{};
   bool _closed = false;
   String _key(Track track) => jsonEncode([
+    preferences?.syncState['scope'],
     _cacheFor(track)?.directory?.path,
     track.id,
     track.size,
@@ -631,9 +692,9 @@ class LyricsRepository extends ChangeNotifier {
     bool current() =>
         !_closed &&
         identical(_pending[key], requestId) &&
-        _cacheFor(track)?.directory?.path == scope;
+        _key(track) == key;
     Lyrics? superseded() =>
-        !_closed && _cacheFor(track)?.directory?.path == scope
+        !_closed && _key(track) == key
         ? cached(track)
         : null;
     final signature = {'track_name': title, 'artist_name': artist};
@@ -678,7 +739,7 @@ class LyricsRepository extends ChangeNotifier {
     ];
     var failed = false;
     try {
-      if (!refresh && scope != null) {
+      if (!refresh && (scope != null || _portable != null)) {
         final saved = await loadCached(track);
         if (!current()) return superseded();
         if (saved != null) return saved;
@@ -716,7 +777,7 @@ class LyricsRepository extends ChangeNotifier {
         if (!current()) return superseded();
         if (result != null) {
           await save(track, result);
-          return !_closed && _cacheFor(track)?.directory?.path == scope
+          return !_closed && _key(track) == key
               ? cached(track) ?? result
               : null;
         }
@@ -734,14 +795,16 @@ class LyricsRepository extends ChangeNotifier {
     }
   }
 
-  Future<Lyrics?> _findInCatalogs(Track track) async {
+  Future<Lyrics?> findDetailedTiming(Track track) => _findInCatalogs(track, detailed: true);
+
+  Future<Lyrics?> _findInCatalogs(Track track, {bool detailed = false}) async {
     final duration = track.duration.inSeconds;
     final json = await _fetch(
       Uri.https('api.liriqo-alfarrizi.my.id', '/v1/lyrics', {
         'title': track.title.trim(),
         'artist': track.artist.trim(),
         if (duration > 0 && duration <= 3600) 'duration': '$duration',
-        'fast': '1',
+        if (!detailed) 'fast': '1',
       }),
     );
     if (json == null) return null;
@@ -758,7 +821,7 @@ class LyricsRepository extends ChangeNotifier {
     ];
     final expectedTitle = _catalogTitle(track.title);
     final expectedArtists = _catalogArtists(track.artist).toSet();
-    Lyrics? plain;
+    Lyrics? lineSynced, plain;
     for (final candidate in candidates) {
       final title = candidate['title'] ?? metadata['title'];
       final artist = candidate['artist'] ?? metadata['artist'];
@@ -776,13 +839,14 @@ class LyricsRepository extends ChangeNotifier {
       }
       try {
         final lyrics = _catalogLyrics(candidate);
-        if (lyrics?.lines.isNotEmpty == true) return lyrics;
+        if (lyrics?.lines.any((line) => line.segments.isNotEmpty) == true) return lyrics;
+        if (lyrics?.lines.isNotEmpty == true) lineSynced ??= lyrics;
         plain ??= lyrics;
       } on FormatException {
         // A malformed candidate must not hide the other catalogs' results.
       }
     }
-    return plain;
+    return lineSynced ?? plain;
   }
 
   static String _catalogTitle(String title) => _matchText(
@@ -805,8 +869,14 @@ class LyricsRepository extends ChangeNotifier {
     return int.parse(match[1]!) * 60 + int.parse(match[2]!);
   }
 
+  static List<String>? _alignedCatalogText(Object? value, int count) {
+    final lines = value is String ? value.split('\n') : value;
+    if (lines is! List || lines.length != count || !lines.every((line) => line is String)) return null;
+    return lines.cast<String>().map((line) => line.trim()).toList();
+  }
+
   static Lyrics? _catalogLyrics(Map candidate) {
-    final name = candidate['upstreamProvider'];
+    final name = candidate['upstreamProvider'] ?? candidate['lyricsSource'];
     final provider =
         name is String && name.trim().isNotEmpty && name.length <= 80
         ? '$name via LiriQo'
@@ -816,21 +886,52 @@ class LyricsRepository extends ChangeNotifier {
     if (timed is List &&
         timed.length <= 2000 &&
         candidate['syncLevel'] != 'plain') {
-      final groups = <int, List<String>>{};
-      for (final row in timed.whereType<Map>()) {
-        final start = row['start'], words = row['text'];
-        if (start is num &&
-            start.isFinite &&
-            start >= 0 &&
-            start <= 86400000 &&
-            words is String) {
-          groups.putIfAbsent(start.round(), () => []).add(words.trim());
+      final groups = <int, List<LyricLine>>{};
+      final translations = _alignedCatalogText(candidate['translation'], timed.length);
+      final romanizations = _alignedCatalogText(candidate['romanization'], timed.length);
+      for (final (index, value) in timed.indexed) {
+        if (value is! Map) continue;
+        final start = value['start'], text = value['text'];
+        if (start is! num || !start.isFinite || start < 0 ||
+            start > 86400000 || text is! String) continue;
+        final original = text.trim();
+        final wordGroups = candidate['words'];
+        final lineId = value['id'];
+        final rawWords = value['words'] ??
+            (wordGroups is Map ? wordGroups['$lineId'] :
+             wordGroups is List && lineId is int && lineId >= 0 && lineId < wordGroups.length
+                ? wordGroups[lineId] : null);
+        final segments = <List<int?>>[];
+        var cursor = 0;
+        if (candidate['syncLevel'] != 'line' && rawWords is List && rawWords.length <= 512) {
+          for (final word in rawWords.whereType<Map>()) {
+            final fragment = word['text'], fromMs = word['start'], toMs = word['end'];
+            if (fragment is! String || fragment.trim().isEmpty ||
+                fromMs is! num || !fromMs.isFinite ||
+                toMs is! num || !toMs.isFinite || fromMs < start) continue;
+            final from = original.indexOf(fragment.trim(), cursor);
+            if (from < 0) continue;
+            cursor = from + fragment.trim().length;
+            segments.add([from, cursor, fromMs.round(), toMs.round()]);
+          }
         }
+        final supplements = <String>{
+          if (value['romanization'] case final String text) text.trim(),
+          if (romanizations?[index] case final String text) text,
+          if (value['translation'] case final String text) text.trim(),
+          if (translations?[index] case final String text) text,
+        }..removeAll(['', original]);
+        groups.putIfAbsent(start.round(), () => []).add(LyricLine(
+          Duration(milliseconds: start.round()),
+          [original, ...supplements].join('\n'),
+          segments: LyricLine.readSegments(segments, original),
+        ));
       }
       final times = groups.keys.toList()..sort();
       final lines = [
-        for (final time in times)
-          LyricLine(Duration(milliseconds: time), groups[time]!.join('\n')),
+        for (final time in times) groups[time]!.first.withText(
+          groups[time]!.map((line) => line.text).join('\n'),
+        ),
       ];
       final text = lines.map((line) => line.text).join('\n').trim();
       if (text.isNotEmpty && text.length <= Lyrics.maxFileBytes) {
