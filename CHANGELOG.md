@@ -1,5 +1,31 @@
 # Auralis changes
 
+## 0.1.360
+
+- Play music and videos from Telegram channels and Auralis-managed Telegram downloads.
+- Remove device media opening, Android video sharing and external audio attachments.
+- List downloaded Telegram tracks and videos on Home for offline playback.
+
+## 0.1.359
+
+- Merge artist names in Library and undo merges without rewriting songs or listening history.
+- Highlight native word and syllable timing in lyrics, with line timing as a fallback.
+- Create and join Listen Together rooms to follow the host’s Telegram music queue and playback.
+- Add optional AutoMix preloading and crossfades for compatible local or downloaded tracks.
+- Discover new Telegram channels on chat-list updates and improve the contrast of the previous and next video controls.
+
+## 0.1.358
+
+- Give Spectrum an opaque backdrop, full palette colors, and more headroom for loud passages.
+- Brighten Visualizer midtones and keep preset transitions visible while limiting highlights.
+- Capture Android audio more frequently and make short musical attacks easier to see in both views.
+
+## 0.1.357
+
+- Sync DeepL keys and usage automatically after Auralis sign-in, with background migration from existing linked devices.
+- Resume Telegram device linking after an app restart while the sign-in authorization is valid.
+- Sync saved lyrics and reuse translations across devices, including matching copies of local audio files.
+
 ## 0.1.356
 
 - Remove the sort button from Recently played and display the latest plays first.
