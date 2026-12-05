@@ -3510,7 +3510,7 @@ class _PlayerShellState extends State<PlayerShell>
     Widget skip({
       required String label,
       required IconData icon,
-      required VoidCallback onPressed,
+      required VoidCallback? onPressed,
     }) => IconButton.filledTonal(
       onPressed: onPressed,
       tooltip: label,
@@ -3527,11 +3527,13 @@ class _PlayerShellState extends State<PlayerShell>
         skip(
           label: 'Previous track',
           icon: Icons.skip_previous_rounded,
-          onPressed: player.previous,
+          onPressed: player.roomPlaybackReadOnly ? null : player.previous,
         ),
         const SizedBox(width: 3),
         IconButton.filled(
-          onPressed: player.loading ? null : player.togglePlayback,
+          onPressed: player.loading || player.roomPlaybackReadOnly
+              ? null
+              : player.togglePlayback,
           tooltip: audio.playing ? 'Pause' : 'Play',
           style: IconButton.styleFrom(
             backgroundColor: colors.primary,
@@ -3565,7 +3567,7 @@ class _PlayerShellState extends State<PlayerShell>
         skip(
           label: 'Next track',
           icon: Icons.skip_next_rounded,
-          onPressed: player.next,
+          onPressed: player.roomPlaybackReadOnly ? null : player.next,
         ),
       ],
     );
@@ -3602,7 +3604,7 @@ class _PlayerShellState extends State<PlayerShell>
                       format: (value) => clockText(
                         Duration(milliseconds: (value * duration).round()),
                       ),
-                      onChanged: duration <= 0
+                      onChanged: duration <= 0 || player.roomPlaybackReadOnly
                           ? null
                           : (value) => player.seek(
                               Duration(
