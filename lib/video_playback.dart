@@ -112,7 +112,6 @@ class VideoPlayback extends StatefulWidget {
   @visibleForTesting
   final VideoController Function()? createController;
   @visibleForTesting
-  @visibleForTesting
   final Duration Function()? watchElapsed;
 
   @override
