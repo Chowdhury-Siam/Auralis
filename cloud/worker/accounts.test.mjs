@@ -254,7 +254,7 @@ test('credential fingerprint registration and selective device revocation are ac
  }finally{s.close();}
 });
 
-test('listening rooms share host state with authorized guests and reject guest writes', async () => {
+test('legacy listening rooms keep host control and let guests listen', async () => {
  const s = service();
  try {
    const host = (await register(s)).data;
@@ -264,7 +264,7 @@ test('listening rooms share host state with authorized guests and reject guest w
    assert.equal(created.status, 201);
    assert.match(created.data.code, /^[a-f0-9]{20}$/);
    const path = '/v1/listen/' + created.data.code;
-   assert.equal((await s.call(path)).status, 401);
+   assert.equal((await s.call(path)).data.canControl, false);
    const joined = await s.call(path, {token:guest.token});
    assert.equal(joined.data.host, false);
    assert.deepEqual(joined.data.state.queue, initial.queue);
@@ -280,6 +280,53 @@ test('listening rooms share host state with authorized guests and reject guest w
    assert.equal((await s.call(path, {token:guest.token,method:'DELETE'})).status, 403);
    assert.equal((await s.call(path, {token:host.token,method:'DELETE'})).status, 200);
    assert.equal((await s.call(path, {token:guest.token})).status, 404);
+ } finally { s.close(); }
+});
+
+test('shared listening rooms accept guest reads and serialize signed-in controls', async () => {
+ const s = service();
+ try {
+   const host = (await register(s)).data;
+   const listener = (await register(s, 'bob', '')).data;
+   const initial = {queue:['-100:7','-100:8'],index:0,position:100,playing:true};
+   const request = {...initial,sharedControls:true};
+   assert.equal((await s.call('/v1/listen',{data:request})).status,401);
+   const created = await s.call('/v1/listen',{token:host.token,data:request});
+   assert.equal(created.status,201);
+   assert.equal(created.data.state.revision,0);
+   const path = '/v1/listen/' + created.data.code;
+   const guest = await s.call(path);
+   assert.equal(guest.status,200);
+   assert.equal(guest.data.canControl,false);
+   assert.deepEqual(guest.data.state.queue,initial.queue);
+   assert.equal((await s.call(path,{token:listener.token})).data.canControl,true);
+   const put = (token, data) => s.call(path,{method:'PUT',token,data});
+   const paused = {...initial,playing:false,revision:0};
+   assert.equal((await put(undefined,paused)).status,401);
+   assert.equal((await put(s.env.AURALIS_SYNC_KEY,paused)).status,401);
+   const spoofed = await worker.fetch(new Request('https://sync.example'+path,{
+     method:'PUT',headers:{'X-Auralis-Session':'a'.repeat(64)},
+     body:JSON.stringify(paused),
+   }),s.env);
+   assert.equal(spoofed.status,401);
+   assert.equal((await s.call(path,{method:'DELETE'})).status,401);
+   assert.equal((await s.call(path,{method:'DELETE',token:listener.token})).status,403);
+
+   const stopped = await put(listener.token,paused);
+   assert.equal(stopped.data.state.playing,false);
+   assert.equal(stopped.data.state.revision,1);
+   const outdated = await put(host.token,{...initial,revision:0});
+   assert.equal(outdated.data.conflict,true);
+   assert.deepEqual(outdated.data.state,stopped.data.state);
+   const played = await put(host.token,{...initial,index:1,position:0,revision:1});
+   assert.equal(played.data.state.playing,true);
+   assert.equal(played.data.state.index,1);
+   assert.equal(played.data.state.revision,2);
+   await s.call('/v1/auth/logout',{token:listener.token,data:{}});
+   assert.equal((await s.call(path,{token:listener.token})).data.canControl,false);
+   assert.equal((await put(listener.token,{...paused,revision:2})).status,401);
+   assert.equal((await s.call(path,{token:host.token,method:'DELETE'})).status,200);
+   assert.equal((await s.call(path)).status,404);
  } finally { s.close(); }
 });
 
