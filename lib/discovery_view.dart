@@ -63,6 +63,8 @@ extension _DiscoveryPages on _PlayerShellState {
         final desktop =
             box.maxWidth >= 900 &&
             MediaQuery.textScalerOf(context).scale(16) <= 24;
+        final resume = _homeResumeAction(compact: !desktop);
+        final room = _room;
         final mixCard = _homeMix(
           daily,
           familiar: familiar.isNotEmpty,
@@ -81,39 +83,30 @@ extension _DiscoveryPages on _PlayerShellState {
           padding: EdgeInsets.only(bottom: _dockPadding),
           children: [
             if (!desktop) ...[
-              if (_room case final room?)
+              if (resume != null || room != null)
                 Row(
+                  spacing: 6,
                   children: [
                     const Expanded(child: HomeWordmark()),
-                    _homeRoomAction(room, compact: true),
+                    ?resume,
+                    if (room != null) _homeRoomAction(room, compact: true),
                   ],
                 )
               else
                 const HomeWordmark(),
               const SizedBox(height: 10),
             ],
-            _homeHero(daily, desktop: desktop),
+            _homeHero(
+              daily,
+              desktop: desktop,
+              resumeAction: desktop ? resume : null,
+            ),
             TelegramDownloads(
               downloads: telegram.offline,
               video: false,
               onPlay: (tracks, index) =>
                   player.play(tracks[index], from: tracks),
             ),
-            if (player.queuedResumeTrack case final Track resume
-                when telegram.ready ||
-                    telegram.offline.contains(resume.id, video: false))
-              PreferenceCard(
-                child: ListTile(
-                  leading: const Icon(Icons.play_circle_outline_rounded),
-                  title: const Text('Resume music'),
-                  subtitle: Text(
-                    resume.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: () => unawaited(player.setPlayback(true)),
-                ),
-              ),
             SizedBox(height: desktop ? 20 : 16),
             if (desktop)
               Row(
@@ -133,6 +126,30 @@ extension _DiscoveryPages on _PlayerShellState {
         );
       },
     );
+  }
+
+  Widget? _homeResumeAction({required bool compact}) {
+    final track = player.queuedResumeTrack;
+    if (track == null ||
+        (!telegram.ready && !telegram.offline.contains(track.id, video: false))) {
+      return null;
+    }
+    const icon = Icon(Icons.play_circle_outline_rounded);
+    final label = 'Resume ${track.title}';
+    void resume() => unawaited(player.setPlayback(true));
+    return compact
+        ? IconButton.filledTonal(tooltip: label, onPressed: resume, icon: icon)
+        : Tooltip(
+            message: label,
+            child: FilledButton.tonalIcon(
+              onPressed: resume,
+              icon: icon,
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+              label: const Text('Resume'),
+            ),
+          );
   }
 
   Widget _homeRoomAction(ListeningRoom room, {bool compact = false}) =>
@@ -165,7 +182,11 @@ extension _DiscoveryPages on _PlayerShellState {
         },
       );
 
-  Widget _homeHero(List<Track> daily, {required bool desktop}) {
+  Widget _homeHero(
+    List<Track> daily, {
+    required bool desktop,
+    required Widget? resumeAction,
+  }) {
     final settings = player.settings;
     final hasMusic = daily.isNotEmpty;
     final prompt = telegram.reconnecting
@@ -227,12 +248,16 @@ extension _DiscoveryPages on _PlayerShellState {
         decodeWidth: decodeWidth,
       ),
       description: hasMusic ? 'A daily mix from your music library.' : prompt,
-      action: desktop && room != null
+      action: desktop && (resumeAction != null || room != null)
           ? Wrap(
               spacing: 8,
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
-              children: [action, _homeRoomAction(room)],
+              children: [
+                action,
+                ?resumeAction,
+                if (room != null) _homeRoomAction(room),
+              ],
             )
           : action,
     );
