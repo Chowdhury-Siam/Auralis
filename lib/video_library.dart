@@ -136,13 +136,14 @@ Future<String?> showVideoItemSheet({
         ),
     },
     actions: [
-      const MediaItemAction(
-        'play',
-        'Play',
-        Icons.play_arrow_rounded,
-        primary: true,
-      ),
-      if (playNext)
+      if (source.canPlay)
+        const MediaItemAction(
+          'play',
+          'Play',
+          Icons.play_arrow_rounded,
+          primary: true,
+        ),
+      if (playNext && source.canPlay)
         const MediaItemAction('next', 'Play next', Icons.playlist_play_rounded),
       MediaItemAction(
         'watched',
@@ -436,6 +437,7 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
   }
 
   void _play(List<VideoSource> sources, int index) {
+    if (index < 0 || index >= sources.length || !sources[index].canPlay) return;
     final selection = (List<VideoSource>.of(sources), index);
     if (widget.onPlay case final callback?) {
       callback(selection);
@@ -481,7 +483,7 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
   }
 
   Widget _build() {
-    final history = _data.history.values.toList()
+    final history = _data.history.values.where((entry) => entry.source.canPlay).toList()
       ..sort((a, b) => b.playedAt.compareTo(a.playedAt));
     final historyRows = <(DateTime?, VideoHistoryEntry?)>[];
     DateTime? previousDay;
