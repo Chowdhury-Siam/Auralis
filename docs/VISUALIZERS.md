@@ -1,5 +1,22 @@
 # Music visualizers: implementation and verification
 
+## Changes in 0.1.358
+
+Both views use a solid dark backdrop. Spectrum keeps its original palette
+colors and uses a narrower display range with room for louder passages. A
+bounded lift helps quieter signals, and a noise gate suppresses low-level
+quantization noise in Android’s 8-bit captures.
+
+The animated canvas lifts midtones while retaining its highlight limit.
+FractalDrop’s feedback limiter preserves more midtone detail, and preset
+transitions use a lighter fade. The canvas reacts more strongly to measured
+attacks while its brightness stays steadier between them.
+
+Android requests waveform windows up to 40 times per second independently of
+the animation frame limit. Reads still skip a busy renderer, and seeks clear
+old samples and energy history. This reduces the gaps between reads of the
+roughly 23 ms windows on a 44.1 kHz device.
+
 ## Changes in 0.1.354
 
 Android Music tries a dedicated AudioTrack session before falling back to
