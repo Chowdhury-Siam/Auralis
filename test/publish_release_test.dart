@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'powershell_support.dart';
+
 void main() {
   group('stable release publisher', () {
     late Directory project;
@@ -270,5 +272,5 @@ void main() {
         expect(calls, isEmpty);
       });
     }
-  }, skip: !Platform.isWindows);
+  }, skip: powerShellSkip());
 }
