@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:auralis/data_backup.dart';
 import 'package:auralis/deepl_api.dart';
+import 'package:auralis/listen_together.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/sync/controller.dart';
@@ -74,6 +75,7 @@ class AccountClient extends Fake implements HttpClient {
   Map<String, dynamic>? deployment;
   final credentialKeys = <String, String>{};
   Response Function(AccountRequest, Map<String, dynamic>)? syncReply;
+  Response Function(AccountRequest, Map<String, dynamic>)? roomReply;
   @override
   Duration? connectionTimeout;
   final requests = <AccountRequest>[];
@@ -96,6 +98,9 @@ class AccountClient extends Fake implements HttpClient {
     final data = r.bytes.isEmpty
         ? <String, dynamic>{}
         : jsonDecode(utf8.decode(r.bytes)) as Map<String, dynamic>;
+    if (r.uri.path.startsWith('/v1/listen') && roomReply != null) {
+      return roomReply!(r, data);
+    }
     if (r.uri.path == '/health') {
       return response({
         'service': 'auralis-sync',
@@ -669,6 +674,120 @@ void main() {
       bKeys.dispose();
     },
   );
+
+  test('guests follow a room and signed-in listeners share playback controls', () async {
+    const endpoint = 'https://sync.example';
+    const code = '0123456789abcdef0123';
+    const first = Track(id: '1:1', title: 'First', artist: '', source: 'Music');
+    const second = Track(id: '1:2', title: 'Second', artist: '', source: 'Music');
+    final writes = <String>[];
+    var state = <String, dynamic>{};
+    final client = AccountClient()
+      ..roomReply = (request, data) {
+        final token = request.headers.value('authorization') ?? '';
+        final host = token == 'Bearer alice-session';
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (request.method == 'POST' || request.method == 'PUT') {
+          writes.add(token);
+          state = {
+            'queue': data['queue'],
+            'index': data['index'],
+            'position': data['position'],
+            'playing': data['playing'],
+            'revision': (state['revision'] as int? ?? -1) + 1,
+            'updatedAt': now,
+          };
+        }
+        return Response(utf8.encode(jsonEncode({
+          if (request.method == 'POST') 'code': code,
+          'canControl': token.isNotEmpty,
+          'host': host,
+          'state': state,
+          'now': now,
+        })));
+      };
+    await HttpOverrides.runZoned(() async {
+      ListeningRoom device() {
+        final settings = AccountSettings();
+        final sync = SyncController(
+          settings,
+          AccountVault(),
+          onApplied: () {},
+          paused: () => true,
+        );
+        final player = PlayerController(
+          FakeAudio(),
+          TelegramStreamProxy((_) async => {}),
+          settings,
+          offlineUri: (track) => Uri.file(
+            testExportPath(track.id.replaceAll(':', '-')),
+          ),
+        );
+        final room = ListeningRoom(
+          sync, player, (id) => id == first.id ? first : second,
+        );
+        addTearDown(() async {
+          room.dispose();
+          await player.shutdown();
+          await sync.close();
+        });
+        return room;
+      }
+      final host = device(), guest = device(), listener = device();
+      await host.sync.signIn(endpoint, 'alice', 'test-password');
+      await listener.sync.signIn(endpoint, 'bob', 'test-password');
+      host.player.queue.addAll([first, second]);
+      host.player.index = 0;
+      await host.enter();
+      expect(host.inviteLink, '$endpoint/v1/listen/$code');
+      await guest.enter(invite: host.inviteLink);
+      expect(guest.sync.signedIn, isFalse);
+      expect(guest.player.roomPlaybackReadOnly, isTrue);
+      await guest.player.setPlayback(true);
+      await guest.player.playAt(1);
+      await guest.player.seek(const Duration(seconds: 9));
+      expect(writes, ['Bearer alice-session']);
+      expect(guest.player.current?.id, first.id);
+      expect(guest.player.audio.playing, isFalse);
+
+      await listener.enter(invite: code);
+      expect(listener.canControl, isTrue);
+      await listener.player.playAt(1);
+      expect(state['playing'], isTrue);
+      expect(state['index'], 1);
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(host.player.current?.id, second.id);
+      expect(guest.player.current?.id, second.id);
+      expect(guest.player.audio.playing, isTrue);
+      await host.player.setPlayback(false);
+      expect(state['playing'], isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(listener.player.audio.playing, isFalse);
+      expect(guest.player.audio.playing, isFalse);
+      expect(writes, [
+        'Bearer alice-session', 'Bearer bob-session', 'Bearer alice-session',
+      ]);
+      await guest.leave();
+      expect(guest.player.followingRoom, isFalse);
+      await guest.enter(invite: host.displayCode, worker: endpoint);
+      expect(guest.code, code);
+      expect(guest.player.roomPlaybackReadOnly, isTrue);
+      await guest.leave();
+      await guest.sync.signIn('https://other.example', 'bob', 'test-password');
+      await guest.enter(invite: host.inviteLink);
+      expect(guest.player.roomPlaybackReadOnly, isTrue);
+      expect(
+        client.requests
+            .lastWhere((request) => request.uri.path == '/v1/listen/$code')
+            .headers
+            .value('authorization'),
+        isNull,
+      );
+      await guest.leave();
+      await listener.leave();
+      await host.leave();
+    }, createHttpClient: (_) => client);
+  });
 
   test(
     'account switches sync separate DeepL keys and preserve the legacy vault',
