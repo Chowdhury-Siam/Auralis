@@ -474,7 +474,7 @@ void main() {
   );
 
   testWidgets(
-    'phone capture stays below 30 Hz at 60 FPS and reuses the renderer on ticks',
+    'phone capture uses 40 Hz at 60 FPS and reuses the renderer on ticks',
     (tester) async {
       final audio = FakeAudio()..playing = true;
       final settings = MemorySettings()..musicVisualizer.fps = 60;
@@ -539,7 +539,7 @@ void main() {
         player.notifyListeners();
         await tester.pump(const Duration(milliseconds: 10));
       }
-      expect(reads, 29);
+      expect(reads, 40);
       expect(feeds, reads);
       expect(
         builds,
@@ -561,7 +561,7 @@ void main() {
       );
       feedGate.complete();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pump(const Duration(milliseconds: 25));
       expect(reads, blockedReads + 1);
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
