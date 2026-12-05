@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-const currentSyncWorkerVersion = '0.1.359';
+import '../release_notes.dart' show currentReleaseVersion;
+
+const currentSyncWorkerVersion = currentReleaseVersion;
 
 class SyncDeploymentConfig {
   SyncDeploymentConfig({
@@ -90,12 +92,32 @@ class SyncDeployment {
   SyncDeployment({
     HttpClient? client,
     Future<String> Function(String)? loadAsset,
+    this.version = currentSyncWorkerVersion,
   }) : _client =
            client ??
            (HttpClient()..connectionTimeout = const Duration(seconds: 15)),
        _asset = loadAsset ?? rootBundle.loadString;
   final HttpClient _client;
   final Future<String> Function(String) _asset;
+  final String version;
+
+  bool updateAvailable(Object? deployedVersion) {
+    final pattern = RegExp(r'^\d+\.\d+\.\d+$');
+    if (deployedVersion is! String ||
+        !pattern.hasMatch(deployedVersion) ||
+        !pattern.hasMatch(version)) {
+      return false;
+    }
+    final bundled = version.split('.').map(int.tryParse).toList();
+    final deployed = deployedVersion.split('.').map(int.tryParse).toList();
+    for (var i = 0; i < bundled.length; i++) {
+      final local = bundled[i], remote = deployed[i];
+      if (local == null || remote == null) return false;
+      if (local != remote) return local > remote;
+    }
+    return false;
+  }
+
   void close() => _client.close(force: true);
   Future<(int, Map<String, dynamic>)> _request(
     String method,
@@ -156,8 +178,7 @@ class SyncDeployment {
         health['service'] != 'auralis-sync' ||
         health['configured'] != true ||
         (turso &&
-            (health['backend'] != 'turso' ||
-                health['version'] != currentSyncWorkerVersion))) {
+            (health['backend'] != 'turso' || health['version'] != version))) {
       throw const FormatException('The Auralis sync service is not ready.');
     }
     if (health['accounts'] == true) {
@@ -188,8 +209,9 @@ class SyncDeployment {
 
   Future<String> deploy(
     SyncDeploymentConfig c,
-    void Function(String) progress,
-  ) async {
+    void Function(String) progress, {
+    String? updateEndpoint,
+  }) async {
     c.validate();
     progress('Checking Cloudflare…');
     final account = await _cf(c, 'GET', 'workers/subdomain');
@@ -201,6 +223,11 @@ class SyncDeployment {
     }
     final url = 'https://${c.worker}.$subdomain.workers.dev',
         path = 'workers/scripts/${c.worker}';
+    if (updateEndpoint != null && url != updateEndpoint) {
+      throw const FormatException(
+        'The saved deployment points to a different Worker. Check the deployment settings.',
+      );
+    }
     final (status, settings) = await _request(
       'GET',
       Uri.parse(
@@ -209,6 +236,9 @@ class SyncDeployment {
       token: c.cloudflareToken,
     );
     final existing = status != 404;
+    if (!existing && updateEndpoint != null) {
+      throw const FormatException('The linked Worker could not be found.');
+    }
     if (existing) {
       if (status != 200 || settings['success'] != true) {
         throw const FormatException(
@@ -245,6 +275,15 @@ class SyncDeployment {
         throw const FormatException(
           'Use this service’s existing private sync key when redeploying.',
         );
+      }
+      if (identity['version'] case final String live
+          when updateEndpoint != null) {
+        if (live == version) return url;
+        if (!updateAvailable(live)) {
+          throw const FormatException(
+            'The linked Worker requires a newer version of Auralis to update.',
+          );
+        }
       }
     }
     progress('Preparing Turso database…');
@@ -294,11 +333,7 @@ class SyncDeployment {
           'name': 'ROOM',
           'class_name': 'AuralisRoom',
         },
-        {
-          'type': 'plain_text',
-          'name': 'AURALIS_VERSION',
-          'text': currentSyncWorkerVersion,
-        },
+        {'type': 'plain_text', 'name': 'AURALIS_VERSION', 'text': version},
         {
           'type': 'plain_text',
           'name': 'TURSO_DATABASE_URL',
@@ -357,6 +392,7 @@ class SyncDeployment {
     for (var attempt = 0; attempt < 6; attempt++) {
       try {
         await _verify(url, c.key, turso: true);
+        if (updateEndpoint != null) return url;
         final (_, health) = await _request('GET', Uri.parse('$url/health'));
         if (health['accounts'] == true) {
           final (saved, _) = await _request(
