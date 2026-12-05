@@ -171,12 +171,18 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
         });
       }
     } on FormatException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) {
+        setState(() {
+          _status = 'Deployment stopped.';
+          _error = e.message;
+        });
+      }
     } catch (_) {
       if (mounted) {
-        setState(
-          () => _error = 'Deployment did not finish. Check Cloudflare permissions, Turso write token and your connection. Retry with the same JWT secret; saved values and cloud data are kept.',
-        );
+        setState(() {
+          _status = 'Deployment stopped.';
+          _error = 'Deployment did not finish. Retry with the original JWT secret.';
+        });
       }
     } finally {
       widget.sync.endWorkerOperation();
