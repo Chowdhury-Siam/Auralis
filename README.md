@@ -290,6 +290,4 @@ Auralis is under active development. See the [changelog](CHANGELOG.md) for versi
 
 Original Auralis code and procedural artwork are licensed under **AGPL-3.0-or-later**. Third-party libraries retain their own licenses. See [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the [upstream audit](docs/UPSTREAM_AUDIT.md).
 
-Auralis credits [mpvRx](https://github.com/Riteshp2001/mpvRx) as a video design and workflow reference and [PixelPlayer](https://github.com/PixelPlayerHQ/PixelPlayer) as a Music interface reference.
-
 <p align="center"><sub>Your music. Your space.</sub></p>
