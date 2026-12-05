@@ -173,7 +173,8 @@ void main() {
         );
         await select('History');
         checkPanel(1);
-        await showRow('Local episode');
+        expect(find.text('Local episode'), findsNothing);
+        expect(data.history.containsKey(local.id), isTrue);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         checkPanel(0);
