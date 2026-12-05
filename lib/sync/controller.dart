@@ -47,6 +47,7 @@ class SyncController extends ChangeNotifier {
     this.deploymentVault,
     this.telegram,
     this.deepL,
+    this.workerVersion = currentSyncWorkerVersion,
   }) {
     settings.captureSync = _capture;
     settings.onSaved = () {
@@ -90,6 +91,7 @@ class SyncController extends ChangeNotifier {
   final AppSettings settings;
   final SecretVault vault;
   final SecretVault? deploymentVault;
+  final String workerVersion;
   final TelegramService? telegram;
   final DeepLApi? deepL;
   String? credentialError;
