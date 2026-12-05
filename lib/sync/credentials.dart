@@ -1,68 +1,85 @@
 part of 'controller.dart';
 
 extension CredentialSync on SyncController {
-  String? get credentialCode => _account?.data['credentialLinked'] == true
-      ? _account?.data['credentialCode'] as String?
-      : null;
+  bool get credentialSyncReady =>
+      _account?.data['credentialManaged'] == true &&
+      _credentialCipher != null;
 
-  Future<String> linkCredentials({String? code}) async {
-    final user = _account;
-    if (user == null || !signedIn) {
-      throw const FormatException(
-        'Sign in before linking encrypted credentials.',
-      );
+  Future<void> _ensureCredentialSync(int generation) async {
+    final user = _account, api = deepL;
+    if (user == null ||
+        api == null ||
+        credentialSyncReady ||
+        (_credentialRetryAfter?.isAfter(DateTime.now()) ?? false)) {
+      return;
     }
-    final existing = credentialCode;
-    if (existing != null) return existing;
-    final key =
-        code?.trim().toLowerCase() ??
-        user.data['credentialCode'] as String? ??
-        newSyncKey();
-    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(key)) {
-      throw const FormatException(
-        'Enter the 64-character credential sync code.',
-      );
-    }
-    final scope = _scope(user);
-    if (deepL?.boundScope case final String owner when owner != scope) {
-      throw const FormatException(
-        'The DeepL vault is already linked to another Auralis account.',
-      );
-    }
-    // Keep the candidate in the platform vault before registering its
-    // fingerprint. An interrupted response can be retried with the same key.
-    user.data['credentialCode'] = key;
-    await _saveAccounts();
-    final cipher = CredentialCipher(key, scope);
-    await accountRequest(
-      '/v1/account/sync-key',
-      method: 'PUT',
-      data: {'fingerprint': cipher.digest('pairing')},
-    );
-    if (!identical(user, _account)) {
-      throw const FormatException('The active account changed.');
-    }
-    await deepL?.bindSyncScope(scope);
-    user.data['credentialLinked'] = true;
+    bool active() => !_closed && generation == _generation;
+
     try {
-      await _saveAccounts();
+      await api.load();
+      if (!active()) return;
+      final scope = _scope(user);
+      if (api.boundScope case final String owner when owner != scope) {
+        credentialError = 'This device’s DeepL vault belongs to another Auralis account.';
+        return;
+      }
+      final existing = user.data['credentialCode'];
+      final reply = await accountRequest(
+        '/v1/account/sync-key',
+        endpoint: user.url,
+        token: user.token,
+        data: {'code': existing ?? newSyncKey(), 'scope': scope},
+      );
+      if (!active()) return;
+      if (reply['status'] == 'migrationPending') {
+        credentialError = 'Open the updated Auralis app on a previously linked device once to move its encrypted DeepL keys.';
+        _credentialRetryAfter = DateTime.now().add(const Duration(seconds: 10));
+        return;
+      }
+      if (reply['status'] == 'differentWorkerUrl') {
+        credentialError = 'Use the same Worker URL as your other devices to sync DeepL keys.';
+        _credentialRetryAfter = DateTime.now().add(const Duration(seconds: 30));
+        return;
+      }
+      final code = reply['code'];
+      if (reply['status'] != 'ready' ||
+          code is! String ||
+          !RegExp(r'^[a-f0-9]{64}$').hasMatch(code) ||
+          user.data['credentialLinked'] == true && existing != code) {
+        throw const FormatException('Invalid credential sync key.');
+      }
+      if (api.boundScope != scope) await api.bindSyncScope(scope);
+      if (!active()) return;
+      final previous = Map<String, dynamic>.of(user.data);
+      user.data.addAll({
+        'credentialCode': code,
+        'credentialLinked': true,
+        'credentialManaged': true,
+      });
+      try {
+        await _saveAccounts();
+      } catch (_) {
+        user.data
+          ..clear()
+          ..addAll(previous);
+        rethrow;
+      }
+      if (!active()) return;
+      document.state['retryCredentials'] = true;
+      credentialError = null;
     } catch (_) {
-      user.data.remove('credentialLinked');
-      rethrow;
+      if (!active()) return;
+      credentialError = 'DeepL key sync is pending. Auralis will retry. Check that the sync Worker is up to date.';
+      _credentialRetryAfter = DateTime.now().add(const Duration(seconds: 30));
     }
-    await _captureCredentials(_generation);
-    await settings.save();
-    await sync();
-    await _applyCredentials(document, _generation);
-    await settings.save();
-    return key;
   }
 
   CredentialCipher? get _credentialCipher {
-    final user = _account, code = credentialCode;
-    if (user == null || code == null) return null;
+    final user = _account;
+    if (user == null || user.data['credentialLinked'] != true) return null;
+    final code = user.data['credentialCode'];
     final scope = _scope(user);
-    if (deepL?.boundScope != scope) return null;
+    if (code is! String || deepL?.boundScope != scope) return null;
     return CredentialCipher(code, scope);
   }
 
@@ -117,10 +134,25 @@ extension CredentialSync on SyncController {
     doc.state['dirty'] = doc.dirty.toList();
   }
 
-  Future<void> _applyCredentials(SyncDocument doc, int generation) async {
+  Future<void> _tryApplyCredentials(SyncDocument doc, int generation) async {
+    if (_credentialCipher == null) return;
+    try {
+      if (await _applyCredentials(doc, generation)) {
+        doc.state.remove('retryCredentials');
+      } else {
+        doc.state['retryCredentials'] = true;
+      }
+    } catch (_) {
+      if (_closed || generation != _generation) return;
+      credentialError = 'Encrypted DeepL keys could not be applied. Auralis will retry.';
+      doc.state['retryCredentials'] = true;
+    }
+  }
+
+  Future<bool> _applyCredentials(SyncDocument doc, int generation) async {
     final cipher = _credentialCipher;
     final api = deepL;
-    if (cipher == null || api == null) return;
+    if (cipher == null || api == null) return false;
     final before = jsonEncode(api.syncConfiguration);
     final records = <String, Map<String, dynamic>>{};
     final usage = <String, Map<String, int>>{};
@@ -153,10 +185,10 @@ extension CredentialSync on SyncController {
         records[id] = clear;
       }
     }
-    if (_closed || generation != _generation) return;
+    if (_closed || generation != _generation) return false;
     if (records.length > DeepLApi.maxKeys) {
       credentialError = 'The combined devices have more than 10 DeepL keys. Remove unused keys on a device and sync again.';
-      return;
+      return true;
     }
     if (await api.applySyncConfiguration(
       records.values,
@@ -177,8 +209,9 @@ extension CredentialSync on SyncController {
       });
       doc.state['credentialObserved'] = observed;
       credentialError = null;
-    } else {
-      _again = true;
+      return true;
     }
+    _again = true;
+    return false;
   }
 }
