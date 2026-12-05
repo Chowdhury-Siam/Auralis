@@ -309,11 +309,6 @@ extension _PlaybackPanels on _VideoPlaybackState {
           content: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _VideoMenuRow(
-                label: 'Add external audio',
-                icon: Icons.add_rounded,
-                onTap: () => Navigator.pop(dialog, _audioFile),
-              ),
               _trackChoices<_PanelAction>([
                 for (final track in player.state.tracks.audio)
                   _trackOption<_PanelAction>(
@@ -402,50 +397,6 @@ extension _PlaybackPanels on _VideoPlaybackState {
       ),
     );
     if (_canPlay && context.mounted && selected != null) await selected();
-  }
-
-  Future<void> _audioFile() async {
-    final generation = _trackGeneration;
-    String? uri;
-    var title = 'External audio';
-    if (Platform.isAndroid) {
-      const platform = MethodChannel('app.auralis/platform');
-      uri = await _withFilePicker(
-        () =>
-            platform.invokeMethod<String>('openDocument', {'mime': 'audio/*'}),
-      );
-    } else {
-      final file = await _withFilePicker(
-        () => openFile(
-          acceptedTypeGroups: const [
-            XTypeGroup(
-              label: 'Audio',
-              extensions: [
-                'aac',
-                'ac3',
-                'flac',
-                'm4a',
-                'mp3',
-                'ogg',
-                'opus',
-                'wav',
-              ],
-            ),
-          ],
-        ),
-      );
-      uri = file == null ? null : File(file.path).uri.toString();
-      title = file?.name ?? title;
-    }
-    if (!_canPlay ||
-        _opening ||
-        generation != _trackGeneration ||
-        uri == null) {
-      return;
-    }
-    final media = mpv.Media(uri);
-    _externalAudio.add(media);
-    await _selectAudioTrack(mpv.AudioTrack.uri(media.uri, title: title));
   }
 
   Future<void> _subtitleFile() async {
