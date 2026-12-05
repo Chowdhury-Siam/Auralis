@@ -93,6 +93,7 @@ class SyncController extends ChangeNotifier {
   final TelegramService? telegram;
   final DeepLApi? deepL;
   String? credentialError;
+  DateTime? _credentialRetryAfter;
   List<Map<String, dynamic>> devices = [];
   String get devicePlatform => Platform.isAndroid ? 'Android' : 'Windows';
   Map<String, String> get _deviceHeaders => {
@@ -144,7 +145,6 @@ class SyncController extends ChangeNotifier {
       _telegramIncluded = true,
       _telegramPolling = false,
       _telegramOperating = false;
-  ({String token, int expires})? _telegramLoginGrant;
   Map<String, dynamic>? _telegramProfile;
   List<Map<String, dynamic>> _telegramRequests = [];
   Timer? _telegramTimer, _telegramDebounce;
@@ -172,6 +172,9 @@ class SyncController extends ChangeNotifier {
   bool _canSend(String key) {
     if (key.startsWith('["portable",')) {
       return settings.syncState[PortableData.capability] == true &&
+          (!(key.startsWith('["portable","artistMerge",') ||
+              key == '["portable","app","autoMix"]') ||
+              settings.syncState[PortableData.artistMergeCapability] == true) &&
           (!key.startsWith('["portable","credential",') ||
               _credentialCipher != null);
     }
@@ -260,6 +263,8 @@ class SyncController extends ChangeNotifier {
     _poll?.cancel();
     _retry?.cancel();
     devices = [];
+    credentialError = null;
+    _credentialRetryAfter = null;
     _url = endpoint;
     _key = key;
     final scope = sha256
@@ -331,6 +336,7 @@ class SyncController extends ChangeNotifier {
         jsonEncode({
           ...data,
           PortableData.capability: true,
+          PortableData.artistMergeCapability: true,
           'videoActivity': true,
           VideoWatchingStats.key: true,
         }),
@@ -392,7 +398,8 @@ class SyncController extends ChangeNotifier {
         more = true,
         videoSupported = false,
         watchingSupported = false,
-        portableSupported = false;
+        portableSupported = false,
+        artistMergesSupported = false;
     while (more) {
       final page = await _request(_url!, _key!, {
         'cursor': cursor,
@@ -405,6 +412,7 @@ class SyncController extends ChangeNotifier {
       videoSupported = page['videoActivity'] == true;
       watchingSupported = page[VideoWatchingStats.key] == true;
       portableSupported = page[PortableData.capability] == true;
+      artistMergesSupported = page[PortableData.artistMergeCapability] == true;
     }
     await _captureCredentials(generation);
     if (_closed || generation != _generation || paused()) return false;
@@ -431,6 +439,7 @@ class SyncController extends ChangeNotifier {
     merged.state['cursor'] = cursor;
     merged.state['bootstrap'] = false;
     merged.state['videoActivitySupported'] = videoSupported;
+    merged.state[PortableData.artistMergeCapability] = artistMergesSupported;
     merged.state['videoWatchingSupported'] = watchingSupported;
     if (portableSupported) merged.state[PortableData.capability] = true;
     if (!portableSupported) merged.state.remove(PortableData.capability);
@@ -504,13 +513,7 @@ class SyncController extends ChangeNotifier {
       await _receivePlaylistPhotos();
     }
     if (changes.any((key) => key.startsWith('["portable","credential",'))) {
-      try {
-        await _applyCredentials(merged, generation);
-        merged.state.remove('retryCredentials');
-      } catch (_) {
-        credentialError = 'Encrypted DeepL keys could not be applied. Check the vault and retry.';
-        merged.state['retryCredentials'] = true;
-      }
+      await _tryApplyCredentials(merged, generation);
     }
     if (_closed || generation != _generation) return;
     await settings.save();
@@ -528,11 +531,15 @@ class SyncController extends ChangeNotifier {
           !await _mergeCloudCopy(generation)) {
         return;
       }
-      if (document.state['retryCredentials'] == true) {
+      await _ensureCredentialSync(generation);
+      if (_closed || generation != _generation || paused()) return;
+      if (document.state['retryCredentials'] == true &&
+          _credentialCipher != null) {
         await _captureCredentials(generation);
         if (_closed || generation != _generation) return;
-        await _applyCredentials(document, generation);
-        document.state.remove('retryCredentials');
+        await _tryApplyCredentials(document, generation);
+        if (_closed || generation != _generation || paused()) return;
+        await settings.save();
       }
       if (settings.syncState[PortableData.capability] == true &&
           settings.playlistPhotos.toJson().isNotEmpty) {
@@ -567,6 +574,8 @@ class SyncController extends ChangeNotifier {
         if (_closed || generation != _generation || paused()) return;
         if ((result[PortableData.capability] == true &&
                 doc.state[PortableData.capability] != true) ||
+            (result[PortableData.artistMergeCapability] == true &&
+                doc.state[PortableData.artistMergeCapability] != true) ||
             (result['videoActivity'] == true &&
                 doc.state['videoActivitySupported'] != true) ||
             (result[VideoWatchingStats.key] == true &&
