@@ -20,11 +20,17 @@ extension TelegramAccountSync on SyncController {
   bool get telegramNeedsPassword =>
       telegram?.state == 'authorizationStateWaitPassword';
 
+  ({String token, int expires})? get _telegramLoginGrant =>
+      switch (_account?.data['telegramGrant']) {
+        {'token': final String token, 'expires': final int expires} =>
+          (token: token, expires: expires),
+        _ => null,
+      };
+
   void _resetTelegramSync() {
     _telegramEpoch++;
     _telegramPhoneFallback = false;
     _telegramProfile = null;
-    _telegramLoginGrant = null;
     _telegramIncluded = true;
     _telegramRequests = [];
     _telegramCode = null;
@@ -139,9 +145,11 @@ extension TelegramAccountSync on SyncController {
           _telegramRequests = [];
           return;
         }
-        _telegramLoginGrant = null;
+        final grantCleared = user.data.remove('telegramGrant') != null;
         if (_telegramOwner != user.identity) {
           _telegramOwner = user.identity;
+          await _saveAccounts();
+        } else if (grantCleared) {
           await _saveAccounts();
         }
         _telegramCode = null;
@@ -164,7 +172,7 @@ extension TelegramAccountSync on SyncController {
             .where((request) => request['automatic'] != true)
             .toList();
         _telegramStatus = _telegramRequests.isEmpty
-            ? 'Telegram account linked. Each device keeps its own sign-in.'
+            ? 'Telegram is connected on this device.'
             : 'A new device is waiting for your approval.';
         final automatic = requests
             .where((request) => request['automatic'] == true)
@@ -452,7 +460,7 @@ extension TelegramAccountSync on SyncController {
         } catch (_) {}
       }
       _telegramPhoneFallback = true;
-      _telegramLoginGrant = null;
+      if (user.data.remove('telegramGrant') != null) await _saveAccounts();
       _telegramCode = null;
       _telegramRequestId = null;
       await td.cancelCloudLogin();
