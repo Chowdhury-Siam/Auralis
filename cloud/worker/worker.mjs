@@ -1,7 +1,7 @@
 import {AccountStore,equal,profilePage} from './accounts.mjs';
 import {TursoHttpError,TursoStore} from './turso.mjs';
 const MAX_BODY = 2 * 1024 * 1024;
-const VERSION = '0.1.359';
+const VERSION = '0.1.374';
 function withCapabilities(output, data) {
   const video = data.videoActivity === true, watching = data.videoWatching === true;
   const portable = data.portableV1 === true;
@@ -135,9 +135,10 @@ export class AuralisRoom {
   }
   async listen(request) {
     const session = request.headers.get('X-Auralis-Session');
-    if (!/^[a-f0-9]{64}$/.test(session ?? '')) return json({error:'Sign in again'},401);
-    this.sql.exec('CREATE TABLE IF NOT EXISTS listening_session (id INTEGER PRIMARY KEY, host TEXT NOT NULL, expires INTEGER NOT NULL, value TEXT NOT NULL)');
     const method = request.method;
+    const signedIn = /^[a-f0-9]{64}$/.test(session ?? '');
+    if (method !== 'GET' && !signedIn) return json({error:'Sign in again'},401);
+    this.sql.exec('CREATE TABLE IF NOT EXISTS listening_session (id INTEGER PRIMARY KEY, host TEXT NOT NULL, expires INTEGER NOT NULL, value TEXT NOT NULL)');
     try {
       const data = ['POST','PUT'].includes(method) ? await body(request) : null;
       return this.state.storage.transactionSync(() => {
@@ -146,21 +147,35 @@ export class AuralisRoom {
         if (method === 'POST') {
           if (room) return json({error:'Room code is already in use'},409);
           const state = listeningState(data,now);
+          if (data.sharedControls === true) state.revision = 0;
           this.sql.exec('INSERT INTO listening_session VALUES(1,?,?,?)',session,now+listeningLifetime,JSON.stringify(state));
-          return json({host:true,state,now},201);
+          return json({host:true,canControl:true,state,now},201);
         }
         if (!room || room.expires <= now) return json({error:'Listening room expired or was closed'},404);
-        const host = room.host === session;
-        if (method === 'GET') return json({host,state:JSON.parse(room.value),now});
-        if (!host) return json({error:'Only the host can control this room'},403);
+        const host = signedIn && room.host === session;
+        const current = JSON.parse(room.value);
+        const shared = Number.isSafeInteger(current.revision);
+        const canControl = host || (shared && signedIn);
+        if (method === 'GET') {
+          if (shared && host && room.expires - now < listeningLifetime - 60000) {
+            this.sql.exec('UPDATE listening_session SET expires=? WHERE id=1',now+listeningLifetime);
+          }
+          return json({host,canControl,state:current,now});
+        }
         if (method === 'DELETE') {
+          if (!host) return json({error:'Only the host can end this room'},403);
           this.sql.exec('DELETE FROM listening_session WHERE id=1');
           return json({ok:true});
         }
         if (method !== 'PUT') return json({error:'Method not allowed'},405);
+        if (!canControl) return json({error:'Only the host can control this room'},403);
+        if (shared && data?.revision !== current.revision) {
+          return json({host,canControl,state:current,now,conflict:true});
+        }
         const state = listeningState(data,now);
-        this.sql.exec('UPDATE listening_session SET expires=?,value=? WHERE id=1',now+listeningLifetime,JSON.stringify(state));
-        return json({host:true,state,now});
+        if (shared) state.revision = current.revision + 1;
+        this.sql.exec('UPDATE listening_session SET expires=?,value=? WHERE id=1',host ? now+listeningLifetime : room.expires,JSON.stringify(state));
+        return json({host,canControl,state,now});
       });
     } catch (_) {
       return json({error:'Invalid listening state'},400);
@@ -252,19 +267,22 @@ export default {
  if(path==='/v1/bootstrap/deployment'&&request.method==='PUT')return key?forward('/_auth/bootstrap'):json({error:'Invalid setup secret'},401);
  if(path.startsWith('/v1/auth/')||path.startsWith('/v1/admin/')||(path==='/v1/account/deployment'||path==='/v1/account/sync-key'||path==='/v1/account/devices')||path.startsWith('/v1/account/telegram')||(path==='/v1/account'&&request.method==='GET'))return forward(path);
  if (path === '/v1/listen' || path.startsWith('/v1/listen/')) {
-   const verified = await forward('/_auth/session','GET');
-   if (!verified.ok) return json({error:'Sign in again'},401);
-   const session = await verified.json();
    const create = path === '/v1/listen' && request.method === 'POST';
    const code = create
      ? Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>b.toString(16).padStart(2,'0')).join('')
      : /^\/v1\/listen\/([a-f0-9]{20})$/.exec(path)?.[1];
    if (!code || (!create && !['GET','PUT','DELETE'].includes(request.method)))
      return json({error:'Invalid room code or method'},400);
+   let session;
+   if (request.headers.has('Authorization')) {
+     const verified = await forward('/_auth/session','GET');
+     if (verified.ok) session = await verified.json();
+   }
+   if (request.method !== 'GET' && !session) return json({error:'Sign in again'},401);
    const room = env.ROOM.get(env.ROOM.idFromName('listen-'+code));
    const hasBody = create || request.method === 'PUT';
    const result = await room.fetch(new Request('https://internal/_listen',{
-     method:request.method,headers:{'X-Auralis-Session':session.jti},
+     method:request.method,headers:session ? {'X-Auralis-Session':session.jti} : {},
      ...(hasBody ? {body:request.body,duplex:'half'} : {}),
    }));
    if (!create || !result.ok) return result;
