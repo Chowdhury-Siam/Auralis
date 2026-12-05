@@ -23,7 +23,6 @@ import 'data_files.dart';
 import 'deepl_api.dart';
 import 'translation_usage.dart';
 import 'frame_profile.dart';
-import 'local_media.dart';
 import 'player.dart';
 import 'storage.dart';
 import 'android_storage.dart';
@@ -107,9 +106,7 @@ Future<void> main() async {
         ? await AudioService.init(
             builder: () => AndroidAudioHandler(
               player,
-              loadArtwork: (track) => track.localUri != null
-                  ? localSongArtwork(track)
-                  : telegram.ready && track.fileId != null
+              loadArtwork: (track) => telegram.ready && track.fileId != null
                   ? telegram.cover(track)
                   : null,
               artworkDirectory: artworkDirectory,
@@ -148,6 +145,7 @@ Future<void> main() async {
           : SecretVault(File(p.join(root.path, 'sync-deployment.dpapi'))),
     );
     telegram.isStreaming = player.proxy.isStreaming;
+    telegram.isPreloading = player.proxy.isPreloading;
     telegram.hasActiveStream = () => player.proxy.hasActiveSource;
     final channelMetadata = ChannelMetadataRepository(
       Directory(p.join(root.path, 'channel-metadata')),
