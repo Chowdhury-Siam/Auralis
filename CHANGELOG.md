@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.364
+
+- Fix the analyzer lint for optional media IDs in the lyrics cache.
+
 ## 0.1.363
 
 - Remove obsolete design references from project documentation, release notes, and test fixtures.
