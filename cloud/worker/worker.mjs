@@ -1,19 +1,20 @@
 import {AccountStore,equal,profilePage} from './accounts.mjs';
 import {TursoHttpError,TursoStore} from './turso.mjs';
 const MAX_BODY = 2 * 1024 * 1024;
-const VERSION = '0.1.353';
+const VERSION = '0.1.359';
 function withCapabilities(output, data) {
   const video = data.videoActivity === true, watching = data.videoWatching === true;
   const portable = data.portableV1 === true;
+  const artistMerges = portable && data.artistMergesV1 === true;
   const records = Object.fromEntries(Object.entries(output.records).filter(([key]) => {
-      const kind = JSON.parse(key)[0];
-      if (kind === 'portable') return portable;
+      const [kind, field, id] = JSON.parse(key);
+      if (kind === 'portable') return portable && (artistMerges || (field !== 'artistMerge' && !(field === 'app' && id === 'autoMix')));
       if (kind === 'videoStats') return watching;
       if (kind === 'videoRecent' || kind === 'videoWatched') return video;
       return true;
     }));
   return {...output, records, ...(video ? {videoActivity: true} : {}),
-    ...(watching ? {videoWatching: true} : {}), ...(portable ? {portableV1: true} : {})};
+    ...(watching ? {videoWatching: true} : {}), ...(portable ? {portableV1: true} : {}), ...(artistMerges ? {artistMergesV1:true} : {})};
 }
 export function validate(key, record) {
   let parts;
@@ -26,11 +27,19 @@ export function validate(key, record) {
       const domains = new Set(['app','video','visualizer','musicHidden','videoHidden',
         'channelSettings','subtitleStyle','controlLayouts','gestureOptions','videoDurations',
         'positions','bookmarks','orientations','skipSegments','musicPositions','musicSession',
-        'watchingDay','content','contentPart','localVideo','playlistPhoto','offline','credential']);
+        'watchingDay','content','contentPart','localVideo','playlistPhoto','offline','credential','artistMerge']);
       if (parts.length !== 3 || !domains.has(parts[1])) throw new Error('Invalid portable record');
       if (parts[1] === 'watchingDay' && (!/^\d{4}-\d{2}-\d{2}:[a-f0-9]{32}$/.test(parts[2]) ||
           !v || Object.keys(v).length !== 3 || !['telegram','local'].includes(v.source) ||
           !integer(v.milliseconds) || !integer(v.plays) || v.milliseconds > 2 ** 42 || v.plays > 2 ** 42)) throw new Error('Invalid watching day');
+      if (parts[1] === 'artistMerge' && v !== null) {
+        const name = text => typeof text === 'string' && text.trim() && text.length <= 200;
+        if (!v || !name(v.target) || !Array.isArray(v.aliases) ||
+            v.aliases.length < 1 || v.aliases.length > 40 || !v.aliases.every(name))
+          throw new Error('Invalid artist merge');
+      }
+      if (parts[1] === 'app' && parts[2] === 'autoMix' && v !== null &&
+          (!v || typeof v.v !== 'boolean')) throw new Error('Invalid AutoMix preference');
       if (parts[1] === 'credential' && v !== null &&
           (typeof v !== 'string' || !/^[A-Za-z0-9+/=]{40,15000}$/.test(v))) throw new Error('Invalid encrypted record');
       break;
@@ -99,6 +108,20 @@ async function body(request) {
   for (const c of chunks) { bytes.set(c,offset);offset+=c.length; }
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
 }
+const listeningLifetime = 30 * 60 * 1000;
+const listeningMediaId = /^-?\d{1,19}:\d{1,19}$/;
+
+function listeningState(value, now) {
+  if (!value || !Array.isArray(value.queue) || value.queue.length > 70 ||
+      !value.queue.every(id => typeof id === 'string' && listeningMediaId.test(id)) ||
+      !Number.isInteger(value.index) || value.index < -1 ||
+      value.index >= value.queue.length || typeof value.playing !== 'boolean' ||
+      !Number.isSafeInteger(value.position) || value.position < 0 ||
+      value.position > 86400000) throw Error('Invalid listening state');
+  return {queue:value.queue,index:value.index,position:value.position,
+    playing:value.index >= 0 && value.playing,updatedAt:now};
+}
+
 export class AuralisRoom {
   constructor(state,env={}) {
     this.state=state; this.sql=state.storage.sql;this.env=env;this.scope=null;
@@ -110,8 +133,42 @@ export class AuralisRoom {
     this.sql.exec('CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)');
     this.sql.exec('INSERT OR IGNORE INTO meta VALUES(1,0)');
   }
+  async listen(request) {
+    const session = request.headers.get('X-Auralis-Session');
+    if (!/^[a-f0-9]{64}$/.test(session ?? '')) return json({error:'Sign in again'},401);
+    this.sql.exec('CREATE TABLE IF NOT EXISTS listening_session (id INTEGER PRIMARY KEY, host TEXT NOT NULL, expires INTEGER NOT NULL, value TEXT NOT NULL)');
+    const method = request.method;
+    try {
+      const data = ['POST','PUT'].includes(method) ? await body(request) : null;
+      return this.state.storage.transactionSync(() => {
+        const now = Date.now();
+        const room = Array.from(this.sql.exec('SELECT host,expires,value FROM listening_session WHERE id=1'))[0];
+        if (method === 'POST') {
+          if (room) return json({error:'Room code is already in use'},409);
+          const state = listeningState(data,now);
+          this.sql.exec('INSERT INTO listening_session VALUES(1,?,?,?)',session,now+listeningLifetime,JSON.stringify(state));
+          return json({host:true,state,now},201);
+        }
+        if (!room || room.expires <= now) return json({error:'Listening room expired or was closed'},404);
+        const host = room.host === session;
+        if (method === 'GET') return json({host,state:JSON.parse(room.value),now});
+        if (!host) return json({error:'Only the host can control this room'},403);
+        if (method === 'DELETE') {
+          this.sql.exec('DELETE FROM listening_session WHERE id=1');
+          return json({ok:true});
+        }
+        if (method !== 'PUT') return json({error:'Method not allowed'},405);
+        const state = listeningState(data,now);
+        this.sql.exec('UPDATE listening_session SET expires=?,value=? WHERE id=1',now+listeningLifetime,JSON.stringify(state));
+        return json({host:true,state,now});
+      });
+    } catch (_) {
+      return json({error:'Invalid listening state'},400);
+    }
+  }
   async fetch(request) {
     const path=new URL(request.url).pathname;
+    if (path === '/_listen') return this.listen(request);
     if(path.startsWith('/_auth/') || path.startsWith('/v1/auth/') || path.startsWith('/v1/admin/') || path==='/v1/account' || path==='/v1/account/deployment' || path==='/v1/account/sync-key'||path==='/v1/account/devices' || path.startsWith('/v1/account/telegram')) return new AccountStore(this.state,this.env).fetch(request);
     if(this.scope===null){this.scope=request.headers.get('X-Auralis-Scope')||'';if(this.turso&&this.scope)this.turso=new TursoStore(this.env,fetch,this.scope);}
     if(path==='/_account/revoke') {for(const ws of this.state.getWebSockets()){try{if(!request.headers.get('X-Auralis-Session') || ws.deserializeAttachment?.()?.session===request.headers.get('X-Auralis-Session'))ws.close(1008,'Sign in again');}catch{}}return json({ok:true});}
@@ -194,6 +251,25 @@ export default {
  if(path==='/profile'&&request.method==='GET')return profilePage();
  if(path==='/v1/bootstrap/deployment'&&request.method==='PUT')return key?forward('/_auth/bootstrap'):json({error:'Invalid setup secret'},401);
  if(path.startsWith('/v1/auth/')||path.startsWith('/v1/admin/')||(path==='/v1/account/deployment'||path==='/v1/account/sync-key'||path==='/v1/account/devices')||path.startsWith('/v1/account/telegram')||(path==='/v1/account'&&request.method==='GET'))return forward(path);
+ if (path === '/v1/listen' || path.startsWith('/v1/listen/')) {
+   const verified = await forward('/_auth/session','GET');
+   if (!verified.ok) return json({error:'Sign in again'},401);
+   const session = await verified.json();
+   const create = path === '/v1/listen' && request.method === 'POST';
+   const code = create
+     ? Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>b.toString(16).padStart(2,'0')).join('')
+     : /^\/v1\/listen\/([a-f0-9]{20})$/.exec(path)?.[1];
+   if (!code || (!create && !['GET','PUT','DELETE'].includes(request.method)))
+     return json({error:'Invalid room code or method'},400);
+   const room = env.ROOM.get(env.ROOM.idFromName('listen-'+code));
+   const hasBody = create || request.method === 'PUT';
+   const result = await room.fetch(new Request('https://internal/_listen',{
+     method:request.method,headers:{'X-Auralis-Session':session.jti},
+     ...(hasBody ? {body:request.body,duplex:'half'} : {}),
+   }));
+   if (!create || !result.ok) return result;
+   return json({...await result.json(),code},201);
+ }
  if(!['/v1/sync','/v1/live','/v1/account'].includes(path))return json({error:'Not found'},404);
  const session=await forward('/_auth/session','GET');let user;
  if(session.ok)user=await session.json();else{const state=await (await forward('/_auth/status','GET')).json();if(!key||state.ownerCreated)return json({error:'Sign in again'},401);user={room:'private-library',scope:''};}
