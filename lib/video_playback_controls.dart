@@ -930,14 +930,17 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
 
   Widget _transport() {
     Widget stepButton(String label, IconData icon, int step, bool enabled) =>
-        IconButton(
+        IconButton.filledTonal(
           tooltip: label,
           onPressed: enabled
               ? () => unawaited(_perform(() => session._step(step)))
               : null,
           style: IconButton.styleFrom(
             foregroundColor: Colors.white,
-            disabledForegroundColor: Colors.white38,
+            backgroundColor: const Color(0xFF34303B),
+            disabledForegroundColor: const Color(0xFFA9A4AF),
+            disabledBackgroundColor: const Color(0xFF26232C),
+            side: const BorderSide(color: Color(0xFF696371)),
             fixedSize: const Size.square(_skipButtonSize),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             visualDensity: VisualDensity.standard,
