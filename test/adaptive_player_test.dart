@@ -358,6 +358,7 @@ void main() {
 
         final dismissed = find.text('Queue dismissed');
         expect(dismissed, findsOneWidget);
+        expect(tester.getTopLeft(dismissed).dy, lessThan(48));
         expect(dock, findsNothing);
         expect(player.queue, isEmpty);
         expect(audio.playing, isFalse);
@@ -372,7 +373,7 @@ void main() {
           );
         }
 
-        await tester.tap(find.widgetWithText(SnackBarAction, 'Undo'));
+        await tester.tap(find.widgetWithText(TextButton, 'Undo'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         for (var frame = 0; frame < 10 && player.loading; frame++) {
