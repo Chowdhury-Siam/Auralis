@@ -653,7 +653,9 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
                     ),
                   ),
             icon: const Icon(Icons.rocket_launch_rounded),
-            label: const Text('Deploy Database'),
+            label: Text(
+              sync.credentialWorkerUpdateNeeded ? 'Update Worker' : 'Deploy Database',
+            ),
           ),
         ],
       ],
