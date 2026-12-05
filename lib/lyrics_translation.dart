@@ -92,6 +92,7 @@ class LyricsTranslator {
         track.localUri == null ? cache?.call() : localCache ?? cache?.call();
     final disk = cacheForTrack();
     final scope = disk?.directory?.absolute.path;
+    final syncScope = portable?.settings.syncState['scope'];
     final plan = LyricTranslationPlan(source, direction);
     if (plan.pieces.isEmpty) {
       if (plan.rows.any(
@@ -113,6 +114,7 @@ class LyricsTranslator {
     if (_closed ||
         generation != _generation ||
         !active() ||
+        portable?.settings.syncState['scope'] != syncScope ||
         cacheForTrack()?.directory?.absolute.path != scope) {
       throw const TranslationFailure('Translation cancelled.');
     }
@@ -124,6 +126,7 @@ class LyricsTranslator {
       source.embedded,
       source.imported,
       source.provider,
+      syncScope,
     );
     if (_jobs[key] case final pending?) {
       pending.readers.add(active);
@@ -135,6 +138,7 @@ class LyricsTranslator {
       if (_closed ||
           generation != _generation ||
           !readers.any((reader) => reader()) ||
+          portable?.settings.syncState['scope'] != syncScope ||
           cacheForTrack()?.directory?.absolute.path != scope) {
         throw const TranslationFailure('Translation cancelled.');
       }
@@ -216,11 +220,13 @@ class LyricsTranslator {
       }
     }
 
+    String? contentId(String name) =>
+        portable?.trackKey('translation', track, variant: name);
+
     Future<List<Object?>?> read(String name, int length) async {
-      final id = PortableContent.key('translation', '${track.id}:$name');
-      final bytes =
-          (track.localUri == null ? await portable?.read(id) : null) ??
-          await disk?.read(track, name, _cacheLimit);
+      final id = contentId(name);
+      final shared = id == null ? null : await portable?.read(id);
+      final bytes = shared ?? await disk?.read(track, name, _cacheLimit);
       check();
       if (bytes == null) return null;
       dynamic saved;
@@ -237,6 +243,10 @@ class LyricsTranslator {
             (value) =>
                 value == null || value is String && value.length <= 16000,
           )) {
+        if (id != null && shared == null && portable?.revision(id) == null) {
+          await portable?.write(id, bytes);
+          check();
+        }
         return saved;
       }
       return null;
@@ -431,19 +441,15 @@ class LyricsTranslator {
         }
       }
     } finally {
-      if (translated.length > initialCount && disk != null) {
+      if (translated.length > initialCount) {
         check();
         final bytes = utf8.encode(
           jsonEncode([for (final piece in parts) translated[piece]]),
         );
         if (bytes.length <= _cacheLimit) {
-          if (track.localUri == null) {
-            await portable?.write(
-              PortableContent.key('translation', '${track.id}:$kind'),
-              bytes,
-            );
-          }
-          await disk.write(track, kind, bytes);
+          final id = contentId(kind);
+          if (id != null) await portable?.write(id, bytes);
+          await disk?.write(track, kind, bytes);
         }
       }
     }
@@ -678,7 +684,7 @@ class LyricsTranslator {
       combined.join('\n'),
       [
         for (var i = 0; i < source.lines.length; i++)
-          LyricLine(source.lines[i].time, combined[i]),
+          source.lines[i].withText(combined[i]),
       ],
       online: source.online,
       embedded: source.embedded,
