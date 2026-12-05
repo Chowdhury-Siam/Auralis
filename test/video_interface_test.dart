@@ -25,6 +25,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
 import 'telegram_video_test.dart' show channel, post;
+import 'video_playback_test.dart' show createFakeVideoController;
 
 final _editionSelector = find.byKey(const ValueKey('channel-edition-select'));
 
@@ -1064,6 +1065,7 @@ void main() {
           player: player,
           telegram: telegram,
           channelMetadata: metadata,
+          createVideoController: createFakeVideoController,
         ),
       );
       await tester.pumpAndSettle();
@@ -1141,6 +1143,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       final playback = tester.widget<VideoPlayback>(find.byType(VideoPlayback));
+      expect(playback.createController, same(createFakeVideoController));
       expect(playback.sources.map((source) => source.telegram?.id), [
         '${channel.id}:32',
         '${channel.id}:33',
