@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.378
+
+- Keep video resume bytes when the cache is still writing the video header.
+
 ## 0.1.377
 
 - Retry transient Cloudflare connection failures during read-only Worker checks.
