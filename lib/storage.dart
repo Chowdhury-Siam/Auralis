@@ -172,6 +172,7 @@ class AppSettings {
   bool automaticUpdates = true;
   double volume = 70;
   bool automaticLyrics = true, automaticTranslation = true;
+  bool autoMix = false;
   AppNavigationStyle navigationStyle = AppNavigationStyle.fullWidth;
   double navigationRadius = 28;
   LyricsSource lyricsFirst = LyricsSource.lrclib;
@@ -274,6 +275,7 @@ class AppSettings {
     automaticUpdates = json['automaticUpdates'] != false;
     volume = (json['volume'] as num? ?? 70).toDouble().clamp(0, 100);
     automaticLyrics = json['automaticLyrics'] != false;
+    autoMix = json['autoMix'] == true;
     automaticTranslation = json['automaticTranslation'] != false;
     defaultInterface = AppInterface.values.firstWhere(
       (mode) => mode.name == json['defaultInterface'],
@@ -366,6 +368,7 @@ class AppSettings {
     'automaticUpdates': automaticUpdates,
     'volume': volume,
     'automaticLyrics': automaticLyrics,
+    'autoMix': autoMix,
     'automaticTranslation': automaticTranslation,
     'lyricsFirst': lyricsFirst.name,
     'lyricsFallback': lyricsFallback?.name,
