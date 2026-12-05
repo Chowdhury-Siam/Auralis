@@ -11,6 +11,7 @@ import 'app_popups.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
+import 'package:media_kit_video/media_kit_video.dart' show VideoController;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -81,6 +82,7 @@ class AuralisApp extends StatefulWidget {
     this.installedVersion,
     this.updater,
     this.dataFiles = const DataFiles(),
+    this.createVideoController,
     this.showSetup = false,
   });
   final PlayerController player;
@@ -93,6 +95,7 @@ class AuralisApp extends StatefulWidget {
   final String? installedVersion;
   final AppUpdater? updater;
   final DataFiles dataFiles;
+  final VideoController Function()? createVideoController;
   final bool showSetup;
   @override
   State<AuralisApp> createState() => _AuralisAppState();
@@ -260,6 +263,7 @@ class _AuralisAppState extends State<AuralisApp> {
             sync: widget.sync,
             installedVersion: widget.installedVersion,
             dataFiles: widget.dataFiles,
+            createVideoController: widget.createVideoController,
           ),
   );
 }
@@ -281,6 +285,7 @@ class PlayerShell extends StatefulWidget {
     this.installedVersion,
     this.updater,
     this.dataFiles = const DataFiles(),
+    this.createVideoController,
     this.setupMode = false,
     this.startOnHome = false,
   });
@@ -294,6 +299,7 @@ class PlayerShell extends StatefulWidget {
   final String? installedVersion;
   final AppUpdater? updater;
   final DataFiles dataFiles;
+  final VideoController Function()? createVideoController;
   final bool setupMode, startOnHome;
   @override
   State<PlayerShell> createState() => _PlayerShellState();
@@ -1220,7 +1226,7 @@ class _PlayerShellState extends State<PlayerShell>
       if (!active()) return;
       final artwork = !await telegram.hasCachedCover(track);
       if (!active()) return;
-      final missingLyrics = !await lyrics.hasSavedLyrics(track);
+      final missingLyrics = !await lyrics.hasLyricsOnDisk(track);
       if (!active()) return;
       if (!artwork) savedArtwork++;
       if (!missingLyrics) savedLyrics++;
@@ -1255,8 +1261,9 @@ class _PlayerShellState extends State<PlayerShell>
       if (work.lyrics) {
         var failure = 'No matching lyrics';
         try {
-          if (!await lyrics.hasSavedLyrics(track) && active()) {
-            var value = lyrics.cached(track);
+          if (!await lyrics.hasLyricsOnDisk(track) && active()) {
+            var value = await lyrics.loadCached(track);
+            if (!active()) break;
             if (value == null) {
               try {
                 value = await telegram.embeddedLyrics(track);
@@ -1279,7 +1286,7 @@ class _PlayerShellState extends State<PlayerShell>
           failure = 'Lyrics lookup failed';
         }
         if (!active()) break;
-        if (await lyrics.hasSavedLyrics(track)) {
+        if (await lyrics.hasLyricsOnDisk(track)) {
           savedLyrics++;
         } else {
           details.add(failure);
@@ -1544,6 +1551,7 @@ class _PlayerShellState extends State<PlayerShell>
             channelMetadata: widget.channelMetadata,
             telegram: telegram,
             music: player,
+            createVideoController: widget.createVideoController,
             onMusic: _openVideos,
             onSettings: () => _navigate(_Page.settings),
             onConnect: () => _navigate(_Page.telegram),
