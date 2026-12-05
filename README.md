@@ -76,23 +76,23 @@ The interface adapts from phone navigation to a desktop sidebar. Song artwork ca
 ## 🖼️ A Look Inside
 
 <p align="center">
-  <img src="docs/screenshots/adaptive-1280.png" alt="Desktop Music Library with collections and Now Playing controls" width="900">
+  <img src="docs/screenshots/readme-library.png" alt="Desktop Music Library showing tracks from two Telegram channels and the playback dock" width="900">
 </p>
 
 <table>
   <tr>
     <td align="center"><strong>Now Playing</strong></td>
-    <td align="center"><strong>Lyrics</strong></td>
-    <td align="center"><strong>Collections</strong></td>
+    <td align="center"><strong>Synced Lyrics</strong></td>
+    <td align="center"><strong>Playlist</strong></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/now-playing-390.png" alt="Compact Now Playing layout" width="260"></td>
-    <td><img src="docs/screenshots/lyrics-360.png" alt="Compact immersive lyrics layout" width="260"></td>
-    <td><img src="docs/screenshots/collections-360.png" alt="Compact collections layout" width="260"></td>
+    <td><img src="docs/screenshots/readme-now-playing.png" alt="Mobile Now Playing with cover art and playback controls" width="260"></td>
+    <td><img src="docs/screenshots/readme-lyrics.png" alt="Mobile lyrics view highlighting the words as the song plays" width="260"></td>
+    <td><img src="docs/screenshots/readme-collections.png" alt="Mobile Music Library showing the Late Night Drive playlist" width="260"></td>
   </tr>
 </table>
 
-<p align="center"><sub>Reference screenshots use synthetic tracks and fixture artwork. They show the layouts at the time of capture.</sub></p>
+<p align="center"><sub>Captured in Auralis using demo tracks, artwork, and lyrics.</sub></p>
 
 ---
 
