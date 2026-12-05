@@ -50,7 +50,7 @@ class SyncDeploymentConfig {
     return Uri.parse(normalized).origin;
   }
 
-  void validate() {
+  void validateWorkerTarget() {
     if (!RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$').hasMatch(worker)) {
       throw const FormatException(
         'Use 1–63 lowercase letters, numbers or dashes for the Worker name.',
@@ -61,15 +61,15 @@ class SyncDeploymentConfig {
         'Enter your 32-character Cloudflare Account ID.',
       );
     }
-    if (cloudflareToken.isEmpty ||
-        databaseToken.isEmpty ||
-        [
-          cloudflareToken,
-          databaseToken,
-        ].any((v) => v.contains(RegExp(r'\s')))) {
-      throw const FormatException(
-        'Enter your Cloudflare API token and Turso database token.',
-      );
+    if (cloudflareToken.isEmpty || cloudflareToken.contains(RegExp(r'\s'))) {
+      throw const FormatException('Enter your Cloudflare API token.');
+    }
+  }
+
+  void validate() {
+    validateWorkerTarget();
+    if (databaseToken.isEmpty || databaseToken.contains(RegExp(r'\s'))) {
+      throw const FormatException('Enter your Turso database token.');
     }
     databaseHttp();
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(key)) {
@@ -207,13 +207,7 @@ class SyncDeployment {
     }
   }
 
-  Future<String> deploy(
-    SyncDeploymentConfig c,
-    void Function(String) progress, {
-    String? updateEndpoint,
-  }) async {
-    c.validate();
-    progress('Checking Cloudflare…');
+  Future<String> _workerUrl(SyncDeploymentConfig c) async {
     final account = await _cf(c, 'GET', 'workers/subdomain');
     final subdomain = (account['result'] as Map?)?['subdomain'];
     if (subdomain is! String || !RegExp(r'^[a-z0-9-]+$').hasMatch(subdomain)) {
@@ -221,30 +215,55 @@ class SyncDeployment {
         'Create your workers.dev subdomain in Cloudflare Workers & Pages first.',
       );
     }
-    final url = 'https://${c.worker}.$subdomain.workers.dev',
-        path = 'workers/scripts/${c.worker}';
+    return 'https://${c.worker}.$subdomain.workers.dev';
+  }
+
+  Future<Map<String, dynamic>?> _workerSettings(SyncDeploymentConfig c) async {
+    final (status, settings) = await _request(
+      'GET',
+      Uri.parse(
+        'https://api.cloudflare.com/client/v4/accounts/${c.account}/workers/scripts/${c.worker}/settings',
+      ),
+      token: c.cloudflareToken,
+    );
+    if (status == 404) return null;
+    if (status != 200 || settings['success'] != true) {
+      throw const FormatException(
+        'Could not inspect the existing Worker. Check Cloudflare permissions.',
+      );
+    }
+    return settings;
+  }
+
+  Future<void> checkNewWorker(SyncDeploymentConfig c) async {
+    c.validateWorkerTarget();
+    await _workerUrl(c);
+    if (await _workerSettings(c) != null) {
+      throw const FormatException(
+        'This Worker already exists. Enter its original JWT secret or sign in as its administrator to recover saved deployment values.',
+      );
+    }
+  }
+
+  Future<String> deploy(
+    SyncDeploymentConfig c,
+    void Function(String) progress, {
+    String? updateEndpoint,
+  }) async {
+    c.validate();
+    progress('Checking Cloudflare…');
+    final url = await _workerUrl(c), path = 'workers/scripts/${c.worker}';
     if (updateEndpoint != null && url != updateEndpoint) {
       throw const FormatException(
         'The saved deployment points to a different Worker. Check the deployment settings.',
       );
     }
-    final (status, settings) = await _request(
-      'GET',
-      Uri.parse(
-        'https://api.cloudflare.com/client/v4/accounts/${c.account}/$path/settings',
-      ),
-      token: c.cloudflareToken,
-    );
-    final existing = status != 404;
+    final settings = await _workerSettings(c);
+    final existing = settings != null;
     if (!existing && updateEndpoint != null) {
       throw const FormatException('The linked Worker could not be found.');
     }
-    if (existing) {
-      if (status != 200 || settings['success'] != true) {
-        throw const FormatException(
-          'Could not inspect the existing Worker. Check Cloudflare permissions.',
-        );
-      }
+    if (settings != null) {
       final bindings = (settings['result'] as Map?)?['bindings'];
       if (bindings is! List ||
           !bindings.any(
