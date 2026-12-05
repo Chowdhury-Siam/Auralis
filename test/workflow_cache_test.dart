@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yaml/yaml.dart';
 
+import 'powershell_support.dart';
+
 void main() {
   final workflow = loadYaml(
     File('.github/workflows/windows.yml').readAsStringSync(),
@@ -155,6 +157,6 @@ void main() {
         expect(await Directory(value).exists(), isTrue);
       }
     },
-    skip: !Platform.isWindows,
+    skip: powerShellSkip(),
   );
 }
