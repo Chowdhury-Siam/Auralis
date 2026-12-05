@@ -115,8 +115,11 @@ class PortableData {
     Map<String, dynamic> snapshot,
   ) sync* {
     for (final field in preferences) {
-      if (field == 'autoMix' && snapshot[field] != true &&
-          settings.syncState[artistMergeCapability] != true) continue;
+      if (field == 'autoMix' &&
+          snapshot[field] != true &&
+          settings.syncState[artistMergeCapability] != true) {
+        continue;
+      }
       yield ('app', field, {'v': snapshot[field]});
     }
     for (final id in settings.hiddenMusicChannelIds) {
