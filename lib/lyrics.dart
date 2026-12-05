@@ -503,24 +503,43 @@ class LyricsRepository extends ChangeNotifier {
     if (!_closed) notifyListeners();
   }
 
-  Future<bool> hasSavedLyrics(Track track) async =>
-      await _readSavedLyrics(track) != null;
+  Future<bool> hasLyricsOnDisk(Track track) async =>
+      await _readSavedLyrics(track, diskOnly: true) != null;
 
-  Future<Lyrics?> _readSavedLyrics(Track track) async {
+  Future<Lyrics?> _readSavedLyrics(Track track, {bool diskOnly = false}) async {
     final disk = _cacheFor(track);
     final key = _key(track);
     final generation = _cacheGeneration;
-    final bytes = await _sharedLyrics(track, 'lyrics') ??
-        await disk?.read(track, 'lyrics', 2 * 1024 * 1024) ??
-        await _sharedLyrics(track, 'lyricsCache');
-    if (bytes == null ||
-        _closed ||
-        generation != _cacheGeneration ||
-        _key(track) != key) {
-      return null;
+    Lyrics? decode(Uint8List? bytes) {
+      if (bytes == null ||
+          _closed ||
+          generation != _cacheGeneration ||
+          _key(track) != key) {
+        return null;
+      }
+      return _decodeSavedLyrics(track, bytes);
     }
+    if (!diskOnly) {
+      final edited = decode(await _sharedLyrics(track, 'lyrics'));
+      if (edited != null) return edited;
+    }
+    final saved = decode(await disk?.read(track, 'lyrics', 2 * 1024 * 1024));
+    if (diskOnly || saved != null) return saved;
+    return decode(await _sharedLyrics(track, 'lyricsCache'));
+  }
+
+  Lyrics? _decodeSavedLyrics(Track track, Uint8List bytes) {
     try {
       final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      // Telegram message IDs survive media replacements. User edits follow
+      // the message, but a cached provider result belongs to its recording.
+      final mediaId = track.remoteFileUniqueId;
+      if ((data['mediaSize'] != null && data['mediaSize'] != track.size) ||
+          (mediaId != null &&
+              data['mediaId'] != null &&
+              data['mediaId'] != mediaId)) {
+        return null;
+      }
       final lines = (data['lines'] as List)
           .map((v) => LyricLine.fromRecord(v as List<dynamic>))
           .toList();
@@ -564,10 +583,15 @@ class LyricsRepository extends ChangeNotifier {
 
   Future<void> persist(Track track, Lyrics value) async {
     final key = _key(track);
+    final kind = _lyricsKind(track, value);
     final bytes = utf8.encode(
       jsonEncode({
         'plain': value.plain,
         'provider': value.provider,
+        if (kind == 'lyricsCache') ...{
+          'mediaSize': track.size,
+          if (track.remoteFileUniqueId case final id?) 'mediaId': id,
+        },
         'lines': [
           for (final line in value.lines) [
             line.time.inMilliseconds,
@@ -587,7 +611,7 @@ class LyricsRepository extends ChangeNotifier {
       }),
     );
     final diskWrite = _cacheFor(track)?.write(track, 'lyrics', bytes);
-    final id = _contentId(track, _lyricsKind(track, value));
+    final id = _contentId(track, kind);
     if (id != null && _portable != null) {
       await _portable.write(id, bytes);
       if (_key(track) == key) _portableVersions[key] = _sharedVersion(track);
@@ -605,6 +629,7 @@ class LyricsRepository extends ChangeNotifier {
     preferences?.syncState['scope'],
     _cacheFor(track)?.directory?.path,
     track.id,
+    track.remoteFileUniqueId,
     track.size,
     track.title,
     track.artist,
