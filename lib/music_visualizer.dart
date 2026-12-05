@@ -195,9 +195,9 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
       return;
     }
     final active = _active;
-    // Animation FPS stays user-selectable. Native waveform reads do not need
-    // to cross Android's platform/WebView bridges more than 30 times a second.
-    final captureFps = _settings.fps.clamp(20, _mobile ? 30 : 60);
+    // Keep Android capture near the duration of a 1024-sample output window
+    // even at lower display rates, which would otherwise miss short hits.
+    final captureFps = _mobile ? 40 : _settings.fps.clamp(20, 60);
     _capture.setActive(active, fps: captureFps);
     if (!_ready || (!force && active == _lastActive)) return;
     _lastActive = active;
