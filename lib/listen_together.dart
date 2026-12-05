@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,6 +24,7 @@ class ListeningRoom extends ChangeNotifier {
   static final _trackPattern = RegExp(r'^-?\d{1,19}:\d{1,19}$');
   static const _ended = 'Listening room expired or was closed';
   Timer? _timer;
+  HttpClient? _client;
   Future<void>? _update;
   String? _endpoint, _hostToken;
   Map<String, dynamic>? _state;
@@ -44,6 +46,34 @@ class ListeningRoom extends ChangeNotifier {
       (_canControl || usesLegacyControls) && _userFor(_endpoint) != null;
   bool get _shared => _state?['revision'] is int;
   bool get usesLegacyControls => host && _endpoint != null && !_shared;
+
+  Future<Map<String, dynamic>> _request(
+    String path, {
+    required String endpoint,
+    required String token,
+    required String method,
+    Map<String, dynamic>? data,
+  }) => sync.accountRequest(
+    path,
+    endpoint: endpoint,
+    token: token,
+    method: method,
+    data: data,
+    // Background library sync can close its own client during a retry.
+    client: _client ??= HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10),
+  );
+
+  String _errorMessage(Object failure, String fallback) => switch (failure) {
+    FormatException() => failure.message,
+    TimeoutException() =>
+      'The sync Worker took too long to respond. Try again.',
+    HandshakeException() =>
+      'Could not establish a secure connection to the sync Worker.',
+    SocketException() || HttpException() =>
+      'Could not reach the sync Worker. Check your connection and Worker URL.',
+    _ => fallback,
+  };
 
   SyncAccount? _userFor(String? endpoint) {
     final user = sync.account;
@@ -112,7 +142,7 @@ class ListeningRoom extends ChangeNotifier {
           : _resolveInvite(invite, worker);
       final token = _userFor(endpoint)?.token ?? '';
       final watch = Stopwatch()..start();
-      final result = await sync.accountRequest(
+      final result = await _request(
         requested == null ? '/v1/listen' : '/v1/listen/$requested',
         endpoint: endpoint,
         token: token,
@@ -144,9 +174,10 @@ class ListeningRoom extends ChangeNotifier {
       if (!_closed && code != null) {
         _timer ??= Timer.periodic(const Duration(seconds: 1), (_) => _poll());
       }
-      error = failure is FormatException
-          ? failure.message
-          : 'Could not connect to the listening room.';
+      error = _errorMessage(
+        failure,
+        'Could not connect to the listening room.',
+      );
     } finally {
       working = false;
       _changed();
@@ -160,7 +191,7 @@ class ListeningRoom extends ChangeNotifier {
         final legacyHost = host && !_shared;
         if (legacyHost && player.loading) return;
         final watch = Stopwatch()..start();
-        final result = await sync.accountRequest(
+        final result = await _request(
           '/v1/listen/$room',
           endpoint: endpoint,
           token: token,
@@ -186,7 +217,7 @@ class ListeningRoom extends ChangeNotifier {
         for (var attempt = 0; attempt < 2; attempt++) {
           final snapshot = _currentState();
           final watch = Stopwatch()..start();
-          final result = await sync.accountRequest(
+          final result = await _request(
             '/v1/listen/$room',
             endpoint: endpoint,
             token: token,
@@ -216,9 +247,7 @@ class ListeningRoom extends ChangeNotifier {
         await run(endpoint, room, _userFor(endpoint)?.token ?? '');
       } catch (failure) {
         if (!_isActive(endpoint, room)) return;
-        error = failure is FormatException
-            ? failure.message
-            : 'Connection interrupted. Retrying…';
+        error = _errorMessage(failure, 'Connection interrupted. Retrying…');
         if (error == _ended ||
             host && error == 'Sign in again to host a room.') {
           _resetRoom();
@@ -332,7 +361,7 @@ class ListeningRoom extends ChangeNotifier {
           token != null &&
           _userFor(endpoint)?.token == token) {
         try {
-          await sync.accountRequest(
+          await _request(
             '/v1/listen/$room',
             endpoint: endpoint,
             token: token,
@@ -352,6 +381,7 @@ class ListeningRoom extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    _client?.close(force: true);
     _resetRoom();
     sync.removeListener(_checkAccount);
     super.dispose();
