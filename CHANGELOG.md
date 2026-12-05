@@ -1,5 +1,15 @@
 # Auralis changes
 
+## 0.1.363
+
+- Remove obsolete design references from project documentation, release notes, and test fixtures.
+
+## 0.1.362
+
+- Report lyrics saved to disk accurately during Library refresh and retry failed writes using synced lyrics.
+- Refresh cached lyrics when the Telegram audio file changes, while retaining imported lyrics and user edits.
+- Keep Watching Stats consistent across date ranges when clearing Telegram activity.
+
 ## 0.1.361
 
 - Add the missing description to the Find word timing menu item and fix analyzer warnings in lyrics, playback, and sync.
@@ -1036,7 +1046,7 @@
 
 ## 0.1.140
 
-- Rework Video playback with mpvRx-style portrait and landscape controls, editable control layouts, playback gestures, chapters, bookmarks, and per-video resume.
+- Rework Video playback with portrait and landscape controls, editable control layouts, playback gestures, chapters, bookmarks, and per-video resume.
 - Open Telegram videos, local files, and HTTP streams in a shared player with an editable queue, dual subtitles, frame controls, and Android picture in picture.
 - Add Anime4K presets, ambient lighting, decoder settings, and video processing controls.
 
