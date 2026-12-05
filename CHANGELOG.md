@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.361
+
+- Add the missing description to the Find word timing menu item and fix analyzer warnings in lyrics, playback, and sync.
+
 ## 0.1.360
 
 - Play music and videos from Telegram channels and Auralis-managed Telegram downloads.
