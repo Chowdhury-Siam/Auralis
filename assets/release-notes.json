@@ -1,6 +1,13 @@
 {
-  "current": "0.1.376",
+  "current": "0.1.377",
   "releases": [
+    {
+      "version": "0.1.377",
+      "changes": [
+        "Retry transient Cloudflare connection failures during read-only Worker checks.",
+        "Show specific deployment connection and access errors."
+      ]
+    },
     {
       "version": "0.1.376",
       "changes": [
