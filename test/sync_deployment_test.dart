@@ -218,6 +218,60 @@ void main() {
     }
   });
 
+  test('Cloudflare preflight retries a dropped connection and HTTP 502', () async {
+    var subdomainReads = 0, settingsReads = 0;
+    final client = DeployClient((request) {
+      expect(request.method, 'GET');
+      expect(request.uri.host, 'api.cloudflare.com');
+      if (request.uri.path.endsWith('/workers/subdomain')) {
+        if (++subdomainReads == 1) {
+          throw const SocketException('Connection reset');
+        }
+        return response({
+          'success': true,
+          'result': {'subdomain': 'test-account'},
+        });
+      }
+      if (++settingsReads == 1) {
+        return Response(utf8.encode('<h1>Bad gateway</h1>'), statusCode: 502);
+      }
+      return response({'success': false}, status: 404);
+    });
+    final deployment = SyncDeployment(client: client);
+    addTearDown(deployment.close);
+    await deployment.checkNewWorker(config());
+    expect(subdomainReads, 2);
+    expect(settingsReads, 2);
+  });
+
+  test('Cloudflare access and transport failures report the specific cause', () async {
+    for (final (reply, expected, attempts) in [
+      (
+        () => response({'success': false}, status: 403),
+        'Cloudflare denied access (HTTP 403)',
+        1,
+      ),
+      (
+        () => throw const SocketException('Connection reset'),
+        'Could not reach Cloudflare',
+        2,
+      ),
+    ]) {
+      final client = DeployClient((_) => reply());
+      final deployment = SyncDeployment(client: client);
+      addTearDown(deployment.close);
+      await expectLater(
+        deployment.deploy(config(), (_) {}),
+        throwsA(isA<FormatException>().having(
+          (failure) => failure.message,
+          'message',
+          contains(expected),
+        )),
+      );
+      expect(client.requests.map((request) => request.method), List.filled(attempts, 'GET'));
+    }
+  });
+
   test('deployment rejects non-Turso endpoints before sending credentials',() async {
     final client=DeployClient((_)=>throw StateError('must not send'));
     final service=SyncDeployment(client:client);addTearDown(service.close);
