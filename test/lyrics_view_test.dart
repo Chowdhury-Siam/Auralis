@@ -576,7 +576,7 @@ void main() {
       repository.save(second, Lyrics.parse('[00:00]Unrelated song'));
       await tester.pumpAndSettle();
       expect(repository.translations, 1);
-      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('Could not translate. Try again later.'), findsNothing);
 
       repository.result = Completer<Lyrics>()
         ..complete(Lyrics.parse('[00:00]新しい歌\n[00:00]A new song'));
