@@ -1,6 +1,14 @@
 {
-  "current": "0.1.371",
+  "current": "0.1.374",
   "releases": [
+    {
+      "version": "0.1.374",
+      "changes": [
+        "Let guests join Listen Together without an Auralis account and let signed-in participants share playback controls.",
+        "Share Listen Together rooms using an invite link or QR code.",
+        "Fix encrypted DeepL key sync when switching accounts and remove the informational sync card."
+      ]
+    },
     {
       "version": "0.1.371",
       "changes": [
