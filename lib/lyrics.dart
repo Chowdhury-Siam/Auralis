@@ -36,15 +36,25 @@ class LyricLine {
     if (raw is! List || raw.length > 512) return const [];
     final parts = <LyricSegment>[];
     for (final row in raw) {
-      if (row is! List || row.length != 4 ||
-          row[0] is! int || row[1] is! int || row[2] is! int ||
-          (row[3] != null && row[3] is! int)) return const [];
+      if (row is! List ||
+          row.length != 4 ||
+          row[0] is! int ||
+          row[1] is! int ||
+          row[2] is! int ||
+          (row[3] != null && row[3] is! int)) {
+        return const [];
+      }
       final from = row[0] as int, to = row[1] as int, start = row[2] as int;
       final end = row[3] as int?;
-      if (from < (parts.lastOrNull?.to ?? 0) || to <= from || to > text.length ||
-          start < 0 || start > 86400000 ||
+      if (from < (parts.lastOrNull?.to ?? 0) ||
+          to <= from ||
+          to > text.length ||
+          start < 0 ||
+          start > 86400000 ||
           start < (parts.lastOrNull?.start ?? 0) ||
-          (end != null && (end <= start || end > 86400000))) return const [];
+          (end != null && (end <= start || end > 86400000))) {
+        return const [];
+      }
       parts.add((from: from, to: to, start: start, end: end));
     }
     return List.unmodifiable(parts);
@@ -892,8 +902,13 @@ class LyricsRepository extends ChangeNotifier {
       for (final (index, value) in timed.indexed) {
         if (value is! Map) continue;
         final start = value['start'], text = value['text'];
-        if (start is! num || !start.isFinite || start < 0 ||
-            start > 86400000 || text is! String) continue;
+        if (start is! num ||
+            !start.isFinite ||
+            start < 0 ||
+            start > 86400000 ||
+            text is! String) {
+          continue;
+        }
         final original = text.trim();
         final wordGroups = candidate['words'];
         final lineId = value['id'];
@@ -906,9 +921,15 @@ class LyricsRepository extends ChangeNotifier {
         if (candidate['syncLevel'] != 'line' && rawWords is List && rawWords.length <= 512) {
           for (final word in rawWords.whereType<Map>()) {
             final fragment = word['text'], fromMs = word['start'], toMs = word['end'];
-            if (fragment is! String || fragment.trim().isEmpty ||
-                fromMs is! num || !fromMs.isFinite ||
-                toMs is! num || !toMs.isFinite || fromMs < start) continue;
+            if (fragment is! String ||
+                fragment.trim().isEmpty ||
+                fromMs is! num ||
+                !fromMs.isFinite ||
+                toMs is! num ||
+                !toMs.isFinite ||
+                fromMs < start) {
+              continue;
+            }
             final from = original.indexOf(fragment.trim(), cursor);
             if (from < 0) continue;
             cursor = from + fragment.trim().length;
