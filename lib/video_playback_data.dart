@@ -28,8 +28,9 @@ class VideoSource {
   String displayTitle({String? series}) =>
       formatVideoTitle(title, series: series, channel: telegram?.source);
   Duration get duration => telegram?.duration ?? runtime;
-  bool get canPlay =>
-      telegram != null || (uri != null && _isLocalVideoUri(uri!, title));
+  bool get canPlay => telegram != null && telegram!.localUri == null;
+  bool get _validHistorySource =>
+      canPlay || (uri != null && _isLocalVideoUri(uri!, title));
   String get id => telegram != null
       ? 'telegram:${telegram!.id}'
       : 'file:${sha256.convert(utf8.encode(uri.toString()))}';
@@ -304,6 +305,7 @@ class VideoCommand {
           'quit-watch-later',
           'loadfile',
           'loadlist',
+          'audio-add',
           'stop',
         }.contains(args.first) ||
         args.first.startsWith('playlist-')) {
@@ -537,7 +539,7 @@ class VideoPlaybackData {
   }
 
   void recordVideo(VideoSource source, {DateTime? at}) {
-    if (!source.canPlay) return;
+    if (!source._validHistorySource) return;
     history.remove(source.id);
     history[source.id] = VideoHistoryEntry(source, at ?? DateTime.now());
     final sameKind = history.values.where(
@@ -666,7 +668,7 @@ class VideoPlaybackData {
       if (!TelegramVideoActivity.isMessage(track.id)) return false;
       return watched ? _watched.add(track.id) : _watched.remove(track.id);
     }
-    if (!source.canPlay) return false;
+    if (!source._validHistorySource) return false;
     final id = source.id;
     final old = isWatched(source);
     if (localMediaLinks[id] case final String fingerprint) {
