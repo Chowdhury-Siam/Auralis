@@ -15,6 +15,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
+import 'artist_merges.dart';
+import 'listen_together.dart';
+import 'sync/document.dart' show newSyncKey;
 import 'channel_metadata.dart';
 import 'media_item_sheet.dart';
 import 'offline_media_actions.dart';
@@ -22,7 +25,6 @@ import 'music_playlist_widgets.dart';
 import 'playlist_photos.dart';
 import 'library_search_cache.dart';
 import 'library_widgets.dart';
-import 'local_media.dart';
 import 'lyrics.dart';
 import 'lyrics_view.dart';
 import 'player.dart';
@@ -30,10 +32,9 @@ import 'telegram/td_transport.dart' show TdException;
 import 'telegram/telegram_service.dart';
 import 'telegram/phone_login.dart';
 import 'telegram/channel_library.dart';
+import 'telegram_downloads.dart';
 import 'telegram_song_update.dart';
 import 'telegram_video_view.dart';
-import 'video_files.dart';
-import 'video_playback_data.dart';
 import 'video_settings.dart';
 import 'video_watching_stats_view.dart';
 import 'updater.dart';
@@ -138,7 +139,6 @@ class _AuralisAppState extends State<AuralisApp> {
   void _artworkChanged() {
     final track = widget.player.current;
     final cover = switch (track) {
-      final song? when song.localUri != null => localSongArtwork(song),
       final song? when song.fileId != null && widget.telegram.ready =>
         widget.telegram.cover(song),
       _ => null,
@@ -152,9 +152,7 @@ class _AuralisAppState extends State<AuralisApp> {
     if (identity == _artworkIdentity) return;
     _artworkIdentity = identity;
     final generation = ++_generation;
-    final cached = track == null || track.localUri != null
-        ? null
-        : widget.telegram.cachedCover(track);
+    final cached = track == null ? null : widget.telegram.cachedCover(track);
     unawaited(_loadPalette(cached ?? track?.coverPreview, cover, generation));
   }
 
@@ -307,10 +305,11 @@ class _PlayerShellState extends State<PlayerShell>
   _Page get _rootPage => widget.startOnHome ? _Page.home : _Page.library;
   late _Page destination = _rootPage;
   late _Page _primaryPage = _rootPage;
+  late final ListeningRoom? _room = widget.sync == null
+      ? null : ListeningRoom(widget.sync!, player, library.trackById);
   bool _mixExpanded = false;
   ({int day, int revision, List<Track> tracks})? _dailyShuffle;
   late bool _videoMode;
-  List<VideoSource>? _incomingVideos;
   void _toggleMixExpanded() => setState(() => _mixExpanded = !_mixExpanded);
   void _openRecent() {
     _navigate(_Page.library);
@@ -384,12 +383,6 @@ class _PlayerShellState extends State<PlayerShell>
     _videoMode =
         widget.startOnHome &&
         player.settings.defaultInterface == AppInterface.video;
-    if (Platform.isAndroid && widget.startOnHome) {
-      videoIntentChannel.setMethodCallHandler((call) async {
-        if (call.method == 'incomingVideos') await _takeIncomingVideos();
-      });
-      unawaited(_takeIncomingVideos());
-    }
     _dismissPlayer = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 440),
@@ -529,8 +522,8 @@ class _PlayerShellState extends State<PlayerShell>
           mounted &&
           generation == _lyricGeneration &&
           identical(player.current, track) &&
-          (track?.localUri != null ||
-              telegram.ready && scope == telegram.mediaCache.directory?.path);
+          telegram.ready &&
+          scope == telegram.mediaCache.directory?.path;
       if (track != null &&
           _metadataPlaybackStarted &&
           settings.automaticLyrics &&
@@ -544,9 +537,7 @@ class _PlayerShellState extends State<PlayerShell>
     }
   }
 
-  Future<Lyrics?> _embeddedLyrics(Track track) => track.localUri == null
-      ? telegram.embeddedLyrics(track)
-      : const LocalMediaPlatform().embeddedLyrics(track);
+  Future<Lyrics?> _embeddedLyrics(Track track) => telegram.embeddedLyrics(track);
 
   Future<void> _warmArtwork(
     List<Track> tracks,
@@ -556,7 +547,6 @@ class _PlayerShellState extends State<PlayerShell>
     for (var index = 0; index < tracks.length; index++) {
       if (!active()) return;
       final track = tracks[index];
-      if (track.localUri != null) continue;
       final bytes =
           telegram.cachedCover(track) ??
           await telegram.savedCover(track, active: active);
@@ -732,9 +722,6 @@ class _PlayerShellState extends State<PlayerShell>
 
   @override
   void dispose() {
-    if (Platform.isAndroid && widget.startOnHome) {
-      videoIntentChannel.setMethodCallHandler(null);
-    }
     ++_cacheGeneration;
     ++_artworkGeneration;
     ++_lyricGeneration;
@@ -746,6 +733,7 @@ class _PlayerShellState extends State<PlayerShell>
     library.removeListener(_prepareMedia);
     _dismissPlayer.dispose();
     lyrics.close();
+    _room?.dispose();
     library.dispose();
     widget.sync?.removeListener(_syncChanged);
     search.dispose();
@@ -1559,12 +1547,6 @@ class _PlayerShellState extends State<PlayerShell>
             onMusic: _openVideos,
             onSettings: () => _navigate(_Page.settings),
             onConnect: () => _navigate(_Page.telegram),
-            incoming: _incomingVideos,
-            onIncomingConsumed: (sources) {
-              if (identical(_incomingVideos, sources)) {
-                setState(() => _incomingVideos = null);
-              }
-            },
           );
         }
         final immersiveLyrics = destination == _Page.nowPlaying && showLyrics;
@@ -1715,24 +1697,6 @@ class _PlayerShellState extends State<PlayerShell>
     destination = _Page.home;
     _primaryPage = _Page.home;
   });
-
-  Future<void> _takeIncomingVideos() async {
-    try {
-      final rows = await videoIntentChannel
-          .invokeListMethod<Map<Object?, Object?>>('takeIncomingVideos');
-      final sources = videosFromAndroid(rows);
-      if (!mounted || sources.isEmpty) return;
-      setState(() {
-        _incomingVideos = sources;
-        _videoMode = true;
-        destination = _primaryPage = _Page.home;
-      });
-    } on PlatformException {
-      // The sender can revoke access before the app reads its video.
-    } on MissingPluginException {
-      // No external Android video intents in this runtime.
-    }
-  }
 
   Widget _navigation(bool narrow, {bool short = false}) => AppSidebar(
     narrow: narrow,
@@ -2101,15 +2065,9 @@ class _PlayerShellState extends State<PlayerShell>
       foregroundColor: _colors.onSurface,
     ),
     onPressed: () async {
-      final local = track.localUri != null;
-      final playlist =
-          !local && destination == _Page.library && collection == 'Playlists'
+      final playlist = destination == _Page.library && collection == 'Playlists'
           ? selectedPlaylist
           : null;
-      if (local && (Platform.isWindows || Platform.isAndroid)) {
-        await player.prepareLocalTrackIdentity(track);
-        if (!mounted) return;
-      }
       final favorite = player.isFavorite(track);
       final value = await showMediaItemSheet(
         context: context,
@@ -2150,13 +2108,12 @@ class _PlayerShellState extends State<PlayerShell>
             'Play next',
             Icons.playlist_play_rounded,
           ),
-          if (!local)
-            const MediaItemAction(
-              'playlist',
-              'Add to playlist',
-              Icons.playlist_add_rounded,
-            ),
-          if (!local) ?offlineMediaAction(telegram, track, video: false),
+          const MediaItemAction(
+            'playlist',
+            'Add to playlist',
+            Icons.playlist_add_rounded,
+          ),
+          ?offlineMediaAction(telegram, track, video: false),
           if (playlist != null)
             const MediaItemAction(
               'remove',
@@ -2206,9 +2163,8 @@ class _PlayerShellState extends State<PlayerShell>
         ? _selectedArtist?.toLowerCase()
         : null;
     if (artist != null) {
-      return tracks
-          .where((track) => _artistName(track).toLowerCase() == artist)
-          .toList();
+      final aliases = _artistMerges.resolve();
+      return tracks.where((track) => _artistName(track, aliases).toLowerCase() == artist).toList();
     }
     if (selectedCollection == 'Favorites') {
       return tracks
@@ -2466,9 +2422,28 @@ class _PlayerShellState extends State<PlayerShell>
       collections: _libraryCollections,
       index: index,
       onSelected: select,
-      collectionAction: collection == 'Recently played'
-          ? null
-          : _librarySortButton(),
+      collectionAction: switch (collection) {
+        'Recently played' => null,
+        'Artists' => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _librarySortButton(),
+            AuralisPopupMenu<String>(
+              tooltip: 'Artist options',
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (action) => unawaited(
+                action == 'merge' ? _mergeArtists() : _undoArtistMerge(),
+              ),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'merge', child: Text('Merge artists')),
+                if (_artistMerges.operations.isNotEmpty)
+                  const PopupMenuItem(value: 'undo', child: Text('Undo artist merge')),
+              ],
+            ),
+          ],
+        ),
+        _ => _librarySortButton(),
+      },
       searchButton: _librarySearchOpen
           ? null
           : IconButton(
@@ -3256,7 +3231,7 @@ class _PlayerShellState extends State<PlayerShell>
                   ),
                   IconButton(
                     tooltip: 'Add to playlist',
-                    onPressed: track == null || track.localUri != null
+                    onPressed: track == null
                         ? null
                         : () => _choosePlaylist(track),
                     icon: const Icon(Icons.playlist_add_rounded),
@@ -4011,6 +3986,14 @@ class _PlayerShellState extends State<PlayerShell>
         title: _videoMode ? 'Switch to Music' : 'Switch to Video',
       ),
       const PreferenceSection(title: 'Playback & library'),
+      if (!_videoMode)
+        PreferenceSwitch(
+          icon: Icons.graphic_eq_rounded,
+          title: const Text('AutoMix'),
+          subtitle: const Text('Prepare the next track and crossfade downloaded Telegram songs when possible.'),
+          value: player.settings.autoMix,
+          onChanged: (enabled) => _savePreferences(() => player.settings.autoMix = enabled),
+        ),
       PreferenceChoice<PlaybackRepeat>(
         title: 'Playback repeat',
         icon: Icons.repeat_rounded,
@@ -4554,16 +4537,7 @@ class Artwork extends StatelessWidget {
         ? placeholder
         : image(MemoryImage(mini), placeholder);
     Widget child = fallback;
-    if (track?.localUri != null) {
-      child = FutureBuilder<Uint8List?>(
-        key: ValueKey(track!.id),
-        future: localSongArtwork(track!),
-        builder: (context, snapshot) {
-          final bytes = snapshot.data;
-          return bytes == null ? fallback : image(MemoryImage(bytes), fallback);
-        },
-      );
-    } else if (telegram != null && track != null) {
+    if (telegram != null && track != null) {
       child = FutureBuilder<Uint8List?>(
         key: ValueKey((track!.id, track!.fileId, track!.coverFileId)),
         future: telegram!.cover(track!),
