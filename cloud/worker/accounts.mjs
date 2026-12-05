@@ -70,6 +70,36 @@ export class AccountStore {
  async saveDeployment(data){const keys=['worker','account','cloudflareToken','database','databaseToken','key'];if(keys.some(k=>typeof data[k]!=='string'||!data[k]||data[k].length>4096)||!await equal(data.key,secret(this.env)))throw Error('Deployment credentials must match this Worker');this.sql.exec("INSERT INTO account_meta VALUES('deployment',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",JSON.stringify(await crypt({...Object.fromEntries(keys.map(k=>[k,data[k]])),automatic:data.automatic!==false},this.env)));}
  async telegramProfile(u){const r=this.first('SELECT value FROM telegram_accounts WHERE account=?',u.id);return r?await crypt(JSON.parse(r.value),this.env,true,'auralis-telegram:'+u.id):null;}
  active(u){if(!this.first('SELECT id FROM accounts WHERE id=?',u.id)||!this.first('SELECT id FROM sessions WHERE id=? AND account=? AND version=? AND expires>?',u.jti,u.id,u.version,Math.floor(Date.now()/1000)))throw Error('Sign in again');}
+ async credentialKey(request, user) {
+   const {code, scope} = await body(request);
+   if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code) ||
+       typeof scope !== 'string' || !/^[a-f0-9]{64}$/.test(scope)) {
+     throw Error('Invalid credential sync key');
+   }
+   const fingerprintKey = 'sync-key:' + user.id;
+   const storageKey = 'credential-key:' + user.id;
+   const context = 'auralis-credential-key-v1:' + user.id;
+   const bytes = Uint8Array.from(code.match(/../g), hex => parseInt(hex, 16));
+   const hmac = await crypto.subtle.importKey('raw', bytes, {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
+   const digest = await crypto.subtle.sign('HMAC', hmac, enc.encode(`${scope}:pairing`));
+   const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+   const encrypted = JSON.stringify(await crypt({code, scope}, this.env, false, context));
+   const stored = this.state.storage.transactionSync(() => {
+     this.active(user);
+     const existing = this.first('SELECT value FROM account_meta WHERE key=?', storageKey);
+     if (existing) return existing.value;
+     const pinned = this.first('SELECT value FROM account_meta WHERE key=?', fingerprintKey);
+     if (pinned && pinned.value !== fingerprint) return null;
+     this.sql.exec('INSERT OR IGNORE INTO account_meta VALUES(?,?)', fingerprintKey, fingerprint);
+     this.sql.exec('INSERT INTO account_meta VALUES(?,?)', storageKey, encrypted);
+     return encrypted;
+   });
+   if (!stored) return json({status:'migrationPending'});
+   const enrolled = await crypt(JSON.parse(stored), this.env, true, context);
+   this.active(user);
+   if (enrolled.scope !== scope) return json({status:'differentWorkerUrl'});
+   return json({status:'ready', code:enrolled.code});
+ }
  async telegram(request,u,path){
    const now=Math.floor(Date.now()/1000);
    const root='/v1/account/telegram';
@@ -221,6 +251,7 @@ export class AccountStore {
  await this.revoke(u,data.id);
  return json({ok:true});
  }
+ if(path==='/v1/account/sync-key' && request.method==='POST')return this.credentialKey(request,u);
  if(path==='/v1/account/sync-key' && request.method==='PUT'){
  const data=await body(request);
  const fingerprint=data.fingerprint;
@@ -245,7 +276,7 @@ export class AccountStore {
  if(path==='/v1/account'&&request.method==='GET')return json({user:this.public(u)});
  if(path==='/v1/auth/logout'&&request.method==='POST'){this.sql.exec('DELETE FROM sessions WHERE id=?',u.jti);this.sql.exec('DELETE FROM telegram_links WHERE requester=? OR approver=?',u.jti,u.jti);await this.revoke(u,u.jti);return json({ok:true});}
  if(path==='/v1/auth/confirm'&&request.method==='POST'){const data=await body(request);this.rate(request,u.username);if(typeof data.password!=='string'||data.password.length>128||!await equal(await passwordHash(data.password,u.salt,this.env),u.password))return json({error:'Incorrect password'},401);return json(this.public(u));}
- if(path==='/_auth/delete'&&request.method==='DELETE'){this.state.storage.transactionSync(()=>{this.sql.exec('DELETE FROM sessions WHERE account=?',u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);this.sql.exec('DELETE FROM accounts WHERE id=?',u.id);this.sql.exec('DELETE FROM telegram_accounts WHERE account=?',u.id);this.sql.exec('DELETE FROM account_meta WHERE key=?','sync-key:'+u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);if(u.owner)this.sql.exec("DELETE FROM account_meta WHERE key='deployment'");});return json({ok:true});}
+ if(path==='/_auth/delete'&&request.method==='DELETE'){this.state.storage.transactionSync(()=>{this.sql.exec('DELETE FROM sessions WHERE account=?',u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);this.sql.exec('DELETE FROM accounts WHERE id=?',u.id);this.sql.exec('DELETE FROM telegram_accounts WHERE account=?',u.id);this.sql.exec('DELETE FROM account_meta WHERE key IN (?,?)','sync-key:'+u.id,'credential-key:'+u.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',u.id);if(u.owner)this.sql.exec("DELETE FROM account_meta WHERE key='deployment'");});return json({ok:true});}
  if(path==='/v1/account/deployment'&&u.owner){if(request.method==='PUT'){await this.saveDeployment(await body(request));return json({ok:true});}if(request.method==='DELETE'){this.sql.exec("DELETE FROM account_meta WHERE key='deployment'");return json({ok:true});}if(request.method==='GET'){const saved=this.first("SELECT value FROM account_meta WHERE key='deployment'");return json({deployment:saved?await crypt(JSON.parse(saved.value),this.env,true):null,version:this.env.AURALIS_VERSION});}}
  if(path==='/v1/admin/reset'&&request.method==='POST'&&u.owner){const data=await body(request),name=username(data.username),pass=password(data.newPassword);this.rate(request,name);const target=this.first('SELECT * FROM accounts WHERE username=?',name);if(!target||target.id===u.id)throw Error('Use recovery for your own account, or enter another username');const salt=random(),code=random(),hash=await passwordHash(pass,salt,this.env);this.sql.exec('UPDATE accounts SET salt=?,password=?,recovery=?,version=version+1 WHERE id=?',salt,hash,await digest(code,this.env),target.id);this.sql.exec('DELETE FROM sessions WHERE account=?',target.id);this.sql.exec('DELETE FROM telegram_links WHERE account=?',target.id);await this.revoke(target);return json({ok:true,recoveryCode:code});}
  return json({error:'Not permitted'},403);}
