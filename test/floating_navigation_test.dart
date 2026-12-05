@@ -7,6 +7,7 @@ import 'package:auralis/discovery_widgets.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/stats_view.dart';
+import 'package:auralis/sync/controller.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:flutter/material.dart';
@@ -34,6 +35,65 @@ class NavigationTelegram extends TelegramService {
 }
 
 void main() {
+  testWidgets('Listen Together opens from the Music Home header', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final settings = MemorySettings()
+      ..reducedMotion = true
+      ..selectedChannels = [const MusicChat(1, 'Music')];
+    final player = PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy((_) async => {}),
+      settings,
+    );
+    final telegram = NavigationTelegram(const [
+      Track(id: '1:1', title: 'Song', artist: 'Artist', source: 'Music'),
+    ]);
+    final sync = SyncController(
+      settings,
+      MemoryVault(),
+      onApplied: () {},
+      paused: () => true,
+    );
+    addTearDown(player.shutdown);
+    addTearDown(telegram.shutdown);
+    addTearDown(sync.close);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpWidget(
+      AuralisApp(player: player, telegram: telegram, sync: sync),
+    );
+    final room = find.byTooltip('Listen Together');
+    final hero = find.byType(DiscoveryHero);
+    for (final desktop in [false, true]) {
+      tester.view.physicalSize = desktop
+          ? const Size(1920, 1080)
+          : const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(room.hitTestable(), findsOneWidget);
+      if (desktop) {
+        expect(find.descendant(of: hero, matching: room), findsOneWidget);
+        expect(
+          tester.getCenter(room).dy,
+          closeTo(tester.getCenter(find.text('Shuffle Daily Mix')).dy, 1),
+        );
+      } else {
+        expect(tester.getRect(room).bottom, lessThan(tester.getRect(hero).top));
+      }
+      await tester.tap(room);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Sign in under Account & sync to create or join a room.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Most played opens at the highest play count every time', (
     tester,
   ) async {
