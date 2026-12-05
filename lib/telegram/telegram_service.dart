@@ -125,6 +125,8 @@ class TelegramService extends ChangeNotifier {
   bool busy = false;
   bool credentialRecoveryRequired = false;
   final Map<int, MusicChat> _channels = {};
+  final _liveBrowseChannels = <int>{};
+  final _channelDiscoveries = <int, Future<void>>{};
   List<({int id, String name})> _chatFolders = const [];
   List<({int id, String name})> get chatFolders => _chatFolders;
   final _channelFolders = <int, Set<int>>{};
@@ -154,6 +156,35 @@ class TelegramService extends ChangeNotifier {
     _chatFolders = const [];
     _channelFolders.clear();
     _folderLoads.clear();
+    _liveBrowseChannels.clear();
+    _channelDiscoveries.clear();
+  }
+
+  Future<void> _discoverListedChat(int id, {int? folderId, required bool showInBrowse}) async {
+    void include() {
+      if (!_channels.containsKey(id)) return;
+      final added = showInBrowse && _liveBrowseChannels.add(id);
+      final filed = folderId != null &&
+          (_channelFolders[id] ??= {}).add(folderId);
+      if (added || filed) notifyListeners();
+    }
+
+    if (_channels.containsKey(id)) {
+      include();
+      return;
+    }
+    final client = transport;
+    final job = _channelDiscoveries.putIfAbsent(id, () => () async {
+      try {
+        await channel(id);
+      } catch (_) {
+        // A later list update or manual refresh can retry the lookup.
+      } finally {
+        if (identical(client, transport)) _channelDiscoveries.remove(id);
+      }
+    }());
+    await job;
+    if (ready && identical(client, transport)) include();
   }
 
   final _videoPosts = StreamController<({int chatId, Track video})>.broadcast(
@@ -1345,12 +1376,18 @@ class TelegramService extends ChangeNotifier {
         final id = chat['id'] as int;
         final channel = MusicChat.fromChat(chat);
         if (channel != null) {
+          if (ready && _chatRefresh == null && !_channels.containsKey(id) &&
+              ((chat['chat_lists'] as List?)?.isNotEmpty == true ||
+                  (chat['positions'] as List?)?.isNotEmpty == true)) {
+            _liveBrowseChannels.add(id);
+          }
           _channels[id] = channel;
           _rememberChannelFolders(chat);
           _publishVideo(chat['last_message']);
         } else {
           _channels.remove(id);
           _channelFolders.remove(id);
+          _liveBrowseChannels.remove(id);
         }
         notifyListeners();
       case 'updateChatFolders':
@@ -1374,14 +1411,36 @@ class TelegramService extends ChangeNotifier {
         }
         _chatFolders = next;
         notifyListeners();
+      case 'updateChatPosition':
+        final position = json['position'];
+        if (ready && position is Json &&
+            (int.tryParse('${position['order']}') ?? 0) > 0 &&
+            !_channels.containsKey(json['chat_id'])) {
+          final list = position['list'];
+          unawaited(_discoverListedChat(
+            json['chat_id'] as int,
+            folderId: list is Json ? _folderId(list) : null,
+            showInBrowse: _chatRefresh == null,
+          ));
+        }
       case 'updateChatAddedToList':
+        if (!ready) return;
+        final id = json['chat_id'] as int;
+        final list = json['chat_list'] as Json;
+        final folderId = _folderId(list);
+        unawaited(_discoverListedChat(
+          id,
+          folderId: folderId,
+          showInBrowse: _chatRefresh == null && folderId == null,
+        ));
       case 'updateChatRemovedFromList':
         final id = json['chat_id'] as int;
         final folderId = _folderId(json['chat_list'] as Json);
-        if (folderId == null || !_channels.containsKey(id)) return;
-        final changed = json['@type'] == 'updateChatAddedToList'
-            ? (_channelFolders[id] ??= {}).add(folderId)
-            : _channelFolders[id]?.remove(folderId) ?? false;
+        if (folderId == null) {
+          if (_liveBrowseChannels.remove(id)) notifyListeners();
+          return;
+        }
+        final changed = _channelFolders[id]?.remove(folderId) ?? false;
         if (_channelFolders[id]?.isEmpty ?? false) _channelFolders.remove(id);
         if (changed) notifyListeners();
       case 'updateNewMessage':
@@ -1534,7 +1593,7 @@ class TelegramService extends ChangeNotifier {
           }));
     } else if (ready) {
       unawaited(
-        refreshChats().catchError((Object _) {
+        refreshChats(discoverMissing: false).catchError((Object _) {
           // A failed network refresh cannot invalidate a saved authorization.
         }),
       );
@@ -1605,18 +1664,40 @@ class TelegramService extends ChangeNotifier {
   });
 
   Future<void>? _chatRefresh;
-  Future<void> refreshChats() {
+  Future<void> refreshChats({bool discoverMissing = true}) {
     if (_chatRefresh case final pending?) return pending;
     final client = transport;
     late final Future<void> refresh;
     refresh =
         Future.wait([
           for (final type in ['chatListMain', 'chatListArchive'])
-            _loadChatList(client, {'@type': type}),
+            _refreshChatList(client, {'@type': type}, discoverMissing),
         ]).then<void>((_) {}).whenComplete(() {
           if (identical(_chatRefresh, refresh)) _chatRefresh = null;
         });
     return _chatRefresh = refresh;
+  }
+
+  Future<void> _refreshChatList(TdTransport client, Json list, bool discoverMissing) async {
+    final known = discoverMissing ? _channels.keys.toSet() : const <int>{};
+    await _loadChatList(client, list);
+    if (!discoverMissing || !ready || !identical(client, transport)) return;
+    final snapshot = await client.request({
+      '@type': 'getChats',
+      'chat_list': list,
+      'limit': 100,
+    });
+    if (!ready || !identical(client, transport)) return;
+    final ids = snapshot['chat_ids'];
+    if (ids is! List) return;
+    final unknown = ids.whereType<int>().where((id) => !known.contains(id)).toList();
+    for (var offset = 0; offset < unknown.length; offset += 8) {
+      if (!ready || !identical(client, transport)) return;
+      await Future.wait([
+        for (final id in unknown.skip(offset).take(8))
+          _discoverListedChat(id, showInBrowse: true),
+      ]);
+    }
   }
 
   final _folderLoads = <int, Future<void>>{};
@@ -1685,9 +1766,10 @@ class TelegramService extends ChangeNotifier {
     _browseChannelChecks.clear();
   }
 
-  // A null result means the check is pending. Browse only shows channels
-  // where a supported media message was found.
+  // Explicitly discovered channels appear immediately, including empty ones.
+  // The regular catalog still filters channels by supported media.
   bool? browseChannelMatches(MusicChat channel, {required AppInterface mode}) {
+    if (_liveBrowseChannels.contains(channel.id)) return true;
     final video = mode == AppInterface.video;
     final key = (channel.id, video);
     final check = _browseChannelChecks.putIfAbsent(key, () {
