@@ -114,5 +114,5 @@ Add-Type -TypeDefinition $Source -OutputAssembly $OutputPath -OutputType Windows
       },
       timeout: const Timeout(Duration(seconds: 30)),
     );
-  }, skip: !Platform.isWindows);
+  }, skip: Platform.isWindows ? false : 'Requires a native Windows executable.');
 }
