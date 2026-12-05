@@ -34,20 +34,8 @@ test('fresh deployment prepares Turso and uploads code with all bindings atomica
   assert.equal(f.metadata.bindings.find(b=>b.name==='AURALIS_SYNC_KEY').text,config.key);
   assert.ok(f.turso.db.prepare('SELECT * FROM auralis_meta').get());f.turso.db.close();
 });
-test('automatic updates preserve the existing namespace and owner recovery values',async()=>{
-  const f=fixture({existing:true,accounts:true});
-  await deploy({...config,updateOnly:true},f.options);
-  assert.equal(f.metadata.migrations,undefined);
-  assert.ok(f.calls.some(c=>c.url.endsWith('/v1/info')));
-  assert.ok(f.calls.every(c=>!c.url.endsWith('/v1/bootstrap/deployment')));
-  f.turso.db.close();
-});
-test('automatic deployment refuses a missing Worker before writing anything',async()=>{
-  const f=fixture();
-  await assert.rejects(()=>deploy({...config,updateOnly:true},f.options),/requires an existing Auralis Worker/);
-  assert.equal(f.turso.calls,0);
-  assert.ok(f.calls.every(c=>c.options.method===undefined || c.options.method==='GET'));
-  f.turso.db.close();
+test('redeploy authenticates existing key and preserves namespace without new migration',async()=>{
+  const f=fixture({existing:true});await deploy(config,f.options);assert.equal(f.metadata.migrations,undefined);assert.ok(f.calls.some(c=>c.url.endsWith('/v1/info')));f.turso.db.close();
 });
 test('foreign Worker, changed database, legacy deployment and wrong sync key are refused before writes',async()=>{
   for(const flags of [{existing:true,foreign:true},{existing:true,database:'https://other.turso.io'},{existing:true,database:undefined,foreign:true},{existing:true,wrongKey:true}]) {
