@@ -1,6 +1,12 @@
 {
-  "current": "0.1.368",
+  "current": "0.1.369",
   "releases": [
+    {
+      "version": "0.1.369",
+      "changes": [
+        "Deploy the bundled Sync Worker from the owner’s Auralis app after each app update."
+      ]
+    },
     {
       "version": "0.1.368",
       "changes": [
