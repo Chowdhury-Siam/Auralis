@@ -72,7 +72,7 @@ Lyrics addLyricsTranslation(Lyrics source, String text) {
     combined.join('\n'),
     [
       for (var i = 0; i < source.lines.length; i++)
-        LyricLine(source.lines[i].time, combined[i]),
+        source.lines[i].withText(combined[i]),
     ],
     imported: true,
     edited: source.edited,
