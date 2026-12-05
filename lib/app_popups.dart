@@ -11,60 +11,208 @@ const _popupExitDuration = Duration(milliseconds: 140);
 const _popupCurve = Curves.easeOutCubic;
 
 final _openDialogs = Expando<_AuralisDialogRoute<Object?>>('Auralis dialogs');
+final _notices = Expando<_NoticeQueue>('Auralis notices');
 final _popupFade = CurveTween(curve: _popupCurve);
-final _popupScale = Tween<double>(begin: .975, end: 1).chain(_popupFade);
+final _dialogSlide = Tween<Offset>(
+  begin: const Offset(0, -.5),
+  end: Offset.zero,
+).chain(_popupFade);
 
-/// Bounds transient feedback on desktop and leaves room for floating controls.
-void showAuralisNotice(
+AuralisNotice? showAuralisNotice(
   BuildContext context,
   String message, {
-  double bottomPadding = 12,
   bool replace = false,
+  Duration duration = const Duration(seconds: 4),
+  String? actionLabel,
+  VoidCallback? onAction,
 }) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  if (replace) messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(
-    SnackBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      padding: EdgeInsets.zero,
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      behavior: SnackBarBehavior.floating,
-      content: Builder(
-        builder: (context) {
-          final media = MediaQuery.of(context);
-          final colors = Theme.of(context).colorScheme;
-          final height = media.size.height - media.viewInsets.bottom;
-          final inset = math.min(bottomPadding, math.max(0.0, height * .30));
-          return Padding(
-            padding: EdgeInsets.only(bottom: inset),
-            child: Center(
-              heightFactor: 1,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: Material(
-                  color: colors.surfaceContainerHigh,
-                  shape: auralisSurfaceShape(colors, radius: 16),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Text(
-                      message,
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(color: colors.onSurface),
-                    ),
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  if (overlay == null) return null;
+  final queue = _notices[overlay] ??= _NoticeQueue(overlay);
+  final themes = InheritedTheme.capture(from: context, to: overlay.context);
+  final motion = !AuralisMotion.disabledOf(context);
+  late final AuralisNotice notice;
+  notice = AuralisNotice._(
+    queue,
+    () => themes.wrap(
+      _NoticePopup(
+        key: ObjectKey(notice),
+        message: message,
+        duration: duration,
+        motion: motion,
+        actionLabel: actionLabel,
+        onAction: onAction == null
+            ? null
+            : () {
+                if (notice._done.isCompleted) return;
+                notice.close();
+                onAction();
+              },
+        close: notice.close,
+      ),
+    ),
+  );
+  queue.add(notice, replace: replace);
+  return notice;
+}
+
+class AuralisNotice {
+  AuralisNotice._(this._queue, this._build);
+
+  final _NoticeQueue _queue;
+  final Widget Function() _build;
+  final _done = Completer<void>();
+
+  Future<void> get closed => _done.future;
+  void close() => _queue.remove(this);
+}
+
+class _NoticeQueue {
+  _NoticeQueue(this.overlay);
+
+  final OverlayState overlay;
+  final _pending = <AuralisNotice>[];
+  OverlayEntry? _entry;
+
+  void add(AuralisNotice notice, {required bool replace}) {
+    if (replace && _pending.isNotEmpty) {
+      _pending.removeAt(0)._done.complete();
+      _pending.insert(0, notice);
+    } else {
+      _pending.add(notice);
+    }
+    if (_entry case final entry?) {
+      entry.markNeedsBuild();
+    } else {
+      final entry = _entry = OverlayEntry(
+        builder: (_) => _pending.isEmpty
+            ? const SizedBox.shrink()
+            : _pending.first._build(),
+      );
+      overlay.insert(entry);
+    }
+  }
+
+  void remove(AuralisNotice notice) {
+    if (!_pending.remove(notice)) return;
+    notice._done.complete();
+    if (!overlay.mounted) return;
+    if (_pending.isNotEmpty) {
+      _entry?.markNeedsBuild();
+    } else if (_entry case final entry?) {
+      _entry = null;
+      entry.remove();
+      entry.dispose();
+    }
+  }
+}
+
+class _NoticePopup extends StatefulWidget {
+  const _NoticePopup({
+    super.key,
+    required this.message,
+    required this.duration,
+    required this.motion,
+    required this.actionLabel,
+    required this.onAction,
+    required this.close,
+  });
+
+  final String message;
+  final Duration duration;
+  final bool motion;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final VoidCallback close;
+
+  @override
+  State<_NoticePopup> createState() => _NoticePopupState();
+}
+
+class _NoticePopupState extends State<_NoticePopup> {
+  Timer? _timer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.onAction != null && MediaQuery.accessibleNavigationOf(context)) {
+      _timer?.cancel();
+      _timer = null;
+    } else {
+      _timer ??= Timer(widget.duration, widget.close);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: TweenAnimationBuilder<double>(
+            duration: widget.motion ? _popupDuration : Duration.zero,
+            tween: Tween(begin: 0, end: 1),
+            curve: _popupCurve,
+            builder: (_, progress, child) => Opacity(
+              opacity: progress,
+              child: Transform.translate(
+                offset: Offset(0, -40 * (1 - progress)),
+                child: child,
+              ),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Material(
+                elevation: 4,
+                color: colors.surfaceContainerHigh,
+                shape: auralisSurfaceShape(colors, radius: 16),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            widget.message,
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                        ),
+                      ),
+                      if (widget.actionLabel case final label?) ...[
+                        TextButton(
+                          onPressed: widget.onAction,
+                          child: Text(label),
+                        ),
+                        IconButton(
+                          tooltip: 'Dismiss notice',
+                          onPressed: widget.close,
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 Future<T?> showAuralisDialog<T>({
@@ -159,8 +307,8 @@ class _AuralisDialogRoute<T> extends RawDialogRoute<T> {
     child: motion
         ? FadeTransition(
             opacity: animation.drive(_popupFade),
-            child: ScaleTransition(
-              scale: animation.drive(_popupScale),
+            child: SlideTransition(
+              position: animation.drive(_dialogSlide),
               child: child,
             ),
           )
