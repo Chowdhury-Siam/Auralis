@@ -1,6 +1,12 @@
 {
-  "current": "0.1.369",
+  "current": "0.1.370",
   "releases": [
+    {
+      "version": "0.1.370",
+      "changes": [
+        "Check the selected Cloudflare Worker before generating a JWT secret, even when another Worker is already linked."
+      ]
+    },
     {
       "version": "0.1.369",
       "changes": [
