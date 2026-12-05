@@ -5,7 +5,7 @@ extension _VideoHome on _TelegramVideoViewState {
     final data = widget.music.settings.videoPlayback;
     final recent =
         data.history.values
-            .where((entry) => _ready || entry.source.telegram == null)
+            .where((entry) => _available(entry.source))
             .toList()
           ..sort((a, b) => b.playedAt.compareTo(a.playedAt));
     final resume = recent.where((entry) {
@@ -85,6 +85,12 @@ extension _VideoHome on _TelegramVideoViewState {
               )
             else
               spotlight,
+            TelegramDownloads(
+              downloads: _telegram.offline,
+              video: true,
+              onPlay: (tracks, index) =>
+                  _launchPlayer(tracks.map(VideoSource.telegram).toList(), index),
+            ),
             if (recentSources.isNotEmpty) ...[
               const SizedBox(height: 26),
               _VideoHomeShelf(
@@ -127,9 +133,8 @@ extension _VideoHome on _TelegramVideoViewState {
     return source == null ? cinema : _episodeArtwork(source, decodeSize: 640);
   }
 
-  Future<void> _playHomeSource(VideoSource source) {
-    if (source.telegram case final Track video) return _play(video);
-    return _launchPlayer([source], 0);
+  Future<void> _playHomeSource(VideoSource source) async {
+    if (source.telegram case final Track video) await _play(video);
   }
 
   Widget _homeChannelList(
