@@ -382,8 +382,6 @@ void main() {
         expect(client.pendingAutomatic, isTrue);
         expect(receiver.telegramPairCode, isNull);
         expect(receiver.telegramSyncStatus, contains('connect automatically'));
-        expect(receiver.account!.data.containsKey('telegramGrant'), isFalse);
-
         await withSync(client, connected, (approver) async {
           await approver.syncTelegramAccount();
           expect(connected.approvals, 1);
@@ -393,6 +391,45 @@ void main() {
       });
     },
   );
+  test('an unexpired Telegram grant survives an app restart', () async {
+    final client = TelegramClient()
+      ..automaticLinking = true
+      ..profiles['alice'] = {...profile};
+    final settings = AccountSettings(), vault = AccountVault();
+    await HttpOverrides.runZoned(() async {
+      var paused = true;
+      SyncController device(CloudTelegram td) => SyncController(
+        settings,
+        vault,
+        onApplied: () {},
+        paused: () => paused,
+        telegram: td,
+      );
+      final before = CloudTelegram(connected: false);
+      final first = device(before);
+      try {
+        await first.signIn('https://sync.example', 'alice', 'test-password');
+      } finally {
+        await first.close();
+        await before.shutdown();
+        before.dispose();
+      }
+      final after = CloudTelegram(connected: false);
+      final resumed = device(after);
+      try {
+        await resumed.start();
+        paused = false;
+        await resumed.syncTelegramAccount();
+        expect(client.pendingAutomatic, isTrue);
+        expect(resumed.telegramPairCode, isNull);
+      } finally {
+        paused = true;
+        await resumed.close();
+        await after.shutdown();
+        after.dispose();
+      }
+    }, createHttpClient: (_) => client);
+  });
   test('approval checks account identity and code before creating an independent session', () async {
     final client = TelegramClient()
       ..profiles['alice'] = {...profile}
