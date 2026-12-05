@@ -1,10 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import worker,{AuralisRoom} from './worker.mjs';
 function service(){const stores=new Map(),env={AURALIS_SYNC_KEY:'d'.repeat(64),JWT_SECRET:'d'.repeat(64),AURALIS_VERSION:'0.1.76'};env.ROOM={idFromName:n=>n,get(n){if(!stores.has(n)){const db=new DatabaseSync(':memory:'),sockets=[],state={getWebSockets:()=>sockets,storage:{sql:{exec(sql,...args){const s=db.prepare(sql);return s.columns().length?s.all(...args):(s.run(...args),[]);}},transactionSync(fn){db.exec('BEGIN');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}}};stores.set(n,{db,sockets,room:new AuralisRoom(state,env)});}return stores.get(n).room;}};return {env,stores,async call(path,{token,data,method=data?'POST':'GET'}={}){const r=await worker.fetch(new Request('https://sync.example'+path,{method,headers:{'CF-Connecting-IP':'127.0.0.1',...(token?{Authorization:'Bearer '+token}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);return {status:r.status,data:r.headers.get('content-type')?.includes('application/json')?await r.json():await r.text()};},close(){for(const {db} of stores.values())db.close();}};}
 const register=(s,name='alice',claimKey='d'.repeat(64))=>s.call('/v1/auth/register',{data:{username:name,password:'test-password',claimKey}});
 const record={value:true,clock:1,device:'a'.repeat(32)},key=JSON.stringify(['favorite','one']);
+
+test('credential enrollment converges across devices and is scoped to active account sessions', async () => {
+ const s = service();
+ try {
+   const first = (await register(s)).data;
+   const second = (await s.call('/v1/auth/login', {data:{username:'alice', password:'test-password'}})).data;
+   const other = (await register(s, 'bob', '')).data;
+   const scope = 'a'.repeat(64);
+   const enroll = (token, code) => s.call('/v1/account/sync-key', {token, data:{code, scope}});
+   const [a, b] = await Promise.all([enroll(first.token, 'b'.repeat(64)), enroll(second.token, 'c'.repeat(64))]);
+   assert.equal(a.status, 200);
+   assert.deepEqual(a.data, b.data);
+   assert.equal(a.data.status, 'ready');
+   assert.equal((await enroll(other.token, 'e'.repeat(64))).data.code, 'e'.repeat(64));
+   assert.equal((await enroll(undefined, 'f'.repeat(64))).status, 401);
+   const db = s.stores.get('account-registry').db;
+   const stored = () => db.prepare('SELECT value FROM account_meta WHERE key=?').get('credential-key:' + first.user.id);
+   assert.equal(stored().value.includes(a.data.code), false);
+   await s.call('/v1/auth/logout', {token:second.token, data:{}});
+   assert.equal((await enroll(second.token, 'f'.repeat(64))).status, 401);
+   assert.equal((await s.call('/v1/account', {token:first.token, method:'DELETE', data:{password:'test-password'}})).status, 200);
+   assert.equal(stored(), undefined);
+ } finally { s.close(); }
+});
+
+test('credential enrollment migrates a legacy pin only with the existing key', async () => {
+ const s = service();
+ try {
+   const first = (await register(s)).data;
+   const second = (await s.call('/v1/auth/login', {data:{username:'alice', password:'test-password'}})).data;
+   const code = '1'.repeat(64), scope = '2'.repeat(64);
+   const fingerprint = createHmac('sha256', Buffer.from(code, 'hex')).update(scope + ':pairing').digest('hex');
+   const pin = await s.call('/v1/account/sync-key', {token:first.token, method:'PUT', data:{fingerprint}});
+   assert.equal(pin.status, 200);
+   const enroll = (token, candidate) => s.call('/v1/account/sync-key', {token, data:{code:candidate, scope}});
+   assert.deepEqual((await enroll(second.token, '3'.repeat(64))).data, {status:'migrationPending'});
+   assert.deepEqual((await enroll(first.token, code)).data, {status:'ready', code});
+   assert.deepEqual((await enroll(second.token, '3'.repeat(64))).data, {status:'ready', code});
+ } finally { s.close(); }
+});
 test('owner requires deployment proof, inherits legacy data, and later accounts are isolated',async()=>{
  const s=service();try{
  assert.equal((await s.call('/v1/sync',{token:'d'.repeat(64),data:{cursor:0,ops:{[key]:record}}})).status,200);
@@ -211,4 +252,61 @@ test('credential fingerprint registration and selective device revocation are ac
  assert.equal((await s.call('/v1/sync',{token:second.token,data:{cursor:0,ops:{}}})).status,401);
  assert.equal((await s.call('/v1/account/devices',{token:first.token})).data.devices.length,1);
  }finally{s.close();}
+});
+
+test('listening rooms share host state with authorized guests and reject guest writes', async () => {
+ const s = service();
+ try {
+   const host = (await register(s)).data;
+   const guest = (await register(s, 'bob', '')).data;
+   const initial = {queue:['-100:7','-100:8'],index:0,position:6100,playing:true};
+   const created = await s.call('/v1/listen', {token:host.token,data:initial});
+   assert.equal(created.status, 201);
+   assert.match(created.data.code, /^[a-f0-9]{20}$/);
+   const path = '/v1/listen/' + created.data.code;
+   assert.equal((await s.call(path)).status, 401);
+   const joined = await s.call(path, {token:guest.token});
+   assert.equal(joined.data.host, false);
+   assert.deepEqual(joined.data.state.queue, initial.queue);
+   assert.equal(joined.data.state.position, 6100);
+   assert.equal((await s.call(path, {token:guest.token,method:'PUT',data:initial})).status, 403);
+   assert.equal((await s.call(path, {token:host.token,method:'PUT',data:{...initial,queue:['C:/private.mp3']}})).status, 400);
+   const next = {queue:['-100:8','-100:9'],index:0,position:200,playing:false};
+   assert.equal((await s.call(path, {token:host.token,method:'PUT',data:next})).status, 200);
+   const current = (await s.call(path, {token:guest.token})).data.state;
+   assert.deepEqual(current.queue,next.queue);
+   assert.equal(current.position,next.position);
+   assert.equal(current.playing,false);
+   assert.equal((await s.call(path, {token:guest.token,method:'DELETE'})).status, 403);
+   assert.equal((await s.call(path, {token:host.token,method:'DELETE'})).status, 200);
+   assert.equal((await s.call(path, {token:guest.token})).status, 404);
+ } finally { s.close(); }
+});
+
+test('artist merges and AutoMix stay hidden from older clients', async () => {
+ const s = service();
+ try {
+   const client = (await register(s)).data;
+   const mergeKey = JSON.stringify(['portable','artistMerge','merge-1']);
+   const mixKey = JSON.stringify(['portable','app','autoMix']);
+   const result = await s.call('/v1/sync', {token:client.token,data:{
+     cursor:0,portableV1:true,artistMergesV1:true,
+     ops:{
+       [mergeKey]:{...record,value:{target:'Artist A',aliases:['Artist B']}},
+       [mixKey]:{...record,value:{v:true}},
+     },
+   }});
+   assert.equal(result.status,200);
+   assert.equal(result.data.artistMergesV1,true);
+   assert.deepEqual(result.data.records[mergeKey].value.aliases,['Artist B']);
+   const old = await s.call('/v1/sync', {token:client.token,data:{cursor:0,ops:{},portableV1:true}});
+   assert.equal(old.status,200);
+   assert.equal(old.data.records[mergeKey],undefined);
+   assert.equal(old.data.records[mixKey],undefined);
+   const undo = await s.call('/v1/sync', {token:client.token,data:{
+     cursor:result.data.cursor,portableV1:true,artistMergesV1:true,
+     ops:{[mergeKey]:{...record,value:null,clock:2}},
+   }});
+   assert.equal(undo.data.records[mergeKey].value,null);
+ } finally { s.close(); }
 });
