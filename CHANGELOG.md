@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.370
+
+- Check the selected Cloudflare Worker before generating a JWT secret, even when another Worker is already linked.
+
 ## 0.1.369
 
 - Deploy the bundled Sync Worker from the owner’s Auralis app after each app update.
