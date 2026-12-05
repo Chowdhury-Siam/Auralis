@@ -172,6 +172,25 @@ assert(Math.abs(movedPeak*44100/1024-newFrequency)<45,
 assert(bins[peak]<-60 && marker.peak[0]===0 && marker.hold[0]===0,
   'Data after a capture gap must drop old bins and peak markers');
 
+const {minDecibels,maxDecibels}=Analyzer.current.options;
+assert(minDecibels>=-68 && maxDecibels>=-4,'Keep a useful display range for dense mixes');
+for (let i=0;i<20;i++) { advance(25);api.feed(tone(1000,2,i*1102),44100); }
+Analyzer.current._analyzer[0].getFloatFrequencyData(bins);
+const quietPeak=bins[peak];
+assert(quietPeak>minDecibels+24 && quietPeak<maxDecibels,
+  `Quiet tones should remain visible without filling the bars (${quietPeak} dB)`);
+let seed=3245;
+for (let frame=0;frame<20;frame++) {
+  const noise=Buffer.alloc(1024);
+  for (let i=0;i<noise.length;i++) {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    noise[i]=127+(seed%3);
+  }
+  advance(25);api.feed(noise.toString('base64'),44100);
+}
+Analyzer.current._analyzer[0].getFloatFrequencyData(bins);
+assert(Math.max(...bins)<minDecibels,`One-count waveform noise must not paint active bars (${Math.max(...bins)} dB)`);
+
 api.configure({mode:'spectrum',spectrum:'radial',palette:'classic',active:true});
 assert(Analyzer.current.options.radial);
 assert.equal(Analyzer.current.options.gradient,'classic');
@@ -346,9 +365,10 @@ for (const [cycleSeconds,mobile,blend] of [[15,false,1.35],[60,true,1]]) {
   const initialOpacity=Number(milkStyle.opacity);
   hold(accent,blend*500);
   const blendOpacity=Number(milkStyle.opacity);
-  assert(blendOpacity<initialOpacity*.76,'Mid-blend opacity softens bright transitions');
+  assert(blendOpacity>.85 && blendOpacity<initialOpacity*.95,
+    'Mid-blend opacity should soften the transition while staying visible');
   hold(accent,blend*700);
-  assert(Number(milkStyle.opacity)>blendOpacity*1.25,'Opacity returns smoothly after the blend');
+  assert(Number(milkStyle.opacity)>blendOpacity*1.05,'Opacity returns smoothly after the blend');
   hold(accent,15000);
   assert.equal(loaded.length,before+1,'The same new section cannot trigger another switch');
 }
@@ -444,7 +464,7 @@ assert(scale()>1.005,'A real bass onset must visibly move even a non-reactive pr
 assert(lastEquation.zoom>1,'Bass attacks must reach preset feedback geometry as well as the compositor');
 assert(lastEquation.warp>.1,'Preset warp must receive the bounded real-audio kick');
 assert.equal(testPresets[presetA].frame_eqs_str,'','Original preset equations must not be mutated');
-assert(scale()<=1.065,'A stronger pulse must stay bounded and cover the panel');
+assert(scale()<=1.08,'A stronger pulse must stay bounded and cover the panel');
 assert(Number(milkStyle.opacity)>quietOpacity,'Louder passages must be visibly distinct');
 for (let i=0;i<90;i++) { api.feed(tone(90,90),44100);advance(34); }
 assert(scale()<1.001,'Held notes must release to a steady view, not keep pumping');
@@ -552,7 +572,7 @@ for (let i=0;i<90;i++) {
   api.feed(capturedFloatTone(1200,.002,quietGain),44100,{format:'float32le',gain:quietGain});
   advance(34);
 }
-assert(Number(milkStyle.opacity)>.8,'An actual quiet passage must remain visible');
+assert(Number(milkStyle.opacity)>=.94,'An actual quiet passage must remain visible');
 const muted=Buffer.alloc(4096).toString('base64');
 for (let i=0;i<60;i++) {
   api.feed(muted,44100,{format:'float32le',gain:0});advance(34);
@@ -646,7 +666,7 @@ const feedback = sandbox.window.auralisVisuals;
 feedback.configure({mode:'visualizer', active:true, preset:fractalDrop, songMotion:false});
 const originalWarp = stockFractalDrop.warp.replace(/}\s*$/, '').trim();
 assert(lastPreset.warp.trim().startsWith(originalWarp));
-assert.match(lastPreset.warp, /ret \*= mix\(1\.0, 0\.42, smoothstep\(0\.22, 0\.78, auralisFeedbackPeak\)\)/);
+assert.match(lastPreset.warp, /ret \*= mix\(1\.0, 0\.48, smoothstep\(0\.32, 0\.82, auralisFeedbackPeak\)\)/);
 assert.equal(lastPreset.comp,stockFractalDrop.comp);
 assert.equal(lastPreset.frame_eqs_str,stockFractalDrop.frame_eqs_str);
 feedback.configure({songMotion:true});
@@ -678,15 +698,19 @@ const packVersion=createHash('sha256').update(JSON.stringify(records)).digest('h
 assert.equal(pack.version,packVersion,'Changing the preset catalogue resets saved rotation');
 
 const html=fs.readFileSync(`${root}assets/visualizer/index.html`,'utf8');
-assert.match(html, /#surface\s*\{[^}]*filter:url\(#visualizer-highlight-limit\)/,
-  'Screen highlight compression must cover both engines and every preset');
+assert.match(html, /#milk\s*\{[^}]*filter:url\(#visualizer-highlight-limit\)/,
+  'Screen highlight compression must cover every animated preset');
+assert.doesNotMatch(html, /#(?:surface|spectrum)\s*\{[^}]*filter:/,
+  'Do not compress Spectrum colors');
+assert.match(html, /html,body,#surface\s*\{[^}]*background:#[a-f0-9]{6}/,
+  'Both renderers need a solid backdrop');
 const curves=[...html.matchAll(/<feFunc[RGB] type="table" tableValues="([^"]+)"/g)]
   .map(([, values]) => values.split(' ').map(Number));
 assert.equal(curves.length,3);
 for (const curve of curves) {
   assert.deepEqual(curve,curves[0],'All channels must use the same peak curve');
-  assert.deepEqual(curve.slice(0,3),[0,.125,.25],'Keep blacks and low levels');
-  assert(curve.at(-1)<=.60 && curve.every((value,index)=>!index || value>curve[index-1]),
+  assert(curve[0]===0 && curve[2]>.25 && curve[4]>.5,'Preserve blacks and lift midtones');
+  assert(curve.at(-1)<=.70 && curve.every((value,index)=>!index || value>curve[index-1]),
     'Limit white while retaining detail through the highlights');
 }
 assert.match(html, /#spectrum canvas\s*\{[^}]*width:\s*100%[^}]*height:\s*100%/,
