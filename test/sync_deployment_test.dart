@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:auralis/release_notes.dart';
@@ -31,6 +32,8 @@ class DeployClient extends Fake implements HttpClient {
   final Response Function(DeployRequest) reply;
   final requests=<DeployRequest>[];
   @override
+  Duration? connectionTimeout;
+  @override
   Future<HttpClientRequest> openUrl(String method,Uri url) async {
     final request=DeployRequest(method,url,reply);requests.add(request);return request;
   }
@@ -43,6 +46,169 @@ SyncDeploymentConfig config({String database='libsql://auralis-test.turso.io'})=
 Response response(Map<String,dynamic> data,{int status=200})=>Response(utf8.encode(jsonEncode(data)),statusCode:status);
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'startup updates the owner’s linked Worker to the installed release',
+    () async {
+      const endpoint = 'https://auralis-sync.test-account.workers.dev';
+      const installedVersion = '0.1.400';
+      final deployment = config();
+      var deployedVersion = '0.1.368';
+      var uploads = 0;
+      final client = DeployClient((request) {
+        final path = request.uri.path;
+        if (path == '/v1/account/deployment') {
+          expect(request.method, 'GET');
+          return response({
+            'deployment': deployment.toJson(),
+            'version': deployedVersion,
+          });
+        }
+        if (path == '/health') {
+          return response({
+            'service': 'auralis-sync',
+            'configured': true,
+            'accounts': true,
+            'backend': 'turso',
+            'version': deployedVersion,
+          });
+        }
+        if (path == '/v1/info') {
+          expect(
+            request.headers.value('authorization'),
+            'Bearer ${deployment.key}',
+          );
+          return response({
+            'service': 'auralis-sync',
+            'version': deployedVersion,
+          });
+        }
+        if (request.uri.host == 'auralis-test.turso.io') {
+          expect(
+            request.headers.value('authorization'),
+            'Bearer ${deployment.databaseToken}',
+          );
+          final body = jsonDecode(utf8.decode(request.bytes)) as Map;
+          return response({
+            'results': [
+              for (final _ in body['requests'] as List) {'type': 'ok'},
+            ],
+          });
+        }
+        if (request.uri.host == 'api.cloudflare.com') {
+          expect(
+            request.headers.value('authorization'),
+            'Bearer ${deployment.cloudflareToken}',
+          );
+          if (path.endsWith('/workers/subdomain')) {
+            return response({
+              'success': true,
+              'result': {'subdomain': 'test-account'},
+            });
+          }
+          if (path.endsWith('/settings')) {
+            return response({
+              'success': true,
+              'result': {
+                'bindings': [
+                  {'name': 'ROOM', 'class_name': 'AuralisRoom'},
+                  {
+                    'name': 'TURSO_DATABASE_URL',
+                    'text': deployment.databaseHttp(),
+                  },
+                ],
+              },
+            });
+          }
+          if (request.method == 'PUT') {
+            uploads++;
+            final body = utf8.decode(request.bytes);
+            expect(
+              body,
+              contains(
+                '"name":"AURALIS_VERSION","text":"$installedVersion"',
+              ),
+            );
+            expect(body, contains('filename="worker.mjs"'));
+            expect(body, contains('filename="accounts.mjs"'));
+            expect(body, isNot(contains('"migrations"')));
+            deployedVersion = installedVersion;
+          }
+          return response({'success': true});
+        }
+        throw StateError('Unexpected request to $path');
+      });
+      final owner = SyncAccount({
+        'id': 'a' * 32,
+        'username': 'owner',
+        'admin': true,
+        'url': endpoint,
+        'token': 'owner-session',
+        'expires': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 86400,
+      });
+      final vault = MemoryVault()
+        ..data = {
+          'format': 2,
+          'profiles': [owner.data],
+          'active': owner.identity,
+        };
+      final deploymentVault = MemoryVault();
+      await HttpOverrides.runZoned(() async {
+        final sync = SyncController(
+          MemorySettings(),
+          vault,
+          onApplied: () {},
+          paused: () => true,
+          deploymentVault: deploymentVault,
+          workerVersion: installedVersion,
+        );
+        try {
+          final updated = Completer<void>();
+          sync.addListener(() {
+            if (sync.status == 'Sync Worker updated.' && !updated.isCompleted) {
+              updated.complete();
+            }
+          });
+          await sync.start();
+          await updated.future.timeout(const Duration(seconds: 5));
+          expect(deploymentVault.data['version'], installedVersion);
+          await sync.checkWorkerUpdates();
+          expect(uploads, 1);
+          expect(sync.workerUpdateError, isNull);
+        } finally {
+          await sync.close();
+        }
+      }, createHttpClient: (_) => client);
+    },
+  );
+
+  test('automatic deployment requires the existing linked Worker', () async {
+    for (final (endpoint, expectedGets) in [
+      ('https://other.test-account.workers.dev', 1),
+      ('https://auralis-sync.test-account.workers.dev', 2),
+    ]) {
+      final client = DeployClient(
+        (request) => request.uri.path.endsWith('/workers/subdomain')
+            ? response({
+                'success': true,
+                'result': {'subdomain': 'test-account'},
+              })
+            : response({'success': false}, status: 404),
+      );
+      final service = SyncDeployment(client: client);
+      addTearDown(service.close);
+      await expectLater(
+        service.deploy(config(), (_) {}, updateEndpoint: endpoint),
+        throwsFormatException,
+      );
+      expect(
+        client.requests.map((request) => request.method),
+        List.filled(expectedGets, 'GET'),
+      );
+    }
+  });
+
   test('deployment rejects non-Turso endpoints before sending credentials',() async {
     final client=DeployClient((_)=>throw StateError('must not send'));
     final service=SyncDeployment(client:client);addTearDown(service.close);
