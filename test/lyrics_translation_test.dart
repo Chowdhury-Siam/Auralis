@@ -12,6 +12,7 @@ import 'package:auralis/storage.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fakes.dart' show MemorySettings;
 import 'updater_test.dart' show Client, Response, Request;
 
 const track = Track(
@@ -82,7 +83,7 @@ void main() {
         size: 2048,
       );
       final repository = LyricsRepository(
-        preferences: AppSettings(File('unused'))
+        preferences: MemorySettings()
           ..automaticTranslation = true
           ..translationFirst = TranslationSource.deepL,
         createClient: () => throw StateError('No provider should be called'),
