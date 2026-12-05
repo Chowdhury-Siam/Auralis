@@ -114,14 +114,15 @@ connected, with polling as a fallback. The app resumes sync when it returns to
 the foreground. Last successful sync, pending operations, and active sessions
 are visible in **Settings → Data & sync → Account & sync**.
 
-**Link encrypted DeepL keys.** Create a credential sync code on one signed-in
-device, copy it to a password manager, and enter it on the other devices linked
-to the same account. The Worker receives a fingerprint and AES-GCM ciphertext.
-The code and API keys live in the Windows DPAPI or Android Keystore-protected
-vaults. The Auralis recovery code restores sign-in access. Keep the credential
-sync code separately to recover encrypted DeepL keys on a fresh installation.
-DeepL's account quota is fetched directly from DeepL. The usage totals under
-each key count requests recorded by linked Auralis devices.
+**DeepL keys and usage** sync automatically after Auralis sign-in with an
+updated Worker. The app stores keys in the Windows DPAPI or Android
+Keystore-protected vault. DeepL records are encrypted in the sync database. Your
+Worker encrypts the account’s encryption key with its own secret and releases it
+over HTTPS to authenticated devices in that account. The Worker operator must
+be trusted with the key. If you used a sync code in an earlier version, open
+the updated app once on a previously linked device to migrate that key. DeepL’s
+quota comes directly from DeepL. Usage totals combine requests recorded by your
+Auralis devices.
 
 **Revoke a device** from Connected devices. Revocation invalidates its Auralis
 session and closes its live connection. It takes effect for future cloud access.
@@ -130,13 +131,9 @@ own Devices settings to revoke a separately authorized Telegram session.
 
 ### Device-specific data and migration limits
 
-- Auralis shares progress for identical local audio and video copies after they
-  have been opened on each device. The app matches file length and sampled
-  SHA-256 fingerprints and keeps the path mapping locally. Different encodes
-  and providers without seekable file descriptors can keep separate positions.
-  Local audio favorites adopt the fingerprint when the matching file is opened
-  or its actions are viewed. Path-based playlist entries and historical rankings
-  retain their original local identifiers.
+- Historical device-file playback data from earlier versions can still be read
+  for compatibility. Current playback sources are Telegram messages and saved
+  copies managed by Auralis.
 - Local file paths, cache and download directories, OS permissions, volume,
   output hardware, window state, visualizer rotation state, hardware rendering
   features, native configuration files, and arbitrary native player commands
@@ -154,14 +151,14 @@ own Devices settings to revoke a separately authorized Telegram session.
 - Music queue sync stores up to 70 Telegram entries with the selected track.
   The queue is offered from Music Home when the device can resolve Telegram
   media. Remote changes preserve playback already in progress.
-- Existing Telegram lyric imports and manual channel metadata are picked up when
-  opened. Edited lyrics require no migration of the rest of the media cache.
-  Local lyrics need a matching file identity. Compressed portable content is
+- Saved lyrics, imports, edits, and translations sync in the background. Edits
+  take precedence over cached online lyrics. Existing saved lyrics and manual
+  channel metadata join sync when opened. Compressed portable content is
   limited to 2 MiB per item before compression. Replaced content chunks can
   remain in the private sync room for devices processing earlier revisions.
 - Per-account user data transfers through HTTPS. General library data is held by
-  the user's private Worker and database. DeepL key payloads are encrypted
-  end-to-end. The existing Telegram linking service encrypts its profile and app
+  the user's private Worker and database. DeepL key payloads are encrypted at
+  rest. The Telegram linking service encrypts its profile and app
   credentials with the Worker key. Encrypted backup and restore use their
   existing format independently of sync.
 
@@ -186,17 +183,18 @@ session. If Telegram requests its two-step password, enter it on the new device.
 That password goes directly to Telegram.
 
 The Worker issues a ten-minute authorization for automatic linking after a
-password sign-in. It applies only to that Auralis account session and stays in
-memory on the new device. Each encrypted Telegram login link expires after two
+password sign-in. It applies only to that Auralis account session and is kept in
+the device’s protected vault so linking can resume after an app restart. Each
+encrypted Telegram login link expires after two
 minutes, can be claimed once, and is erased after completion. Unlinking, sign-out,
 password recovery, and account deletion clear pending links. Auralis password
 resets require re-linking Telegram from a connected device before password
 sign-ins can authorize automatic linking again.
 
-Update both apps and the Worker before signing in on a new device. An older
-Worker or a restored Auralis sign-in without a fresh password uses the existing
-six-digit approval flow. To use automatic linking from a saved sign-in, sign in
-with your password again.
+Update both apps and the Worker before signing in on a new device. Older
+Workers and sessions created without automatic authorization support six-digit
+approval. If the authorization expires before Telegram connects, sign in to
+Auralis again to renew it.
 
 If no connected device is available, select **Use phone sign-in instead** on the
 new device, then use normal Telegram sign-in in the Telegram tab. This cancels
@@ -238,3 +236,20 @@ The Telegram-link tests cover password-bound automatic linking, manual code
 verification, expiry, one-use tokens, per-account and per-session isolation,
 password recovery, unlinking, phone fallback, and local-only Telegram passwords.
 Live Telegram approval and device builds require a connected device.
+
+## Listen Together
+
+Update the Worker to 0.1.359 or newer. Open Listen Together from Music Home and
+use Create room or enter an invite code. Participants sign in to the same
+Worker and access the shared songs through their own Telegram account. The
+host controls playback and the queue. Invite codes give signed-in listeners
+access to the room. The Worker receives Telegram message identifiers, playback
+position, and play state. Media bytes and local audio files stay on the device.
+
+The app checks the room once per second and corrects position differences on
+followers. If host updates stop, followers pause while waiting for the host.
+The host can end a room. Idle rooms expire after 30 minutes.
+
+Artist merges and the AutoMix preference sync with the updated Worker.
+An artist merge changes grouping in Music Library and leaves track identities
+and original artist metadata intact.
