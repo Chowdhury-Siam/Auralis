@@ -23,7 +23,7 @@ audio.fft.timeToFrequencyDomain=samples=>{
 let lastLevels, lastPreset, lastEquation, lastElapsed;
 const registered = new Map();
 const presetA='Martin - charisma', presetB='Martin - acid wiring';
-const removedStock='Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix';
+const removedStock='Geiss - Spiral Artifact';
 const testPresets={
   [presetA]:{id:'A',baseVals:{zoom:1,wave_scale:1,warp:.1,rot:0},frame_eqs_str:''},
   [presetB]:{id:'B',baseVals:{zoom:1,wave_scale:1,warp:.1,rot:0},frame_eqs_str:''},
@@ -681,6 +681,7 @@ const readJson=path=>JSON.parse(fs.readFileSync(path,'utf8'));
 const pack=readJson(`${packDirectory}/catalog.json`);
 const selected=readJson(`${root}tool/projectm-preset-selection.json`);
 assert(pack.names.length>0);
+assert(!pack.names.includes(removedStock), 'Imported presets must not offer Spiral Artifact');
 assert.deepEqual(pack.names, [...new Set(selected)].sort());
 const pages=fs.readdirSync(packDirectory).filter(name=>/^page-\d+\.json$/.test(name));
 assert.equal(pages.length,Math.ceil(pack.names.length/pack.pageSize));
