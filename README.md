@@ -5,7 +5,7 @@
 **Your music. Your space.**
 
 A music and video player for **Android and Windows**, built with Flutter.<br>
-Bring your Telegram channels together for music, synced lyrics, and video. Open local video files and save selected media for offline playback.
+Bring your Telegram channels together for music, synced lyrics, and video. Save selected Telegram media for offline playback.
 
 <p>
   <a href="https://github.com/Chowdhury-Siam/Auralis/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Chowdhury-Siam/Auralis?style=for-the-badge&color=BFA5F5&label=Latest"></a>
@@ -51,7 +51,7 @@ Bring your Telegram channels together for music, synced lyrics, and video. Open 
 
 ## ✨ Meet Auralis
 
-**Music** combines tracks from the Telegram channels you select. **Video** browses a selected Telegram channel, organizes its episodes and films, and opens local video files. Each mode has its own Home, Browse, Library, sort preferences and playback controls.
+**Music** combines tracks from the Telegram channels you select. **Video** browses a selected Telegram channel, and organizes its episodes and films. Each mode has its own Home, Browse, Library, sort preferences and playback controls.
 
 The interface adapts from phone navigation to a desktop sidebar. Song artwork can tint the player, and dialogs and dropdowns share themed surfaces and compact option cards. Flutter handles the interface, **libmpv** handles playback, and **TDLib** connects to Telegram. Streaming uses the original media bytes and supports byte-range seeking.
 
@@ -110,7 +110,7 @@ Choose a package from [GitHub Releases](https://github.com/Chowdhury-Siam/Aurali
 
 1. On the welcome screen, connect to your private Worker Sync service, choose **Customize setup**, or choose **Skip setup** to go to Home.
 2. Open **Browse → Connect Telegram**. Enter your phone number, login code and, if requested, two-step verification password. Custom builds without bundled Telegram application credentials prompt for your own API ID and hash.
-3. In Music, select one or more channels and open **Library**. In Video, select a channel in **Browse**, or open a local video file.
+3. In Music, select one or more channels and open **Library**. In Video, select a channel in **Browse**. Saved Telegram copies are available from **Home** in either mode.
 4. Pull down to refresh supported Library and Browse views after new posts arrive. Music Browse also offers **Refresh library** to scan selected channels and cache missing artwork or lyrics.
 
 See [Android installs and signing](docs/ANDROID.md), the [Windows installer guide](docs/INSTALLER.md), and [first-run setup](docs/GUIDE.md#first-run-setup-and-appearance).
@@ -163,7 +163,7 @@ Analysis uses local output audio. Android needs the permission labeled **Microph
 
 ## 🎬 Video Mode
 
-- **Browse, Library, and History.** Browse Telegram channels, view their episodes and films, or open a local video file. History shows progress and watched status.
+- **Browse, Library, and History.** Browse Telegram channels and view their episodes and films. History shows progress and watched status.
 - **Seasons and editions.** Catalogue matching uses AniList for anime. Use **Change title** to refine the match and click the poster to preview it. Auralis uses matched season artwork where available and short labels for editions such as **Movie** and **Special**.
 - **Resume and autoplay.** Video resumes from the last saved position, including titles marked watched after 85%. For eligible next Telegram episodes, Auralis starts preloading about ten seconds once the current episode reaches 80%.
 - **Playback controls.** Choose a speed, adjust subtitle and audio tracks, use chapters and bookmarks, set a sleep timer, and save snapshots to Downloads. Android supports picture-in-picture and configurable touch gestures. Windows offers keyboard shortcuts and player diagnostics.
@@ -264,7 +264,7 @@ Report a problem with the app version, platform and reproduction steps. Remove l
 
 ## 🚧 Project Status
 
-Auralis is under active development. See the [changelog](CHANGELOG.md) for version history and [verification notes](docs/VERIFICATION.md) for test coverage and device checks. The app focuses on Telegram music and video, local video files, and offline copies managed by Auralis.
+Auralis is under active development. See the [changelog](CHANGELOG.md) for version history and [verification notes](docs/VERIFICATION.md) for test coverage and device checks. The app focuses on Telegram music and video, including offline copies managed by Auralis.
 
 ---
 
