@@ -1,5 +1,11 @@
 part of 'controller.dart';
 
+class _AccountRequestFailure extends FormatException {
+  const _AccountRequestFailure(this.statusCode, super.message);
+
+  final int statusCode;
+}
+
 const _sharedFields = [
   'favoriteIds',
   'playlists',
@@ -74,7 +80,8 @@ extension AccountSync on SyncController {
       throw const FormatException('Invalid account response.');
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw FormatException(
+      throw _AccountRequestFailure(
+        response.statusCode,
         result['error'] is String
             ? result['error'] as String
             : 'Account request failed.',
@@ -573,7 +580,7 @@ extension AccountSync on SyncController {
     }
   }
 
-  Future<void> uploadLocalChanges() => flush();
+  Future<void> uploadLocalChanges() => flush(retryCredentials: true);
   Future<void> deleteAccount(String password) async {
     if (!signedIn || busy) return;
     accountBusy = true;
@@ -813,6 +820,7 @@ extension AccountSync on SyncController {
       await saveDeploymentProfile(saved);
       await saveRecoveryDeployment(saved);
       status = 'Sync Worker updated.';
+      if (url == deployed) await uploadLocalChanges();
     } catch (_) {
       workerUpdateError = 'Could not check or update the Worker. You can validate the connection here or retry the update in Deploy Database.';
       if (status == 'Updating your sync Worker…') {
