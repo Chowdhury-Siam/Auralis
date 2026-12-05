@@ -20,7 +20,6 @@ export async function deploy(config,{send=fetch,asset=name=>readFile(new URL(nam
   if(!/^[a-z0-9-]+$/.test(subdomain)) throw new Error('Create your workers.dev subdomain in Cloudflare first.');
   const url=`https://${worker}.${subdomain}.workers.dev`;
   const previous=await request(`${base}/${path}/settings`,{headers:{Authorization:`Bearer ${token}`}}),existing=previous.status!==404;
-  if (!existing && config.updateOnly) throw new Error('Automatic deployment requires an existing Auralis Worker.');
   if(existing) {
     const bindings=previous.data.result?.bindings;
     if(previous.status!==200 || previous.data.success!==true || !Array.isArray(bindings) || !bindings.some(b=>b.name==='ROOM' && b.class_name==='AuralisRoom')) throw new Error('Choose a new Worker name; this name belongs to another service.');
@@ -45,16 +44,9 @@ export async function deploy(config,{send=fetch,asset=name=>readFile(new URL(nam
     try {
       const health=await request(`${url}/health`);
       if(health.status!==200 || health.data.service!=='auralis-sync' || !health.data.configured || health.data.backend!=='turso' || health.data.version!==version) throw new Error('Worker health check failed.');
-      if (health.data.accounts) {
-        const probe=await request(`${url}/v1/info`,{headers:{Authorization:`Bearer ${key}`}});
-        if (probe.status!==200 || probe.data.service!=='auralis-sync') throw new Error('Ownership verification failed');
-        if (!config.updateOnly) {
-          const saved=await request(`${url}/v1/bootstrap/deployment`,{method:'PUT',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({worker,account,cloudflareToken:token,database,databaseToken,key,automatic:config.automatic!==false})});
-          if (saved.status!==200) throw new Error('Could not save owner recovery credentials');
-        }
-      } else {
-        const probe=await request(`${url}/v1/sync`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:'{"cursor":0,"ops":{}}'});
-        if (probe.status!==200 || !probe.data.records || !Number.isSafeInteger(probe.data.cursor)) throw new Error('Worker database check failed.');
+      if(health.data.accounts){const probe=await request(`${url}/v1/info`,{headers:{Authorization:`Bearer ${key}`}});if(probe.status!==200||probe.data.service!=='auralis-sync')throw new Error('Ownership verification failed');const saved=await request(`${url}/v1/bootstrap/deployment`,{method:'PUT',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({worker,account,cloudflareToken:token,database,databaseToken,key,automatic:config.automatic!==false})});if(saved.status!==200)throw new Error('Could not save owner recovery credentials');}else{
+      const probe=await request(`${url}/v1/sync`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:'{"cursor":0,"ops":{}}'});
+      if(probe.status!==200 || !probe.data.records || !Number.isSafeInteger(probe.data.cursor)) throw new Error('Worker database check failed.');
       }
       return url;
     } catch(error) {if(attempt===5) throw error;await wait(2000);}
@@ -65,8 +57,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const pubspec=await readFile(new URL('../../pubspec.yaml',import.meta.url),'utf8');
     const url=await deploy({worker:process.env.WORKER_NAME ?? 'auralis-sync',account:process.env.CLOUDFLARE_ACCOUNT_ID,
       token:process.env.CLOUDFLARE_API_TOKEN,database:process.env.TURSO_DATABASE_URL ?? '',databaseToken:process.env.TURSO_AUTH_TOKEN,
-      key:process.env.AURALIS_SYNC_KEY,version:/^version:\s*(\d+\.\d+\.\d+)\+/m.exec(pubspec)?.[1],
-      updateOnly:process.env.GITHUB_EVENT_NAME==='push'}, {progress:message=>process.stdout.write(message+'\n')});
+      key:process.env.AURALIS_SYNC_KEY,version:/^version:\s*(\d+\.\d+\.\d+)\+/m.exec(pubspec)?.[1]}, {progress:message=>process.stdout.write(message+'\n')});
     process.stdout.write(`Auralis sync deployed: ${url}\n`);
   } catch {process.stderr.write('Deployment failed. Check Cloudflare permissions, Turso URL/write token, existing Worker identity and private sync key.\n');process.exitCode=1;}
 }
