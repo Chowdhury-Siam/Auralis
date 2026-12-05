@@ -56,6 +56,7 @@ class TelegramStreamProxy {
   HttpServer? _server;
   Future<void>? _starting;
   Future<void>? _interruption;
+  Future<void>? _closeTask;
   final _token = base64UrlEncode(
     List.generate(32, (_) => Random.secure().nextInt(256)),
   );
@@ -92,7 +93,12 @@ class TelegramStreamProxy {
     if (_closing || generation != _sourceGeneration) {
       throw StateError('Playback request superseded');
     }
-    await (_starting ??= _start());
+    if (_server == null) {
+      await (_starting ??= _start().whenComplete(() => _starting = null));
+    }
+    if (_closing || generation != _sourceGeneration) {
+      throw StateError('Playback request superseded');
+    }
     if (isPreloading(track.fileId!)) {
       _preloadId = null;
       _preloadCacheKey = null;
@@ -555,12 +561,15 @@ class TelegramStreamProxy {
     }
   }
 
-  Future<void> close() async {
+  Future<void> close() => _closeTask ??= _close();
+
+  Future<void> _close() async {
     _closing = true;
-    await _server?.close(force: true);
-    await stop();
-    await _errors.close();
-    await _expired.close();
+    try {
+      await interrupt().whenComplete(stop);
+    } finally {
+      await Future.wait([_errors.close(), _expired.close()]);
+    }
   }
 
   /// Unblocks the player without deleting the Telegram buffer. The next
@@ -570,13 +579,12 @@ class TelegramStreamProxy {
 
   Future<void> _interrupt() async {
     ++_sourceGeneration;
+    _cancelRanges();
     try {
-      await _starting;
+      if (_server == null) await _starting;
     } finally {
       final server = _server;
       _server = null;
-      _starting = null;
-      _cancelRanges();
       await server?.close(force: true);
     }
   }
