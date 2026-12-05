@@ -7,6 +7,7 @@ import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/storage.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
+import 'package:auralis/telegram/td_transport.dart' show Json;
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:auralis/video_files.dart';
 import 'package:auralis/video_playback.dart';
@@ -309,7 +310,6 @@ class _VideoController implements VideoController {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<String?> _unidentifiedVideo(Uri _) async => null;
 
 Future<void> _drainVideoWork(WidgetTester tester, Future<void> work) async {
   var finished = false;
@@ -364,23 +364,33 @@ class _DelayedMusicResume extends FakeAudio {
   }
 }
 
+VideoSource _telegramFixtureVideo(int id, String title, {int channel = -100}) =>
+    VideoSource.telegram(Track(
+      id: '$channel:$id',
+      title: title,
+      artist: '',
+      source: 'Videos',
+      fileId: id,
+      size: 100,
+      duration: const Duration(minutes: 2),
+    ));
+
 class _SkipVideoFixture {
-  _SkipVideoFixture({Directory? telegramDirectory})
+  _SkipVideoFixture({Directory? telegramDirectory, bool connected = true})
     : telegram = TelegramService(
         telegramDirectory ?? Directory('unused'),
         MemoryVault(),
         transport: FakeTd(),
-      );
+      ) {
+    if (connected) telegram.state = 'authorizationStateReady';
+  }
 
   final native = _NativeVideo();
   late final controller = _VideoController(native);
   final direction = ValueNotifier(TextDirection.ltr);
   final settings = MemorySettings();
   final proxy = _RecordingVideoProxy();
-  final source = VideoSource.file(
-    Uri.file('/movies/segments.mp4'),
-    'Segment video',
-  );
+  final source = _telegramFixtureVideo(1, 'Segment video');
   late final music = PlayerController(
     FakeAudio(),
     TelegramStreamProxy((_) async => {}),
@@ -397,7 +407,6 @@ class _SkipVideoFixture {
     int? browsingChannelId,
     List<Track>? libraryOrder,
     bool settle = true,
-    Future<String?> Function(Uri) identifyLocalMedia = _unidentifiedVideo,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
@@ -419,7 +428,6 @@ class _SkipVideoFixture {
           proxy: proxy,
           onOpened: (_) {},
           createController: () => controller,
-          identifyLocalMedia: identifyLocalMedia,
           watchElapsed: watchElapsed,
           selectionRevision: selectionRevision,
           browsingChannelId: browsingChannelId,
@@ -463,58 +471,43 @@ void _expectVideoControls(Matcher matcher) {
 }
 
 void main() {
-  testWidgets('a local identity sets the shared resume point before opening', (
-    tester,
-  ) async {
+  testWidgets('saved local video references cannot open a player', (tester) async {
     final fixture = _SkipVideoFixture();
-    final identity = Completer<String?>();
-    final fingerprint = 'a' * 64;
-    const position = Duration(seconds: 29, milliseconds: 125);
-    fixture.settings.portableMedia['localVideo'] = {
-      '$fingerprint:position': position.inMilliseconds,
-    };
+    final source = VideoSource.file(Uri.file('/movies/private.mp4'), 'Private');
     try {
-      await fixture.mount(
-        tester,
-        settle: false,
-        identifyLocalMedia: (uri) {
-          expect(uri, fixture.source.uri);
-          return identity.future;
-        },
-      );
-      expect(find.bySemanticsLabel('Opening video'), findsOneWidget);
+      await fixture.mount(tester, videoSource: source);
+      expect(source.canPlay, isFalse);
       expect(fixture.native.opened, isEmpty);
-      identity.complete(fingerprint);
-      await tester.pumpAndSettle();
-      expect(fixture.native.opened.single.start, position);
-      expect(fixture.settings.localMediaLinks[fixture.source.id], fingerprint);
+      expect(find.text('Choose a video from Telegram.'), findsOneWidget);
     } finally {
       await fixture.close(tester);
     }
   });
 
-  testWidgets('closing during source identification releases the player', (
-    tester,
-  ) async {
+  testWidgets('closing during a Telegram source lookup releases the player', (tester) async {
     final fixture = _SkipVideoFixture();
-    final identity = Completer<String?>();
+    final lookup = Completer<Json?>();
     var started = false;
-    await fixture.mount(
-      tester,
-      settle: false,
-      identifyLocalMedia: (_) {
-        started = true;
-        return identity.future;
-      },
+    final td = fixture.telegram.transport as FakeTd;
+    td.onRequest = (request) async {
+      if (request['@type'] != 'getMessage') return null;
+      started = true;
+      return lookup.future;
+    };
+    const reference = VideoSource.telegram(
+      Track(id: '-100:17', title: 'Saved episode', artist: '', source: 'Videos'),
     );
-    expect(started, isTrue);
-    expect(find.bySemanticsLabel('Opening video'), findsOneWidget);
-    await fixture.close(tester);
-    expect(identity.isCompleted, isFalse);
-    identity.complete('b' * 64);
-    await tester.pump();
+    try {
+      await fixture.mount(tester, videoSource: reference, settle: false);
+      await tester.pump();
+      expect(started, isTrue);
+      expect(fixture.native.opened, isEmpty);
+    } finally {
+      await fixture.close(tester);
+      lookup.complete(null);
+      await tester.pump();
+    }
     expect(fixture.native.opened, isEmpty);
-    expect(fixture.settings.localMediaLinks, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -592,12 +585,12 @@ void main() {
     tester,
   ) async {
     final fixture = _SkipVideoFixture();
-    const nextPath = '/movies/auto-next.mp4';
+    const nextUrl = 'http://127.0.0.1/video/2';
     fixture.settings.videoPlayback.gestureOptions.hideSeconds = 0;
     try {
       await fixture.mount(
         tester,
-        next: [VideoSource.file(Uri.file(nextPath), 'Next episode')],
+        next: [_telegramFixtureVideo(2, 'Next episode')],
       );
       await _tapVideoSurface(tester);
       _expectVideoControls(findsOneWidget);
@@ -608,7 +601,7 @@ void main() {
       _expectVideoControls(findsNothing);
       await tester.pumpAndSettle();
       expect(fixture.native.opened, hasLength(2));
-      expect(fixture.native.opened.last.uri, nextPath);
+      expect(fixture.native.opened.last.uri, nextUrl);
       expect(fixture.native.state.playing, isTrue);
       _expectVideoControls(findsNothing);
 
@@ -938,8 +931,8 @@ void main() {
       final fixture = _SkipVideoFixture();
       const rawTitle = '[DB] Local Show S1E2 (1080p) [AC52A009].mkv';
       const cleanTitle = 'Local Show - S01E02';
-      const originalPath = '/movies/$rawTitle';
-      final next = VideoSource.file(Uri.file(originalPath), rawTitle);
+      const nextUrl = 'http://127.0.0.1/video/2';
+      final next = _telegramFixtureVideo(2, rawTitle);
       try {
         await fixture.mount(tester, next: [next]);
         await _tapVideoSurface(tester);
@@ -1011,7 +1004,7 @@ void main() {
               .data,
           '2/2',
         );
-        expect(fixture.native.opened.last.uri, originalPath);
+        expect(fixture.native.opened.last.uri, nextUrl);
         expect(fixture.native.opened, hasLength(2));
       } finally {
         await fixture.close(tester);
@@ -1109,7 +1102,7 @@ void main() {
     (tester) async {
       final fixture = _SkipVideoFixture();
       final first = fixture.source;
-      final second = VideoSource.file(Uri.file('/movies/next.mp4'), 'Next');
+      final second = _telegramFixtureVideo(2, 'Next');
       const position = Duration(seconds: 108, milliseconds: 375);
       try {
         await fixture.mount(tester, next: [second]);
@@ -1209,7 +1202,7 @@ void main() {
       final root = (await tester.runAsync(
         () => Directory.systemTemp.createTemp('auralis-offline-video-'),
       ))!;
-      final fixture = _SkipVideoFixture(telegramDirectory: root);
+      final fixture = _SkipVideoFixture(telegramDirectory: root, connected: false);
       const source = VideoSource.telegram(
         Track(
           id: '-100:22',
@@ -2309,8 +2302,8 @@ void main() {
         Directory('unused'),
         MemoryVault(),
         transport: FakeTd(),
-      );
-      final source = VideoSource.file(Uri.file('/movies/one.mp4'), 'One video');
+      )..state = 'authorizationStateReady';
+      final source = _telegramFixtureVideo(1, 'One video');
       final opened = <VideoSource>[];
       try {
         await tester.pumpWidget(
@@ -2323,7 +2316,6 @@ void main() {
               proxy: proxy,
               onOpened: opened.add,
               createController: () => _VideoController(native),
-              identifyLocalMedia: _unidentifiedVideo,
             ),
           ),
         );
@@ -2368,7 +2360,7 @@ void main() {
       Directory('unused'),
       MemoryVault(),
       transport: FakeTd(),
-    );
+    )..state = 'authorizationStateReady';
     const song = Track(
       id: 'song',
       title: 'Song',
@@ -2377,7 +2369,7 @@ void main() {
       fileId: 1,
       size: 100,
     );
-    final video = VideoSource.file(Uri.file('/movies/one.mp4'), 'One video');
+    final video = _telegramFixtureVideo(1, 'One video');
     try {
       await music.play(song);
       const position = Duration(seconds: 28);
@@ -2392,7 +2384,6 @@ void main() {
             proxy: proxy,
             onOpened: (_) {},
             createController: () => _VideoController(native),
-            identifyLocalMedia: _unidentifiedVideo,
             minimized: true,
             onBack: () {},
           ),
@@ -2466,7 +2457,6 @@ void main() {
               proxy: proxy,
               onOpened: (_) {},
               createController: () => _VideoController(native),
-              identifyLocalMedia: _unidentifiedVideo,
             ),
           ),
         );
@@ -2526,15 +2516,9 @@ void main() {
         Directory('unused'),
         MemoryVault(),
         transport: FakeTd(),
-      );
-      final first = VideoSource.file(
-        Uri.file('/movies/first.mp4'),
-        'First video',
-      );
-      final second = VideoSource.file(
-        Uri.file('/movies/second.mp4'),
-        'Second video',
-      );
+      )..state = 'authorizationStateReady';
+      final first = _telegramFixtureVideo(1, 'First video');
+      final second = _telegramFixtureVideo(2, 'Second video', channel: -200);
 
       Future<void> select(String panel, String label) async {
         await tester.tap(find.byTooltip(panel));
@@ -2560,7 +2544,6 @@ void main() {
               proxy: proxy,
               onOpened: (_) {},
               createController: () => _VideoController(native),
-              identifyLocalMedia: _unidentifiedVideo,
             ),
           ),
         );
@@ -2634,15 +2617,9 @@ void main() {
         Directory('unused'),
         MemoryVault(),
         transport: FakeTd(),
-      );
-      final first = VideoSource.file(
-        Uri.file('/movies/first.mp4'),
-        'First video',
-      );
-      final second = VideoSource.file(
-        Uri.file('/movies/second.mp4'),
-        'Second video',
-      );
+      )..state = 'authorizationStateReady';
+      final first = _telegramFixtureVideo(1, 'First video');
+      final second = _telegramFixtureVideo(2, 'Second video', channel: -200);
       music.settings.videoPlayback = VideoPlaybackData.fromJson({
         'swapSides': true,
       });
@@ -2702,7 +2679,6 @@ void main() {
                     onMinimize: () => update(() => minimized = true),
                     onExpand: () => update(() => minimized = false),
                     createController: () => surface,
-                    identifyLocalMedia: _unidentifiedVideo,
                   ),
                 ],
               ),
@@ -2721,6 +2697,11 @@ void main() {
         final transport = find.byKey(const ValueKey('video-transport'));
         final previous = find.byTooltip('Previous video');
         final next = find.byTooltip('Next video');
+        for (final button in [previous, next]) {
+          final style = tester.widget<IconButton>(button).style!;
+          expect(style.backgroundColor!.resolve({})!.a, 1);
+          expect(style.backgroundColor!.resolve({WidgetState.disabled})!.a, 1);
+        }
         for (final button in [previous, pauseButton, next]) {
           expect(
             find.descendant(of: transport, matching: button),
