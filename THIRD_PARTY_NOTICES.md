@@ -50,7 +50,7 @@ CI builds TDLib from its pinned public source instead. Preserve its generated `n
 
 ## Optional lyrics service
 
-[LRCLIB](https://lrclib.net/docs) is an optional HTTPS service, not bundled app code or a runtime package dependency. Auralis independently implements its API client and line-timed LRC parser. Online lookup is explicitly requested in the lyrics view and sends song title/artist/duration only. Retrieved or pasted song lyrics retain their respective owners' rights; the Auralis source license does not relicense that content. Only original synthetic lyric text is included in tests/screenshots. No PixelPlayer code or assets are reused.
+[LRCLIB](https://lrclib.net/docs) is an optional HTTPS service, not bundled app code or a runtime package dependency. Auralis independently implements its API client and line-timed LRC parser. Online lookup is explicitly requested in the lyrics view and sends song title/artist/duration only. Retrieved or pasted song lyrics retain their respective owners' rights; the Auralis source license does not relicense that content. Only original synthetic lyric text is included in tests/screenshots.
 
 
 ## Android native provenance
@@ -59,9 +59,8 @@ CI builds TDLib from its pinned public source instead. Preserve its generated `n
 
 The Android media_kit plugin downloads v1.1.7 native archives from [libmpv-android-video-build](https://github.com/media-kit/libmpv-android-video-build/releases/tag/v1.1.7), verifies the upstream package's checksums and packages libmpv/FFmpeg/helper libraries. Its MIT wrapper does not relicense native codec libraries. As with the Windows milestone above, a complete native corresponding-source/security/license audit is still required before public binary distribution; this task does not claim a Play Store-ready or audited codec distribution. The workflow checks all packaged ELF libraries for the requested ABI and 16 KiB load alignment before retaining APK artifacts.
 
-## Video player references and bundled assets
+## Video player services and bundled assets
 
-- mpvRx (Ritesh Prajapati and contributors) provided the Android player design reference. Its project is available under AGPL-3.0. Auralis implements the player in Flutter on its existing libmpv backend.
 - Wyzie and AniSkip are optional services contacted from their player controls.
-- HDR Toys shaders in `assets/shaders/hdr-toys/` follow the supplied mpvRx profiles and retain the [HDR Toys](https://github.com/natural-harmonia-gropius/hdr-toys) MIT license.
+- The shaders in `assets/shaders/hdr-toys/` retain the [HDR Toys](https://github.com/natural-harmonia-gropius/hdr-toys) MIT license.
 - DejaVu Sans is bundled as the Android subtitle fallback. See `assets/fonts/LICENSE-DejaVu.txt`.
