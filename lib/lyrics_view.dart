@@ -1102,7 +1102,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
 
   Widget _options() => AuralisPopupMenu<String>(
     tooltip: 'Lyrics options',
-    constraints: const BoxConstraints(minWidth: 280, maxWidth: 344),
+    constraints: const BoxConstraints(minWidth: 280, maxWidth: 416),
     icon: const Icon(Icons.more_horiz_rounded),
     onSelected: (value) {
       if (value == 'import') {
