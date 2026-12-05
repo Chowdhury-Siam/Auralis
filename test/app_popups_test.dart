@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('notices stay compact and clear the dock when resized', (
+  testWidgets('notices slide down and stay at the top when resized', (
     tester,
   ) async {
     const message =
@@ -21,8 +21,7 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () =>
-                  showAuralisNotice(context, message, bottomPadding: 110),
+              onPressed: () => showAuralisNotice(context, message),
               child: const Text('Show feedback'),
             ),
           ),
@@ -30,22 +29,54 @@ void main() {
       ),
     );
     await tester.tap(find.text('Show feedback'));
-    await tester.pumpAndSettle();
+    await tester.pump();
     final notice = find
         .ancestor(of: find.text(message), matching: find.byType(Material))
         .first;
+    final entering = tester.getRect(notice);
+    await tester.pumpAndSettle();
     final desktop = tester.getRect(notice);
     expect(desktop.width, lessThanOrEqualTo(520));
     expect(desktop.center.dx, closeTo(640, 1));
-    expect(desktop.bottom, lessThanOrEqualTo(610));
+    expect(desktop.top, closeTo(12, 1));
+    expect(entering.top, lessThan(desktop.top));
 
     tester.view.physicalSize = const Size(320, 420);
     await tester.pumpAndSettle();
     final phone = tester.getRect(notice);
     expect(phone.width, lessThanOrEqualTo(296));
     expect(phone.center.dx, closeTo(160, 1));
-    expect(phone.bottom, lessThanOrEqualTo(310));
+    expect(phone.top, closeTo(12, 1));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dialogs enter from above their resting position', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showAuralisDialog<void>(
+                context: context,
+                builder: (_) => const AuralisDialog(
+                  title: Text('Dialog title'),
+                  content: Text('Dialog content'),
+                ),
+              ),
+              child: const Text('Open dialog'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open dialog'));
+    await tester.pump();
+    final title = find.text('Dialog title');
+    final entering = tester.getCenter(title).dy;
+    await tester.pumpAndSettle();
+    expect(entering, lessThan(tester.getCenter(title).dy));
   });
 
   testWidgets(
