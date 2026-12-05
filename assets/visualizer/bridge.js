@@ -108,7 +108,6 @@
       "Martin - acid wiring",
       "Eo.S. + Phat - cubetrace - v2",
       "Eo.S. + Zylot - skylight (Stained Glass Majesty mix)",
-      "Geiss - Spiral Artifact",
       "martin - reflections on black tiles",
       fractalDrop,
       "suksma - Rovastar - Sunflower Passion (Enlightment Mix)_Phat_edit + flexi und martin shaders - circumflex in character classes in regular expression",
