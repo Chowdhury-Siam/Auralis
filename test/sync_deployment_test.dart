@@ -165,13 +165,22 @@ void main() {
         );
         try {
           final updated = Completer<void>();
+          final phases = <String>{};
           sync.addListener(() {
+            if (sync.workerUpdateProgress case final phase?) phases.add(phase);
             if (sync.status == 'Sync Worker updated.' && !updated.isCompleted) {
               updated.complete();
             }
           });
           await sync.start();
           await updated.future.timeout(const Duration(seconds: 5));
+          expect(phases, containsAll([
+            'Checking for Worker updates…',
+            'Checking Cloudflare…',
+            'Checking deployed service…',
+          ]));
+          expect(sync.workerUpdating, isFalse);
+          expect(sync.workerUpdateProgress, isNull);
           expect(deploymentVault.data['version'], installedVersion);
           await sync.checkWorkerUpdates();
           expect(uploads, 1);
@@ -341,6 +350,14 @@ void main() {
           matching: find.byWidgetPredicate((widget) => widget is TextButton),
         );
         expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+        expect(sync.beginWorkerOperation(), isTrue);
+        await tester.pump();
+        expect(tester.widget<TextButton>(button).onPressed, isNull);
+        expect(client.requests, isEmpty);
+        sync.endWorkerOperation();
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+
         Future<void> generateKey() async {
           await tester.runAsync(() async {
             final finished = Completer<void>();
