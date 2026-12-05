@@ -258,7 +258,8 @@ extension AccountSync on SyncController {
     final user = result['user'],
         token = result['token'],
         expires = result['expires'],
-        code = result['recoveryCode'];
+        code = result['recoveryCode'],
+        grant = result['telegramGrant'];
     if (user is! Map ||
         user['id'] is! String ||
         !RegExp(r'^[a-f0-9]{32}$').hasMatch(user['id'] as String) ||
@@ -281,6 +282,12 @@ extension AccountSync on SyncController {
       'token': token,
       'expires': expires,
       'recoveryCode': ?code,
+      'telegramGrant': switch (grant) {
+        {'token': final String token, 'expires': final int expires}
+            when token.isNotEmpty && token.length <= 2000 =>
+          {'token': token, 'expires': expires},
+        _ => null,
+      },
     };
   }
 
@@ -442,11 +449,6 @@ extension AccountSync on SyncController {
         }
         rethrow;
       }
-      if (result['telegramGrant']
-          case {'token': final String token, 'expires': final int expires}
-          when !register && token.isNotEmpty && token.length <= 2000) {
-        _telegramLoginGrant = (token: token, expires: expires);
-      }
       return result['recoveryCode'] as String?;
     } finally {
       _afterAccount();
@@ -497,6 +499,7 @@ extension AccountSync on SyncController {
       _stashCurrent();
       _account?.data.remove('token');
       _account?.data.remove('expires');
+      _account?.data.remove('telegramGrant');
       _account = null;
       _legacy = null;
       if (!keepLocal) {
