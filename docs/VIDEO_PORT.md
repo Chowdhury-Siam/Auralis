@@ -1,27 +1,27 @@
-# Video mode port from mpvRx 3.0.2.1
+# Video mode
 
-Auralis 0.1.144+145 builds on the Video mode port from the supplied Auralis 0.1.142 Android CI-fix archive. The reference archive declares mpvRx 3.0.2.1 in `app/build.gradle.kts`. Auralis uses its Flutter theme and libmpv player for Telegram and local videos.
+Auralis uses Flutter and libmpv to play Telegram videos, including Auralis-managed downloads.
 
-## Using the additions
+## Library and playback
 
 - Video Library includes **All videos** and **History**. Channel search is in Browse, and the channel details title picker can correct metadata and show the source.
 - **Save video frame** writes a PNG directly to `Download/Snapshots` on Android or `Downloads/Snapshots` on Windows. **Player settings** controls whether the capture includes rendered subtitles.
-- **History** lists opened local and Telegram videos and shows saved resume positions. Episodes are marked watched at the end of playback or with the check button beside the episode. Update the Auralis sync Worker to share Telegram history, resume positions, and watched markers between devices.
+- **History** lists opened Telegram videos and shows saved resume positions. Episodes are marked watched during playback or with the check button beside the episode. Update the Auralis sync Worker to share Telegram history, resume positions, and watched markers between devices.
 
-## Review of partially implemented areas
+## Player features
 
-| Area | Auralis coverage after this update | Remaining mpvRx differences |
-| --- | --- | --- |
-| Subtitles | Embedded and external tracks, secondary tracks, Wyzie lookup, delay, and persistent supported style and position settings | Sidecar discovery, custom font catalog, drag and pinch on subtitle text, broader provider coverage |
-| Skip segments | Manual ranges, AniSkip, seekbar markers, automatic skipping of saved segments, and import from recognized chapter titles | Broader lookup providers and configurable chapter classification |
-| Gestures | Tap controls, double-tap seek, horizontal scrub, vertical volume/brightness, hold for speed, and pinch/pan | Per-gesture action mapping and subtitle-specific touch targets |
-| Player controls | Editable portrait/landscape control layouts, custom command buttons, bookmarks, chapters, frame steps, and sleep timer | Dedicated frame-review timeline and richer custom button action types |
-| HDR | Android GPU-next option, HDR Toys profiles, tone mapping, and refresh-rate matching | Physical HDR output and device/profile compatibility remain unverified |
-| Ambient rendering | Texture-based blurred letterbox fill with thermal throttling and persisted mode | Reference shader-based modes and finer controls |
-| Background playback | In-app mini-player, continued playback setting, and Android PiP | Unified video foreground service, notification transport controls, and explicit video decoder suspension |
-| Scripting | Manual Lua/JavaScript loading, saved mpv/input configuration, and command buttons | Persistent script catalog, modules/options folder workflow, and native script bridge |
+| Area | Features |
+| --- | --- |
+| Subtitles | Embedded and external tracks, secondary tracks, Wyzie lookup, delay, and supported style and position settings |
+| Skip segments | Manual ranges, AniSkip, seekbar markers, automatic skipping of saved segments, and import from recognized chapter titles |
+| Gestures | Tap controls, double-tap seek, horizontal scrub, vertical volume and brightness, hold for speed, and pinch and pan |
+| Player controls | Editable portrait and landscape layouts, custom command buttons, bookmarks, chapters, frame steps, and sleep timer |
+| HDR | Android GPU-next option, HDR Toys profiles, tone mapping, and refresh-rate matching |
+| Ambient rendering | Texture-based blurred letterbox fill with thermal throttling and a saved mode |
+| Background playback | In-app mini-player, continued playback setting, and Android picture-in-picture |
+| Scripting | Manual Lua and JavaScript loading, saved mpv and input configuration, and command buttons |
 
-## Verification
+## Original implementation checks
 
 The Android workflow still uses SDK-provided Ninja and a checksum-verified gperf fallback on TDLib cache misses. The TDLib build script matches the supplied CI-fix archive byte for byte.
 
