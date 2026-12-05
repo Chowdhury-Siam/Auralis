@@ -312,7 +312,7 @@ class _VideoController implements VideoController {
 
 VideoController createFakeVideoController() => _VideoController(_NativeVideo());
 
-Future<void> _drainVideoWork(WidgetTester tester, Future<void> work) async {
+Future<void> drainVideoWork(WidgetTester tester, Future<void> work) async {
   var finished = false;
   (Object, StackTrace)? failure;
   final observed = work.then<void>(
@@ -322,8 +322,8 @@ Future<void> _drainVideoWork(WidgetTester tester, Future<void> work) async {
       finished = true;
     },
   );
-  // Release spans the texture-detach frame and work scheduled by the fixture
-  // setup in runAsync. Drain both before the test binding shuts down.
+  // Video release can span widget frames and real I/O. Drain both before the
+  // test binding shuts down.
   for (var frame = 0; frame < 30 && !finished; frame++) {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     tester.binding.scheduleFrame();
@@ -344,10 +344,10 @@ Future<void> _closePlayback(
 ) async {
   await tester.pumpWidget(const SizedBox.shrink());
   try {
-    await _drainVideoWork(tester, music.shutdown());
+    await drainVideoWork(tester, music.shutdown());
   } finally {
-    await _drainVideoWork(tester, proxy.close());
-    await _drainVideoWork(tester, telegram.shutdown());
+    await drainVideoWork(tester, proxy.close());
+    await drainVideoWork(tester, telegram.shutdown());
   }
 }
 
@@ -2420,7 +2420,7 @@ void main() {
       expect(audio.playing, isFalse);
       final release = music.releaseVideo!();
       await tester.pumpWidget(const SizedBox.shrink());
-      await _drainVideoWork(tester, release);
+      await drainVideoWork(tester, release);
       expect(audio.playing, isTrue);
       expect(audio.position, position);
     } finally {
@@ -3020,14 +3020,14 @@ void main() {
         } finally {
           decoderReleased.complete();
           try {
-            await _drainVideoWork(tester, music.shutdown());
+            await drainVideoWork(tester, music.shutdown());
             shutdownFinished = true;
           } finally {
             // Only record the release of the active video. Closing the proxy
             // itself also stops it when disposing the fixture.
             proxy.onStop = null;
-            await _drainVideoWork(tester, proxy.close());
-            await _drainVideoWork(tester, telegram.shutdown());
+            await drainVideoWork(tester, proxy.close());
+            await drainVideoWork(tester, telegram.shutdown());
           }
         }
       }
