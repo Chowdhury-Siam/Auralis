@@ -1,6 +1,20 @@
 {
-  "current": "0.1.365",
+  "current": "0.1.367",
   "releases": [
+    {
+      "version": "0.1.367",
+      "changes": [
+        "Remove Geiss - Spiral Artifact from the Visualizer picker and rotation."
+      ]
+    },
+    {
+      "version": "0.1.366",
+      "changes": [
+        "Move Listen Together into the Music Home header on Android and Windows.",
+        "Show notices at the top and animate dialogs downward into view.",
+        "Identify Workers that lack encrypted DeepL key sync and retry queued changes after an update."
+      ]
+    },
     {
       "version": "0.1.365",
       "changes": [
