@@ -248,7 +248,9 @@ class AndroidAudioHandler extends BaseAudioHandler {
   @override
   Future<void> skipToQueueItem(int index) => player.playAt(index);
   @override
-  Future<void> stop() => player.clear();
+  Future<void> stop() => player.followingRoom || player.hostingRoom
+      ? player.setPlayback(false)
+      : player.clear();
   @override
   Future<void> onTaskRemoved() => stop();
 
