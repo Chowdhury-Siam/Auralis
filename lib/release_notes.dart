@@ -10,7 +10,7 @@ import 'package:flutter/services.dart';
 
 import 'storage.dart';
 
-const currentReleaseVersion = '0.1.377';
+const currentReleaseVersion = '0.1.378';
 const _notesUnavailable =
     'Could not load release notes. Try opening the release.';
 
