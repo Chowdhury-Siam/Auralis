@@ -310,6 +310,7 @@ class _VideoController implements VideoController {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+VideoController createFakeVideoController() => _VideoController(_NativeVideo());
 
 Future<void> _drainVideoWork(WidgetTester tester, Future<void> work) async {
   var finished = false;
@@ -1329,8 +1330,24 @@ void main() {
       final restored = VideoPlaybackData.fromJson(data.toJson());
       expect(restored.watchTime, const Duration(seconds: 4));
       expect(restored.videoPlays, 1);
+      final local = VideoSource.file(Uri.file('/movies/legacy.mp4'), 'Legacy');
+      restored.recordWatching(local, const Duration(seconds: 7), newPlay: true);
+      restored.clearTelegram(keepActivity: true);
+      expect(restored.watchingTotals(telegram: true), (
+        milliseconds: 4000,
+        plays: 1,
+      ));
       restored.clearTelegram();
-      expect(restored.watchTime, const Duration(seconds: 4));
+      expect(restored.watchTime, const Duration(seconds: 7));
+      expect(restored.videoPlays, 1);
+      expect(restored.watchingTotals(telegram: true, fromDay: '2000-01-01'), (
+        milliseconds: 0,
+        plays: 0,
+      ));
+      expect(restored.watchingTotals(telegram: false, fromDay: '2000-01-01'), (
+        milliseconds: 7000,
+        plays: 1,
+      ));
     },
   );
 
@@ -2695,8 +2712,13 @@ void main() {
 
         final pauseButton = find.byTooltip('Pause video');
         final transport = find.byKey(const ValueKey('video-transport'));
-        final previous = find.byTooltip('Previous video');
-        final next = find.byTooltip('Next video');
+        Finder stepButton(String label) => find.byWidgetPredicate(
+          (widget) => widget is IconButton && widget.tooltip == label,
+        );
+        final previous = stepButton('Previous video');
+        final next = stepButton('Next video');
+        expect(find.byTooltip('Previous video'), findsOneWidget);
+        expect(find.byTooltip('Next video'), findsOneWidget);
         for (final button in [previous, next]) {
           final style = tester.widget<IconButton>(button).style!;
           expect(style.backgroundColor!.resolve({})!.a, 1);
