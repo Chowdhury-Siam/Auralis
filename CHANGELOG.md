@@ -1,5 +1,15 @@
 # Auralis changes
 
+## 0.1.367
+
+- Remove Geiss - Spiral Artifact from the Visualizer picker and rotation.
+
+## 0.1.366
+
+- Move Listen Together into the Music Home header on Android and Windows.
+- Show notices at the top and animate dialogs downward into view.
+- Identify Workers that lack encrypted DeepL key sync and retry queued changes after an update.
+
 ## 0.1.365
 
 - Close the Telegram video stream cleanly when leaving the player during startup or playback.
