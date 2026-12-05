@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_popups.dart';
+import 'app_theme.dart';
 import 'models.dart';
 import 'player.dart';
 import 'sync/controller.dart';
@@ -180,66 +181,309 @@ Future<void> showListeningRoom(BuildContext context, ListeningRoom room) async {
   try {
     await showAuralisDialog<void>(
       context: context,
-      builder: (context) => ListenableBuilder(
-        listenable: room,
-        builder: (context, _) => AlertDialog(
-          icon: const Icon(Icons.groups_rounded),
-          title: const Text('Listen Together'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 12,
-              children: [
-                if (!room.sync.signedIn)
-                  const Text('Sign in under Account & sync to create or join a room.')
-                else if (room.displayCode case final code?) ...[
-                  Text(room.host ? 'Share this code with listeners on your sync Worker.'
-                      : 'Following the host’s playback and queue.'),
-                  SelectableText(code, textAlign: TextAlign.center),
-                  if (room.host)
-                    OutlinedButton.icon(
-                      onPressed: () => Clipboard.setData(ClipboardData(text: code)),
-                      icon: const Icon(Icons.copy_rounded),
-                      label: const Text('Copy room code'),
+      waitForExit: true,
+      builder: (_) => _ListeningRoomDialog(room: room, input: input),
+    );
+  } finally {
+    input.dispose();
+  }
+}
+
+class _ListeningRoomDialog extends StatelessWidget {
+  const _ListeningRoomDialog({required this.room, required this.input});
+
+  final ListeningRoom room;
+  final TextEditingController input;
+
+  void _join() => unawaited(room.enter(invite: input.text));
+
+  Future<void> _copyCode(BuildContext context, String code) async {
+    var message = 'Room code copied.';
+    try {
+      await Clipboard.setData(ClipboardData(text: code));
+    } catch (_) {
+      message = 'Could not copy the room code.';
+    }
+    if (context.mounted) showAuralisNotice(context, message);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: room,
+    builder: (context, _) {
+      final colors = Theme.of(context).colorScheme;
+      final signedIn = room.sync.signedIn;
+      final code = room.displayCode;
+      return AuralisDialog(
+        width: 444,
+        title: const AuralisDialogTitle(
+          'Listen Together',
+          actions: [AuralisDialogClose(tooltip: 'Close Listen Together')],
+        ),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [
+            if (!signedIn)
+              const _RoomBanner(
+                icon: Icons.headphones_rounded,
+                title: 'Auralis account required',
+                subtitle:
+                    'Sign in under Account & sync to create or join a room.',
+              )
+            else if (code != null) ...[
+              ListenableBuilder(
+                listenable: room.player.viewChanges,
+                builder: (context, _) {
+                  final track = room.host || room.player.followingRoom
+                      ? room.player.current
+                      : null;
+                  return _RoomBanner(
+                    icon: room.host
+                        ? Icons.sensors_rounded
+                        : Icons.headphones_rounded,
+                    title: room.host
+                        ? 'Hosting this room'
+                        : 'Listening with the host',
+                    subtitle: track == null
+                        ? room.host
+                              ? 'Play a song to start listening together.'
+                              : 'Waiting for the host to play a song.'
+                        : [
+                            track.title,
+                            if (track.artist.trim().isNotEmpty) track.artist,
+                          ].join(' · '),
+                  );
+                },
+              ),
+              _roomCodeCard(context, code),
+            ] else ...[
+              _RoomBanner(
+                icon: Icons.groups_rounded,
+                title: 'Play the same songs in sync',
+                subtitle: 'Everyone needs access to the same Telegram songs.',
+                action: FilledButton.icon(
+                  onPressed: room.working
+                      ? null
+                      : () => unawaited(room.enter()),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Create room'),
+                ),
+              ),
+              _joinCard(context),
+            ],
+            if (room.error case final error?)
+              Semantics(
+                liveRegion: true,
+                child: Material(
+                  color: colors.errorContainer,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                      spacing: 8,
+                      children: [
+                        Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: colors.onErrorContainer,
+                        ),
+                        Expanded(
+                          child: Text(
+                            error,
+                            style: TextStyle(color: colors.onErrorContainer),
+                          ),
+                        ),
+                      ],
                     ),
-                ] else ...[
-                  const Text('Play Telegram songs together. Everyone needs access to the songs.'),
-                  TextField(
-                    controller: input,
-                    enabled: !room.working,
-                    decoration: const InputDecoration(labelText: 'Room code'),
                   ),
-                ],
-                if (room.error case final error?)
-                  Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                if (room.working) const LinearProgressIndicator(),
-              ],
+                ),
+              ),
+            if (room.working)
+              const LinearProgressIndicator(
+                semanticsLabel: 'Connecting to room',
+              ),
+          ],
+        ),
+        actions: [
+          if (code != null)
+            FilledButton.tonalIcon(
+              onPressed: room.working
+                  ? null
+                  : () => unawaited(room.leave().catchError((Object _) {})),
+              icon: Icon(
+                room.host ? Icons.stop_circle_outlined : Icons.logout_rounded,
+              ),
+              label: Text(room.host ? 'End room' : 'Leave room'),
+            ),
+        ],
+      );
+    },
+  );
+
+  Widget _joinCard(BuildContext context) => AuralisOptionCard(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Text('Join a room', style: Theme.of(context).textTheme.titleMedium),
+          TextField(
+            controller: input,
+            enabled: !room.working,
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.go,
+            onSubmitted: room.working ? null : (_) => _join(),
+            contextMenuBuilder: auralisTextContextMenu,
+            decoration: const InputDecoration(
+              labelText: 'Room code',
+              prefixIcon: Icon(Icons.key_rounded),
             ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
-            if (room.code != null)
-              FilledButton.tonal(
-                onPressed: room.working ? null : () => unawaited(room.leave().catchError((Object _) {})),
-                child: Text(room.host ? 'End room' : 'Leave room'),
-              )
-            else if (room.sync.signedIn) ...[
-              FilledButton.tonal(
-                onPressed: room.working ? null : () => unawaited(room.enter()),
-                child: const Text('Create room'),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: FilledButton.tonalIcon(
+              onPressed: room.working ? null : _join,
+              icon: const Icon(Icons.arrow_forward_rounded),
+              label: const Text('Join room'),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _roomCodeCard(BuildContext context, String code) {
+    final theme = Theme.of(context);
+    return AuralisOptionCard(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          spacing: 8,
+          children: [
+            Text('Room code', style: theme.textTheme.labelLarge),
+            SelectableText(
+              code,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontFamily: 'monospace',
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                letterSpacing: .5,
+                color: theme.colorScheme.primary,
               ),
-              FilledButton(
-                onPressed: room.working ? null : () => unawaited(room.enter(invite: input.text)),
-                child: const Text('Join room'),
+            ),
+            if (room.host) ...[
+              Text(
+                'Share this code with listeners on your sync Worker.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => unawaited(_copyCode(context, code)),
+                icon: const Icon(Icons.copy_rounded),
+                label: const Text('Copy room code'),
               ),
             ],
           ],
         ),
       ),
     );
-  } finally {
-    input.dispose();
+  }
+}
+
+class _RoomBanner extends StatelessWidget {
+  const _RoomBanner({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.action,
+  });
+
+  final IconData icon;
+  final String title, subtitle;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final shape = auralisSurfaceShape(colors, radius: 18);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: shape,
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.centerStart,
+            end: AlignmentDirectional.centerEnd,
+            colors: [
+              Color.alphaBlend(
+                colors.primaryContainer.withValues(alpha: .80),
+                colors.surface,
+              ),
+              Color.alphaBlend(
+                colors.tertiaryContainer.withValues(alpha: .48),
+                colors.surfaceContainer,
+              ),
+            ],
+          ),
+        ),
+        child: Stack(
+          children: [
+            PositionedDirectional(
+              end: -16,
+              bottom: -36,
+              child: ExcludeSemantics(
+                child: Icon(
+                  Icons.graphic_eq_rounded,
+                  size: 158,
+                  color: colors.onSurface.withValues(alpha: .08),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 10,
+                children: [
+                  Row(
+                    spacing: 12,
+                    children: [
+                      AuralisDialogIcon(icon),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 3,
+                          children: [
+                            Text(
+                              title,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(subtitle),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (action case final button?)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: button,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
