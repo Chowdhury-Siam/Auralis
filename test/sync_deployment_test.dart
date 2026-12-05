@@ -290,6 +290,99 @@ void main() {
     await expectLater(service.deploy(config(),(_){}),throwsFormatException);
     expect(client.requests.every((r)=>r.method=='GET'),isTrue);
   });
+
+  testWidgets(
+    'JWT generation checks the selected Worker even with a linked service',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 1440);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const endpoint = 'https://auralis-sync.test-account.workers.dev';
+      final client = DeployClient((request) {
+        expect(request.method, 'GET');
+        expect(request.uri.host, 'api.cloudflare.com');
+        final path = request.uri.path;
+        if (path.endsWith('/workers/subdomain')) {
+          return response({
+            'success': true,
+            'result': {'subdomain': 'test-account'},
+          });
+        }
+        if (path.endsWith('/auralis-sync/settings')) {
+          return response({'success': true});
+        }
+        expect(path, endsWith('/another-worker/settings'));
+        return response({'success': false}, status: 404);
+      });
+      await HttpOverrides.runZoned(() async {
+        final sync = SyncController(
+          MemorySettings(),
+          MemoryVault(),
+          onApplied: () {},
+          paused: () => true,
+          deploymentVault: MemoryVault()
+            ..data = {
+              ...config().toJson(),
+              'url': endpoint,
+              'version': currentReleaseVersion,
+              'key': '',
+            },
+        );
+        addTearDown(sync.close);
+        await sync.rememberService(endpoint);
+        await tester.pumpWidget(
+          MaterialApp(home: SyncDeploymentPage(sync: sync)),
+        );
+        await tester.pumpAndSettle();
+        final generate = find.text('Generate secure JWT secret');
+        final button = find.ancestor(
+          of: generate,
+          matching: find.byWidgetPredicate((widget) => widget is TextButton),
+        );
+        expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+        Future<void> generateKey() async {
+          await tester.runAsync(() async {
+            final finished = Completer<void>();
+            void onSyncChanged() {
+              if (!sync.workerUpdating && !finished.isCompleted) {
+                finished.complete();
+              }
+            }
+
+            sync.addListener(onSyncChanged);
+            try {
+              await tester.tap(generate);
+              await finished.future.timeout(const Duration(seconds: 5));
+            } finally {
+              sync.removeListener(onSyncChanged);
+            }
+          });
+          await tester.pumpAndSettle();
+        }
+
+        await generateKey();
+
+        final key = find.byKey(const ValueKey('deploy-key'));
+        expect(tester.widget<TextField>(key).controller!.text, isEmpty);
+        expect(
+          find.textContaining('This Worker already exists'),
+          findsOneWidget,
+        );
+
+        final worker = find.byKey(const ValueKey('deploy-worker'));
+        await tester.enterText(worker, 'another-worker');
+        await generateKey();
+        expect(
+          tester.widget<TextField>(key).controller!.text,
+          matches(r'^[a-f0-9]{64}$'),
+        );
+        expect(client.requests, hasLength(4));
+        await tester.pumpWidget(const SizedBox());
+      }, createHttpClient: (_) => client);
+    },
+  );
+
   testWidgets('setup fits phone, landscape and desktop with protected saved values', (tester) async {
     final vault=MemoryVault()..data={...config().toJson(),'version':currentReleaseVersion};
     final sync=SyncController(MemorySettings(),MemoryVault(),onApplied:(){},paused:()=>false,deploymentVault:vault);
