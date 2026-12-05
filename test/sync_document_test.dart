@@ -124,15 +124,15 @@ void main() {
     expect(a.project(result)['listening'],result['listening']);
   });
   test('restored track labels sync without adding plays or listening time', () {
-    const id = 'pixelplayer:499';
+    const id = 'restored:499';
     const listened = '2026-10-24T10:00:00.000Z';
     final initial = snapshot();
     initial['listening'] = {
       'tracks': {
         id: {
-          'title': 'PixelPlayer track 499',
+          'title': 'Restored track 499',
           'artist': '',
-          'source': 'PixelPlayer',
+          'source': 'Music channel',
           'milliseconds': 1000,
           'plays': 1,
           'lastListened': listened,
