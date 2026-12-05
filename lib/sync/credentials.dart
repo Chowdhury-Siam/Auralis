@@ -4,6 +4,15 @@ extension CredentialSync on SyncController {
   bool get credentialSyncReady =>
       _account?.data['credentialManaged'] == true && _credentialCipher != null;
 
+  Future<void> _selectCredentialVault(SyncAccount user) async {
+    try {
+      await deepL?.useSyncScope(_scope(user));
+      if (credentialSyncReady) document.state['retryCredentials'] = true;
+    } catch (_) {
+      // Keep the account usable. Credential sync will retry opening its vault.
+    }
+  }
+
   Future<void> _ensureCredentialSync(int generation) async {
     final user = _account, api = deepL;
     if (user == null ||
@@ -15,14 +24,9 @@ extension CredentialSync on SyncController {
     bool active() => !_closed && generation == _generation;
 
     try {
-      await api.load();
-      if (!active()) return;
       final scope = _scope(user);
-      if (api.boundScope case final String owner when owner != scope) {
-        credentialError =
-            'This device’s DeepL vault belongs to another Auralis account.';
-        return;
-      }
+      await api.useSyncScope(scope);
+      if (!active()) return;
       final existing = user.data['credentialCode'];
       final reply = await accountRequest(
         '/v1/account/sync-key',
@@ -50,8 +54,6 @@ extension CredentialSync on SyncController {
           user.data['credentialLinked'] == true && existing != code) {
         throw const FormatException('Invalid credential sync key.');
       }
-      if (api.boundScope != scope) await api.bindSyncScope(scope);
-      if (!active()) return;
       final previous = Map<String, dynamic>.of(user.data);
       user.data.addAll({
         'credentialCode': code,
