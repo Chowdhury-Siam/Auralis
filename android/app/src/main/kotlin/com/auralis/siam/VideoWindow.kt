@@ -11,8 +11,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
-import android.media.MediaMetadataRetriever
-import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -30,22 +28,15 @@ import kotlin.math.roundToInt
 internal class VideoWindow(
     private val activity: Activity,
     messenger: BinaryMessenger,
-    private val io: Executor,
+    io: Executor,
 ) {
-    companion object {
-        private const val OPEN_FILES = 4103
-    }
-
     private val channel = MethodChannel(messenger, "app.auralis/video")
-    private val documents = VideoDocuments(activity, messenger, io)
     private val snapshots = VideoSnapshots(activity, io)
     private val toggleAction = "${activity.packageName}.VIDEO_PIP_TOGGLE"
-    private var picker: MethodChannel.Result? = null
     private var autoPip = false
     private var immersive = false
     private var previousSystemBarsBehavior: Int? = null
     private var playing = false
-    private var closed = false
     private var aspect = Rational(16, 9)
     private val supported =
         Build.VERSION.SDK_INT >= 26 &&
@@ -72,8 +63,6 @@ internal class VideoWindow(
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
-                    "openFiles" -> openFiles(result)
-                    "videoDuration" -> videoDuration(call.arguments as? String, result)
                     "saveSnapshot" -> snapshots.save(
                         requireNotNull(call.argument<String>("name")),
                         requireNotNull(call.argument<ByteArray>("bytes")),
@@ -122,10 +111,6 @@ internal class VideoWindow(
                 result.error("video_window", "Android could not complete the video action.", null)
             }
         }
-    }
-
-    fun onIntent(intent: Intent) {
-        runCatching { documents.accept(intent) }
     }
 
     @Suppress("DEPRECATION")
@@ -223,85 +208,13 @@ internal class VideoWindow(
         }
     }
 
-    private fun videoDuration(value: String?, result: MethodChannel.Result) {
-        val uri = value?.let(Uri::parse)
-        if (uri?.scheme != "content") {
-            result.success(null)
-            return
-        }
-        io.execute {
-            val millis = runCatching {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(activity, uri)
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                } finally {
-                    retriever.release()
-                }
-            }.getOrNull()
-            activity.runOnUiThread { result.success(millis) }
-        }
-    }
-
-    private fun openFiles(result: MethodChannel.Result) {
-        if (picker != null) {
-            result.error("busy", "A file picker is already open.", null)
-            return
-        }
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("video/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        picker = result
-        try {
-            @Suppress("DEPRECATION")
-            activity.startActivityForResult(intent, OPEN_FILES)
-        } catch (error: Exception) {
-            picker = null
-            throw error
-        }
-    }
-
-    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != OPEN_FILES) return false
-        val callback = picker ?: return true
-        if (resultCode != Activity.RESULT_OK || data == null) {
-            picker = null
-            callback.success(emptyList<Map<String, String>>())
-            return true
-        }
-        val uris = VideoDocuments.intentFiles(data)
-        io.execute {
-            if (data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
-                for (uri in uris) runCatching {
-                    activity.contentResolver.takePersistableUriPermission(
-                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                }
-            }
-            val files = documents.describe(uris)
-            activity.runOnUiThread {
-                if (!closed && picker === callback) {
-                    picker = null
-                    callback.success(files)
-                }
-            }
-        }
-        return true
-    }
-
     fun onPermissionsResult(requestCode: Int): Boolean = snapshots.onPermissionsResult(requestCode)
 
     fun close() {
-        closed = true
         immersive = false
         updateSystemBars()
-        documents.close()
         snapshots.close()
         if (supported) activity.unregisterReceiver(receiver)
-        picker?.success(null)
-        picker = null
         channel.setMethodCallHandler(null)
     }
 }
