@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -126,6 +127,53 @@ class SyncDeployment {
     List<int>? bytes,
     String contentType = 'application/json',
   }) async {
+    final service = switch (url.host) {
+      'api.cloudflare.com' => 'Cloudflare',
+      final host when host.endsWith('.turso.io') => 'Turso',
+      _ => 'the Sync Worker',
+    };
+    var retry = method == 'GET' && url.host == 'api.cloudflare.com';
+    while (true) {
+      try {
+        final (status, body) = await _requestOnce(
+          method,
+          url,
+          token: token,
+          bytes: bytes,
+          contentType: contentType,
+        );
+        if (retry && (status == 502 || status == 503 || status == 504)) {
+          retry = false;
+          continue;
+        }
+        if (body == null) {
+          throw FormatException(
+            '$service returned an unreadable response (HTTP $status).',
+          );
+        }
+        return (status, body);
+      } catch (failure) {
+        final message = switch (failure) {
+          TimeoutException() => 'The request to $service timed out.',
+          SocketException() || HttpException() =>
+            'Could not reach $service. Check your connection and retry.',
+          TlsException() => 'Could not establish a secure connection to $service.',
+          _ => null,
+        };
+        if (message == null) rethrow;
+        if (!retry || failure is TlsException) throw FormatException(message);
+        retry = false;
+      }
+    }
+  }
+
+  Future<(int, Map<String, dynamic>?)> _requestOnce(
+    String method,
+    Uri url, {
+    required String? token,
+    required List<int>? bytes,
+    required String contentType,
+  }) async {
     final request = await _client
         .openUrl(method, url)
         .timeout(const Duration(seconds: 20));
@@ -143,11 +191,19 @@ class SyncDeployment {
       }
       output.addAll(chunk);
     }
-    final decoded = jsonDecode(utf8.decode(output));
-    if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('Invalid deployment response.');
+    try {
+      final decoded = jsonDecode(utf8.decode(output));
+      return (response.statusCode, decoded is Map<String, dynamic> ? decoded : null);
+    } on FormatException {
+      return (response.statusCode, null);
     }
-    return (response.statusCode, decoded);
+  }
+
+  FormatException _cloudflareFailure(int status) {
+    final message = status == 401 || status == 403
+        ? 'Cloudflare denied access (HTTP $status). Check the API token and its access to this account.'
+        : 'Cloudflare request failed (HTTP $status).';
+    return FormatException(message);
   }
 
   Future<Map<String, dynamic>> _cf(
@@ -165,9 +221,7 @@ class SyncDeployment {
       bytes: data == null ? null : utf8.encode(jsonEncode(data)),
     );
     if (status < 200 || status >= 300 || body['success'] != true) {
-      throw FormatException(
-        'Cloudflare request failed (HTTP $status). Check account permissions and retry.',
-      );
+      throw _cloudflareFailure(status);
     }
     return body;
   }
@@ -228,9 +282,7 @@ class SyncDeployment {
     );
     if (status == 404) return null;
     if (status != 200 || settings['success'] != true) {
-      throw const FormatException(
-        'Could not inspect the existing Worker. Check Cloudflare permissions.',
-      );
+      throw _cloudflareFailure(status);
     }
     return settings;
   }
