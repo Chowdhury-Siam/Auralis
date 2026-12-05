@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../models.dart';
 import '../storage.dart';
 
 /// Small user-created payloads are split into bounded records. A revision is
@@ -17,6 +18,17 @@ class PortableContent {
   static const _partSize = 10000;
   static String key(String kind, String id) =>
       '$kind:${sha256.convert(utf8.encode(id))}';
+
+  String? trackKey(String kind, Track track, {String? variant}) {
+    final fingerprint = settings.localMediaLinks[track.id];
+    final identity = track.localUri == null
+        ? track.id
+        : fingerprint == null
+        ? null
+        : 'media:$fingerprint';
+    if (identity == null) return null;
+    return key(kind, variant == null ? identity : '$identity:$variant');
+  }
 
   String? revision(String id, {bool complete = false}) {
     final header = settings.portableMedia['content']?[id];
