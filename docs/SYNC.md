@@ -241,16 +241,18 @@ Live Telegram approval and device builds require a connected device.
 
 ## Listen Together
 
-Update the Worker to 0.1.359 or newer. Open Listen Together from Music Home and
-use Create room or enter an invite code. Participants sign in to the same
-Worker and access the shared songs through their own Telegram account. The
-host controls playback and the queue. Invite codes give signed-in listeners
-access to the room. The Worker receives Telegram message identifiers, playback
-position, and play state. Media bytes and local audio files stay on the device.
+Deploy the bundled Worker and create a new room from Listen Together in Music
+Home. A guest can join by pasting an invite link or entering the room code and
+host Worker URL. The host can share the invite link directly or as a QR code.
+Anyone with the invite can read the room's playback state. Participants signed
+in to Auralis on that Worker can change tracks, seek, play, and pause. Guests
+can listen and leave. Only the host can end the room.
 
-The app checks the room once per second and corrects position differences on
-followers. If host updates stop, followers pause while waiting for the host.
-The host can end a room. Idle rooms expire after 30 minutes.
+Participants access shared songs through their own Telegram account or an
+existing Auralis download. The Worker receives Telegram message identifiers,
+playback position, and play state. Media bytes and local audio files stay on the
+device. The app checks for updates once per second. Rooms expire after 30
+minutes without a host check-in.
 
 Artist merges and the AutoMix preference sync with the updated Worker.
 An artist merge changes grouping in Music Library and leaves track identities
