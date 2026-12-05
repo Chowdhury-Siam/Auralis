@@ -69,6 +69,7 @@ class AccountClient extends Fake implements HttpClient {
   AccountClient({this.openLive});
   final Future<HttpClientRequest> Function()? openLive;
   bool owner = false, ownerCreated = true;
+  bool supportsCredentialSync = true;
   Map<String, dynamic>? deployment;
   final credentialKeys = <String, String>{};
   Response Function(AccountRequest, Map<String, dynamic>)? syncReply;
@@ -147,6 +148,7 @@ class AccountClient extends Fake implements HttpClient {
       });
     }
     if (r.uri.path == '/v1/account/sync-key') {
+      if (!supportsCredentialSync) return response({'error': 'Not found'}, 404);
       final authorization = r.headers.value('authorization')!;
       final code = credentialKeys.putIfAbsent(
         authorization,
@@ -565,6 +567,7 @@ void main() {
       final revisions = <String, int>{};
       var revision = 0;
       final client = AccountClient()
+        ..supportsCredentialSync = false
         ..syncReply = (_, request) {
           final ops = request['ops'] as Map<String, dynamic>;
           for (final entry in ops.entries) {
@@ -620,7 +623,13 @@ void main() {
           }
           paused = false;
           await a.flush();
+          expect(a.credentialWorkerUpdateNeeded, isTrue);
+          expect(a.credentialSyncReady, isFalse);
+          expect(aKeys.keys, hasLength(10));
+          client.supportsCredentialSync = true;
+          await a.uploadLocalChanges();
           await b.flush();
+          expect(a.credentialWorkerUpdateNeeded, isFalse);
           expect(a.credentialSyncReady, isTrue);
           expect(b.credentialSyncReady, isTrue);
           expect(bKeys.keys, hasLength(10));
