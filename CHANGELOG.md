@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.377
+
+- Retry transient Cloudflare connection failures during read-only Worker checks.
+- Show specific deployment connection and access errors.
+
 ## 0.1.376
 
 - Show automatic Worker update progress and make deployment controls available when the operation finishes.
