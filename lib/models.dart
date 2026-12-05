@@ -132,6 +132,8 @@ class Track {
       return null;
     }
     final file = data[isAudio ? 'audio' : 'document'] as Map<String, dynamic>;
+    final remote = file['remote'];
+    final uniqueId = remote is Map ? remote['unique_id'] : null;
     final covers =
         <Map<String, dynamic>>[
           if (isAudio && data['album_cover_thumbnail'] is Map<String, dynamic>)
@@ -158,6 +160,9 @@ class Track {
       source: chatTitle,
       date: message['date'] as int? ?? 0,
       fileId: file['id'] as int,
+      remoteFileUniqueId: uniqueId is String && uniqueId.isNotEmpty
+          ? uniqueId
+          : null,
       coverFileId: covers.isEmpty ? null : covers.first['file']?['id'] as int?,
       coverPreview: decodePreview(
         data[isAudio ? 'album_cover_minithumbnail' : 'minithumbnail']?['data'],
