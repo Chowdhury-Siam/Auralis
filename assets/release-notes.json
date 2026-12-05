@@ -1,6 +1,12 @@
 {
-  "current": "0.1.363",
+  "current": "0.1.364",
   "releases": [
+    {
+      "version": "0.1.364",
+      "changes": [
+        "Fix the analyzer lint for optional media IDs in the lyrics cache."
+      ]
+    },
     {
       "version": "0.1.363",
       "changes": [
