@@ -590,7 +590,7 @@ class LyricsRepository extends ChangeNotifier {
         'provider': value.provider,
         if (kind == 'lyricsCache') ...{
           'mediaSize': track.size,
-          if (track.remoteFileUniqueId case final id?) 'mediaId': id,
+          'mediaId': ?track.remoteFileUniqueId,
         },
         'lines': [
           for (final line in value.lines) [
