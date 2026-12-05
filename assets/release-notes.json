@@ -1,6 +1,12 @@
 {
-  "current": "0.1.370",
+  "current": "0.1.371",
   "releases": [
+    {
+      "version": "0.1.371",
+      "changes": [
+        "Redesign Listen Together with distinct create, join, and active room layouts."
+      ]
+    },
     {
       "version": "0.1.370",
       "changes": [
