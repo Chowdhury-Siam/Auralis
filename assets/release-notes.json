@@ -1,6 +1,13 @@
 {
-  "current": "0.1.375",
+  "current": "0.1.376",
   "releases": [
+    {
+      "version": "0.1.376",
+      "changes": [
+        "Show automatic Worker update progress and make deployment controls available when the operation finishes.",
+        "Keep Worker update checks connected during library sync retries."
+      ]
+    },
     {
       "version": "0.1.375",
       "changes": [
