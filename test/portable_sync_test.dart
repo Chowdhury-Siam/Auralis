@@ -198,13 +198,25 @@ void main() {
     final desktop = LyricsRepository(preferences: b);
     addTearDown(phone.dispose);
     addTearDown(desktop.dispose);
-    const song = Track(id: '-12:19', title: 'Song', artist: 'Artist', source: 'Music');
+    Track audio(int fileId, String remoteId) => Track(
+      id: '-12:19',
+      title: 'Song',
+      artist: 'Artist',
+      source: 'Music',
+      size: 512,
+      fileId: fileId,
+      remoteFileUniqueId: remoteId,
+    );
+    final song = audio(1, 'original');
+    final desktopCopy = audio(2, 'original');
+    final replacement = audio(3, 'replacement');
     final phoneDoc = capture(a), desktopDoc = capture(b);
 
     await phone.save(song, Lyrics.parse('From the catalog', online: true));
     capture(a);
     receive(b, desktopDoc, detached(phoneDoc.records));
-    expect((await desktop.loadCached(song))?.plain, 'From the catalog');
+    expect((await desktop.loadCached(desktopCopy))?.plain, 'From the catalog');
+    expect(await desktop.loadCached(replacement), isNull);
 
     await desktop.save(song, Lyrics.parse('My lyrics', imported: true));
     capture(b);
@@ -214,7 +226,34 @@ void main() {
     receive(b, desktopDoc, detached(phoneDoc.records));
     await phone.applySharedLyrics(song);
     expect(phone.cached(song)?.plain, 'My lyrics');
-    expect((await desktop.loadCached(song))?.plain, 'My lyrics');
+    expect((await desktop.loadCached(desktopCopy))?.plain, 'My lyrics');
+    expect((await desktop.loadCached(replacement))?.plain, 'My lyrics');
+  });
+
+  test('watching day removals sync with cleared Telegram activity', () {
+    final a = AppSettings(File('android'));
+    final b = AppSettings(File('windows'));
+    final phone = capture(a), desktop = capture(b);
+    const source = VideoSource.telegram(
+      Track(id: '-12:19', title: 'Episode', artist: '', source: 'Cinema'),
+    );
+    a.videoPlayback.recordWatching(
+      source,
+      const Duration(seconds: 12),
+      newPlay: true,
+      at: DateTime.utc(2026, 12, 5, 12),
+    );
+    capture(a);
+    receive(b, desktop, detached(phone.records));
+    expect(
+      b.videoPlayback.watchingTotals(telegram: true, fromDay: '2026-12-05'),
+      (milliseconds: 12000, plays: 1),
+    );
+
+    a.videoPlayback.clearTelegram();
+    capture(a);
+    receive(b, desktop, detached(phone.records));
+    expect(b.videoPlayback.watchingDays, isEmpty);
   });
 
   test('content pages can arrive out of order and concurrent replacements stay intact', () async {
