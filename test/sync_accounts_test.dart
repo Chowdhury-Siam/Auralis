@@ -13,6 +13,7 @@ import 'package:auralis/sync/deployment_view.dart';
 import 'package:auralis/sync/settings_view.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/video_playback_data.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -666,6 +667,101 @@ void main() {
       }, createHttpClient: (_) => client);
       aKeys.dispose();
       bKeys.dispose();
+    },
+  );
+
+  test(
+    'account switches sync separate DeepL keys and preserve the legacy vault',
+    () async {
+      const endpoint = 'https://sync.example';
+      final aliceScope = sha256.convert(utf8.encode('$endpoint:${'a' * 32}'));
+      final vault = AccountVault()
+        ..data = {
+          'syncScope': aliceScope.toString(),
+          'selected': 'alice-key',
+          'keys': [
+            {
+              'id': 'alice-key',
+              'label': 'Alice key',
+              'secret': 'alice-test-api-key:fx',
+              'deviceCharacters': 25,
+              'counts': {'requests': 3},
+            },
+          ],
+        };
+      final client = AccountClient();
+      await HttpOverrides.runZoned(() async {
+        var paused = true;
+        final api = DeepLApi(vault);
+        final sync = SyncController(
+          AccountSettings(),
+          AccountVault(),
+          onApplied: () {},
+          paused: () => paused,
+          deepL: api,
+        );
+        try {
+          await sync.signIn(endpoint, 'alice', 'test-password');
+          paused = false;
+          await sync.flush();
+          final alice = sync.account!;
+          expect(sync.credentialSyncReady, isTrue);
+          expect(api.keys.single.counts.requests, 3);
+
+          await sync.signIn(endpoint, 'bob', 'test-password');
+          expect(api.keys, isEmpty);
+          await sync.flush();
+          expect(sync.credentialSyncReady, isTrue);
+          expect(sync.credentialError, isNull);
+          expect(api.keys, isEmpty);
+          final bobUploads = client.requests.where(
+            (request) =>
+                request.uri.path == '/v1/sync' &&
+                request.headers.value('authorization') == 'Bearer bob-session',
+          );
+          expect(bobUploads, isNotEmpty);
+          for (final request in bobUploads) {
+            expect(utf8.decode(request.bytes), isNot(contains('credential')));
+          }
+
+          const bobKey = 'bob-test-api-key:fx';
+          await api.applySyncConfiguration(
+            [
+              {'id': 'b' * 64, 'label': 'Bob key', 'secret': bobKey},
+            ],
+            selected: bobKey,
+            ifUnchanged: '[]',
+          );
+          await sync.flush();
+          expect(api.keys.single.label, 'Bob key');
+
+          await sync.switchAccount(alice);
+          await sync.flush();
+          expect(sync.credentialSyncReady, isTrue);
+          expect(api.keys.single.label, 'Alice key');
+          expect(api.keys.single.deviceCharacters, 25);
+          expect(api.selectedId, 'alice-key');
+
+          final bob = sync.savedAccounts.singleWhere(
+            (user) => user.username == 'bob',
+          );
+          await sync.switchAccount(bob);
+          await sync.flush();
+          expect(api.keys.single.label, 'Bob key');
+        } finally {
+          paused = true;
+          await sync.close();
+          api.dispose();
+        }
+      }, createHttpClient: (_) => client);
+
+      final reopened = DeepLApi(vault);
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.keys.single.label, 'Bob key');
+      await reopened.useSyncScope(aliceScope.toString());
+      expect(reopened.keys.single.deviceCharacters, 25);
+      expect(reopened.selectedId, 'alice-key');
     },
   );
 
