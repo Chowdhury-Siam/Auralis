@@ -9,6 +9,7 @@ import 'package:auralis/models.dart';
 import 'package:auralis/storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fakes.dart' show MemorySettings;
 import 'lyrics_test.dart' show song;
 import 'updater_test.dart' show Client, Request, Response;
 
@@ -28,11 +29,13 @@ class _DelayedLyricsCache extends MediaCache {
   _DelayedLyricsCache() : super(Directory('unused'));
 
   final saved = Completer<Uint8List?>();
+  final started = Completer<void>();
   int reads = 0;
 
   @override
   Future<Uint8List?> read(Track track, String kind, int limit) {
     reads++;
+    if (!started.isCompleted) started.complete();
     return saved.future;
   }
 
@@ -61,7 +64,9 @@ void main() {
     addTearDown(repository.close);
 
     final lookup = repository.find(track);
+    await disk.started.future;
     expect(disk.reads, 1);
+    expect(disk.saved.isCompleted, isFalse);
     final imported = Lyrics.parse('Imported words', imported: true);
     await repository.save(track, imported);
     disk.saved.complete(null);
@@ -177,7 +182,7 @@ void main() {
   test(
     'lyrics source order and disabled fallback follow preferences',
     () async {
-      final preferences = AppSettings(File('unused'))
+      final preferences = MemorySettings()
         ..lyricsFirst = LyricsSource.lyricsOvh
         ..lyricsFallback = LyricsSource.lrclib
         ..automaticTranslation = false;
@@ -204,7 +209,9 @@ void main() {
         createClient: () => missing,
       );
       addTearDown(onlyPrimary.close);
-      expect(await onlyPrimary.find(song), isNull);
+      expect((await onlyPrimary.find(song))?.provider, 'lyrics.ovh');
+      expect(missing.requests, isEmpty);
+      expect(await onlyPrimary.find(song, refresh: true), isNull);
       expect(missing.requests.map((r) => r.host), ['lrclib.net', 'lrclib.net']);
     },
   );
