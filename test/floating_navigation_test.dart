@@ -15,6 +15,7 @@ import 'package:auralis/telegram/telegram_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import 'fakes.dart';
 import 'sync_accounts_test.dart' show AccountClient;
@@ -139,10 +140,9 @@ void main() {
       }
       await tester.tap(room);
       await tester.pumpAndSettle();
-      expect(
-        find.text('Sign in under Account & sync to create or join a room.'),
-        findsOneWidget,
-      );
+      expect(find.text('Room code or invite link'), findsOneWidget);
+      expect(find.text('Join room'), findsOneWidget);
+      expect(find.text('Create room'), findsNothing);
       await tester.tap(find.byTooltip('Close Listen Together'));
       await tester.pumpAndSettle();
     }
@@ -254,6 +254,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Hosting this room'), findsOneWidget);
     expect(find.text('Evening Waves · Auralis'), findsOneWidget);
+    final qr = find.byType(QrImageView);
+    expect(qr, findsOneWidget);
+    expect(
+      find.descendant(
+        of: qr,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is CustomPaint && widget.painter is QrPainter,
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(qr);
+    await tester.pumpAndSettle();
+    expect(qr.hitTestable(), findsOneWidget);
     final copy = find.text('Copy room code');
     await tester.ensureVisible(copy);
     await tester.pumpAndSettle();
@@ -277,6 +291,7 @@ void main() {
     await tester.tap(open);
     await tester.pumpAndSettle();
     expect(find.text('Listening with the host'), findsOneWidget);
+    expect(qr, findsNothing);
     expect(find.byType(SelectableText), findsOneWidget);
     expect(find.text('Leave room').hitTestable(), findsOneWidget);
     await tester.tap(find.text('Leave room'));
