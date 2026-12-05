@@ -1,7 +1,7 @@
 import {AccountStore,equal,profilePage} from './accounts.mjs';
 import {TursoHttpError,TursoStore} from './turso.mjs';
 const MAX_BODY = 2 * 1024 * 1024;
-const VERSION = '0.1.376';
+const VERSION = '0.1.377';
 function withCapabilities(output, data) {
   const video = data.videoActivity === true, watching = data.videoWatching === true;
   const portable = data.portableV1 === true;
