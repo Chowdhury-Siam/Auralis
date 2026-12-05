@@ -780,14 +780,18 @@ extension AccountSync on SyncController {
   }
 
   Future<void> checkWorkerUpdates() async {
-    if (_closed || busy || deploymentVault == null || serviceUrl.isEmpty) {
+    final endpoint = _url;
+    if (_closed ||
+        busy ||
+        deploymentVault == null ||
+        endpoint == null ||
+        _account?.admin == false) {
       return;
     }
-    final endpoint = _account?.url ?? serviceUrl;
     workerUpdating = true;
     workerUpdateError = null;
     _changed();
-    final deployment = SyncDeployment();
+    final deployment = SyncDeployment(version: workerVersion);
     try {
       final profile = await deploymentProfile(endpoint);
       if (profile['locked'] == true ||
@@ -802,23 +806,22 @@ extension AccountSync on SyncController {
         method: 'GET',
       );
       if (h['service'] != 'auralis-sync' ||
-          !_newerWorker(
-            currentSyncWorkerVersion,
-            h['version'] as String? ?? '',
-          )) {
+          !deployment.updateAvailable(h['version'])) {
         return;
       }
       final config = SyncDeploymentConfig.fromJson(profile);
       status = 'Updating your sync Worker…';
       _changed();
-      final deployed = await deployment.deploy(config, (_) {}),
-          saved = {
-            ...profile,
-            'url': deployed,
-            'version': currentSyncWorkerVersion,
-          };
-      await saveDeploymentProfile(saved);
-      await saveRecoveryDeployment(saved);
+      final deployed = await deployment.deploy(
+        config,
+        (_) {},
+        updateEndpoint: endpoint,
+      );
+      await saveDeploymentProfile({
+        ...profile,
+        'url': deployed,
+        'version': workerVersion,
+      });
       status = 'Sync Worker updated.';
       if (url == deployed) await uploadLocalChanges();
     } catch (_) {
@@ -830,15 +833,5 @@ extension AccountSync on SyncController {
       deployment.close();
       endWorkerOperation();
     }
-  }
-
-  bool _newerWorker(String bundled, String remote) {
-    if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(remote)) return false;
-    final a = bundled.split('.').map(int.parse).toList(),
-        b = remote.split('.').map(int.parse).toList();
-    for (var i = 0; i < 3; i++) {
-      if (a[i] != b[i]) return a[i] > b[i];
-    }
-    return false;
   }
 }
