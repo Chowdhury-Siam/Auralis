@@ -10,7 +10,6 @@ import 'models.dart';
 import 'channel_metadata.dart';
 import 'channel_metadata_view.dart';
 import 'library_widgets.dart';
-import 'local_media.dart';
 import 'discovery_widgets.dart';
 import 'app_navigation.dart';
 import 'app_motion.dart';
@@ -19,12 +18,12 @@ import 'app_theme.dart';
 import 'player.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
+import 'telegram_downloads.dart';
 import 'video_playback.dart';
 import 'video_anime.dart';
 import 'video_channel_editions.dart';
 import 'video_episode_title.dart';
 import 'video_playback_data.dart';
-import 'video_files.dart';
 import 'video_library.dart';
 
 part 'video_home.dart';
@@ -40,8 +39,6 @@ class TelegramVideoView extends StatefulWidget {
     this.syncRevision = 0,
     this.onSettings,
     this.onConnect,
-    this.incoming,
-    this.onIncomingConsumed,
   });
 
   final TelegramService telegram;
@@ -49,8 +46,6 @@ class TelegramVideoView extends StatefulWidget {
   final int syncRevision;
   final PlayerController music;
   final VoidCallback? onMusic, onSettings, onConnect;
-  final List<VideoSource>? incoming;
-  final ValueChanged<List<VideoSource>>? onIncomingConsumed;
 
   @override
   State<TelegramVideoView> createState() => _TelegramVideoViewState();
@@ -176,9 +171,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   Future<bool>? _browseFolderLoad;
   int _tab = 0;
   int _libraryCollection = 0;
-  static final _collections = [
-    (LocalMediaView.videos.label, Icons.video_library_rounded),
-    (LocalMediaView.history.label, Icons.history_rounded),
+  static const _collections = [
+    ('Library', Icons.video_library_rounded),
+    ('History', Icons.history_rounded),
   ];
   bool _openingPlayer = false, _videoMinimized = false;
   List<VideoSource>? _playbackSources;
@@ -226,13 +221,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     _postSubscription = _telegram.videoPosts.listen(_onVideoPost);
     _restoreLibraryChannel();
     if (_ready) unawaited(_refreshChannels());
-    _acceptIncoming();
   }
 
   @override
   void didUpdateWidget(covariant TelegramVideoView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(widget.incoming, oldWidget.incoming)) _acceptIncoming();
     if (widget.channelMetadata case final ChannelMetadataRepository repository
         when oldWidget.syncRevision != widget.syncRevision) {
       for (final channel in _videoMetadata.keys.toList()) {
@@ -264,16 +257,6 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         );
       }
     }
-  }
-
-  void _acceptIncoming() {
-    final sources = widget.incoming;
-    if (sources == null || sources.isEmpty) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || !identical(widget.incoming, sources)) return;
-      widget.onIncomingConsumed?.call(sources);
-      await _launchPlayer(sources, 0);
-    });
   }
 
   void _restoreLibraryChannel() {
@@ -731,30 +714,24 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     final data = settings.videoPlayback;
     if (data.durationOf(source) > Duration.zero || !source.canPlay) return null;
     final reference = source.telegram;
-    if (reference != null && !_ready) return null;
-    final key = (source.id, reference?.fileId, reference?.size ?? 0);
+    if (reference == null || !_ready) return null;
+    final key = (source.id, reference.fileId, reference.size);
     if (_durationLookups[key] case final pending?) return pending;
     final generation = _durationSession;
     final slot = _nextDurationWorker++ % _durationWorkers.length;
     bool current() =>
         mounted &&
         identical(settings.videoPlayback, data) &&
-        (reference == null || _ready && generation == _durationSession);
+        _ready && generation == _durationSession;
     final work = _durationWorkers[slot].then<Duration?>((_) async {
       if (!current()) return null;
       try {
-        final Duration? runtime;
-        var resolved = source;
-        if (reference == null) {
-          runtime = await readLocalVideoDuration(source);
-        } else {
-          final video = reference.fileId != null
-              ? reference
-              : await _telegram.videoArtworkTrack(reference);
-          if (video == null || !current()) return null;
-          resolved = VideoSource.telegram(video);
-          runtime = await _telegram.readVideoRuntime(video);
-        }
+        final video = reference.fileId != null
+            ? reference
+            : await _telegram.videoArtworkTrack(reference);
+        if (video == null || !current()) return null;
+        final resolved = VideoSource.telegram(video);
+        final runtime = await _telegram.readVideoRuntime(video);
         if (runtime == null || !current()) return null;
         if (data.rememberDuration(resolved, runtime)) {
           if (_library?.sortOrder == LibrarySort.duration &&
@@ -852,12 +829,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   );
 
   bool _available(VideoSource source) =>
-      source.telegram == null ||
-      _ready ||
-      _telegram.offline.contains(source.telegram!.id, video: true);
+      source.canPlay &&
+      (_ready || _telegram.offline.contains(source.telegram!.id, video: true));
 
   Future<void> _play(Track video, {List<Track>? editionVideos}) async {
-    if (!_ready) return;
+    if (!_available(VideoSource.telegram(video))) return;
     final library = _library;
     final videos =
         editionVideos ??
