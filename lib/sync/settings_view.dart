@@ -556,28 +556,12 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            TextButton.icon(
-              onPressed: disabled ? null : () => _run(sync.syncTelegramAccount),
-              icon: const Icon(Icons.sync_rounded),
-              label: const Text('Check Telegram sync'),
-            ),
-            if (sync.linkedTelegram == null && sync.telegram?.ready == true)
-              TextButton(
-                onPressed: disabled
-                    ? null
-                    : () => _run(() => sync.setTelegramIncluded(true)),
-                child: const Text('Link this Telegram account'),
-              ),
-          ],
-        ),
-        if (sync.telegramIncluded)
-          const Text(
-            'Keep Auralis open on a device already connected to Telegram, or use phone sign-in.',
+        if (sync.linkedTelegram == null && sync.telegram?.ready == true)
+          TextButton(
+            onPressed: disabled
+                ? null
+                : () => _run(() => sync.setTelegramIncluded(true)),
+            child: const Text('Link this Telegram account'),
           ),
       ]),
     ],
@@ -778,72 +762,12 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
       Text('${sync.pendingChanges} pending changes'),
       const SizedBox(height: 8),
       Text(
-        'Music and video activity, playlists, channels, preferences and linked credentials.',
+        'Music and video activity, playlists, channels, lyrics, preferences and linked credentials.',
         style: theme.textTheme.bodySmall?.copyWith(
           color: colors.onSurfaceVariant,
         ),
       ),
     ]);
-  }
-
-  Future<void> _credentialLink({bool join = false}) async {
-    final input = TextEditingController();
-    try {
-      String? code;
-      if (join) {
-        code = await showAuralisDialog<String>(
-          context: context,
-          builder: (dialog) => AlertDialog(
-            title: const Text('Enter credential sync code'),
-            content: TextField(
-              controller: input,
-              autocorrect: false,
-              enableSuggestions: false,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Sync code'),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialog),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialog, input.text),
-                child: const Text('Link device'),
-              ),
-            ],
-          ),
-        );
-        if (code == null) return;
-      }
-      final pairing = await sync.linkCredentials(code: code);
-      if (!mounted || join) return;
-      await showAuralisDialog<void>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: const Text('Credential sync code'),
-          content: const Text(
-            'Keep this code in a password manager. On another device signed in to this account, enter it to sync DeepL keys.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Close'),
-            ),
-            FilledButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: pairing));
-                if (dialog.mounted) Navigator.pop(dialog);
-              },
-              icon: const Icon(Icons.copy_rounded),
-              label: const Text('Copy code'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      input.dispose();
-    }
   }
 
   String _deviceActivity(int seconds) {
@@ -908,32 +832,13 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     ),
   ]);
 
-  Widget _encryptedCard(bool disabled) => _card([
-    _sectionTitle(Icons.lock_outline_rounded, 'Encrypted DeepL keys'),
+  Widget _encryptedCard() => _card([
+    _sectionTitle(Icons.lock_outline_rounded, 'DeepL key sync'),
     const SizedBox(height: 8),
     Text(
-      sync.credentialCode == null
-          ? 'Create a sync code on the first device, then enter it on your other devices.'
-          : 'This device is linked for encrypted DeepL key sync.',
-    ),
-    const SizedBox(height: 6),
-    Wrap(
-      spacing: 8,
-      children: [
-        OutlinedButton(
-          onPressed: disabled ? null : () => _run(_credentialLink),
-          child: Text(
-            sync.credentialCode == null ? 'Create code' : 'Copy sync code',
-          ),
-        ),
-        if (sync.credentialCode == null)
-          TextButton(
-            onPressed: disabled
-                ? null
-                : () => _run(() => _credentialLink(join: true)),
-            child: const Text('Enter sync code'),
-          ),
-      ],
+      sync.credentialSyncReady
+          ? 'DeepL keys and usage sync automatically with this Auralis account.'
+          : 'Auralis connects encrypted DeepL key sync in the background.',
     ),
   ]);
 
@@ -1086,7 +991,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
                 if (connected) ...[
                   _syncOverview(disabled, feedback),
                   _devicesCard(disabled),
-                  if (sync.deepL != null) _encryptedCard(disabled),
+                  if (sync.deepL != null) _encryptedCard(),
                   if (sync.telegramSyncAvailable) _telegramCard(disabled),
                 ] else ...[
                   worker,
