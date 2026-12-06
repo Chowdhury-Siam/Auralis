@@ -121,6 +121,16 @@ class TelegramService extends ChangeNotifier {
   String state = 'disconnected';
   String? error;
   String? authenticationPhoneNumber;
+  String? _authenticationQrLink;
+  String? get authenticationQrLink => _authenticationQrLink;
+  bool get waitingForQrLogin =>
+      state == 'authorizationStateWaitOtherDeviceConfirmation';
+  bool get canRequestQrLogin =>
+      state == 'authorizationStateWaitPhoneNumber' ||
+      state == 'authorizationStateWaitCode';
+  static final _qrLoginLink = RegExp(
+    r'^tg://login\?token=[A-Za-z0-9_-]{1,512}={0,2}$',
+  );
   bool busy = false;
   bool credentialRecoveryRequired = false;
   final Map<int, MusicChat> _channels = {};
@@ -1535,6 +1545,11 @@ class TelegramService extends ChangeNotifier {
   Future<void> _onAuthorization(Json auth) async {
     _authorizationRevision++;
     state = auth['@type'] as String;
+    final link = auth['link'];
+    _authenticationQrLink =
+        waitingForQrLogin && link is String && _qrLoginLink.hasMatch(link)
+        ? link
+        : null;
     switch (state) {
       case 'authorizationStateReady':
         _resumeSavedSession = true;
@@ -1559,7 +1574,8 @@ class TelegramService extends ChangeNotifier {
           /* Keep the last known number if Telegram omits it. */
         }
       }
-    } else if (state == 'authorizationStateReady' ||
+    } else if (waitingForQrLogin ||
+        state == 'authorizationStateReady' ||
         state == 'authorizationStateClosed') {
       authenticationPhoneNumber = null;
     }
@@ -1664,6 +1680,38 @@ class TelegramService extends ChangeNotifier {
 
   Future<List<PhoneCountry>> loginCountries() async =>
       PhoneCountry.fromResponse(await request({'@type': 'getCountries'}));
+
+  Future<void> requestQrLogin() => action(() async {
+    if (!canRequestQrLogin) {
+      throw StateError('Start Telegram sign-in before requesting a QR code.');
+    }
+    await transport.request({
+      '@type': 'requestQrCodeAuthentication',
+      'other_user_ids': <int>[],
+    });
+  });
+
+  Future<void> cancelQrLogin() => action(() async {
+    if (!waitingForQrLogin) return;
+    final client = transport;
+    final closed = Completer<void>();
+    final updates = client.updates.listen((update) {
+      if (update['@type'] == 'updateAuthorizationState' &&
+          update['authorization_state']?['@type'] ==
+              'authorizationStateClosed' &&
+          !closed.isCompleted) {
+        closed.complete();
+      }
+    });
+    try {
+      // TDLib requires a new client to switch an unconfirmed QR login back to phone sign-in.
+      await client.request({'@type': 'logOut'});
+      await closed.future.timeout(const Duration(seconds: 15));
+    } finally {
+      await updates.cancel();
+    }
+    if (identical(client, transport) && _clientClosed) await _connectClient();
+  });
 
   Future<void> _sendLoginPhoneNumber(String input) async {
     final number = internationalLoginNumber(input),
@@ -2205,6 +2253,7 @@ class TelegramService extends ChangeNotifier {
     _authorizationRevision++;
     state = 'disconnected';
     authenticationPhoneNumber = null;
+    _authenticationQrLink = null;
     _clearChatFolders();
     _clearChannelMediaCounts();
     clearImageCache();
