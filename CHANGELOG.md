@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.382
+
+- Set up a self-hosted Cloudflare Worker and Turso database from Account & sync.
+- Check Worker readiness and create the first owner account. Library sync is still in development.
+
 ## 0.1.381
 
 - Account & sync now shows an upcoming feature page.
