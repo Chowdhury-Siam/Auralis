@@ -37,6 +37,7 @@ Future<void> showReleaseChanges(
 }) => showAuralisDialog<void>(
   context: context,
   builder: (c) => AuralisDialog(
+    icon: Icons.auto_awesome_rounded,
     title: Text('What’s new in $version'),
     content: switch (notes) {
       final Future<String?> pending => FutureBuilder<String?>(
