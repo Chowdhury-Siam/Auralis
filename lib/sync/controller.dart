@@ -139,6 +139,9 @@ class SyncController extends ChangeNotifier {
   bool accountBusy = false, workerUpdating = false;
   String? workerUpdateProgress;
   String? deploymentError, workerUpdateError;
+  String? _verifiedWorkerEndpoint;
+  bool get bundledWorkerVerified =>
+      _verifiedWorkerEndpoint != null && _verifiedWorkerEndpoint == _url;
   String? _telegramOwner,
       _telegramCode,
       _telegramRequestId,
@@ -217,7 +220,7 @@ class SyncController extends ChangeNotifier {
         accountBusy = true;
         _changed();
         try {
-          await _recoverOwnerDeployment();
+          await _recoverOwnerDeployment(onlyIfMissing: true);
         } finally {
           accountBusy = false;
           _changed();
@@ -270,6 +273,7 @@ class SyncController extends ChangeNotifier {
     credentialError = null;
     credentialWorkerUpdateNeeded = false;
     _credentialRetryAfter = null;
+    _verifiedWorkerEndpoint = null;
     _url = endpoint;
     _key = key;
     final scope = sha256
