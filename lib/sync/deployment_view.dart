@@ -147,13 +147,27 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
     });
     try {
       config.validate();
+      final sync = widget.sync;
+      final saved = await sync.deploymentProfile(sync.url);
+      final customEndpoint =
+          sync.connected &&
+              sync.syncEndpoint != sync.url &&
+              saved['url'] == sync.url &&
+              saved['worker'] == config.worker &&
+              saved['account'] == config.account
+          ? sync.syncEndpoint
+          : null;
       await widget.sync.saveDeploymentProfile({
         ...config.toJson(),
         'version': _savedVersion,
       });
-      final url = await _deployment.deploy(config, (s) {
-            if (mounted) setState(() => _status = s);
-          }),
+      final url = await _deployment.deploy(
+            config,
+            (s) {
+              if (mounted) setState(() => _status = s);
+            },
+            serviceEndpoint: customEndpoint,
+          ),
           profile = {
             ...config.toJson(),
             'url': url,
