@@ -64,6 +64,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Check and bundle the Sync Worker
+        working-directory: cloud/worker
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run bundle:app
       - name: Check release notes and workflow policy
         run: |
           python tool/release-notes.py
