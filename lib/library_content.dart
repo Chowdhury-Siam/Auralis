@@ -117,12 +117,33 @@ class PortableContent {
         ? gzip.encode(data)
         : await _compress(data);
     if (scope != settings.syncState['scope']) return;
+    if (_stage(id, encoded)) await settings.save();
+  }
+
+  Uint8List? readSmall(String id) {
+    final header = settings.portableMedia['content']?[id];
+    if (header is! Map || header['parts'] != 1 || header['digest'] is! String) return null;
+    final digest = header['digest'] as String;
+    final part = settings.portableMedia['contentPart']?['$digest:0'];
+    if (part is! String || part.length > _partSize) return null;
+    final data = _decode([part], digest);
+    return data != null && data.length <= 6000 ? data : null;
+  }
+
+  void stageSmall(String id, List<int>? data) {
+    if (data != null && data.length > 6000) {
+      throw const FormatException('Portable settings record is too large.');
+    }
+    _stage(id, data == null ? null : gzip.encode(data));
+  }
+
+  bool _stage(String id, List<int>? encoded) {
     final headers = settings.portableMedia.putIfAbsent('content', () => {});
     final chunks = settings.portableMedia.putIfAbsent('contentPart', () => {});
     final previous = headers[id];
     final digest = encoded == null ? null : sha256.convert(encoded).toString();
-    if (previous is Map && previous['digest'] == digest) return;
-    if (encoded == null && previous == null) return;
+    if (previous is Map && previous['digest'] == digest) return false;
+    if (encoded == null && previous == null) return false;
     final base64 = encoded == null ? '' : base64Encode(encoded);
     final count = (base64.length / _partSize).ceil();
     for (var index = 0; index < count; index++) {
@@ -137,7 +158,7 @@ class PortableContent {
     } else {
       headers[id] = {'digest': digest, 'parts': count};
     }
-    await settings.save();
+    return true;
   }
 
   static Future<List<int>> _compress(List<int> data) =>
