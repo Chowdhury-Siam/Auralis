@@ -707,6 +707,7 @@ class _TitleSearchState extends State<_TitleSearch> {
     showAuralisDialog<void>(
       context: context,
       builder: (dialog) => AuralisDialog(
+        icon: Icons.link_rounded,
         title: Text('Source: ${title.provider}'),
         content: SelectableText(
           [
