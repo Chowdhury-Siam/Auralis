@@ -63,7 +63,6 @@ extension _DiscoveryPages on _PlayerShellState {
         final desktop =
             box.maxWidth >= 900 &&
             MediaQuery.textScalerOf(context).scale(16) <= 24;
-        final resume = _homeResumeAction(compact: !desktop);
         final mixCard = _homeMix(
           daily,
           familiar: familiar.isNotEmpty,
@@ -81,15 +80,9 @@ extension _DiscoveryPages on _PlayerShellState {
           key: const PageStorageKey('home-scroll'),
           padding: EdgeInsets.only(bottom: _dockPadding),
           children: [
-            if (!desktop) ...[
-              _homeHeading(desktop: false, resume: resume),
-              const SizedBox(height: 10),
-            ],
-            _homeHero(
-              daily,
-              desktop: desktop,
-              resumeAction: desktop ? resume : null,
-            ),
+            if (!desktop) ...[const HomeWordmark(), const SizedBox(height: 10)],
+            _homeHero(daily, desktop: desktop),
+            _homePlaybackActions(),
             TelegramDownloads(
               downloads: telegram.offline,
               video: false,
@@ -117,69 +110,128 @@ extension _DiscoveryPages on _PlayerShellState {
     );
   }
 
-  Widget _homeHeading({required bool desktop, Widget? resume}) => Row(
-    spacing: 6,
-    children: [
-      const Expanded(child: HomeWordmark()),
+  Widget _homePlaybackActions() {
+    final track = player.queuedResumeTrack;
+    final actions = [
+      if (track != null &&
+          (telegram.ready || telegram.offline.contains(track.id, video: false)))
+        _homePlaybackCard(
+          icon: Icons.play_circle_outline_rounded,
+          title: 'Resume',
+          detail: track.title,
+          tooltip: 'Resume ${track.title}',
+          onTap: () => unawaited(player.setPlayback(true)),
+        ),
       if (widget.rooms case final rooms?)
         ListenableBuilder(
           listenable: rooms,
-          builder: (context, _) {
-            final icon = Icon(
-              rooms.active ? Icons.spatial_audio_rounded : Icons.groups_rounded,
-            );
-            final tooltip = rooms.active
+          builder: (context, _) => _homePlaybackCard(
+            icon: rooms.active
+                ? Icons.spatial_audio_rounded
+                : Icons.groups_rounded,
+            title: 'Listen Together',
+            detail: rooms.active ? 'Room active' : 'Host or join a room',
+            tooltip: rooms.active
                 ? 'Open your Listen Together room'
-                : 'Listen Together';
-            return desktop
-                ? Tooltip(
-                    message: tooltip,
-                    child: FilledButton.tonalIcon(
-                      onPressed: _listenTogether,
-                      icon: icon,
-                      label: const Text('Listen Together'),
-                    ),
-                  )
-                : IconButton.filledTonal(
-                    tooltip: tooltip,
-                    onPressed: _listenTogether,
-                    icon: icon,
-                  );
-          },
+                : 'Listen Together',
+            onTap: _listenTogether,
+          ),
         ),
-      ?resume,
-    ],
-  );
-
-  Widget? _homeResumeAction({required bool compact}) {
-    final track = player.queuedResumeTrack;
-    if (track == null ||
-        (!telegram.ready && !telegram.offline.contains(track.id, video: false))) {
-      return null;
-    }
-    const icon = Icon(Icons.play_circle_outline_rounded);
-    final label = 'Resume ${track.title}';
-    void resume() => unawaited(player.setPlayback(true));
-    return compact
-        ? IconButton.filledTonal(tooltip: label, onPressed: resume, icon: icon)
-        : Tooltip(
-            message: label,
-            child: FilledButton.tonalIcon(
-              onPressed: resume,
-              icon: icon,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-              ),
-              label: const Text('Resume'),
-            ),
-          );
+    ];
+    if (actions.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+              if (actions.length == 2 && box.maxWidth >= 336 * scale) {
+                return IntrinsicHeight(
+                  child: Row(
+                    spacing: 8,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final action in actions) Expanded(child: action),
+                    ],
+                  ),
+                );
+              }
+              return Column(
+                spacing: 8,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: actions,
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
-  Widget _homeHero(
-    List<Track> daily, {
-    required bool desktop,
-    required Widget? resumeAction,
+  Widget _homePlaybackCard({
+    required IconData icon,
+    required String title,
+    required String detail,
+    required String tooltip,
+    required VoidCallback onTap,
   }) {
+    final text = Theme.of(context).textTheme;
+    return Tooltip(
+      message: tooltip,
+      excludeFromSemantics: true,
+      child: DiscoveryCard(
+        padding: EdgeInsets.zero,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 60),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Icon(icon, color: _colors.primary),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            title,
+                            style: text.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            detail,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.bodySmall?.copyWith(
+                              color: _colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _homeHero(List<Track> daily, {required bool desktop}) {
     final settings = player.settings;
     final hasMusic = daily.isNotEmpty;
     final prompt = telegram.reconnecting
@@ -232,7 +284,6 @@ extension _DiscoveryPages on _PlayerShellState {
           );
     return DiscoveryHero(
       desktop: desktop,
-      desktopHeading: desktop ? _homeHeading(desktop: true) : null,
       tracks: daily.take(4).toList(),
       artwork: (track, decodeWidth) => Artwork(
         seed: track.title,
@@ -241,17 +292,7 @@ extension _DiscoveryPages on _PlayerShellState {
         decodeWidth: decodeWidth,
       ),
       description: hasMusic ? 'A daily mix from your music library.' : prompt,
-      action: desktop && resumeAction != null
-          ? Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                action,
-                resumeAction,
-              ],
-            )
-          : action,
+      action: action,
     );
   }
 
