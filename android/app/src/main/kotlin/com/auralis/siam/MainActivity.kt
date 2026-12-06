@@ -74,32 +74,6 @@ class MainActivity : AudioServiceActivity() {
                         } catch (_: Exception) { pending = null; result.error("picker", "No document picker is available.", null) }
                     }
                 }
-                "portableMediaFingerprint" -> work(result, "media_identity") {
-                    val uri = Uri.parse(call.arguments as String)
-                    require(uri.scheme == "content")
-                    val descriptor = contentResolver.openFileDescriptor(uri, "r")
-                        ?: throw java.io.IOException("Media provider is unavailable")
-                    android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                        val channel = input.channel
-                        val length = channel.size()
-                        if (length <= 0) null else {
-                            val size = minOf(length, 16384L).toInt()
-                            val digest = java.security.MessageDigest.getInstance("SHA-256")
-                            digest.update("auralis-media-v1:$length:".toByteArray(Charsets.UTF_8))
-                            val buffer = java.nio.ByteBuffer.allocate(size)
-                            for (position in listOf(0L, (length - size) / 2, length - size)) {
-                                channel.position(position)
-                                buffer.clear()
-                                while (buffer.hasRemaining()) {
-                                    if (channel.read(buffer) <= 0)
-                                        throw java.io.IOException("Could not read media identity")
-                                }
-                                digest.update(buffer.array())
-                            }
-                            digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                        }
-                    }
-                }
                 "readDocument" -> work(result, "document_read") {
                     val uri = Uri.parse(call.argument<String>("uri"))
                     require(uri == selectedRead) { "Choose the file first" }
