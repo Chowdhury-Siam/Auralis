@@ -2,21 +2,30 @@ package com.auralis.siam
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.ScanOptions
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
+    private companion object {
+        const val ROOM_QR_REQUEST = 4103
+    }
+
     private val io = Executors.newSingleThreadExecutor()
     private val vault = VaultCipher()
     private val deepLVault = VaultCipher("auralis.deepl.v1")
+    private val roomBotVault = VaultCipher("auralis.room.bot.v1")
     private val updates by lazy { AndroidUpdateInstaller(this, io) }
     private val setup by lazy { DeviceSetup(this) }
     private var pending: MethodChannel.Result? = null
+    private var pendingRoomQr: MethodChannel.Result? = null
     private var videoWindow: VideoWindow? = null
     private var musicVisualizer: MusicVisualizer? = null
     private var selectedRead: Uri? = null
@@ -36,6 +45,7 @@ class MainActivity : AudioServiceActivity() {
                 }
                 "setupNotifications" -> setup.notifications(result)
                 "setupBattery" -> setup.battery(result)
+                "scanRoomQr" -> scanRoomQr(result)
                 "openExternalUrl" -> {
                     try {
                         val uri = android.net.Uri.parse(call.arguments as String)
@@ -51,9 +61,15 @@ class MainActivity : AudioServiceActivity() {
                 "installUpdate" -> updates.install(call, result)
                 "resetCredentialKey" -> work(result) { vault.reset(); null }
                 "resetDeepLCredentialKey" -> work(result) { deepLVault.reset(); null }
-                "encrypt", "decrypt", "encryptDeepL", "decryptDeepL" -> work(result) {
+                "resetRoomBotCredentialKey" -> work(result) { roomBotVault.reset(); null }
+                "encrypt", "decrypt", "encryptDeepL", "decryptDeepL",
+                "encryptRoomBot", "decryptRoomBot" -> work(result) {
                     val bytes = call.arguments as ByteArray
-                    val cipher = if (call.method.endsWith("DeepL")) deepLVault else vault
+                    val cipher = when {
+                        call.method.endsWith("DeepL") -> deepLVault
+                        call.method.endsWith("RoomBot") -> roomBotVault
+                        else -> vault
+                    }
                     try {
                         if (call.method.startsWith("encrypt")) cipher.encrypt(bytes) else cipher.decrypt(bytes)
                     } finally {
@@ -122,6 +138,29 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun scanRoomQr(result: MethodChannel.Result) {
+        if (pendingRoomQr != null) {
+            result.error("qr_busy", "The QR scanner is already open.", null)
+            return
+        }
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            result.error("qr_camera", "No camera is available. Open a QR image instead.", null)
+            return
+        }
+        val options = ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt("Point the camera at the Listen Together invitation.")
+            .setBeepEnabled(false)
+            .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
+        try {
+            pendingRoomQr = result
+            startActivityForResult(options.createScanIntent(this), ROOM_QR_REQUEST)
+        } catch (_: Exception) {
+            pendingRoomQr = null
+            result.error("qr_camera", "Could not open the camera. Open a QR image instead.", null)
+        }
+    }
+
     private fun work(result: MethodChannel.Result, operation: String = "storage", action: () -> Any?) {
         io.execute {
             try { val value = action(); runOnUiThread { result.success(value) } }
@@ -149,6 +188,16 @@ class MainActivity : AudioServiceActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (updates.onActivityResult(requestCode)) return
+        if (requestCode == ROOM_QR_REQUEST) {
+            val result = pendingRoomQr
+            pendingRoomQr = null
+            if (data?.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true) {
+                result?.error("qr_permission", "Allow camera access for Auralis to scan a QR code.", null)
+            } else {
+                result?.success(if (resultCode == Activity.RESULT_OK) data?.getStringExtra(Intents.Scan.RESULT) else null)
+            }
+            return
+        }
         if (requestCode != 4101 && requestCode != 4102) return
         val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
         if (requestCode == 4101) selectedWrite = uri else selectedRead = uri
@@ -179,6 +228,8 @@ class MainActivity : AudioServiceActivity() {
         videoWindow = null
         pending?.success(null)
         pending = null
+        pendingRoomQr?.success(null)
+        pendingRoomQr = null
         updates.close()
         setup.close()
         io.shutdown()
