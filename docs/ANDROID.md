@@ -241,7 +241,7 @@ The bottom player is an inset card with 28-pixel corners, seeking and previous/p
 
 ## 0.1.64 multi-device sync and release automation
 
-Settings now supports the separate private Auralis sync service on Android and Windows, with atomic offline operations, deterministic conflict handling, live notifications and polling recovery. Telegram credentials, music, playback and volume remain local. Follow [SYNC.md](SYNC.md) to deploy and pair your devices.
+Settings now supports the separate private Auralis sync service on Android and Windows, with atomic offline operations, deterministic conflict handling, live notifications and polling recovery. Telegram credentials, music, playback and volume remain local.
 
 Android and Windows builds now hand their tested artifacts to the separate **Publish Auralis release** workflow, which waits for both platforms at the same main commit. Cleanup preserves artifacts until a publication receipt exists; failures are eligible after ten minutes. Notes from CHANGELOG.md appear in both the app and GitHub Release. Current instructions are in [RELEASE_PIPELINE.md](RELEASE_PIPELINE.md), superseding earlier same-workflow publish examples. Source version is 0.1.64+65.
 
@@ -259,7 +259,7 @@ Both Android and Windows builds now require the maintainer's `TELEGRAM_API_ID` a
 
 ## 0.1.68 in-app Cloudflare + Turso deployment
 
-Settings → Multi-device sync now includes Set up / redeploy cloud sync on Android and Windows. Enter the Cloudflare account/token, a dedicated Turso database URL/write token and a private sync key. The app prepares the schema, deploys its bundled service, verifies the database and connects. The existing system Keystore protects a separate deployment vault. See [SYNC.md](SYNC.md) for setup, pairing and old-service handling. Shared app version is 0.1.68+69.
+Settings → Multi-device sync now includes Set up / redeploy cloud sync on Android and Windows. Enter the Cloudflare account/token, a dedicated Turso database URL/write token and a private sync key. The app prepares the schema, deploys its bundled service, verifies the database and connects. The existing system Keystore protects a separate deployment vault. Shared app version is 0.1.68+69.
 
 ## 0.1.69 phone sign-in improvements
 
