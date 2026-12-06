@@ -26,6 +26,7 @@ import 'translation_usage.dart';
 import 'frame_profile.dart';
 import 'player.dart';
 import 'storage.dart';
+import 'sync/online_sync.dart';
 import 'android_storage.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
@@ -134,6 +135,21 @@ Future<void> main() async {
       Directory(p.join(root.path, 'channel-metadata')),
       portable: PortableContent(settings),
     );
+    double syncedVolume = settings.volume;
+    final onlineSync = OnlineSync(
+      settings,
+      Platform.isAndroid
+          ? AndroidSecretVault(File(p.join(root.path, 'online-sync.aesgcm')))
+          : SecretVault(File(p.join(root.path, 'online-sync.dpapi'))),
+      deepL: deepL,
+      onApplied: () {
+        player.refreshSettings();
+        if (syncedVolume != settings.volume) {
+          syncedVolume = settings.volume;
+          unawaited(player.setVolume(settings.volume, persist: false).catchError((Object _) {}));
+        }
+      },
+    );
     AppUpdater? updater;
     Future<void>? shutdownFuture;
     Future<void> shutdown() => shutdownFuture ??= () async {
@@ -141,6 +157,7 @@ Future<void> main() async {
 
       try {
         await player.flushListeningStats();
+        onlineSync.dispose();
         deepL.dispose();
         translationUsage.dispose();
         await handler?.close();
@@ -187,6 +204,7 @@ Future<void> main() async {
           unawaited(telegram.onAppResumed());
         }
         updater?.checkOnResume();
+        if (shutdownFuture == null) unawaited(onlineSync.sync());
       },
       onHide: Platform.isAndroid ? telegram.onAppBackgrounded : null,
       onDetach: Platform.isAndroid ? telegram.onAppBackgrounded : null,
@@ -201,6 +219,7 @@ Future<void> main() async {
         player: player,
         telegram: telegram,
         deepL: deepL,
+        onlineSync: onlineSync,
         translationUsage: translationUsage,
         channelMetadata: channelMetadata,
         startupWarning: warning,
@@ -217,6 +236,7 @@ Future<void> main() async {
       unawaited(telegram.onAppResumed());
     }
     updater?.start();
+    unawaited(onlineSync.restore());
     if (telegram.hasApplicationCredentials || await vault.file.exists()) {
       unawaited(telegram.start());
     }
