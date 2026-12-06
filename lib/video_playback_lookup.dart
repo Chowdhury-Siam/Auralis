@@ -64,6 +64,7 @@ extension _VideoPlaybackLookup on _VideoPlaybackState {
       String? error;
       return StatefulBuilder(
         builder: (context, update) => AuralisDialog(
+          icon: Icons.search_rounded,
           title: Text(title),
           content: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
