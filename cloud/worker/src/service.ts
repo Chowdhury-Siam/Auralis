@@ -44,7 +44,7 @@ export async function handle(
       return json({
         service: 'auralis-sync', workerVersion: env.AURALIS_WORKER_VERSION,
         registrationMode: 'first-user', mergeProtocol: 1, configured, databaseReachable,
-        realtimeSyncAvailable, listenTogetherProtocol: realtimeSyncAvailable ? 1 : 0, ...probe, ok,
+        realtimeSyncAvailable, listenTogetherProtocol: realtimeSyncAvailable ? 2 : 0, ...probe, ok,
       }, ok ? 200 : 503);
     }
     if (route === 'POST /v1/sync/replace') throw new ApiError(410, 'REPLACE_DISABLED');
