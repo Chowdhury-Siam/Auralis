@@ -305,7 +305,7 @@ void main() {
       );
       expect(
         tester.widget<Material>(material).shape,
-        theme.popupMenuTheme.shape,
+        theme.dialogTheme.shape,
       );
 
       final done = find.widgetWithText(FilledButton, 'Done');
