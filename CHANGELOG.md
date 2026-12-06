@@ -1,5 +1,11 @@
 # Auralis changes
 
+## 0.1.379
+
+- Update the linked Worker through Cloudflare when its public URL is unavailable.
+- Preserve the Worker’s database, account storage and secrets during automatic updates.
+- Show deployment errors and let owners retry automatic updates from Deploy Database.
+
 ## 0.1.378
 
 - Keep video resume bytes when the cache is still writing the video header.
