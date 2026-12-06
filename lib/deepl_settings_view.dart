@@ -70,6 +70,7 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
             canPop: !saving,
             child: AuralisDialog(
               title: const Text('Add DeepL API Free key'),
+              icon: Icons.vpn_key_rounded,
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -82,6 +83,7 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
                     decoration: const InputDecoration(
                       labelText: 'Account label',
                       hintText: 'For example, Personal',
+                      prefixIcon: Icon(Icons.badge_outlined, size: 19),
                     ),
                     onChanged: (value) => label = value,
                   ),
@@ -93,8 +95,15 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
                     autocorrect: false,
                     enableSuggestions: false,
                     textInputAction: TextInputAction.done,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'API Free key',
+                      prefixIcon: const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 19,
+                      ),
+                      error: error == null
+                          ? null
+                          : Semantics(liveRegion: true, child: Text(error!)),
                     ),
                     onChanged: (value) => key = value,
                     onSubmitted: (_) => unawaited(add()),
@@ -103,15 +112,6 @@ class _DeepLSettingsViewState extends State<DeepLSettingsView> {
                     const SizedBox(height: 12),
                     const LinearProgressIndicator(
                       semanticsLabel: 'Verifying the DeepL key',
-                    ),
-                  ],
-                  if (error != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
                     ),
                   ],
                 ],
