@@ -18,6 +18,9 @@ import 'package:path_provider/path_provider.dart';
 import 'models.dart';
 import 'artist_merges.dart';
 import 'account_sync_page.dart';
+import 'rooms/listen_together.dart';
+import 'rooms/listen_together_view.dart';
+import 'rooms/room_protocol.dart';
 import 'sync/online_sync.dart';
 import 'channel_metadata.dart';
 import 'media_item_sheet.dart';
@@ -74,6 +77,7 @@ class AuralisApp extends StatefulWidget {
     required this.telegram,
     this.deepL,
     this.onlineSync,
+    this.rooms,
     this.translationUsage,
     this.startupWarning,
     this.channelMetadata,
@@ -87,6 +91,7 @@ class AuralisApp extends StatefulWidget {
   final TelegramService telegram;
   final DeepLApi? deepL;
   final OnlineSync? onlineSync;
+  final ListenTogether? rooms;
   final TranslationUsage? translationUsage;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
@@ -247,6 +252,9 @@ class _AuralisAppState extends State<AuralisApp> {
               setupMode: true,
             ),
             onFinished: () => setState(() => _settingUp = false),
+            listenTogether: widget.rooms == null ? null : (_) => ListenTogetherPage(
+              rooms: widget.rooms!, tracks: () => widget.player.queue, files: widget.dataFiles,
+            ),
           )
         : PlayerShell(
             startOnHome: true,
@@ -255,6 +263,7 @@ class _AuralisAppState extends State<AuralisApp> {
             telegram: widget.telegram,
             deepL: widget.deepL,
             onlineSync: widget.onlineSync,
+            rooms: widget.rooms,
             translationUsage: widget.translationUsage,
             startupWarning: widget.startupWarning,
             updater: widget.updater,
@@ -276,6 +285,7 @@ class PlayerShell extends StatefulWidget {
     required this.telegram,
     this.deepL,
     this.onlineSync,
+    this.rooms,
     this.translationUsage,
     this.startupWarning,
     this.channelMetadata,
@@ -290,6 +300,7 @@ class PlayerShell extends StatefulWidget {
   final TelegramService telegram;
   final DeepLApi? deepL;
   final OnlineSync? onlineSync;
+  final ListenTogether? rooms;
   final TranslationUsage? translationUsage;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
@@ -318,6 +329,45 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   void _openMusicChannels() => _navigate(_Page.browse);
+
+  Future<void> _listenTogether({Track? song}) async {
+    final rooms = widget.rooms;
+    if (rooms == null) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => ListenTogetherPage(
+        rooms: rooms,
+        tracks: () => [...library.tracks, ...player.queue],
+        files: widget.dataFiles,
+        initialSong: song,
+      ),
+    ));
+  }
+
+  void _handleRoomOrLocalTransport(String action) {
+    final rooms = widget.rooms;
+    if (rooms?.active == true && !rooms!.locallyPaused && rooms.current != null) {
+      if (action == 'toggle') {
+        final playing = rooms.snapshot?.playback.playing == true;
+        if (rooms.allows(playing ? RoomPermission.pause : RoomPermission.play)) {
+          unawaited(rooms.command(playing ? 'pause' : 'play'));
+        } else if (playing) {
+          rooms.pauseHere();
+        }
+      } else if (action == 'previous') {
+        if (rooms.allows(RoomPermission.seek)) unawaited(rooms.command('seek', position: 0));
+      } else if (rooms.allows(RoomPermission.skip)) {
+        unawaited(rooms.command('skip'));
+      }
+      return;
+    }
+    if (player.restoringData) return;
+    unawaited(switch (action) {
+      'toggle' => player.togglePlayback(),
+      'previous' => player.previous(),
+      _ => player.next(),
+    });
+  }
+
 
   void _selectArtist(String? artist) {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -1550,15 +1600,11 @@ class _PlayerShellState extends State<PlayerShell>
               const SingleActivator(LogicalKeyboardKey.keyF, control: true):
                   _focusDiscovery,
               const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () =>
-                  player.restoringData
-                  ? null
-                  : unawaited(player.togglePlayback()),
+                  _handleRoomOrLocalTransport('toggle'),
               const SingleActivator(LogicalKeyboardKey.mediaTrackNext): () =>
-                  unawaited(player.next()),
-              const SingleActivator(
-                LogicalKeyboardKey.mediaTrackPrevious,
-              ): () =>
-                  unawaited(player.previous()),
+                  _handleRoomOrLocalTransport('next'),
+              const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): () =>
+                  _handleRoomOrLocalTransport('previous'),
             },
             child: Focus(
               autofocus: true,
@@ -2086,6 +2132,8 @@ class _PlayerShellState extends State<PlayerShell>
             'Add to playlist',
             Icons.playlist_add_rounded,
           ),
+          if (widget.rooms?.allows(RoomPermission.queue) == true && track.fileId != null)
+            const MediaItemAction('room', 'Add to Listen Together', Icons.groups_rounded),
           ?offlineMediaAction(telegram, track, video: false),
           if (playlist != null)
             const MediaItemAction(
@@ -2115,6 +2163,8 @@ class _PlayerShellState extends State<PlayerShell>
             _notice('Playing next');
           case 'playlist':
             await _choosePlaylist(track);
+          case 'room':
+            await _listenTogether(song: track);
           case 'offline':
             await changeOfflineMedia(context, telegram, track, video: false);
           case 'remove':
@@ -4014,6 +4064,11 @@ class _PlayerShellState extends State<PlayerShell>
             : 'Listening time & play counts',
         onTap: _videoMode ? _openWatchingStats : () => _stats(),
       ),
+      if (widget.rooms != null)
+        SettingsActionTile(
+          icon: Icons.groups_rounded, title: 'Listen Together',
+          subtitle: 'Host or join a music room', onTap: _listenTogether,
+        ),
       const PreferenceSection(title: 'Backup'),
       SettingsActionTile(
         icon: Icons.backup_outlined,
