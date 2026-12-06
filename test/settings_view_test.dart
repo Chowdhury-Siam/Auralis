@@ -343,11 +343,10 @@ void main() {
         await tester.ensureVisible(account);
         await tester.tap(account);
         await tester.pumpAndSettle();
-        expect(find.text('Under construction'), findsOneWidget);
-        expect(find.text('Online sync is upcoming.'), findsOneWidget);
-        expect(find.byType(TextField), findsNothing);
-        expect(find.text('Sign in'), findsNothing);
-        expect(find.text('Deploy Database'), findsNothing);
+        expect(find.text('Online sync setup'), findsOneWidget);
+        expect(find.text('Worker URL'), findsOneWidget);
+        expect(find.text('Check Worker'), findsOneWidget);
+        expect(find.text('Deploy Database'), findsOneWidget);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Back to Settings'));
