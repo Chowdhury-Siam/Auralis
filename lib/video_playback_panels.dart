@@ -617,6 +617,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) => AuralisDialog(
+          icon: Icons.tune_rounded,
           title: Text(title),
           content: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1095,6 +1096,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
     final result = await showAuralisDialog<String>(
       context: context,
       builder: (dialog) => AuralisDialog(
+        icon: Icons.bookmark_outline_rounded,
         title: Text(existing == null ? 'Add bookmark' : 'Rename bookmark'),
         content: TextFormField(
           contextMenuBuilder: auralisTextContextMenu,
@@ -1252,6 +1254,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
   Future<void> _framePanel(BuildContext context) => showAuralisDialog<void>(
     context: context,
     builder: (dialog) => AuralisDialog(
+      icon: Icons.movie_filter_outlined,
       title: const Text('Frame navigation'),
       content: Wrap(
         spacing: 8,
