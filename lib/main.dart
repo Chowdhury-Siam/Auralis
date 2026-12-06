@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_popups.dart';
 import 'app.dart';
 import 'channel_metadata.dart';
+import 'library_content.dart';
 import 'app_theme.dart';
 import 'android_audio.dart';
 import 'android_updater.dart';
@@ -29,8 +30,6 @@ import 'android_storage.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
 import 'updater.dart';
-import 'sync/controller.dart';
-import 'sync/content.dart';
 import 'visualizer_licenses.dart';
 
 Future<void> main() async {
@@ -128,23 +127,6 @@ Future<void> main() async {
         session.becomingNoisyEventStream,
       );
     }
-    final syncVault = Platform.isAndroid
-        ? AndroidSecretVault(File(p.join(root.path, 'sync-credentials.aesgcm')))
-        : SecretVault(File(p.join(root.path, 'sync-credentials.dpapi')));
-    final sync = SyncController(
-      settings,
-      syncVault,
-      workerVersion: package.version,
-      telegram: telegram,
-      deepL: deepL,
-      onApplied: player.refreshSettings,
-      paused: () => player.restoringData,
-      deploymentVault: Platform.isAndroid
-          ? AndroidSecretVault(
-              File(p.join(root.path, 'sync-deployment.aesgcm')),
-            )
-          : SecretVault(File(p.join(root.path, 'sync-deployment.dpapi'))),
-    );
     telegram.isStreaming = player.proxy.isStreaming;
     telegram.isPreloading = player.proxy.isPreloading;
     telegram.hasActiveStream = () => player.proxy.hasActiveSource;
@@ -159,7 +141,6 @@ Future<void> main() async {
 
       try {
         await player.flushListeningStats();
-        await sync.close();
         deepL.dispose();
         translationUsage.dispose();
         await handler?.close();
@@ -206,14 +187,10 @@ Future<void> main() async {
           unawaited(telegram.onAppResumed());
         }
         updater?.checkOnResume();
-        sync.resume();
       },
       onHide: Platform.isAndroid ? telegram.onAppBackgrounded : null,
       onDetach: Platform.isAndroid ? telegram.onAppBackgrounded : null,
-      onPause: () => unawaited(() async {
-        await player.flushListeningStats();
-        await sync.flush();
-      }()),
+      onPause: () => unawaited(player.flushListeningStats()),
       onExitRequested: () async {
         await shutdown();
         return AppExitResponse.exit;
@@ -231,7 +208,6 @@ Future<void> main() async {
         dataFiles: Platform.isAndroid
             ? const AndroidDataFiles()
             : const DataFiles(),
-        sync: sync,
         installedVersion: package.version,
         showSetup: showSetup,
       ),
@@ -241,7 +217,6 @@ Future<void> main() async {
       unawaited(telegram.onAppResumed());
     }
     updater?.start();
-    unawaited(sync.start());
     if (telegram.hasApplicationCredentials || await vault.file.exists()) {
       unawaited(telegram.start());
     }
