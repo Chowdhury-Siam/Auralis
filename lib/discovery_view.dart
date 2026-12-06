@@ -99,6 +99,21 @@ extension _DiscoveryPages on _PlayerShellState {
               desktop: desktop,
               resumeAction: desktop ? resume : null,
             ),
+            if (widget.rooms case final rooms?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: ListenableBuilder(
+                  listenable: rooms,
+                  builder: (context, _) => PreferenceCard(child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: Icon(rooms.active ? Icons.spatial_audio_rounded : Icons.groups_rounded),
+                    title: const Text('Listen Together'),
+                    subtitle: Text(rooms.active ? (rooms.current?.title ?? 'Open your room') : 'Host or join a music room'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: _listenTogether,
+                  )),
+                ),
+              ),
             TelegramDownloads(
               downloads: telegram.offline,
               video: false,
