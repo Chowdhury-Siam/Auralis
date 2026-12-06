@@ -137,6 +137,8 @@ class AppSettings {
   final File file;
   // Retain the previous state for existing local storage scopes and upgrades.
   Map<String, dynamic> syncState = {};
+  void Function(Map<String, dynamic>)? captureSync;
+  void Function(String, String)? renameSyncPlaylist;
   final portableMedia = <String, Map<String, dynamic>>{};
   final localMediaLinks = <String, String>{};
 
@@ -264,10 +266,16 @@ class AppSettings {
     '_setupComplete': setupComplete,
   };
 
-  void applyJson(Map<String, dynamic> json) {
-    videoPlayback.applyTelegramActivity(json[TelegramVideoActivity.key]);
-    videoPlayback.applyWatchingStats(json[VideoWatchingStats.key]);
-    listening = ListeningStats.fromJson(json['listening']);
+  void applyJson(Map<String, dynamic> json, {Set<String>? syncFields}) {
+    bool apply(String field) =>
+        syncFields == null || syncFields.contains(field);
+    if (syncFields == null) {
+      videoPlayback.applyTelegramActivity(json[TelegramVideoActivity.key]);
+      videoPlayback.applyWatchingStats(json[VideoWatchingStats.key]);
+    }
+    if (apply('listening')) {
+      listening = ListeningStats.fromJson(json['listening']);
+    }
     // Retire the app-specific toggle, including settings restored from old backups.
     // The platform accessibility preference is still respected by the UI.
     reducedMotion = false;
@@ -323,42 +331,54 @@ class AppSettings {
       (value) => value.name == json['librarySort'],
       orElse: () => defaultLibrarySort,
     );
-    favoriteIds = _ids(json['favoriteIds'], 10000).toSet();
-    recentIds = _ids(json['recentIds'], 100);
+    if (apply('favoriteIds')) {
+      favoriteIds = _ids(
+        json['favoriteIds'],
+        json['favoriteIds'] is List ? (json['favoriteIds'] as List).length : 0,
+      ).toSet();
+    }
+    if (apply('recentIds')) recentIds = _ids(json['recentIds'], 100);
     repeatMode = PlaybackRepeat.values.firstWhere(
       (value) => value.name == json['repeatMode'],
       orElse: () => PlaybackRepeat.off,
     );
-    final previousPlaylists = playlists;
-    playlists = {};
-    final saved = json['playlists'];
-    if (saved is Map) {
-      final names = <String>{};
-      for (final entry in saved.entries.take(100)) {
-        final name = entry.key;
-        if (name is String &&
-            name.trim().isNotEmpty &&
-            name.length <= 60 &&
-            names.add(name.trim().toLowerCase())) {
-          final key = name.trim();
-          final ids = _ids(entry.value, 5000);
-          final previous = previousPlaylists[key];
-          // An unchanged sync snapshot must not invalidate a pending photo edit.
-          playlists[key] =
-              previous != null &&
-                  previous.length == ids.length &&
-                  Iterable<int>.generate(ids.length)
-                      .every((index) => previous[index] == ids[index])
-              ? previous
-              : ids;
+    if (apply('playlists')) {
+      final previousPlaylists = playlists;
+      playlists = {};
+      final saved = json['playlists'];
+      if (saved is Map) {
+        final names = <String>{};
+        for (final entry in saved.entries) {
+          final name = entry.key;
+          if (name is String &&
+              name.trim().isNotEmpty &&
+              name.length <= 60 &&
+              names.add(name.trim().toLowerCase())) {
+            final key = name.trim();
+            final ids = _ids(
+              entry.value,
+              entry.value is List ? (entry.value as List).length : 0,
+            );
+            final previous = previousPlaylists[key];
+            // An unchanged sync snapshot must not invalidate a pending photo edit.
+            playlists[key] =
+                previous != null &&
+                    previous.length == ids.length &&
+                    Iterable<int>.generate(ids.length)
+                        .every((index) => previous[index] == ids[index])
+                ? previous
+                : ids;
+          }
         }
       }
     }
-    selectedChannels = [
-      for (final entry in (json['selectedChannels'] as List? ?? []))
-        if (entry is Map && entry['id'] is int && entry['title'] is String)
-          MusicChat(entry['id'] as int, entry['title'] as String),
-    ];
+    if (apply('selectedChannels')) {
+      selectedChannels = [
+        for (final entry in (json['selectedChannels'] as List? ?? []))
+          if (entry is Map && entry['id'] is int && entry['title'] is String)
+            MusicChat(entry['id'] as int, entry['title'] as String),
+      ];
+    }
   }
 
   Map<String, dynamic> toJson() => {
@@ -409,8 +429,13 @@ class AppSettings {
     return next;
   }
 
-  Future<void> save() {
+  Future<void> save() => _save(captureChanges: true);
+
+  Future<void> saveSyncCommit() => _save(captureChanges: false);
+
+  Future<void> _save({required bool captureChanges}) {
     final snapshot = toJson();
+    if (captureChanges) captureSync?.call(snapshot);
     final payload = _diskJson(snapshot);
     // Sending an isolate message copies the snapshot before returning to the
     // caller. Large histories encode and hash away from Flutter's UI isolate.
@@ -420,6 +445,10 @@ class AppSettings {
             playlists.values.fold<int>(0, (n, ids) => n + ids.length) +
             (syncState['records'] is Map
                 ? (syncState['records'] as Map).length
+                : 0) +
+            ((syncState['mergeJournalV1'] as Map?)?['records'] is Map
+                ? (((syncState['mergeJournalV1'] as Map)['records']) as Map)
+                      .length
                 : 0) +
             videoPlayback.history.length +
             videoPlayback.positions.length >=
