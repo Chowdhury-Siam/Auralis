@@ -42,7 +42,7 @@ export async function handle(
       const ok = configured && databaseReachable && probe.schemaReady && realtimeSyncAvailable;
       return json({
         service: 'auralis-sync', workerVersion: env.AURALIS_WORKER_VERSION,
-        registrationMode: 'first-user', configured, databaseReachable,
+        registrationMode: 'first-user', mergeProtocol: 1, configured, databaseReachable,
         realtimeSyncAvailable, ...probe, ok,
       }, ok ? 200 : 503);
     }
