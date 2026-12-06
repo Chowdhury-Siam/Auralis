@@ -1,6 +1,6 @@
 {
   "name": "auralis-sync-worker",
-  "version": "0.1.382",
+  "version": "0.1.383",
   "description": "Self-hosted Auralis synchronization Worker",
   "scripts": {
     "test": "node scripts/run-tests.mjs",
