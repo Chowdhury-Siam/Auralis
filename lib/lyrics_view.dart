@@ -24,6 +24,8 @@ import 'now_playing_effects.dart';
 import 'music_visualizer.dart';
 import 'music_visualizer_data.dart';
 
+part 'lyrics_syllable_view.dart';
+
 class LyricsView extends StatefulWidget {
   const LyricsView({
     super.key,
@@ -102,6 +104,8 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
   String? _error;
   bool _importing = false, _savingSong = false;
   bool _loading = false, _synced = true, _looked = false;
+  Object? _timingRequest;
+  Lyrics? _manualSelection;
   int _generation = 0;
   MusicPanel _panel = MusicPanel.lyrics;
   bool _expandedVisualizer = false;
@@ -238,6 +242,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         _showTranslation = true;
       });
     }
+    _upgradeTiming();
     _translateAutomatically();
   }
 
@@ -249,6 +254,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         _translation == null &&
         !_translating &&
         !_loading &&
+        _timingRequest == null &&
         LyricsTranslator.supportsAutomatic(
           _lyrics!,
           direction: widget.player.settings.translationDirection,
@@ -270,6 +276,8 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
   void _reset() {
     _lastTranslationOptions = _translationOptions;
     _automaticTranslationAttempt = null;
+    _timingRequest = null;
+    _manualSelection = null;
     _generation++;
     _translation = null;
     _translating = false;
@@ -290,6 +298,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         ),
       );
     } else {
+      _upgradeTiming();
       _translateAutomatically();
     }
   }
@@ -298,7 +307,6 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     bool embedded = false,
     bool online = true,
     bool preferCache = false,
-    bool detailed = false,
   }) async {
     final track = _track;
     if (track == null || _loading) return;
@@ -329,15 +337,9 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         lyrics = null;
       }
       if (lyrics == null && online) {
-        lyrics = detailed
-            ? await widget.repository.findDetailedTiming(track)
-            : await widget.repository.find(track, refresh: !preferCache);
+        lyrics = await widget.repository.find(track, refresh: !preferCache);
       }
       if (!mounted || generation != _generation) return;
-      if (detailed && lyrics?.lines.any((line) => line.segments.isNotEmpty) != true) {
-        showAuralisNotice(context, 'Word timing is unavailable for this recording.');
-        if (_lyrics != null) return;
-      }
       final result = lyrics;
       setState(() {
         if (result != null) {
@@ -359,6 +361,63 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
           _loading = false;
           _restoreAddedTranslation();
         });
+        _upgradeTiming();
+        _translateAutomatically();
+      }
+    }
+  }
+
+  void _upgradeTiming() {
+    final track = _track;
+    if (track == null || !_looked || _error != null ||
+        !widget.player.settings.automaticLyrics || _translation != null) {
+      return;
+    }
+    final original = _lyrics;
+    if (original != null &&
+        (identical(original, _manualSelection) || !original.online ||
+         original.hasFineTiming || original.instrumental ||
+         original.embedded || original.imported || original.edited ||
+         widget.repository.addedTranslation(track, original) != null)) {
+      return;
+    }
+    unawaited(_findSyllableTiming(automatic: true));
+  }
+
+  Future<void> _findSyllableTiming({bool automatic = false}) async {
+    final track = _track;
+    if (track == null || _loading || _importing || _timingRequest != null) return;
+    final generation = _generation, original = _lyrics;
+    final repository = widget.repository;
+    final request = Object();
+    if (automatic) {
+      _timingRequest = request;
+    } else {
+      setState(() => _timingRequest = request);
+    }
+    try {
+      final result = await repository.findDetailedTiming(track, automatic: automatic);
+      if (!mounted || generation != _generation || !identical(original, _lyrics) ||
+          _importing || _addingTranslation ||
+          automatic && (_translation != null || _translating)) {
+        return;
+      }
+      if (result == null) {
+        if (!automatic) showAuralisNotice(context, 'Syllable timing is unavailable for this recording.');
+        return;
+      }
+      if (result.hasFineTiming) _useLyrics(track, result);
+    } catch (_) {
+      if (mounted && generation == _generation && !automatic) {
+        showAuralisNotice(context, 'Could not look up syllable timing.');
+      }
+    } finally {
+      if (mounted && identical(request, _timingRequest)) {
+        if (automatic) {
+          _timingRequest = null;
+        } else {
+          setState(() => _timingRequest = null);
+        }
         _translateAutomatically();
       }
     }
@@ -385,7 +444,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       if (mounted && generation == _generation) {
         showAuralisNotice(
           context,
-          'Could not import lyrics. Choose a UTF-8 or UTF-16 .lrc file up to 256 KiB with at most 2000 lines.',
+          'Could not import lyrics. Choose an LRC, TTML, or QRC file up to 256 KiB.',
         );
       }
     } finally {
@@ -408,7 +467,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  'Use plain text or LRC with [mm:ss.xx] timestamps. Kept only for this app session.',
+                  'Use plain text, LRC, TTML or QRC. Kept for this app session.',
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -454,7 +513,8 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     _useLyrics(track, lyrics);
   }
 
-  void _useLyrics(Track track, Lyrics lyrics) {
+  void _useLyrics(Track track, Lyrics lyrics, {bool manualSelection = false}) {
+    _manualSelection = manualSelection ? lyrics : null;
     _generation++;
     setState(() {
       _lyrics = lyrics;
@@ -626,7 +686,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         !identical(track, widget.player.current)) {
       return;
     }
-    _useLyrics(track, lyrics);
+    _useLyrics(track, lyrics, manualSelection: true);
   }
 
   Future<void> _translateInApp({bool automatic = false}) async {
@@ -1106,7 +1166,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       } else if (value == 'find-by') {
         unawaited(_searchOnline());
       } else if (value == 'find-timed') {
-        unawaited(_load(detailed: true));
+        unawaited(_findSyllableTiming());
       } else {
         unawaited(value == 'paste' ? _paste() : _load());
       }
@@ -1118,7 +1178,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         value: 'import',
         enabled: _track != null && !_importing,
         icon: Icons.file_open_rounded,
-        title: 'Import .lrc file',
+        title: 'Import timed lyrics',
         subtitle: 'Use a local synced-lyrics file.',
       ),
       if (widget.loadEmbedded != null)
@@ -1141,10 +1201,12 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       ),
       _menuAction(
         value: 'find-timed',
-        enabled: _track != null && !_loading,
+        enabled: _track != null && !_loading && _timingRequest == null,
         icon: Icons.graphic_eq_rounded,
-        title: 'Find word timing',
-        subtitle: 'Search for lyrics with word or syllable timing.',
+        title: 'Find syllable timing',
+        subtitle: _timingRequest == null
+            ? 'Look up word and syllable timing for this recording.'
+            : 'Checking for detailed timing…',
       ),
       _menuAction(
         value: 'paste',
@@ -1216,7 +1278,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
               TextButton.icon(
                 onPressed: _importing ? null : _import,
                 icon: const Icon(Icons.file_open_outlined, size: 18),
-                label: const Text('Import .lrc file'),
+                label: const Text('Import timed lyrics'),
               ),
               TextButton(
                 onPressed: _paste,
@@ -1806,28 +1868,9 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
     if (!current || line.segments.isEmpty) {
       return Text(line.text.isEmpty ? '♪' : line.text, textAlign: TextAlign.center);
     }
-    final position = widget.player.audio.position.inMilliseconds;
-    final spans = <TextSpan>[];
-    var offset = 0;
-    for (final part in line.segments) {
-      if (offset < part.from) {
-        spans.add(TextSpan(text: line.text.substring(offset, part.from)));
-      }
-      final begun = position >= part.start;
-      final singing = begun && (part.end == null || position < part.end!);
-      spans.add(TextSpan(
-        text: line.text.substring(part.from, part.to),
-        style: TextStyle(color: singing
-            ? _colors.primary
-            : begun ? _colors.onSurface : _colors.onSurfaceVariant),
-      ));
-      offset = part.to;
-    }
-    if (offset < line.text.length) {
-      spans.add(TextSpan(text: line.text.substring(offset)));
-    }
-    return Text.rich(TextSpan(children: spans), textAlign: TextAlign.center);
+    return _SyllableLyricsText(line: line, player: widget.player);
   }
+
   @override
   void dispose() {
     _lineMotion.dispose();
