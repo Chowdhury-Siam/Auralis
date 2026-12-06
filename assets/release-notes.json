@@ -1,6 +1,27 @@
 {
-  "current": "0.1.383",
+  "current": "0.1.386",
   "releases": [
+    {
+      "version": "0.1.386",
+      "changes": [
+        "Sync individual syllables and words to playback with progressive highlighting and accurate seeks.",
+        "Find detailed timing online or import TTML, QRC, and enhanced LRC. Preserve timing when saving lyrics or reopening cached songs."
+      ]
+    },
+    {
+      "version": "0.1.385",
+      "changes": [
+        "Host or join Listen Together rooms with synchronized playback, shared queues and guest invitations.",
+        "Share authorized Telegram music temporarily with room members and manage individual playback permissions.",
+        "Upgrade an existing Auralis Worker from Account & sync and enable automatic updates on the deployment device."
+      ]
+    },
+    {
+      "version": "0.1.384",
+      "changes": [
+        "Accept regional Turso database URLs during Worker deployment."
+      ]
+    },
     {
       "version": "0.1.383",
       "changes": [
