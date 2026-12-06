@@ -373,7 +373,7 @@ void main() {
           );
         }
 
-        await tester.tap(find.widgetWithText(TextButton, 'Undo'));
+        await tester.tap(find.text('Undo'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         for (var frame = 0; frame < 10 && player.loading; frame++) {
