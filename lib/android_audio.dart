@@ -9,12 +9,15 @@ import 'package:path/path.dart' as p;
 
 import 'models.dart';
 import 'player.dart';
+import 'rooms/listen_together.dart';
+import 'rooms/room_protocol.dart';
 import 'telegram/embedded_cover.dart';
 
 /// The existing controller remains the source of truth for UI and system controls.
 class AndroidAudioHandler extends BaseAudioHandler {
   AndroidAudioHandler(
     this.player, {
+    this.rooms,
     this.loadArtwork,
     this.artworkDirectory,
     this.artworkChanges,
@@ -22,9 +25,35 @@ class AndroidAudioHandler extends BaseAudioHandler {
     player.addListener(_syncPlayback);
     player.viewChanges.addListener(_sync);
     artworkChanges?.addListener(_sync);
+    rooms?.addListener(_roomChanged);
     _sync();
   }
   final PlayerController player;
+  final ListenTogether? rooms;
+  AudioBackend? _roomBackend;
+  bool _showingRoom = false;
+
+  ListenTogether? get _room {
+    final room = rooms;
+    return room != null &&
+            room.active &&
+            !room.locallyPaused &&
+            !player.audio.playing &&
+            !player.videoOwnsAudio
+        ? room
+        : null;
+  }
+
+  void _roomChanged() {
+    final next = rooms?.audio;
+    if (next != _roomBackend) {
+      _roomBackend?.removeListener(_syncPlayback);
+      _roomBackend = next;
+      next?.addListener(_syncPlayback);
+    }
+    _sync();
+  }
+
   final Future<Uint8List?>? Function(Track)? loadArtwork;
   final Directory? artworkDirectory;
   final Listenable? artworkChanges;
@@ -66,7 +95,8 @@ class AndroidAudioHandler extends BaseAudioHandler {
       (bytes) => bytes,
       onError: (Object _, StackTrace _) => null,
     );
-    bool active() => !_closed && generation == _artworkGeneration;
+    bool active() =>
+        !_closed && !_showingRoom && generation == _artworkGeneration;
     Future<void> publish(Uint8List? bytes) async {
       if (!active() ||
           bytes == null ||
@@ -133,10 +163,17 @@ class AndroidAudioHandler extends BaseAudioHandler {
     Stream<void> becomingNoisy,
   ) {
     _subscriptions.addAll([
-      interruptions.listen(
-        (event) => unawaited(player.handleAudioInterruption(event)),
-      ),
-      becomingNoisy.listen((_) => unawaited(pause())),
+      interruptions.listen((event) {
+        rooms?.interrupt(event.begin);
+        if (_room == null) unawaited(player.handleAudioInterruption(event));
+      }),
+      becomingNoisy.listen((_) {
+        if (_room case final room?) {
+          room.pauseHere();
+        } else {
+          unawaited(pause());
+        }
+      }),
     ]);
   }
 
@@ -154,8 +191,25 @@ class AndroidAudioHandler extends BaseAudioHandler {
 
   void _sync({bool forcePlaybackState = false}) {
     if (_closed) return;
+    final room = _room;
+    if (room != null) {
+      _showingRoom = true;
+      final songs = room.snapshot?.songs ?? const <RoomSong>[];
+      final current = room.current;
+      final items = songs.map(_roomItem).toList();
+      if (!listEquals(queue.value, items)) queue.add(items);
+      final item = current == null ? null : _roomItem(current);
+      if (mediaItem.value?.id != item?.id ||
+          mediaItem.value?.duration != item?.duration) {
+        mediaItem.add(item);
+      }
+      _syncPlayback(forcePlaybackState: forcePlaybackState);
+      return;
+    }
+    final showingRoom = _showingRoom;
+    _showingRoom = false;
     _syncArtwork();
-    if (!listEquals(_tracks, player.queue)) {
+    if (showingRoom || !listEquals(_tracks, player.queue)) {
       _tracks = List.of(player.queue);
       queue.add(_tracks.map(_item).toList());
     }
@@ -178,6 +232,10 @@ class AndroidAudioHandler extends BaseAudioHandler {
   /// starting metadata work. Structural/duration/artwork events use _sync.
   void _syncPlayback({bool forcePlaybackState = false}) {
     if (_closed) return;
+    if (_room case final room?) {
+      _syncRoomAudio(room, force: forcePlaybackState);
+      return;
+    }
     final audio = player.audio, track = player.current;
     final processing = track == null
         ? AudioProcessingState.idle
@@ -224,33 +282,145 @@ class AndroidAudioHandler extends BaseAudioHandler {
     );
   }
 
+  MediaItem _roomItem(RoomSong song) => MediaItem(
+    id: 'room:${song.id}',
+    title: song.title,
+    artist: song.artist,
+    album: 'Listen Together',
+    duration: song == rooms?.current ? rooms?.duration : song.duration,
+  );
+
+  void _syncRoomAudio(ListenTogether room, {required bool force}) {
+    final audio = room.audio;
+    final playing = audio?.playing == true;
+    final position = audio?.position ?? Duration.zero;
+    final processing = room.current == null
+        ? AudioProcessingState.idle
+        : audio == null || !room.connected || audio.starting
+        ? AudioProcessingState.loading
+        : audio.buffering
+        ? AudioProcessingState.buffering
+        : AudioProcessingState.ready;
+    final canSkip = room.allows(RoomPermission.skip);
+    final canSeek = room.allows(RoomPermission.seek);
+    final canPlay = room.allows(RoomPermission.play);
+    final old = playbackState.value;
+    final index = room.snapshot?.songs.indexWhere(
+      (song) => song == room.current,
+    );
+    final controls = [
+      if (canSeek) MediaControl.skipToPrevious,
+      if (playing) MediaControl.pause else if (canPlay) MediaControl.play,
+      if (canSkip) MediaControl.skipToNext,
+    ];
+    final actions = <MediaAction>{if (canSeek) MediaAction.seek};
+    if (!force &&
+        old.processingState == processing &&
+        old.playing == playing &&
+        old.queueIndex == index &&
+        listEquals(old.controls, controls) &&
+        setEquals(old.systemActions, actions) &&
+        (old.position - position).inMilliseconds.abs() < 500) {
+      return;
+    }
+    playbackState.add(
+      PlaybackState(
+        controls: controls,
+        systemActions: actions,
+        androidCompactActionIndices: List.generate(controls.length, (i) => i),
+        processingState: processing,
+        playing: playing,
+        updatePosition: position,
+        bufferedPosition: audio?.buffered ?? Duration.zero,
+        queueIndex: index == null || index < 0 ? null : index,
+      ),
+    );
+  }
+
   @override
   Future<void> play() async {
-    if (!player.audio.playing) await player.setPlayback(true);
+    if (_room case final room?) {
+      if (room.allows(RoomPermission.play)) await room.command('play');
+    } else if (!player.audio.playing) {
+      await player.setPlayback(true);
+    }
   }
 
   @override
   Future<void> pause() async {
+    if (_room case final room?) {
+      if (room.allows(RoomPermission.pause)) {
+        await room.command('pause');
+      } else {
+        room.pauseHere();
+      }
+      return;
+    }
     await player.setPlayback(false);
     await player.flushListeningStats();
   }
 
   @override
   Future<void> seek(Duration position) async {
+    if (_room case final room?) {
+      if (room.allows(RoomPermission.seek)) {
+        await room.command('seek', position: position.inMilliseconds);
+      }
+      return;
+    }
     await player.seek(position);
     _sync(forcePlaybackState: true);
   }
 
   @override
-  Future<void> skipToNext() => player.next();
+  Future<void> skipToNext() async {
+    if (_room case final room?) {
+      if (room.allows(RoomPermission.skip)) await room.command('skip');
+    } else {
+      await player.next();
+    }
+  }
+
   @override
-  Future<void> skipToPrevious() => player.previous();
+  Future<void> skipToPrevious() async {
+    if (_room != null) {
+      await seek(Duration.zero);
+    } else {
+      await player.previous();
+    }
+  }
+
   @override
-  Future<void> skipToQueueItem(int index) => player.playAt(index);
+  Future<void> skipToQueueItem(int index) async {
+    if (_room case final room?) {
+      final songs = room.snapshot?.songs ?? const <RoomSong>[];
+      if (room.allows(RoomPermission.skip) &&
+          index >= 0 &&
+          index < songs.length) {
+        await room.command('skip', target: songs[index].id);
+      }
+    } else {
+      await player.playAt(index);
+    }
+  }
+
   @override
-  Future<void> stop() => player.clear();
+  Future<void> stop() async {
+    if (_room case final room?) {
+      room.pauseHere();
+    } else {
+      await player.clear();
+    }
+  }
+
   @override
-  Future<void> onTaskRemoved() => stop();
+  Future<void> onTaskRemoved() async {
+    if (rooms?.active == true) {
+      await rooms?.leave();
+    } else {
+      await stop();
+    }
+  }
 
   Future<void> close() async {
     if (_closed) return;
@@ -259,6 +429,8 @@ class AndroidAudioHandler extends BaseAudioHandler {
     player.removeListener(_syncPlayback);
     player.viewChanges.removeListener(_sync);
     artworkChanges?.removeListener(_sync);
+    rooms?.removeListener(_roomChanged);
+    _roomBackend?.removeListener(_syncPlayback);
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
