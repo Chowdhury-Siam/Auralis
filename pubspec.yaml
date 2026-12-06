@@ -1,7 +1,7 @@
 name: auralis
 description: Independent, compact Android and Windows music player with TDLib Telegram browsing.
 publish_to: none
-version: 0.1.380+381
+version: 0.1.381+382
 environment:
   sdk: ^3.13.1
 dependencies:
@@ -18,7 +18,6 @@ dependencies:
   collection: 1.19.1
   crypto: 3.0.7
   cryptography: 2.9.0
-  qr_flutter: 4.1.0
   media_kit: 1.2.6
   media_kit_video: 2.0.1
   media_kit_libs_windows_video: 1.0.11
@@ -50,7 +49,3 @@ flutter:
     - assets/shaders/hdr-toys/transfer-function/
     - assets/shaders/hdr-toys/tone-mapping/
     - assets/shaders/hdr-toys/gamut-mapping/
-    - cloud/worker/worker.mjs
-    - cloud/worker/turso.mjs
-    - cloud/worker/accounts.mjs
-    - cloud/worker/schema.sql
