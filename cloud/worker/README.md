@@ -57,3 +57,27 @@ The integration tests run the Worker schema and SQL using Node 24’s built-in i
 | `GET /v1/sync/live` | Subscribe to that user's change notifications over WebSocket |
 
 A `merge` operation carries one typed record path, edit timestamp and optional value. The Worker verifies that the ID matches the path, applies a version check, and publishes the committed change. The legacy favorite operation remains compatible. For `favorites`, an upsert payload has `mediaId` and `favorite: true`. Entity IDs use Telegram chat/message pairs or `media:` followed by a SHA-256 fingerprint. Deletions are explicit and carry a null payload. Old push responses can be retried by repeating the original operation ID and payload. The Worker returns the original sequence and version for a replay.
+
+## Listen Together
+
+On an existing 0.1.383 or newer deployment, sign in on the deployment device and open **Settings → Data & sync → Account & sync → Update Worker**. Select the existing Worker with its Cloudflare account ID, name and Workers API token. The in-app update preserves Turso, Worker secrets and the SQLite Durable Object namespace. The device can keep the Cloudflare token in its encrypted vault and apply subsequent app-bundled Worker updates at startup.
+
+A signed-in user creates a room from **Music Home → Listen Together**. Use **Invite friends** to copy a Worker-qualified room code or link, or save the invitation as a QR image. Guests can paste the invite or open the QR image in the app. A system camera can also scan the QR and open the invitation copy page. A guest only enters a display name. Signing in is available for accounts on the same Worker.
+
+The Worker keeps the authoritative queue, playback timestamp and permissions in a separate room instance of the existing SQLite Durable Object class. It sends room snapshots through hibernating WebSockets. Clients estimate server time from heartbeat round trips and correct playback drift. A host can grant play, pause, seek, skip and queue access individually. Removing a participant revokes that session and rotates the invitation.
+
+Audio is shared only after a participant confirms they have permission and the Telegram post permits forwarding. The Worker receives the audio and its display metadata. The uploader’s Telegram session, file IDs, channel identifiers and credentials stay on the device. Room-scoped sessions authorize temporary range reads. Active rooms are limited to 24 participants, 40 queue entries, 48 MiB per song and 192 MiB of audio. Room audio and state expire after six hours or when the host ends the room.
+
+### Room endpoints
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/rooms` | Create a room using a registered Auralis account |
+| `POST /v1/rooms/{code}/join` | Join by invite with a display name and optional account session |
+| `GET /v1/rooms/{code}/live` | Subscribe to snapshots and exchange clock heartbeats |
+| `POST /v1/rooms/{code}/command` | Change the shared playback state or manage participants |
+| `POST /v1/rooms/{code}/upload` | Reserve a room upload |
+| `PUT /v1/rooms/{code}/upload/{id}/{offset}` | Write one bounded audio chunk |
+| `POST /v1/rooms/{code}/upload/{id}` | Publish an uploaded song to the shared queue |
+| `GET /v1/rooms/{code}/media/{id}` | Stream shared audio with authenticated byte ranges |
+| `DELETE /v1/rooms/{code}/member` | Leave the room or end it as host |
