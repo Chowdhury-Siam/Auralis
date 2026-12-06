@@ -245,6 +245,10 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                         : 'Connect Telegram to sync its encrypted sign-in details.',
                   ),
                   const Text('Telegram verifies each device during sign-in.'),
+                  if (!sync.telegramConnected)
+                    const Text(
+                      'You can sign in by scanning a QR code with Telegram on another device, or use your phone number.',
+                    ),
                   if (sync.telegramProfileStatus case final status?)
                     Text(status),
                   if (!sync.telegramConnected && widget.onConnectTelegram != null)
