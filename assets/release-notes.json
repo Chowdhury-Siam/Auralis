@@ -1,6 +1,13 @@
 {
-  "current": "0.1.389",
+  "current": "0.1.390",
   "releases": [
+    {
+      "version": "0.1.390",
+      "changes": [
+        "Open Resume and Listen Together from the shortcut cards below Your Mix on Music Home.",
+        "Sign in to Telegram by scanning a QR code with an already signed-in phone."
+      ]
+    },
     {
       "version": "0.1.389",
       "changes": [
