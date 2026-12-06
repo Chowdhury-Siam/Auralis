@@ -28,7 +28,7 @@ function deviceDetails(input: Record<string, unknown>) {
   return {id, name, platform};
 }
 
-async function limit(db: Client, route: string, ip: string, username: string): Promise<void> {
+export async function limit(db: Client, route: string, ip: string, username: string): Promise<void> {
   const keys = [
     {value: await digest(`${route}:ip:${ip}`), max: 12},
     {value: await digest(`${route}:username:${username}`), max: 30},
