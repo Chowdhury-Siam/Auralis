@@ -365,6 +365,61 @@ void main() {
     }
   });
 
+  test('automatic deployment verifies and uses the linked custom domain', () async {
+    const canonical = 'https://auralis-sync.test-account.workers.dev';
+    const alternate = 'https://auralis.example.com';
+    final configForWorker = config();
+    var deployedVersion = '0.1.379';
+    var uploads = 0;
+    final client = DeployClient((request) {
+      final path = request.uri.path;
+      if (request.uri.host == 'api.cloudflare.com') {
+        if (path.endsWith('/workers/subdomain')) {
+          return response({'success': true, 'result': {'subdomain': 'test-account'}});
+        }
+        if (path.endsWith('/workers/domains')) {
+          expect(request.uri.queryParameters['hostname'], 'auralis.example.com');
+          return response({
+            'success': true,
+            'result': [
+              {'hostname': 'auralis.example.com', 'service': 'auralis-sync', 'enabled': true},
+            ],
+          });
+        }
+        if (path.endsWith('/settings')) return response(workerSettings(deployedVersion));
+        expect(request.method, 'PUT');
+        expect(path, endsWith('/workers/scripts/auralis-sync'));
+        uploads++;
+        deployedVersion = '0.1.380';
+        return response({'success': true});
+      }
+      expect(request.uri.host, 'auralis.example.com');
+      expect(path, anyOf('/v1/info', '/health'));
+      if (path == '/v1/info') {
+        expect(request.headers.value('authorization'), 'Bearer ${configForWorker.key}');
+      }
+      return response({
+        'service': 'auralis-sync',
+        'configured': true,
+        'accounts': true,
+        'backend': 'turso',
+        'version': deployedVersion,
+      });
+    });
+    final service = SyncDeployment(client: client, version: '0.1.380');
+    addTearDown(service.close);
+    expect(
+      await service.deploy(
+        configForWorker,
+        (_) {},
+        updateEndpoint: canonical,
+        serviceEndpoint: alternate,
+      ),
+      canonical,
+    );
+    expect(uploads, 1);
+  });
+
   test('Cloudflare preflight retries a dropped connection and HTTP 502', () async {
     var subdomainReads = 0, settingsReads = 0;
     final client = DeployClient((request) {
