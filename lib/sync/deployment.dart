@@ -7,6 +7,19 @@ import 'package:flutter/services.dart';
 import '../release_notes.dart' show currentReleaseVersion;
 
 const currentSyncWorkerVersion = currentReleaseVersion;
+final _workerVersionPattern = RegExp(r'^\d+\.\d+\.\d+$');
+
+class _DeploymentConnectionFailure extends FormatException {
+  const _DeploymentConnectionFailure(super.message);
+}
+
+class _DeploymentResponseFailure extends FormatException {
+  const _DeploymentResponseFailure(this.status, super.message);
+
+  final int status;
+}
+
+bool _publicWorkerUnavailable(int status) => status == 404 || status >= 500;
 
 class SyncDeploymentConfig {
   SyncDeploymentConfig({
@@ -103,10 +116,9 @@ class SyncDeployment {
   final String version;
 
   bool updateAvailable(Object? deployedVersion) {
-    final pattern = RegExp(r'^\d+\.\d+\.\d+$');
     if (deployedVersion is! String ||
-        !pattern.hasMatch(deployedVersion) ||
-        !pattern.hasMatch(version)) {
+        !_workerVersionPattern.hasMatch(deployedVersion) ||
+        !_workerVersionPattern.hasMatch(version)) {
       return false;
     }
     final bundled = version.split('.').map(int.tryParse).toList();
@@ -147,7 +159,8 @@ class SyncDeployment {
           continue;
         }
         if (body == null) {
-          throw FormatException(
+          throw _DeploymentResponseFailure(
+            status,
             '$service returned an unreadable response (HTTP $status).',
           );
         }
@@ -157,11 +170,15 @@ class SyncDeployment {
           TimeoutException() => 'The request to $service timed out.',
           SocketException() || HttpException() =>
             'Could not reach $service. Check your connection and retry.',
-          TlsException() => 'Could not establish a secure connection to $service.',
+          TlsException() =>
+            'Could not establish a secure connection to $service.',
           _ => null,
         };
         if (message == null) rethrow;
-        if (!retry || failure is TlsException) throw FormatException(message);
+        if (!retry || failure is TlsException) {
+          if (failure is TlsException) throw FormatException(message);
+          throw _DeploymentConnectionFailure(message);
+        }
         retry = false;
       }
     }
@@ -181,6 +198,7 @@ class SyncDeployment {
     if (token != null) request.headers.set('Authorization', 'Bearer $token');
     if (bytes != null) {
       request.headers.set('Content-Type', contentType);
+      request.contentLength = bytes.length;
       request.add(bytes);
     }
     final response = await request.close().timeout(const Duration(seconds: 20));
@@ -193,16 +211,30 @@ class SyncDeployment {
     }
     try {
       final decoded = jsonDecode(utf8.decode(output));
-      return (response.statusCode, decoded is Map<String, dynamic> ? decoded : null);
+      return (
+        response.statusCode,
+        decoded is Map<String, dynamic> ? decoded : null,
+      );
     } on FormatException {
       return (response.statusCode, null);
     }
   }
 
-  FormatException _cloudflareFailure(int status) {
+  FormatException _cloudflareFailure(
+    int status,
+    Map<String, dynamic> body,
+    String operation,
+  ) {
+    final errors = body['errors'];
+    final codes = errors is List
+        ? errors.whereType<Map>().map((error) => error['code']).whereType<int>()
+        : const <int>[];
+    final details = codes.isEmpty
+        ? 'HTTP $status'
+        : 'HTTP $status, API ${codes.join(', ')}';
     final message = status == 401 || status == 403
-        ? 'Cloudflare denied access (HTTP $status). Check the API token and its access to this account.'
-        : 'Cloudflare request failed (HTTP $status).';
+        ? 'Cloudflare denied access ($details) while $operation. Check the API token and its access to this account.'
+        : 'Cloudflare failed while $operation ($details).';
     return FormatException(message);
   }
 
@@ -210,6 +242,7 @@ class SyncDeployment {
     SyncDeploymentConfig c,
     String method,
     String path, {
+    required String operation,
     Map<String, dynamic>? data,
   }) async {
     final (status, body) = await _request(
@@ -221,7 +254,7 @@ class SyncDeployment {
       bytes: data == null ? null : utf8.encode(jsonEncode(data)),
     );
     if (status < 200 || status >= 300 || body['success'] != true) {
-      throw _cloudflareFailure(status);
+      throw _cloudflareFailure(status, body, operation);
     }
     return body;
   }
@@ -262,7 +295,12 @@ class SyncDeployment {
   }
 
   Future<String> _workerUrl(SyncDeploymentConfig c) async {
-    final account = await _cf(c, 'GET', 'workers/subdomain');
+    final account = await _cf(
+      c,
+      'GET',
+      'workers/subdomain',
+      operation: 'looking up your workers.dev subdomain',
+    );
     final subdomain = (account['result'] as Map?)?['subdomain'];
     if (subdomain is! String || !RegExp(r'^[a-z0-9-]+$').hasMatch(subdomain)) {
       throw const FormatException(
@@ -282,7 +320,7 @@ class SyncDeployment {
     );
     if (status == 404) return null;
     if (status != 200 || settings['success'] != true) {
-      throw _cloudflareFailure(status);
+      throw _cloudflareFailure(status, settings, 'reading Worker bindings');
     }
     return settings;
   }
@@ -296,6 +334,41 @@ class SyncDeployment {
       );
     }
   }
+
+  Future<String?> _liveVersion(
+    String url,
+    String key, {
+    required bool allowOffline,
+  }) async {
+    try {
+      final (status, info) = await _request(
+        'GET',
+        Uri.parse('$url/v1/info'),
+        token: key,
+      );
+      if (allowOffline && _publicWorkerUnavailable(status)) return null;
+      if (status == 200 && info['service'] == 'auralis-sync') {
+        return info['version'] is String ? info['version'] as String : '';
+      }
+      throw const FormatException(
+        'Use this service’s existing private sync key when redeploying.',
+      );
+    } on _DeploymentConnectionFailure {
+      if (allowOffline) return null;
+      rethrow;
+    } on _DeploymentResponseFailure catch (failure) {
+      if (allowOffline && _publicWorkerUnavailable(failure.status)) return null;
+      rethrow;
+    }
+  }
+
+  Future<void> _enablePublicUrl(SyncDeploymentConfig c, String path) => _cf(
+    c,
+    'POST',
+    '$path/subdomain',
+    operation: 'enabling the Worker URL',
+    data: {'enabled': true, 'previews_enabled': false},
+  );
 
   Future<String> deploy(
     SyncDeploymentConfig c,
@@ -315,49 +388,112 @@ class SyncDeployment {
     if (!existing && updateEndpoint != null) {
       throw const FormatException('The linked Worker could not be found.');
     }
+    final bindings = <String, Map>{};
     if (settings != null) {
-      final bindings = (settings['result'] as Map?)?['bindings'];
-      if (bindings is! List ||
-          !bindings.any(
-            (b) =>
-                b is Map &&
-                b['name'] == 'ROOM' &&
-                b['class_name'] == 'AuralisRoom',
-          )) {
+      final liveBindings = (settings['result'] as Map?)?['bindings'];
+      if (liveBindings is List) {
+        for (final binding in liveBindings.whereType<Map>()) {
+          if (binding['name'] case final String name) bindings[name] = binding;
+        }
+      }
+      final room = bindings['ROOM'];
+      final roomScript = room?['script_name'];
+      if (room?['class_name'] != 'AuralisRoom' ||
+          (roomScript is String &&
+              roomScript.isNotEmpty &&
+              roomScript != c.worker)) {
         throw const FormatException(
           'That Worker name belongs to another service. Choose a new name.',
         );
       }
-      final database = bindings
-          .whereType<Map>()
-          .where((b) => b['name'] == 'TURSO_DATABASE_URL')
-          .toList();
-      if (database.length != 1 || database.single['text'] != c.databaseHttp()) {
+      if (bindings['TURSO_DATABASE_URL']?['text'] != c.databaseHttp()) {
         throw const FormatException(
           'Use a new Worker name for a different database or an older sync service. Existing cloud data is kept.',
         );
       }
-      final (authStatus, identity) = await _request(
-        'GET',
-        Uri.parse('$url/v1/info'),
-        token: c.key,
+
+      final automatic = updateEndpoint != null;
+      final reportedVersion = bindings['AURALIS_VERSION']?['text'];
+      final cloudVersion =
+          reportedVersion is String &&
+              _workerVersionPattern.hasMatch(reportedVersion)
+          ? reportedVersion
+          : null;
+      // A linked Worker can be unreachable while Cloudflare still manages it.
+      // Only the automatic update may fall back to the authenticated bindings.
+      final liveVersion = await _liveVersion(
+        url,
+        c.key,
+        allowOffline: automatic && cloudVersion != null,
       );
-      if (authStatus != 200 || identity['service'] != 'auralis-sync') {
-        throw const FormatException(
-          'Use this service’s existing private sync key when redeploying.',
-        );
-      }
-      if (identity['version'] case final String live
-          when updateEndpoint != null) {
-        if (live == version) return url;
-        if (!updateAvailable(live)) {
+      if (automatic) {
+        final versions = [
+          ?cloudVersion,
+          if (liveVersion != null &&
+              _workerVersionPattern.hasMatch(liveVersion))
+            liveVersion,
+        ];
+        if (versions.isEmpty) {
+          throw const FormatException(
+            'Could not determine the linked Worker version.',
+          );
+        }
+        if (versions.any(
+          (value) => value != version && !updateAvailable(value),
+        )) {
           throw const FormatException(
             'The linked Worker requires a newer version of Auralis to update.',
           );
         }
+        if (versions.contains(version)) {
+          if (liveVersion == null) {
+            final route = await _cf(
+              c,
+              'GET',
+              '$path/subdomain',
+              operation: 'checking the Worker URL',
+            );
+            if ((route['result'] as Map?)?['enabled'] == false) {
+              progress('Restoring the Worker URL…');
+              await _enablePublicUrl(c, path);
+            }
+          }
+          progress('Checking deployed service…');
+          await _verifyDeployment(url, c, automatic: true);
+          return url;
+        }
+        if ([
+          'AURALIS_SYNC_KEY',
+          'JWT_SECRET',
+          'TURSO_AUTH_TOKEN',
+        ].any((name) => bindings[name]?['type'] != 'secret_text')) {
+          throw const FormatException(
+            'The Worker is missing required secrets. Check the saved values in Deploy Database and deploy manually.',
+          );
+        }
       }
     }
-    progress('Preparing Turso database…');
+
+    if (updateEndpoint == null) {
+      progress('Preparing Turso database…');
+      await _prepareDatabase(c);
+    }
+    progress('Deploying Auralis Worker…');
+    // Automatic updates replace code and its version marker. Cloudflare copies
+    // the existing storage bindings and secrets without reading their values.
+    await _upload(
+      c,
+      path,
+      existing: existing,
+      inherit: updateEndpoint == null ? null : bindings.keys,
+    );
+    await _enablePublicUrl(c, path);
+    progress('Checking deployed service…');
+    await _verifyDeployment(url, c, automatic: updateEndpoint != null);
+    return url;
+  }
+
+  Future<void> _prepareDatabase(SyncDeploymentConfig c) async {
     final schema = await _asset('cloud/worker/schema.sql');
     final statements = schema
         .split(';')
@@ -389,7 +525,14 @@ class SyncDeployment {
         'Could not prepare Turso. Check the database URL and write token.',
       );
     }
-    progress('Deploying Auralis Worker…');
+  }
+
+  Future<void> _upload(
+    SyncDeploymentConfig c,
+    String path, {
+    required bool existing,
+    Iterable<String>? inherit,
+  }) async {
     final metadata = <String, dynamic>{
       'main_module': 'worker.mjs',
       'compatibility_date': '2026-10-01',
@@ -399,24 +542,29 @@ class SyncDeployment {
           'new_sqlite_classes': ['AuralisRoom'],
         },
       'bindings': [
-        {
-          'type': 'durable_object_namespace',
-          'name': 'ROOM',
-          'class_name': 'AuralisRoom',
-        },
         {'type': 'plain_text', 'name': 'AURALIS_VERSION', 'text': version},
-        {
-          'type': 'plain_text',
-          'name': 'TURSO_DATABASE_URL',
-          'text': c.databaseHttp(),
-        },
-        {
-          'type': 'secret_text',
-          'name': 'TURSO_AUTH_TOKEN',
-          'text': c.databaseToken,
-        },
-        {'type': 'secret_text', 'name': 'AURALIS_SYNC_KEY', 'text': c.key},
-        {'type': 'secret_text', 'name': 'JWT_SECRET', 'text': c.key},
+        if (inherit != null)
+          for (final name in inherit)
+            if (name != 'AURALIS_VERSION') {'type': 'inherit', 'name': name},
+        if (inherit == null) ...[
+          {
+            'type': 'durable_object_namespace',
+            'name': 'ROOM',
+            'class_name': 'AuralisRoom',
+          },
+          {
+            'type': 'plain_text',
+            'name': 'TURSO_DATABASE_URL',
+            'text': c.databaseHttp(),
+          },
+          {
+            'type': 'secret_text',
+            'name': 'TURSO_AUTH_TOKEN',
+            'text': c.databaseToken,
+          },
+          {'type': 'secret_text', 'name': 'AURALIS_SYNC_KEY', 'text': c.key},
+          {'type': 'secret_text', 'name': 'JWT_SECRET', 'text': c.key},
+        ],
       ],
     };
     final boundary = 'auralis-${DateTime.now().microsecondsSinceEpoch}';
@@ -440,7 +588,7 @@ class SyncDeployment {
     final (uploadStatus, uploaded) = await _request(
       'PUT',
       Uri.parse(
-        'https://api.cloudflare.com/client/v4/accounts/${c.account}/$path',
+        'https://api.cloudflare.com/client/v4/accounts/${c.account}/$path${inherit == null ? '' : '?bindings_inherit=strict'}',
       ),
       token: c.cloudflareToken,
       contentType: 'multipart/form-data; boundary=$boundary',
@@ -449,21 +597,19 @@ class SyncDeployment {
     if (uploadStatus < 200 ||
         uploadStatus >= 300 ||
         uploaded['success'] != true) {
-      throw FormatException(
-        'Worker upload failed (HTTP $uploadStatus). Check Workers Scripts Edit permissions and retry.',
-      );
+      throw _cloudflareFailure(uploadStatus, uploaded, 'uploading the Worker');
     }
-    await _cf(
-      c,
-      'POST',
-      '$path/subdomain',
-      data: {'enabled': true, 'previews_enabled': false},
-    );
-    progress('Checking deployed service…');
+  }
+
+  Future<void> _verifyDeployment(
+    String url,
+    SyncDeploymentConfig c, {
+    required bool automatic,
+  }) async {
     for (var attempt = 0; attempt < 6; attempt++) {
       try {
         await _verify(url, c.key, turso: true);
-        if (updateEndpoint != null) return url;
+        if (automatic) return;
         final (_, health) = await _request('GET', Uri.parse('$url/health'));
         if (health['accounts'] == true) {
           final (saved, _) = await _request(
@@ -478,14 +624,11 @@ class SyncDeployment {
             );
           }
         }
-        return url;
+        return;
       } catch (_) {
         if (attempt == 5) rethrow;
         await Future<void>.delayed(const Duration(seconds: 2));
       }
     }
-    throw const FormatException(
-      'Deployment health check failed. Retry deployment.',
-    );
   }
 }
