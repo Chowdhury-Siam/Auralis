@@ -17,7 +17,6 @@ class OfflineMedia extends ChangeNotifier {
   OfflineMedia(this.directory);
 
   final Directory directory;
-  Future<void> Function(bool video, Track track, bool saved)? onRecord;
   final _entries = <(bool, String), Track>{};
   final _saving =
       <(bool, String), ({Future<void> job, ValueNotifier<double?> progress})>{};
@@ -135,10 +134,7 @@ class OfflineMedia extends ChangeNotifier {
     Future<void> Function(Future<void> Function(File)) download,
   ) async {
     await removing;
-    if (await uri(track.id, video: video) != null) {
-      await onRecord?.call(video, track, true);
-      return;
-    }
+    if (await uri(track.id, video: video) != null) return;
     final folder = _folder(video, track.id);
     await directory.create(recursive: true);
     final stage = await directory.createTemp('.partial-');
@@ -169,9 +165,6 @@ class OfflineMedia extends ChangeNotifier {
         await stage.rename(folder.path);
         _entries[(video, track.id)] = track;
       });
-      if (_entries.containsKey((video, track.id))) {
-        await onRecord?.call(video, track, true);
-      }
     } finally {
       await _delete(stage);
     }
@@ -195,8 +188,7 @@ class OfflineMedia extends ChangeNotifier {
       await folder.rename(stage.path);
       await _delete(stage);
     }
-    final removed = _entries.remove((video, id));
-    if (removed != null) await onRecord?.call(video, removed, false);
+    _entries.remove((video, id));
     _changed();
   }
 
