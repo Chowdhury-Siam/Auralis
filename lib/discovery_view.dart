@@ -64,7 +64,6 @@ extension _DiscoveryPages on _PlayerShellState {
             box.maxWidth >= 900 &&
             MediaQuery.textScalerOf(context).scale(16) <= 24;
         final resume = _homeResumeAction(compact: !desktop);
-        final room = _room;
         final mixCard = _homeMix(
           daily,
           familiar: familiar.isNotEmpty,
@@ -83,13 +82,12 @@ extension _DiscoveryPages on _PlayerShellState {
           padding: EdgeInsets.only(bottom: _dockPadding),
           children: [
             if (!desktop) ...[
-              if (resume != null || room != null)
+              if (resume != null)
                 Row(
                   spacing: 6,
                   children: [
                     const Expanded(child: HomeWordmark()),
-                    ?resume,
-                    if (room != null) _homeRoomAction(room, compact: true),
+                    resume,
                   ],
                 )
               else
@@ -152,36 +150,6 @@ extension _DiscoveryPages on _PlayerShellState {
           );
   }
 
-  Widget _homeRoomAction(ListeningRoom room, {bool compact = false}) =>
-      ListenableBuilder(
-        listenable: room,
-        builder: (context, _) {
-          final status = room.code == null
-              ? null
-              : room.host
-              ? 'Hosting a room'
-              : 'Listening with the host';
-          final icon = Badge(
-            isLabelVisible: status != null,
-            backgroundColor: _colors.primary,
-            child: const Icon(Icons.groups_rounded),
-          );
-          void open() => unawaited(showListeningRoom(context, room));
-          return Tooltip(
-            message: status == null
-                ? 'Listen Together'
-                : 'Listen Together · $status',
-            child: compact
-                ? IconButton.filledTonal(onPressed: open, icon: icon)
-                : FilledButton.tonalIcon(
-                    onPressed: open,
-                    icon: icon,
-                    label: const Text('Listen Together'),
-                  ),
-          );
-        },
-      );
-
   Widget _homeHero(
     List<Track> daily, {
     required bool desktop,
@@ -237,7 +205,6 @@ extension _DiscoveryPages on _PlayerShellState {
                   : 'Open Browse',
             ),
           );
-    final room = _room;
     return DiscoveryHero(
       desktop: desktop,
       tracks: daily.take(4).toList(),
@@ -248,15 +215,14 @@ extension _DiscoveryPages on _PlayerShellState {
         decodeWidth: decodeWidth,
       ),
       description: hasMusic ? 'A daily mix from your music library.' : prompt,
-      action: desktop && (resumeAction != null || room != null)
+      action: desktop && resumeAction != null
           ? Wrap(
               spacing: 8,
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 action,
-                ?resumeAction,
-                if (room != null) _homeRoomAction(room),
+                resumeAction,
               ],
             )
           : action,
@@ -852,7 +818,13 @@ extension _DiscoveryPages on _PlayerShellState {
       ),
     );
     if (!mounted || !ArtistMerges.valid(merge)) return;
-    final id = '${DateTime.now().microsecondsSinceEpoch.toString().padLeft(16, '0')}-${newSyncKey().substring(0, 16)}';
+    final random = math.Random.secure();
+    final suffix = List.generate(
+      8,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    final timestamp = DateTime.now().microsecondsSinceEpoch.toString();
+    final id = '${timestamp.padLeft(16, '0')}-$suffix';
     await _saveArtistMerge(id, merge);
   }
 
