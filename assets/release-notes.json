@@ -1,6 +1,13 @@
 {
-  "current": "0.1.380",
+  "current": "0.1.381",
   "releases": [
+    {
+      "version": "0.1.381",
+      "changes": [
+        "Account & sync now shows an upcoming feature page.",
+        "Keep your library, playback activity, and backups available on this device."
+      ]
+    },
     {
       "version": "0.1.380",
       "changes": [
