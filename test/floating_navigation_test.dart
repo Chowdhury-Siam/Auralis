@@ -37,7 +37,7 @@ class NavigationTelegram extends TelegramService {
 }
 
 void main() {
-  testWidgets('Music Home puts Listen Together beside the resume action', (
+  testWidgets('Music Home puts playback shortcuts below the hero', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -86,11 +86,21 @@ void main() {
     final resume = find.byTooltip('Resume Saved track');
     final listenTogether = find.byTooltip('Listen Together');
     final hero = find.byType(DiscoveryHero);
+    final mix = find.byKey(const ValueKey('home-daily-mix'));
     expect(resume.hitTestable(), findsOneWidget);
-    expect(tester.getRect(resume).bottom, lessThan(tester.getRect(hero).top));
+    expect(listenTogether.hitTestable(), findsOneWidget);
     expect(
-      tester.getRect(listenTogether).bottom,
-      lessThan(tester.getRect(hero).top),
+      tester.getTopLeft(resume).dy,
+      greaterThan(tester.getBottomLeft(hero).dy),
+    );
+    expect(tester.getTopLeft(resume).dy, tester.getTopLeft(listenTogether).dy);
+    expect(
+      tester.getTopLeft(resume).dx,
+      lessThan(tester.getTopLeft(listenTogether).dx),
+    );
+    expect(
+      tester.getBottomLeft(listenTogether).dy,
+      lessThan(tester.getTopLeft(mix).dy),
     );
 
     await tester.tap(listenTogether);
@@ -99,16 +109,34 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
+    tester.view.physicalSize = const Size(320, 844);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(resume).dy,
+      greaterThan(tester.getBottomLeft(hero).dy),
+    );
+    expect(
+      tester.getTopLeft(listenTogether).dy,
+      greaterThan(tester.getBottomLeft(resume).dy),
+    );
+    expect(listenTogether.hitTestable(), findsOneWidget);
+
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpAndSettle();
-    expect(find.descendant(of: hero, matching: resume), findsOneWidget);
-    expect(find.descendant(of: hero, matching: listenTogether), findsOneWidget);
+    expect(
+      tester.getTopLeft(resume).dy,
+      greaterThan(tester.getBottomLeft(hero).dy),
+    );
+    expect(tester.getTopLeft(resume).dy, tester.getTopLeft(listenTogether).dy);
+    expect(find.text('Resume'), findsOneWidget);
+    expect(find.text('Listen Together'), findsOneWidget);
     await tester.tap(resume);
     await tester.pumpAndSettle();
     expect(player.current, same(tracks.last));
     expect(audio.position, position);
     expect(audio.playing, isTrue);
     expect(resume, findsNothing);
+    expect(listenTogether.hitTestable(), findsOneWidget);
   });
 
   testWidgets('Most played opens at the highest play count every time', (
