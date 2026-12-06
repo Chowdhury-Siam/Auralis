@@ -14,9 +14,7 @@ retention period. Build artifacts needed for an unpublished release are retained
 
 See [RELEASE_PIPELINE.md](RELEASE_PIPELINE.md) for the authoritative current flow,
 release notes, update notices, signing, retries and cleanup timing. That flow
-supersedes older same-workflow publisher instructions. See [SYNC.md](SYNC.md) for
-one-time multi-device sync deployment and pairing. No GitHub/Cloudflare deployment
-or release was performed from this workspace.
+supersedes older same-workflow publisher instructions.
 
 ## TDLib build cache
 
