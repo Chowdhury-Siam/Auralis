@@ -20,8 +20,9 @@ class TelegramDownloads extends StatelessWidget {
   Future<void> _open(BuildContext context, List<Track> tracks) async {
     final selected = await showAuralisDialog<int>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        icon: const Icon(Icons.download_done_rounded),
+      builder: (dialog) => AuralisDialog(
+        icon: Icons.download_done_rounded,
+        scrollable: false,
         title: Text(video ? 'Downloaded videos' : 'Downloaded music'),
         content: SizedBox(
           width: 440,
@@ -30,9 +31,15 @@ class TelegramDownloads extends StatelessWidget {
             itemCount: tracks.length,
             itemBuilder: (context, index) {
               final track = tracks[index];
-              return ListTile(
-                leading: Icon(video ? Icons.movie_rounded : Icons.music_note_rounded),
-                title: Text(track.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+              return AuralisChoiceTile(
+                leading: Icon(
+                  video ? Icons.movie_rounded : Icons.music_note_rounded,
+                ),
+                title: Text(
+                  track.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 subtitle: track.artist.isEmpty ? null : Text(track.artist),
                 onTap: () => Navigator.pop(dialog, index),
               );
@@ -40,7 +47,10 @@ class TelegramDownloads extends StatelessWidget {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Close')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Close'),
+          ),
         ],
       ),
     );
