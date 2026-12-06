@@ -1,6 +1,6 @@
 # Auralis Sync Worker
 
-Auralis 0.1.383 synchronizes through an append-only change feed and a durable local queue. The app runs the same merge at sign-in, on a background interval, and when you select **Sync now**. A stalled connection, incomplete response, or older cloud cursor leaves local data and queued edits available.
+Auralis synchronizes through an append-only change feed and a durable local queue. The app runs the same merge at sign-in, on a background interval, and when you select **Sync now**. A stalled connection, incomplete response, or older cloud cursor leaves local data and queued edits available.
 
 ### Existing Auralis 0.1.382 deployments
 
@@ -13,9 +13,13 @@ Update the existing Cloudflare Worker to the release's code using the same Worke
 - Preferences merge by setting. Music playlists have stable IDs and sync their members individually. Favorites, channel selections, watched status, and removable history records use explicit deletions.
 - Listening counts recorded after linking are independent per device. Watching Stats use stable counter origins. Replaying an operation or importing the same counter twice cannot count it twice.
 - Pre-sync Listening Stats are aggregates with no original playback event IDs. The app retains the imported contributions and displays the highest existing baseline per track or day, then adds new device contributions. Partially overlapping historical totals cannot be reconstructed exactly from those aggregates.
-- Portable lyrics, metadata and supported positions sync by ID. Chunked content becomes visible only once its complete payload passes the existing digest check. Local file paths, downloads, playback queues, and Telegram login credentials stay on the device.
-- DeepL API keys merge individually. Enter the same separate API key sync passphrase on every device. The app encrypts keys on the device and sends ciphertext through the Worker. Keep the passphrase available for a new device.
+- Portable lyrics, metadata and supported positions sync by ID. Chunked content becomes visible only once its complete payload passes the existing digest check. Music queue entries, shuffle and resume selection, hidden channels, video display preferences, and playlist artwork merge through the same feed.
+- Offline selections sync across devices. Use **Restore synced downloads** under **Account & sync** to download the selected songs or videos from Telegram on that device. Existing offline copies stay available locally.
+- A connected Telegram account shares an encrypted profile containing the account ID, phone number, and Telegram API details. On a new device, sign into Auralis with the same sync encryption passphrase, then choose **Use synced Telegram account** in the Telegram connection screen. Telegram verifies each device separately.
+- DeepL API keys merge individually. Enter the same separate sync encryption passphrase on every device. The app encrypts keys on the device and sends ciphertext through the Worker. Keep the passphrase available for a new device.
 - The first account that completes sign-in links the local library. Signing out keeps its records and offline queue. Signing in again with that account resumes the merge.
+
+Operating-system permissions, device files and caches, TDLib sessions, Cloudflare deployment credentials, and native mpv command/configuration files stay on the device. The new records use the existing Worker protocol and require no Turso migration. Install the updated app on each device that should use the expanded coverage.
 
 ## Set up the first owner
 
@@ -62,22 +66,22 @@ A `merge` operation carries one typed record path, edit timestamp and optional v
 
 On an existing 0.1.383 or newer deployment, sign in on the deployment device and open **Settings → Data & sync → Account & sync → Update Worker**. Select the existing Worker with its Cloudflare account ID, name and Workers API token. The in-app update preserves Turso, Worker secrets and the SQLite Durable Object namespace. The device can keep the Cloudflare token in its encrypted vault and apply subsequent app-bundled Worker updates at startup.
 
-A signed-in user creates a room from **Music Home → Listen Together**. Use **Invite friends** to copy a Worker-qualified room code or link, or save the invitation as a QR image. Guests can paste the invite or open the QR image in the app. A system camera can also scan the QR and open the invitation copy page. A guest only enters a display name. Signing in is available for accounts on the same Worker.
+A signed-in user creates a room from **Music Home → Listen Together** in the header. Use **Invite friends** to copy a Worker-qualified code or link, or save the invitation as a QR image. From **Join a room**, use **Scan QR code** on Android, **Open QR image**, or **Paste invite**. Everyone joins with an Auralis account on the room’s Worker.
 
 The Worker keeps the authoritative queue, playback timestamp and permissions in a separate room instance of the existing SQLite Durable Object class. It sends room snapshots through hibernating WebSockets. Clients estimate server time from heartbeat round trips and correct playback drift. A host can grant play, pause, seek, skip and queue access individually. Removing a participant revokes that session and rotates the invitation.
 
-Audio is shared only after a participant confirms they have permission and the Telegram post permits forwarding. The Worker receives the audio and its display metadata. The uploader’s Telegram session, file IDs, channel identifiers and credentials stay on the device. Room-scoped sessions authorize temporary range reads. Active rooms are limited to 24 participants, 40 queue entries, 48 MiB per song and 192 MiB of audio. Room audio and state expire after six hours or when the host ends the room.
+Both the host and listeners connect Telegram before entering a room. When joining, they can allow temporary Telegram channel membership and bot delivery for that room. Listeners first use their own channel access. Auralis can join public channels or use a room-scoped invitation created by a contributor with the required Telegram administrator rights. Temporary memberships are recorded locally so cleanup can retry after reconnecting. Existing memberships are preserved.
+
+In **Settings → Listen Together**, configure a dedicated BotFather bot to deliver forwardable songs when channel access is unavailable. The contributor’s device verifies and stores the token in Android Keystore-backed storage or Windows DPAPI and reads the bot’s updates during delivery. Auralis starts the bot with the consenting listener’s Telegram account. Existing webhooks or another application consuming the same bot’s updates can prevent delivery. Protected posts can play through Telegram for participants who have channel access.
+
+The Worker keeps Telegram post references, room invitations, and private delivery requests between the listener and the contributor. Audio, Telegram account credentials, bot tokens, and bot file IDs stay outside the Worker. Rooms support 24 participants and 40 queue entries, and expire after six hours. Deploying this version closes any older room that still uses Worker-hosted audio and deletes its stored media.
 
 ### Room endpoints
 
 | Method and path | Purpose |
 | --- | --- |
 | `POST /v1/rooms` | Create a room using a registered Auralis account |
-| `POST /v1/rooms/{code}/join` | Join by invite with a display name and optional account session |
+| `POST /v1/rooms/{code}/join` | Join by invite with a display name and a valid account session |
 | `GET /v1/rooms/{code}/live` | Subscribe to snapshots and exchange clock heartbeats |
-| `POST /v1/rooms/{code}/command` | Change the shared playback state or manage participants |
-| `POST /v1/rooms/{code}/upload` | Reserve a room upload |
-| `PUT /v1/rooms/{code}/upload/{id}/{offset}` | Write one bounded audio chunk |
-| `POST /v1/rooms/{code}/upload/{id}` | Publish an uploaded song to the shared queue |
-| `GET /v1/rooms/{code}/media/{id}` | Stream shared audio with authenticated byte ranges |
+| `POST /v1/rooms/{code}/command` | Change playback, manage participants, queue a Telegram post, or request bot delivery |
 | `DELETE /v1/rooms/{code}/member` | Leave the room or end it as host |
