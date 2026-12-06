@@ -5534,16 +5534,57 @@ __name(createUser, "createUser");
 // src/sync.ts
 var maxVersion = Number.MAX_SAFE_INTEGER;
 var favoriteId = /^(?:-?\d{1,19}:\d{1,19}|media:[a-f0-9]{64})$/;
-function operation(value) {
+var recordDomains = /* @__PURE__ */ new Set([
+  "preference",
+  "playlist",
+  "playlistItem",
+  "recent",
+  "channel",
+  "videoRecent",
+  "videoWatched",
+  "videoSetting",
+  "videoRecord",
+  "visualizer",
+  "portable",
+  "listenTrack",
+  "listenDay",
+  "watch",
+  "watchDay",
+  "credential",
+  "credentialChoice",
+  "credentialProof"
+]);
+var counters = /* @__PURE__ */ new Set(["listenTrack", "listenDay", "watch", "watchDay"]);
+async function operation(value) {
   const item = object2(value);
   const operationId = matching(item.operationId, opaqueId, "INVALID_OPERATION_ID");
-  const entityType = matching(item.entityType, /^favorites$/, "INVALID_ENTITY_TYPE");
-  const entityId = matching(item.entityId, favoriteId, "INVALID_ENTITY_ID");
+  const entityType = matching(item.entityType, /^(favorites|merge)$/, "INVALID_ENTITY_TYPE");
+  const entityId = matching(item.entityId, entityType === "favorites" ? favoriteId : /^[A-Za-z0-9_-]{43}$/, "INVALID_ENTITY_ID");
   const operation2 = matching(item.operation, /^(upsert|delete)$/, "INVALID_OPERATION");
   const baseVersion = integer(item.baseVersion, 0, maxVersion - 1);
   const clientUpdatedAt = integer(item.clientUpdatedAt, 0, maxVersion);
   let payload = null;
-  if (operation2 === "upsert") {
+  if (entityType === "merge") {
+    const input = object2(item.payload);
+    const path = input.path;
+    if (!Array.isArray(path) || path.length < 2 || path.length > 4 || !recordDomains.has(path[0]) || path.some((part) => typeof part !== "string" || part.length === 0 || part.length > 220) || await digest(JSON.stringify(path)) !== entityId || JSON.stringify(input).length > 36e3) {
+      throw new ApiError(400, "INVALID_RECORD");
+    }
+    if (operation2 === "delete") {
+      if (Object.keys(input).length !== 2 || !Object.hasOwn(input, "editedAt") || (counters.has(path[0]) || path[0] === "credentialProof" || path[0] === "portable" && path[1] === "contentPart")) {
+        throw new ApiError(400, "INVALID_DELETE");
+      }
+    } else if (Object.keys(input).length !== 3 || !Object.hasOwn(input, "editedAt") || !Object.hasOwn(input, "value")) {
+      throw new ApiError(400, "INVALID_RECORD");
+    }
+    if (input.editedAt !== clientUpdatedAt || clientUpdatedAt === 0) throw new ApiError(400, "INVALID_RECORD_TIME");
+    if (operation2 === "upsert" && counters.has(path[0])) {
+      const counter = object2(input.value);
+      integer(counter.milliseconds, 0, maxVersion);
+      integer(counter.plays, 0, maxVersion);
+    }
+    payload = operation2 === "upsert" ? { path, editedAt: clientUpdatedAt, value: input.value } : { path, editedAt: clientUpdatedAt };
+  } else if (operation2 === "upsert") {
     const input = object2(item.payload);
     if (input.mediaId !== entityId || input.favorite !== true || Object.keys(input).length !== 2) {
       throw new ApiError(400, "INVALID_FAVORITE");
@@ -5559,7 +5600,7 @@ async function push(db, claims, body2) {
   if (!Array.isArray(body2.operations) || body2.operations.length < 1 || body2.operations.length > 25) {
     throw new ApiError(400, "INVALID_BATCH_SIZE");
   }
-  const operations = body2.operations.map(operation);
+  const operations = await Promise.all(body2.operations.map(operation));
   const ids = new Set(operations.map((item) => item.operationId));
   if (ids.size !== operations.length) throw new ApiError(400, "DUPLICATE_OPERATION_ID");
   const fingerprints = await Promise.all(operations.map((item) => digest(JSON.stringify(item))));
@@ -5575,13 +5616,12 @@ async function push(db, claims, body2) {
         args: [claims.sub, ...ids]
       },
       {
-        sql: `SELECT entity_id, version FROM sync_entities WHERE user_id=? AND entity_type='favorites'
-          AND entity_id IN (${entityIds.map(() => "?").join(",")})`,
+        sql: `SELECT entity_type, entity_id, version, payload_json FROM sync_entities WHERE user_id=? AND entity_id IN (${entityIds.map(() => "?").join(",")})`,
         args: [claims.sub, ...entityIds]
       }
     ]);
     const receipts = new Map(result[0].rows.map((row) => [row.operation_id, row]));
-    const versions = new Map(result[1].rows.map((row) => [row.entity_id, Number(row.version)]));
+    const records = new Map(result[1].rows.map((row) => [`${row.entity_type}:${row.entity_id}`, { version: Number(row.version), payload: row.payload_json == null ? null : JSON.parse(String(row.payload_json)) }]));
     const updates = [];
     const pending = [];
     const now = Date.now();
@@ -5594,15 +5634,31 @@ async function push(db, claims, body2) {
         accepted.push({ operationId, sequence: Number(receipt.sequence), version: Number(receipt.version) });
         continue;
       }
-      const serverVersion = versions.get(entityId) ?? 0;
+      const recordKey = `${entityType}:${entityId}`;
+      const current = records.get(recordKey);
+      const serverVersion = current?.version ?? 0;
       if (serverVersion !== item.baseVersion) {
         conflicts.push({ operationId, entityType, entityId, serverVersion });
         continue;
       }
+      if (payload && Array.isArray(payload.path) && payload.path[0] === "portable" && payload.path[1] === "contentPart" && current?.payload && current.payload.value !== payload.value) {
+        throw new ApiError(409, "IMMUTABLE_CONTENT");
+      }
       const version2 = serverVersion + 1;
-      versions.set(entityId, version2);
+      let merged = payload;
+      if (payload && Array.isArray(payload.path) && counters.has(payload.path[0]) && current?.payload?.value) {
+        const next = object2(payload.value);
+        const previous = object2(current.payload.value);
+        merged = { ...payload, value: {
+          ...next,
+          ...Object.hasOwn(previous, "source") ? { source: previous.source } : {},
+          milliseconds: Math.max(Number(previous.milliseconds), Number(next.milliseconds)),
+          plays: Math.max(Number(previous.plays), Number(next.plays))
+        } };
+      }
+      records.set(recordKey, { version: version2, payload: merged });
       const key = [claims.sub, entityType, entityId];
-      const payloadJson = payload === null ? null : JSON.stringify(payload);
+      const payloadJson = merged === null ? null : JSON.stringify(merged);
       pending.push({ operationId, version: version2, resultIndex: updates.length + 1 });
       updates.push(
         {
@@ -5694,6 +5750,7 @@ async function handle(request, env, db, ctx) {
         service: "auralis-sync",
         workerVersion: env.AURALIS_WORKER_VERSION,
         registrationMode: "first-user",
+        mergeProtocol: 1,
         configured,
         databaseReachable,
         realtimeSyncAvailable,
