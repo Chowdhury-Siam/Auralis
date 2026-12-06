@@ -1,0 +1,255 @@
+import 'dart:convert';
+
+import '../library_content.dart';
+import '../storage.dart';
+import '../video_playback_data.dart';
+import 'merge_replica.dart';
+
+/// Each preference, queue occurrence and offline choice has its own manifest.
+/// Older clients already retain these manifests and chunks in their journals.
+class SyncCoverage {
+  SyncCoverage(this.settings) : content = PortableContent(settings);
+  final AppSettings settings;
+  final PortableContent content;
+  static const _prefix = 'appPreference:';
+  static const _viewBucket = 'syncCoverageView';
+  static const _planBucket = 'offlinePlan';
+  static const _initialized = '_initialized';
+  static const maxQueue = 500;
+  static final _telegramTrack = RegExp(r'^-?\d{1,19}:\d{1,19}$');
+  static final _hiddenKey = RegExp(r'^hidden:(music|video):(-?\d{1,19})$');
+  static final _offlineKey = RegExp(
+    r'^offline:(music|video):(-?\d{1,19}:\d{1,19})$',
+  );
+  static final _queueKey = RegExp(r'^queue:(-?\d{1,19}:\d{1,19}):\d{1,3}$');
+
+  static bool isExtension(MergeField field) =>
+      field.domain == 'portable' &&
+      field.path[1] == 'content' &&
+      (field.path[2].startsWith(_prefix) ||
+          field.path[2].startsWith('telegramProfile:') ||
+          field.path[2].startsWith('playlistArtwork:'));
+
+  Json get _view => settings.portableMedia.putIfAbsent(_viewBucket, () => {});
+  Json get _plan => settings.portableMedia.putIfAbsent(_planBucket, () => {});
+  static String _id(String name) => PortableContent.key('appPreference', name);
+
+  Iterable<({bool video, String id})> get offlinePlan sync* {
+    for (final name in _plan.keys) {
+      final match = _offlineKey.firstMatch(name);
+      if (match != null) yield (video: match[1] == 'video', id: match[2]!);
+    }
+  }
+
+  void setOffline(String id, {required bool video, required bool saved}) {
+    if (!_telegramTrack.hasMatch(id)) return;
+    final key = 'offline:${video ? 'video' : 'music'}:$id';
+    if (saved) {
+      _plan[key] = true;
+    } else {
+      _plan.remove(key);
+    }
+  }
+
+  bool get importedLocalDownloads => _view['_downloadSeed'] == true;
+  set importedLocalDownloads(bool value) => _view['_downloadSeed'] = value;
+
+  Json _readLocal() {
+    final video = settings.videoPlayback;
+    final session = settings.portableMedia['musicSession']?['queue'];
+    final occurrences = <String, int>{};
+    final items = <String, Object?>{};
+    if (session case {'tracks': final List tracks}) {
+      for (final (rank, row) in tracks.take(maxQueue).indexed) {
+        if (row is! List ||
+            row.length != 3 ||
+            row[0] is! String ||
+            !_telegramTrack.hasMatch(row[0] as String) ||
+            row[1] is! String ||
+            row[2] is! String) {
+          continue;
+        }
+        final id = row[0] as String;
+        final count = occurrences.update(
+          id,
+          (value) => value + 1,
+          ifAbsent: () => 0,
+        );
+        items['queue:$id:$count'] = [rank, row[0], row[1], row[2]];
+      }
+    }
+    return {
+      'video:gpuNext': video.gpuNext,
+      'video:matchRefreshRate': video.matchRefreshRate,
+      'video:hdrProfile': video.hdrProfile.name,
+      for (final id in settings.hiddenMusicChannelIds) 'hidden:music:$id': true,
+      for (final id in settings.hiddenVideoChannelIds) 'hidden:video:$id': true,
+      ..._plan,
+      ...items,
+      'queue-current': session is Map ? session['current'] : null,
+      'queue-shuffle': session is Map && session['shuffle'] == true,
+    };
+  }
+
+  static final _defaults = VideoPlaybackData().toJson();
+  static bool _default(String name, Object? value) => switch (name) {
+    'video:gpuNext' => value == _defaults['gpuNext'],
+    'video:matchRefreshRate' => value == _defaults['matchRefreshRate'],
+    'video:hdrProfile' => value == _defaults['hdrProfile'],
+    'queue-current' => value == null,
+    'queue-shuffle' => value == false,
+    _ => false,
+  };
+
+  void capture() {
+    if (_view[_initialized] != true) {
+      apply();
+      _view[_initialized] = true;
+    }
+    final current = _readLocal();
+    for (final entry in current.entries) {
+      final id = _id(entry.key);
+      final previous = _view[id];
+      if (previous == null && _default(entry.key, entry.value)) continue;
+      if (!_valid(entry.key, entry.value)) continue;
+      final fingerprint = mergeId([entry.value]);
+      if (previous is List && previous[2] == fingerprint) continue;
+      content.stageSmall(id, utf8.encode(jsonEncode([entry.key, entry.value])));
+      _view[id] = [entry.key, content.revision(id), fingerprint];
+    }
+    for (final id
+        in _view.keys.where((key) => key.startsWith(_prefix)).toList()) {
+      final name = (_view[id] as List).first;
+      if (current.containsKey(name)) continue;
+      content.stageSmall(id, null);
+      _view.remove(id);
+    }
+  }
+
+  static bool _valid(String name, Object? value) {
+    if (name == 'video:gpuNext' ||
+        name == 'video:matchRefreshRate' ||
+        name == 'queue-shuffle') {
+      return value is bool;
+    }
+    if (name == 'video:hdrProfile') {
+      return value is String &&
+          VideoHdrProfile.values.any((profile) => profile.name == value);
+    }
+    if (name == 'queue-current') {
+      return value == null || value is String && _telegramTrack.hasMatch(value);
+    }
+    if (_hiddenKey.hasMatch(name) || _offlineKey.hasMatch(name)) {
+      return value == true;
+    }
+    final track = _queueKey.firstMatch(name);
+    return track != null &&
+        value is List &&
+        value.length == 4 &&
+        value[0] is int &&
+        (value[0] as int) >= 0 &&
+        (value[0] as int) < maxQueue &&
+        value[1] == track[1] &&
+        value[2] is String &&
+        (value[2] as String).length <= 120 &&
+        value[3] is String &&
+        (value[3] as String).length <= 72;
+  }
+
+  void apply() {
+    final headers =
+        settings.portableMedia['content'] ?? const <String, dynamic>{};
+    final changed = <String, Object?>{};
+    final removed = <String>{};
+    for (final id in headers.keys.where((key) => key.startsWith(_prefix))) {
+      final revision = content.revision(id, complete: true);
+      if (revision == null) continue;
+      if (_view[id] case final List seen when seen[1] == revision) continue;
+      try {
+        final bytes = content.readSmall(id);
+        if (bytes == null) continue;
+        final data = jsonDecode(utf8.decode(bytes));
+        if (data is! List || data.length != 2 || data[0] is! String) continue;
+        final name = data[0] as String;
+        if (_id(name) != id || !_valid(name, data[1])) continue;
+        changed[name] = data[1];
+        _view[id] = [
+          name,
+          revision,
+          mergeId([data[1]]),
+        ];
+      } on FormatException {
+        // Invalid optional metadata cannot stop the merge journal advancing.
+      }
+    }
+    for (final id
+        in _view.keys.where((key) => key.startsWith(_prefix)).toList()) {
+      if (headers.containsKey(id)) continue;
+      removed.add((_view.remove(id) as List).first as String);
+    }
+    if (changed.isEmpty && removed.isEmpty) return;
+    final local = _readLocal();
+    for (final name in {...removed, ...changed.keys}) {
+      final value = changed[name];
+      if (_hiddenKey.firstMatch(name) case final match?) {
+        final set = match[1] == 'music'
+            ? settings.hiddenMusicChannelIds
+            : settings.hiddenVideoChannelIds;
+        final id = int.tryParse(match[2]!);
+        if (id == null) continue;
+        if (value == true) {
+          set.add(id);
+        } else {
+          set.remove(id);
+        }
+      } else if (_offlineKey.hasMatch(name)) {
+        if (value == true) {
+          _plan[name] = true;
+        } else {
+          _plan.remove(name);
+        }
+      }
+      if (removed.contains(name)) {
+        local.remove(name);
+      } else {
+        local[name] = value;
+      }
+    }
+    if (changed['video:gpuNext'] case final bool use) {
+      settings.videoPlayback.gpuNext = use;
+    }
+    if (changed['video:matchRefreshRate'] case final bool match) {
+      settings.videoPlayback.matchRefreshRate = match;
+    }
+    if (changed['video:hdrProfile'] case final String profile) {
+      settings.videoPlayback.hdrProfile = VideoHdrProfile.values.byName(
+        profile,
+      );
+    }
+    if ({...changed.keys, ...removed}.any((name) => name.startsWith('queue'))) {
+      final items =
+          local.entries.where((entry) => _queueKey.hasMatch(entry.key)).toList()
+            ..sort((a, b) {
+              final order = ((a.value as List).first as int).compareTo(
+                (b.value as List).first as int,
+              );
+              return order == 0 ? a.key.compareTo(b.key) : order;
+            });
+      settings.portableMedia.putIfAbsent('musicSession', () => {})['queue'] = {
+        'tracks': [for (final entry in items) (entry.value as List).sublist(1)],
+        'current': local['queue-current'],
+        'shuffle': local['queue-shuffle'] == true,
+      };
+      settings.syncedQueueRevision++;
+      // Deterministic rank ties are resolved for display only. Reading the view
+      // again must not broadcast automatic reordering to other devices.
+      for (final entry in _readLocal().entries.where(
+        (item) => _queueKey.hasMatch(item.key),
+      )) {
+        if (_view[_id(entry.key)] case final List seen) {
+          seen[2] = mergeId([entry.value]);
+        }
+      }
+    }
+  }
+}
