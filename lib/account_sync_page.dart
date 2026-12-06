@@ -5,9 +5,11 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'preference_widgets.dart';
 import 'settings_view.dart';
 import 'sync/worker_deployment.dart';
+import 'sync/online_sync.dart';
 
 class AccountSyncPage extends StatefulWidget {
-  const AccountSyncPage({super.key});
+  const AccountSyncPage({super.key, this.onlineSync});
+  final OnlineSync? onlineSync;
 
   @override
   State<AccountSyncPage> createState() => _AccountSyncPageState();
@@ -19,15 +21,29 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
   final _username = TextEditingController();
   final _password = TextEditingController();
   final _bootstrap = TextEditingController();
+  final _passphrase = TextEditingController();
   String? _status;
   bool _busy = false;
   bool _ready = false;
   bool _ownerCreated = false;
+  bool _registering = false;
   bool _error = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.onlineSync?.addListener(_refreshSync);
+    _url.text = widget.onlineSync?.url?.toString() ?? '';
+  }
+
+  void _refreshSync() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
-    for (final input in [_url, _username, _password, _bootstrap]) {
+    widget.onlineSync?.removeListener(_refreshSync);
+    for (final input in [_url, _username, _password, _bootstrap, _passphrase]) {
       input.dispose();
     }
     super.dispose();
@@ -53,6 +69,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
         _bootstrap.clear();
         setState(() {
           _ownerCreated = true;
+          _registering = false;
           _status = 'Owner account created.';
         });
       } else {
@@ -82,9 +99,60 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
     );
     if (!mounted || result == null) return;
     _ownerCreated = false;
+    _registering = true;
     _url.text = result.$1.toString();
     _bootstrap.text = result.$2;
     await _check();
+  }
+
+  Future<void> _signIn() async {
+    setState(() {
+      _busy = true;
+      _error = false;
+      _status = 'Signing in…';
+    });
+    try {
+      await widget.onlineSync!.signIn(
+        WorkerDeploymentService.backendUri(_url.text),
+        _username.text.trim(),
+        _password.text,
+        _passphrase.text,
+      );
+      if (mounted) {
+        _password.clear();
+        _passphrase.clear();
+        setState(() => _status = null);
+      }
+    } on WorkerDeploymentException catch (error) {
+      if (mounted) {
+        setState(() {
+          _status = error.message;
+          _error = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _status = 'Sign-in could not be saved.';
+          _error = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _signOut() async {
+    try {
+      await widget.onlineSync!.signOut();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _status = 'Sign-out could not be saved.';
+          _error = true;
+        });
+      }
+    }
   }
 
   @override
@@ -93,60 +161,85 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
     parent: 'Data & sync',
     body: ListView(
       children: [
-        const PreferenceSection(
-          title: 'Online sync setup',
-          description: 'Set up your Worker and owner account. Your library data stays on this device in this build.',
-        ),
-        PreferenceCard(
-          child: Padding(
-            padding: const EdgeInsets.all(4),
+        if (widget.onlineSync case final OnlineSync sync
+            when sync.username != null)
+          PreferenceCard(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 12,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
               children: [
-                TextField(
-                  controller: _url,
-                  enabled: !_busy,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Worker URL',
-                    hintText: 'https://name.account.workers.dev',
-                  ),
-                  onChanged: (_) => setState(() {
-                    _ready = false;
-                    _ownerCreated = false;
-                    _bootstrap.clear();
-                    _status = null;
-                  }),
-                ),
+                Text('Signed in as ${sync.username}'),
+                if (sync.queued > 0) Text('${sync.queued} changes queued'),
+                if (sync.message case final String message) Text(message),
                 Wrap(
                   spacing: 8,
-                  runSpacing: 8,
                   children: [
                     FilledButton(
-                      onPressed: _busy ? null : () => _check(),
-                      child: const Text('Check Worker'),
+                      onPressed: sync.busy ? null : sync.sync,
+                      child: const Text('Sync now'),
                     ),
-                    OutlinedButton(
-                      onPressed: _busy ? null : _openDeployment,
-                      child: const Text('Deploy Database'),
+                    TextButton(
+                      onPressed: sync.busy ? null : _signOut,
+                      child: const Text('Sign out'),
                     ),
                   ],
                 ),
               ],
             ),
-          ),
-        ),
-        _ProgressStatus(message: _status, busy: _busy, error: _error),
-        if (_ready && !_ownerCreated) ...[
+          )
+        else ...[
           const PreferenceSection(
-            title: 'First owner account',
-            description: 'Use the owner setup code generated when you deployed this Worker.',
+            title: 'Online sync setup',
+            description: 'Merge changes with your other devices through your own Worker.',
           ),
           PreferenceCard(
             child: Padding(
               padding: const EdgeInsets.all(4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [
+                  TextField(
+                    controller: _url,
+                    enabled: !_busy,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Worker URL',
+                      hintText: 'https://name.account.workers.dev',
+                    ),
+                    onChanged: (_) => setState(() {
+                      _ready = false;
+                      _ownerCreated = false;
+                      _bootstrap.clear();
+                      _status = null;
+                    }),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton(
+                        onPressed: _busy ? null : () => _check(),
+                        child: const Text('Check Worker'),
+                      ),
+                      OutlinedButton(
+                        onPressed: _busy ? null : _openDeployment,
+                        child: const Text('Deploy Database'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          _ProgressStatus(message: _status, busy: _busy, error: _error),
+          if (_ready && widget.onlineSync != null && !_registering) ...[
+            const PreferenceSection(
+              title: 'Sign in to sync',
+              description: 'Use the same API key sync passphrase on each device. The passphrase stays on your devices.',
+            ),
+            PreferenceCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 12,
@@ -163,21 +256,75 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                     enabled: !_busy,
                   ),
                   _SecretField(
-                    label: 'Owner setup code',
-                    controller: _bootstrap,
+                    label: 'API key sync passphrase',
+                    controller: _passphrase,
                     enabled: !_busy,
                   ),
                   Align(
                     alignment: AlignmentDirectional.centerStart,
-                    child: FilledButton(
-                      onPressed: _busy ? null : () => _check(create: true),
-                      child: const Text('Create owner account'),
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton(
+                          onPressed: _busy ? null : _signIn,
+                          child: const Text('Sign in'),
+                        ),
+                        if (!_ownerCreated)
+                          TextButton(
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() => _registering = true),
+                            child: const Text('Create owner account'),
+                          ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
-          ),
+          ],
+          if (_ready &&
+              !_ownerCreated &&
+              (_registering || widget.onlineSync == null)) ...[
+            const PreferenceSection(
+              title: 'First owner account',
+              description: 'Use the owner setup code generated when you deployed this Worker.',
+            ),
+            PreferenceCard(
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [
+                    TextField(
+                      controller: _username,
+                      enabled: !_busy,
+                      autocorrect: false,
+                      decoration: const InputDecoration(labelText: 'Username'),
+                    ),
+                    _SecretField(
+                      label: 'Password',
+                      controller: _password,
+                      enabled: !_busy,
+                    ),
+                    _SecretField(
+                      label: 'Owner setup code',
+                      controller: _bootstrap,
+                      enabled: !_busy,
+                    ),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FilledButton(
+                        onPressed: _busy ? null : () => _check(create: true),
+                        child: const Text('Create owner account'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ],
     ),
