@@ -1,6 +1,14 @@
 {
-  "current": "0.1.378",
+  "current": "0.1.379",
   "releases": [
+    {
+      "version": "0.1.379",
+      "changes": [
+        "Update the linked Worker through Cloudflare when its public URL is unavailable.",
+        "Preserve the Worker’s database, account storage and secrets during automatic updates.",
+        "Show deployment errors and let owners retry automatic updates from Deploy Database."
+      ]
+    },
     {
       "version": "0.1.378",
       "changes": [
