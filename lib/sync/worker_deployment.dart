@@ -62,6 +62,13 @@ class WorkerDeploymentConfig {
   }
 
   final String name, accountId, cloudflareToken, databaseToken;
+
+  WorkerUpdateTarget updateTarget(Uri backend) => WorkerUpdateTarget(
+    backend: backend,
+    name: name,
+    accountId: accountId,
+    token: cloudflareToken,
+  );
   final String jwtSecret, bootstrapCode;
   final Uri database;
 
@@ -79,7 +86,9 @@ class WorkerDeploymentConfig {
     final uri = Uri.tryParse(input.trim());
     if (uri == null ||
         uri.scheme != 'libsql' ||
-        !RegExp(r'^[a-z0-9][a-z0-9-]*\.turso\.io$').hasMatch(uri.host) ||
+        !uri.host.endsWith('.turso.io') ||
+        uri.host.length > 253 ||
+        !uri.host.split('.').every(_dnsLabel.hasMatch) ||
         uri.hasPort ||
         uri.userInfo.isNotEmpty ||
         (uri.path.isNotEmpty && uri.path != '/') ||
@@ -100,6 +109,43 @@ class WorkerDeploymentConfig {
         ),
       )
       .toString();
+}
+
+class WorkerUpdateTarget {
+  WorkerUpdateTarget({
+    required this.backend,
+    required String accountId,
+    required String name,
+    required String token,
+  }) : accountId = accountId.trim().toLowerCase(),
+       name = name.trim(),
+       token = token.trim() {
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(this.accountId) ||
+        !WorkerDeploymentConfig._dnsLabel.hasMatch(this.name) ||
+        !WorkerDeploymentConfig._token.hasMatch(this.token)) {
+      throw const WorkerDeploymentException(
+        'Check the Cloudflare account ID, Worker name and API token.',
+      );
+    }
+  }
+
+  factory WorkerUpdateTarget.stored(Map<String, dynamic> data) =>
+      WorkerUpdateTarget(
+        backend: WorkerDeploymentService.backendUri(data['backend'] as String),
+        name: data['name'] as String,
+        accountId: data['accountId'] as String,
+        token: data['token'] as String,
+      );
+
+  final Uri backend;
+  final String accountId, name, token;
+
+  Map<String, dynamic> toJson() => {
+    'backend': backend.origin,
+    'accountId': accountId,
+    'name': name,
+    'token': token,
+  };
 }
 
 class WorkerDeploymentService {
@@ -297,16 +343,7 @@ class WorkerDeploymentService {
         ],
       };
       final boundary = 'auralis-${WorkerDeploymentConfig.generateSecret()}';
-      final multipart =
-          '--$boundary\r\n'
-          'Content-Disposition: form-data; name="metadata"\r\n'
-          'Content-Type: application/json\r\n\r\n'
-          '${jsonEncode(metadata)}\r\n'
-          '--$boundary\r\n'
-          'Content-Disposition: form-data; name="worker.js"; filename="worker.js"\r\n'
-          'Content-Type: application/javascript+module\r\n\r\n'
-          '$module\r\n'
-          '--$boundary--\r\n';
+      final multipart = _multipart(boundary, metadata, module);
       await _cloudflare(
         config,
         'PUT',
@@ -336,6 +373,210 @@ class WorkerDeploymentService {
       'The Worker was uploaded but its public health check timed out. Retry with the same details.',
     );
   }
+
+  Future<void> update(
+    WorkerUpdateTarget target, {
+    required String appVersion,
+    required void Function(WorkerDeploymentStage stage) onProgress,
+    Future<void> Function()? onVerified,
+    void Function()? onUnchanged,
+  }) async {
+    final manifest = _jsonObject(
+      await _assets.loadString('assets/worker/manifest.json'),
+    );
+    final module = await _assets.loadString(
+      'assets/worker/auralis_sync_worker.js',
+    );
+    final date = manifest['compatibilityDate'];
+    if (manifest['version'] != appVersion ||
+        date is! String ||
+        !module.contains('SyncHub') ||
+        !module.contains('listenTogetherProtocol')) {
+      throw const WorkerDeploymentException(
+        'This build is missing the matching Worker bundle.',
+      );
+    }
+    onProgress(WorkerDeploymentStage.checkingAccount);
+    final root = '/client/v4/accounts/${target.accountId}/workers';
+    final script = '$root/scripts/${target.name}';
+    Future<Object?> call(
+      String method,
+      String path, {
+      String? payload,
+      String? contentType,
+    }) async {
+      final (status, response) = await requestJson(
+        method,
+        Uri.https(
+          'api.cloudflare.com',
+          path,
+          method == 'PUT' ? {'bindings_inherit': 'strict'} : null,
+        ),
+        token: target.token,
+        payload: payload,
+        contentType: contentType ?? 'application/json',
+        timeout: Duration(seconds: payload == null ? 30 : 120),
+      );
+      if (status < 200 || status >= 300 || response['success'] != true) {
+        throw WorkerDeploymentException(switch (status) {
+          401 || 403 =>
+            'Cloudflare rejected the token. Check its Workers permissions.',
+          _ => 'Cloudflare could not update the Worker (HTTP $status).',
+        });
+      }
+      return response['result'];
+    }
+
+    if (target.backend.host.endsWith('.workers.dev')) {
+      final subdomain = await call('GET', '$root/subdomain');
+      if (subdomain is! Map ||
+          target.backend.host !=
+              '${target.name}.${subdomain['subdomain']}.workers.dev') {
+        throw const WorkerDeploymentException(
+          'This Worker does not match the selected Auralis URL.',
+        );
+      }
+    } else {
+      final domains = await call('GET', '$root/domains');
+      if (domains is! List ||
+          !domains.whereType<Map>().any(
+            (domain) =>
+                domain['hostname'] == target.backend.host &&
+                domain['service'] == target.name,
+          )) {
+        throw const WorkerDeploymentException(
+          'This HTTPS address is not a Cloudflare custom domain for the selected Worker.',
+        );
+      }
+    }
+    final settings = await call('GET', '$script/settings');
+    final raw = settings is Map ? settings['bindings'] : null;
+    if (raw is! List) {
+      throw const WorkerDeploymentException(
+        'Cloudflare did not return the Worker bindings.',
+      );
+    }
+    final bindings = raw.whereType<Map>();
+    final names = {
+      for (final binding in bindings.where(
+        (item) => item['type'] == 'secret_text',
+      ))
+        binding['name'],
+    };
+    final version = bindings
+        .where(
+          (item) =>
+              item['type'] == 'plain_text' &&
+              item['name'] == 'AURALIS_WORKER_VERSION',
+        )
+        .firstOrNull?['text'];
+    final hub = bindings
+        .where(
+          (item) =>
+              item['type'] == 'durable_object_namespace' &&
+              item['name'] == 'SYNC_HUB' &&
+              item['class_name'] == 'SyncHub',
+        )
+        .firstOrNull;
+    if (version is! String ||
+        !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version) ||
+        hub == null ||
+        !names.containsAll({
+          'TURSO_DATABASE_URL',
+          'TURSO_AUTH_TOKEN',
+          'JWT_SECRET',
+          'OWNER_BOOTSTRAP_CODE',
+        })) {
+      throw const WorkerDeploymentException(
+        'The selected script does not match the Auralis Worker setup.',
+      );
+    }
+    await onVerified?.call();
+    final difference = _compareVersions(appVersion, version);
+    if (difference < 0) {
+      onUnchanged?.call();
+      return;
+    }
+    // The upload may have completed even if the prior health check timed out.
+    if (difference > 0) {
+      onProgress(WorkerDeploymentStage.uploadingWorker);
+      final metadata = {
+        'main_module': 'worker.js',
+        'compatibility_date': date,
+        'keep_bindings': ['secret_text'],
+        'bindings': [
+          for (final binding in bindings)
+            if (binding['type'] == 'plain_text' &&
+                binding['name'] != 'AURALIS_WORKER_VERSION' &&
+                binding['name'] is String &&
+                binding['text'] is String)
+              _binding(
+                'plain_text',
+                binding['name'] as String,
+                binding['text'] as String,
+              ),
+          for (final binding in bindings)
+            if (binding['name'] is String &&
+                binding['name'] != 'SYNC_HUB' &&
+                binding['type'] != 'plain_text' &&
+                binding['type'] != 'secret_text')
+              {'type': 'inherit', 'name': binding['name'] as String},
+          _binding('plain_text', 'AURALIS_WORKER_VERSION', appVersion),
+          {
+            'type': 'durable_object_namespace',
+            'name': 'SYNC_HUB',
+            'class_name': 'SyncHub',
+          },
+        ],
+      };
+      final boundary = 'auralis-${WorkerDeploymentConfig.generateSecret()}';
+      await call(
+        'PUT',
+        script,
+        payload: _multipart(boundary, metadata, module),
+        contentType: 'multipart/form-data; boundary=$boundary',
+      );
+    } else {
+      onUnchanged?.call();
+    }
+    onProgress(WorkerDeploymentStage.checkingHealth);
+    for (var attempt = 0; attempt < 8; attempt++) {
+      try {
+        final ready = await checkHealth(target.backend);
+        if (_compareVersions(ready, appVersion) >= 0) return;
+      } on WorkerDeploymentException {
+        // The public route can briefly continue serving the previous deployment.
+      }
+      if (attempt < 7) await Future<void>.delayed(const Duration(seconds: 3));
+    }
+    throw const WorkerDeploymentException(
+      'Cloudflare saved the Worker, but its public health check timed out. Try again.',
+    );
+  }
+
+  static int _compareVersions(String first, String second) {
+    final a = first.split('.').map(int.parse).toList();
+    final b = second.split('.').map(int.parse).toList();
+    for (var i = 0; i < 3; i++) {
+      if (a[i] != b[i]) return a[i].compareTo(b[i]);
+    }
+    return 0;
+  }
+
+  static String _multipart(
+    String boundary,
+    Map<String, Object> metadata,
+    String module,
+  ) =>
+      '--$boundary\r\n'
+      'Content-Disposition: form-data; name="metadata"\r\n'
+      'Content-Type: application/json\r\n\r\n'
+      '${jsonEncode(metadata)}\r\n'
+      '--$boundary\r\n'
+      'Content-Disposition: form-data; name="worker.js"; filename="worker.js"\r\n'
+      'Content-Type: application/javascript+module\r\n\r\n'
+      '$module\r\n'
+      '--$boundary--\r\n';
 
   static Map<String, String> _binding(String type, String name, String text) =>
       {'type': type, 'name': name, 'text': text};
