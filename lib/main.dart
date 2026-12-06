@@ -27,6 +27,8 @@ import 'frame_profile.dart';
 import 'player.dart';
 import 'storage.dart';
 import 'sync/online_sync.dart';
+import 'sync/worker_updates.dart';
+import 'rooms/listen_together.dart';
 import 'android_storage.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
@@ -102,10 +104,46 @@ Future<void> main() async {
             ),
           )
         : null;
+    telegram.isStreaming = player.proxy.isStreaming;
+    telegram.isPreloading = player.proxy.isPreloading;
+    telegram.hasActiveStream = () => player.proxy.hasActiveSource;
+    final channelMetadata = ChannelMetadataRepository(
+      Directory(p.join(root.path, 'channel-metadata')),
+      portable: PortableContent(settings),
+    );
+    double syncedVolume = settings.volume;
+    final workerUpdates = WorkerUpdates(
+      vault: Platform.isAndroid
+          ? AndroidSecretVault(File(p.join(root.path, 'worker-updates.aesgcm')))
+          : SecretVault(File(p.join(root.path, 'worker-updates.dpapi'))),
+      appVersion: package.version,
+    );
+    final onlineSync = OnlineSync(
+      settings,
+      Platform.isAndroid
+          ? AndroidSecretVault(File(p.join(root.path, 'online-sync.aesgcm')))
+          : SecretVault(File(p.join(root.path, 'online-sync.dpapi'))),
+      deepL: deepL,
+      workerUpdates: workerUpdates,
+      onApplied: () {
+        player.refreshSettings();
+        if (syncedVolume != settings.volume) {
+          syncedVolume = settings.volume;
+          unawaited(player.setVolume(settings.volume, persist: false).catchError((Object _) {}));
+        }
+      },
+    );
+    final rooms = ListenTogether(
+      sync: onlineSync,
+      player: player,
+      telegram: telegram,
+      audio: () => MpvBackend(session: session),
+    );
     final handler = Platform.isAndroid
         ? await AudioService.init(
             builder: () => AndroidAudioHandler(
               player,
+              rooms: rooms,
               loadArtwork: (track) => telegram.ready && track.fileId != null
                   ? telegram.cover(track)
                   : null,
@@ -128,28 +166,6 @@ Future<void> main() async {
         session.becomingNoisyEventStream,
       );
     }
-    telegram.isStreaming = player.proxy.isStreaming;
-    telegram.isPreloading = player.proxy.isPreloading;
-    telegram.hasActiveStream = () => player.proxy.hasActiveSource;
-    final channelMetadata = ChannelMetadataRepository(
-      Directory(p.join(root.path, 'channel-metadata')),
-      portable: PortableContent(settings),
-    );
-    double syncedVolume = settings.volume;
-    final onlineSync = OnlineSync(
-      settings,
-      Platform.isAndroid
-          ? AndroidSecretVault(File(p.join(root.path, 'online-sync.aesgcm')))
-          : SecretVault(File(p.join(root.path, 'online-sync.dpapi'))),
-      deepL: deepL,
-      onApplied: () {
-        player.refreshSettings();
-        if (syncedVolume != settings.volume) {
-          syncedVolume = settings.volume;
-          unawaited(player.setVolume(settings.volume, persist: false).catchError((Object _) {}));
-        }
-      },
-    );
     AppUpdater? updater;
     Future<void>? shutdownFuture;
     Future<void> shutdown() => shutdownFuture ??= () async {
@@ -157,10 +173,12 @@ Future<void> main() async {
 
       try {
         await player.flushListeningStats();
+        await handler?.close();
+        await rooms.shutdown();
         onlineSync.dispose();
+        workerUpdates.dispose();
         deepL.dispose();
         translationUsage.dispose();
-        await handler?.close();
         await player.shutdown();
       } finally {
         try {
@@ -204,7 +222,10 @@ Future<void> main() async {
           unawaited(telegram.onAppResumed());
         }
         updater?.checkOnResume();
-        if (shutdownFuture == null) unawaited(onlineSync.sync());
+        if (shutdownFuture == null) {
+          unawaited(onlineSync.sync());
+          rooms.reconnect();
+        }
       },
       onHide: Platform.isAndroid ? telegram.onAppBackgrounded : null,
       onDetach: Platform.isAndroid ? telegram.onAppBackgrounded : null,
@@ -220,6 +241,7 @@ Future<void> main() async {
         telegram: telegram,
         deepL: deepL,
         onlineSync: onlineSync,
+        rooms: rooms,
         translationUsage: translationUsage,
         channelMetadata: channelMetadata,
         startupWarning: warning,
@@ -237,6 +259,7 @@ Future<void> main() async {
     }
     updater?.start();
     unawaited(onlineSync.restore());
+    unawaited(workerUpdates.restore());
     if (telegram.hasApplicationCredentials || await vault.file.exists()) {
       unawaited(telegram.start());
     }
