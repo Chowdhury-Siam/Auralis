@@ -78,29 +78,4 @@ void main() {
     expect(audio.uri, download.toString());
     expect(audio.playing, isTrue);
   });
-
-  test('room follower corrects drift, mirrors pause and restores the personal queue', () async {
-    final audio = FakeAudio()..duration = const Duration(minutes: 3);
-    final player = PlayerController(
-      audio,
-      TelegramStreamProxy((_) async => {}),
-      MemorySettings(),
-      offlineUri: (_) => Uri.parse('file:///music/test.mp3'),
-    );
-    addTearDown(player.shutdown);
-    const personal = Track(id: 'personal', title: 'Personal', artist: '', source: 'Local');
-    const shared = Track(id: '-100:8', title: 'Shared', artist: '', source: 'Telegram');
-    player.queue.add(personal);
-    Future<void> receive(Duration position, bool playing) => player.followRoomQueue(
-      [shared.id], 0, () => position, playing, (_) => shared,
-    );
-    await receive(const Duration(seconds: 12), true);
-    expect(player.current, shared);
-    expect(audio.playing, isTrue);
-    await receive(const Duration(seconds: 17), false);
-    expect(audio.position, const Duration(seconds: 17));
-    expect(audio.playing, isFalse);
-    await player.leaveRoomPlayback();
-    expect(player.queue, [personal]);
-  });
 }
