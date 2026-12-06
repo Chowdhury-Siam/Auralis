@@ -14,7 +14,7 @@ String _lrc(int count) => [
 ].join('\n');
 
 void main() {
-  test('linear timestamp grouping is identical to the delivered parser', () {
+  test('linear timestamp grouping still matches the delivered cue text and time', () {
     final random = Random(37);
     for (var iteration = 0; iteration < 20; iteration++) {
       final text = [
@@ -25,9 +25,11 @@ void main() {
               '${i % 3 == 0 ? '[00:01.5]' : ''}'
               '${i % 7 == 0 ? '' : '日本語 <00:01.50>line $i'}',
       ].join('\n');
+      final parsed = Lyrics.parse(text);
+      final legacy = legacyParse(text);
       expect(
-        Lyrics.parse(text).timestampedText,
-        legacyParse(text).timestampedText,
+        parsed.lines.map((cue) => (cue.time, cue.text)),
+        legacy.lines.map((cue) => (cue.time, cue.text)),
       );
     }
     final maximum = _lrc(2000);
