@@ -12,7 +12,7 @@ import 'lyrics.dart';
 import 'lyrics_added_translation.dart';
 import 'lyric_translation_plan.dart';
 import 'media_cache.dart';
-import 'sync/content.dart';
+import 'library_content.dart';
 import 'models.dart';
 import 'translation_usage.dart';
 
