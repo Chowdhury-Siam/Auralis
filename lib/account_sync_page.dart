@@ -10,9 +10,15 @@ import 'sync/online_sync.dart';
 import 'sync/worker_updates.dart';
 
 class AccountSyncPage extends StatefulWidget {
-  const AccountSyncPage({super.key, this.onlineSync, this.initialWorker});
+  const AccountSyncPage({
+    super.key,
+    this.onlineSync,
+    this.initialWorker,
+    this.onConnectTelegram,
+  });
   final OnlineSync? onlineSync;
   final Uri? initialWorker;
+  final VoidCallback? onConnectTelegram;
 
   @override
   State<AccountSyncPage> createState() => _AccountSyncPageState();
@@ -241,36 +247,17 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                   const Text('Telegram verifies each device during sign-in.'),
                   if (sync.telegramProfileStatus case final status?)
                     Text(status),
+                  if (!sync.telegramConnected && widget.onConnectTelegram != null)
+                    FilledButton.tonal(
+                      onPressed: widget.onConnectTelegram,
+                      child: const Text('Connect Telegram'),
+                    ),
                   if (sync.telegramConnected && sync.telegramProfileAvailable)
                     TextButton(
                       onPressed: sync.busy ? null : () => _shareTelegram(sync),
                       child: const Text(
                         'Sync the Telegram account on this device',
                       ),
-                    ),
-                ],
-              ),
-            ),
-            PreferenceCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 8,
-                children: [
-                  const Text('Offline downloads'),
-                  Text(
-                    sync.pendingDownloads == 0
-                        ? 'Offline selections are up to date.'
-                        : '${sync.pendingDownloads} synced items can be downloaded on this device.',
-                  ),
-                  if (sync.downloadStatus case final status?) Text(status),
-                  if (sync.restoringDownloads) const LinearProgressIndicator(),
-                  if (sync.pendingDownloads > 0)
-                    FilledButton.tonal(
-                      onPressed:
-                          sync.telegramConnected && !sync.restoringDownloads
-                          ? sync.restoreDownloads
-                          : null,
-                      child: const Text('Restore synced downloads'),
                     ),
                 ],
               ),
