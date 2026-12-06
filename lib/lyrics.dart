@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'library_content.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:xml/xml.dart';
 
 import 'models.dart';
 import 'storage.dart';
@@ -16,6 +17,8 @@ import 'deepl_api.dart';
 import 'media_cache.dart';
 import 'lyrics_added_translation.dart';
 import 'json_processing.dart';
+
+part 'lyrics_timing.dart';
 
 typedef LyricSegment = ({int from, int to, int start, int? end});
 
@@ -51,7 +54,6 @@ class LyricLine {
           to > text.length ||
           start < 0 ||
           start > 86400000 ||
-          start < (parts.lastOrNull?.start ?? 0) ||
           (end != null && (end <= start || end > 86400000))) {
         return const [];
       }
@@ -88,25 +90,18 @@ class Lyrics {
 
   static const _editMarker = '[auralis:edited]';
   String get editedTagText => '$_editMarker\n$timestampedText';
+  bool get hasFineTiming => lines.any((line) =>
+    line.segments.any((part) => part.start != line.time.inMilliseconds));
 
   String get timestampedText => lines.isEmpty
       ? plain
-      : lines
-            .expand((line) {
-              final ms = line.time.inMilliseconds;
-              final stamp =
-                  '[${(ms ~/ 60000).toString().padLeft(2, '0')}:'
-                  '${(ms ~/ 1000 % 60).toString().padLeft(2, '0')}.'
-                  '${(ms % 1000).toString().padLeft(3, '0')}]';
-              return line.text.split('\n').map((text) => '$stamp$text');
-            })
-            .join('\n');
+      : lines.expand(_encodeTimedCue).join('\n');
 
   static const maxFileBytes = 256 * 1024;
 
   static Lyrics fromFileBytes(Uint8List bytes) {
     if (bytes.length > maxFileBytes) {
-      throw const FormatException('LRC files must be 256 KiB or smaller.');
+      throw const FormatException('Lyrics files must be 256 KiB or smaller.');
     }
     String text;
     if (bytes.length >= 2 &&
@@ -148,79 +143,19 @@ class Lyrics {
     if (text.length > 256 * 1024 || (plain?.length ?? 0) > 256 * 1024) {
       throw const FormatException('Lyrics are too long.');
     }
-    final rows = text.split(RegExp(r'\r?\n'));
-    final edited =
-        (embedded || imported) &&
-        rows.first.trim().replaceFirst('\uFEFF', '') == _editMarker;
-    if (edited) rows.removeAt(0);
-    if (rows.length > 2000) {
-      throw const FormatException('Too many lyric lines.');
-    }
-    final offsetTag = RegExp(
-      r'\[offset:([+-]?\d+)\]',
-      caseSensitive: false,
-    ).firstMatch(text);
-    final offset = int.tryParse(offsetTag?[1] ?? '') ?? 0;
-    final stamp = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]');
-    final byTime = <Duration, List<LyricLine>>{};
-    var lineCount = 0;
-    final wordStamp = RegExp(r'<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>');
-    for (final row in rows) {
-      final times = stamp.allMatches(row).toList();
-      final source = row.replaceAll(stamp, '').trim();
-      final words = source.replaceAll(wordStamp, '').trim();
-      for (final time in times) {
-        final seconds = int.parse(time[2]!);
-        if (seconds >= 60) continue;
-        final fraction = (time[3] ?? '').padRight(3, '0');
-        final ms =
-            int.parse(time[1]!) * 60000 +
-            seconds * 1000 +
-            int.parse(fraction) +
-            offset;
-        final timeKey = Duration(
-          milliseconds: ms.clamp(0, 24 * 60 * 60 * 1000),
-        );
-        final segments = <List<int?>>[];
-        final tags = wordStamp.allMatches(source).take(513).toList();
-        var cursor = 0;
-        for (final (index, tag) in tags.indexed) {
-          final next = index + 1 < tags.length ? tags[index + 1] : null;
-          final fragment = source.substring(tag.end, next?.start ?? source.length);
-          final from = words.indexOf(fragment.trim(), cursor);
-          if (fragment.trim().isEmpty || from < 0) continue;
-          final end = from + fragment.trim().length;
-          final startMs = _lrcTime(tag, offset);
-          final endMs = next == null ? null : _lrcTime(next, offset);
-          segments.add([from, end, startMs, endMs != null && endMs > startMs ? endMs : null]);
-          cursor = end;
-        }
-        byTime.putIfAbsent(timeKey, () => []).add(
-          LyricLine(timeKey, words, segments: LyricLine.readSegments(segments, words)),
-        );
-        if (++lineCount > 2000) {
-          throw const FormatException('Too many lyric lines.');
-        }
-      }
-    }
-    // Stable ordering preserves simultaneous translation/original lines.
-    final times = byTime.keys.toList()..sort();
-    final grouped = <LyricLine>[
-      for (final time in times)
-        byTime[time]!.first.withText(
-          byTime[time]!.map((line) => line.text).join('\n').trim(),
-        ),
-    ];
+    var input = text.replaceFirst('\uFEFF', '').trimLeft();
+    final edited = (embedded || imported) &&
+        input.split('\n').first.trim() == _editMarker;
+    if (edited) input = input.substring(input.indexOf('\n') + 1).trimLeft();
+    final grouped = _looksLikeTtml(input)
+        ? _readTtml(input)
+        : _looksLikeQrc(input)
+        ? _readQrc(input)
+        : _readLrc(input);
     final fallback = grouped.isEmpty
-        ? rows
-              .where(
-                (row) => !RegExp(
-                  r'^\s*\[[a-z]+:.*\]\s*$',
-                  caseSensitive: false,
-                ).hasMatch(row),
-              )
-              .join('\n')
-              .trim()
+        ? input.split(RegExp(r'\r?\n'))
+            .where((row) => !_lyricMetadata.hasMatch(row))
+            .join('\n').trim()
         : grouped.map((line) => line.text).join('\n');
     final result = Lyrics(
       (plain?.trim().isNotEmpty ?? false) ? plain!.trim() : fallback,
@@ -234,11 +169,6 @@ class Lyrics {
     );
     return embedded || imported ? result.cleanSyncedTranslations() : result;
   }
-
-  static int _lrcTime(Match stamp, int offset) => (
-    int.parse(stamp[1]!) * 60000 + int.parse(stamp[2]!) * 1000 +
-    int.parse((stamp[3] ?? '').padRight(3, '0')) + offset
-  ).clamp(0, 86400000);
 
   Lyrics cleanSyncedTranslations() => cleanSyncedLyricTranslations(this);
 
@@ -821,7 +751,87 @@ class LyricsRepository extends ChangeNotifier {
     }
   }
 
-  Future<Lyrics?> findDetailedTiming(Track track) => _findInCatalogs(track, detailed: true);
+  final _timingLookups = <String, Future<Lyrics?>>{};
+  final _automaticTimingAttempts = <String, DateTime>{};
+
+  Future<Lyrics?> findDetailedTiming(Track track, {bool automatic = false}) {
+    final key = _key(track);
+    if (_closed) return Future.value(null);
+    if (_timingLookups[key] case final pending?) return pending;
+    final checked = _automaticTimingAttempts[key];
+    final now = DateTime.now();
+    if (automatic && checked != null &&
+        now.difference(checked) < const Duration(minutes: 10)) {
+      return Future.value(null);
+    }
+    _automaticTimingAttempts.remove(key);
+    _automaticTimingAttempts[key] = now;
+    if (_automaticTimingAttempts.length > 64) {
+      _automaticTimingAttempts.remove(_automaticTimingAttempts.keys.first);
+    }
+    return _timingLookups[key] = _findDetailedTiming(track).whenComplete(() {
+      _timingLookups.remove(key);
+    });
+  }
+
+  Future<Lyrics?> _findDetailedTiming(Track track) async {
+    final title = track.title.trim(), artist = track.artist.trim();
+    if (title.isEmpty || artist.isEmpty || title.length > 1000 || artist.length > 1000) {
+      return null;
+    }
+    for (final source in [
+      _findInBetterLyrics,
+      (Track track) => _findInCatalogs(track, detailed: true),
+      (Track track) => _findInBetterLyrics(track, qrc: true),
+    ]) {
+      if (_closed) return null;
+      try {
+        final lyrics = await source(track);
+        if (lyrics?.hasFineTiming == true && _fitsRecording(lyrics!, track)) return lyrics;
+      } catch (_) {
+        // A provider may reject unauthenticated cache misses or be temporarily unavailable.
+      }
+    }
+    return null;
+  }
+
+  Future<Lyrics?> _findInBetterLyrics(Track track, {bool qrc = false}) async {
+    final seconds = track.duration.inSeconds;
+    final result = await _fetch(Uri.https(
+      'api.betterlyrics.org', qrc ? '/qq/getLyrics' : '/getLyrics', {
+      's': track.title.trim(),
+      'a': track.artist.trim(),
+      if (seconds > 0 && seconds <= 3600) 'd': '$seconds',
+    }));
+    if (result is! Map) return null;
+    final title = result['trackName'] ?? result['name'];
+    final artist = result['artistName'] ?? result['artist'];
+    if (title is String && title.isNotEmpty && _catalogTitle(title) != _catalogTitle(track.title) ||
+        artist is String && artist.isNotEmpty &&
+        !_catalogArtists(artist).any(_catalogArtists(track.artist).contains)) {
+      return null;
+    }
+    final duration = _catalogSeconds(result['duration']);
+    if (seconds > 0 && duration != null && (seconds - duration).abs() > 5) return null;
+    for (final candidate in [result['ttml'], result['qrc'], result['lrc'], result['lyrics']]) {
+      if (candidate is! String || candidate.trim().isEmpty) continue;
+      try {
+        final parsed = Lyrics.parse(candidate, online: true,
+          provider: qrc ? 'QQ Music via Better Lyrics' : 'Better Lyrics');
+        if (parsed.hasFineTiming && _fitsRecording(parsed, track)) return parsed;
+      } on FormatException {
+        // A second format may still be present in the same answer.
+      }
+    }
+    return null;
+  }
+
+  bool _fitsRecording(Lyrics lyrics, Track track) {
+    if (track.duration <= Duration.zero) return true;
+    final latest = track.duration.inMilliseconds + 5000;
+    return lyrics.lines.every((line) => line.time.inMilliseconds <= latest &&
+        line.segments.every((part) => (part.end ?? part.start) <= latest));
+  }
 
   Future<Lyrics?> _findInCatalogs(Track track, {bool detailed = false}) async {
     final duration = track.duration.inSeconds;
@@ -865,7 +875,7 @@ class LyricsRepository extends ChangeNotifier {
       }
       try {
         final lyrics = _catalogLyrics(candidate);
-        if (lyrics?.lines.any((line) => line.segments.isNotEmpty) == true) return lyrics;
+        if (lyrics?.hasFineTiming == true && _fitsRecording(lyrics!, track)) return lyrics;
         if (lyrics?.lines.isNotEmpty == true) lineSynced ??= lyrics;
         plain ??= lyrics;
       } on FormatException {
@@ -928,28 +938,35 @@ class LyricsRepository extends ChangeNotifier {
         final original = text.trim();
         final wordGroups = candidate['words'];
         final lineId = value['id'];
-        final rawWords = value['words'] ??
-            (wordGroups is Map ? wordGroups['$lineId'] :
-             wordGroups is List && lineId is int && lineId >= 0 && lineId < wordGroups.length
-                ? wordGroups[lineId] : null);
+        final rawWords = value['syllables'] ?? value['words'] ??
+            (wordGroups is Map ? wordGroups['$lineId'] ?? wordGroups['$index'] :
+             wordGroups is List
+                ? wordGroups.elementAtOrNull(lineId is int && lineId >= 0 ? lineId : index) ??
+                  wordGroups.elementAtOrNull(index)
+                : null);
         final segments = <List<int?>>[];
         var cursor = 0;
-        if (candidate['syncLevel'] != 'line' && rawWords is List && rawWords.length <= 512) {
-          for (final word in rawWords.whereType<Map>()) {
-            final fragment = word['text'], fromMs = word['start'], toMs = word['end'];
-            if (fragment is! String ||
-                fragment.trim().isEmpty ||
-                fromMs is! num ||
-                !fromMs.isFinite ||
-                toMs is! num ||
-                !toMs.isFinite ||
-                fromMs < start) {
+        if (rawWords is List && rawWords.length <= 512) {
+          for (final word in rawWords.whereType<Map>().expand((word) =>
+              word['syllables'] is List ? (word['syllables'] as List).take(512).whereType<Map>()
+                : [word]).take(512)) {
+            final fragment = word['text'] ?? word['word'];
+            final fromMs = word['start'];
+            final explicitEnd = word['end'];
+            final duration = word['duration'];
+            if (fragment is! String || fragment.trim().isEmpty ||
+                fromMs is! num || !fromMs.isFinite || fromMs < start || fromMs >= _maxLyricTime) {
               continue;
             }
             final from = original.indexOf(fragment.trim(), cursor);
             if (from < 0) continue;
+            final toMs = explicitEnd is num ? explicitEnd :
+                duration is num ? fromMs + duration : null;
             cursor = from + fragment.trim().length;
-            segments.add([from, cursor, fromMs.round(), toMs.round()]);
+            final begin = fromMs.round();
+            final end = toMs?.isFinite == true ? toMs!.round() : null;
+            segments.add([from, cursor, begin,
+              end != null && end > begin && end <= _maxLyricTime ? end : null]);
           }
         }
         final supplements = <String>{
@@ -964,18 +981,13 @@ class LyricsRepository extends ChangeNotifier {
           segments: LyricLine.readSegments(segments, original),
         ));
       }
-      final times = groups.keys.toList()..sort();
-      final lines = [
-        for (final time in times) groups[time]!.first.withText(
-          groups[time]!.map((line) => line.text).join('\n'),
-        ),
-      ];
+      final lines = _groupCues(groups.values.expand((group) => group));
       final text = lines.map((line) => line.text).join('\n').trim();
       if (text.isNotEmpty && text.length <= Lyrics.maxFileBytes) {
         return Lyrics(text, lines, online: true, provider: provider);
       }
     }
-    final lrc = candidate['lrc'];
+    final lrc = candidate['ttml'] ?? candidate['qrc'] ?? candidate['lrc'];
     final result = Lyrics.parse(
       lrc is String ? lrc : '',
       plain: plain is String ? plain : null,
@@ -1113,6 +1125,8 @@ class LyricsRepository extends ChangeNotifier {
     _clients.clear();
     _pending.clear();
     _lookups.clear();
+    _timingLookups.clear();
+    _automaticTimingAttempts.clear();
     _cache.clear();
     dispose();
   }
