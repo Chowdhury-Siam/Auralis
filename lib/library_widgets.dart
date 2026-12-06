@@ -465,6 +465,7 @@ class LibrarySortButton extends StatelessWidget {
     final sort = await showAuralisDialog<LibrarySort>(
       context: context,
       builder: (context) => AuralisDialog(
+        icon: Icons.sort_rounded,
         title: const Text('Library sort order'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
