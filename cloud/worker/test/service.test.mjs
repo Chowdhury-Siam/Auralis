@@ -9,7 +9,7 @@ const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
 const bootstrapCode = 'z'.repeat(43);
 const deviceId = 'first-owner-device';
 const account = {username: 'Owner', password: 'working-test-password', deviceId, deviceName: 'Laptop', platform: 'windows'};
-const env = {AURALIS_WORKER_VERSION: '0.1.383', JWT_SECRET: 't'.repeat(43), OWNER_BOOTSTRAP_CODE: bootstrapCode};
+const env = {AURALIS_WORKER_VERSION: '0.1.384', JWT_SECRET: 't'.repeat(43), OWNER_BOOTSTRAP_CODE: bootstrapCode};
 
 function sqliteFixture(t) {
   const database = new DatabaseSync(':memory:');
