@@ -6,17 +6,18 @@ import 'package:flutter/material.dart';
 import 'app_motion.dart';
 import 'app_theme.dart';
 
-const _popupDuration = Duration(milliseconds: 180);
-const _popupExitDuration = Duration(milliseconds: 140);
-const _popupCurve = Curves.easeOutCubic;
+const _popupDuration = Duration(milliseconds: 200);
+const _popupExitDuration = Duration(milliseconds: 150);
+const _popupCurve = Curves.easeOutQuart;
 
 final _openDialogs = Expando<_AuralisDialogRoute<Object?>>('Auralis dialogs');
 final _notices = Expando<_NoticeQueue>('Auralis notices');
 final _popupFade = CurveTween(curve: _popupCurve);
 final _dialogSlide = Tween<Offset>(
-  begin: const Offset(0, -.5),
+  begin: const Offset(0, -.055),
   end: Offset.zero,
 ).chain(_popupFade);
+final _dialogScale = Tween(begin: .97, end: 1.0).chain(_popupFade);
 
 AuralisNotice? showAuralisNotice(
   BuildContext context,
@@ -131,15 +132,17 @@ class _NoticePopup extends StatefulWidget {
 
 class _NoticePopupState extends State<_NoticePopup> {
   Timer? _timer;
+  bool _closing = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_closing) return;
     if (widget.onAction != null && MediaQuery.accessibleNavigationOf(context)) {
       _timer?.cancel();
       _timer = null;
     } else {
-      _timer ??= Timer(widget.duration, widget.close);
+      _timer ??= Timer(widget.duration, _dismiss);
     }
   }
 
@@ -149,63 +152,119 @@ class _NoticePopupState extends State<_NoticePopup> {
     super.dispose();
   }
 
+  void _dismiss() {
+    if (_closing) return;
+    _timer?.cancel();
+    if (!widget.motion) {
+      widget.close();
+      return;
+    }
+    setState(() => _closing = true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final message = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 10,
+      children: [
+        const ExcludeSemantics(
+          child: AuralisDialogIcon(Icons.info_outline_rounded, size: 30),
+        ),
+        Flexible(
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              widget.message,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurface,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+    final label = widget.actionLabel;
+    final actions = label == null
+        ? null
+        : Wrap(
+            spacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton.tonal(
+                onPressed: widget.onAction,
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 36)),
+                child: Text(label),
+              ),
+              IconButton(
+                tooltip: 'Dismiss notice',
+                onPressed: _dismiss,
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ],
+          );
     return SafeArea(
       child: Align(
         alignment: Alignment.topCenter,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: TweenAnimationBuilder<double>(
-            duration: widget.motion ? _popupDuration : Duration.zero,
-            tween: Tween(begin: 0, end: 1),
+            duration: widget.motion
+                ? (_closing ? _popupExitDuration : _popupDuration)
+                : Duration.zero,
+            tween: Tween(begin: 0, end: _closing ? 0 : 1),
             curve: _popupCurve,
-            builder: (_, progress, child) => Opacity(
-              opacity: progress,
-              child: Transform.translate(
-                offset: Offset(0, -40 * (1 - progress)),
-                child: child,
+            onEnd: _closing ? widget.close : null,
+            builder: (_, progress, child) => IgnorePointer(
+              ignoring: _closing,
+              child: Opacity(
+                opacity: progress,
+                child: Transform.translate(
+                  offset: Offset(0, -22 * (1 - progress)),
+                  child: child,
+                ),
               ),
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
-              child: Material(
-                elevation: 4,
-                color: colors.surfaceContainerHigh,
-                shape: auralisSurfaceShape(colors, radius: 16),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            widget.message,
-                            style: theme.textTheme.bodyMedium,
-                          ),
-                        ),
-                      ),
-                      if (widget.actionLabel case final label?) ...[
-                        TextButton(
-                          onPressed: widget.onAction,
-                          child: Text(label),
-                        ),
-                        IconButton(
-                          tooltip: 'Dismiss notice',
-                          onPressed: widget.close,
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                      ],
-                    ],
-                  ),
+              child: AuralisOverlayCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
                 ),
+                child: actions == null
+                    ? message
+                    : LayoutBuilder(
+                        builder: (context, box) {
+                          final textScale =
+                              MediaQuery.textScalerOf(context).scale(14) / 14;
+                          return box.maxWidth >= 400 * textScale
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 12,
+                                  children: [
+                                    Flexible(child: message),
+                                    actions,
+                                  ],
+                                )
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  spacing: 4,
+                                  children: [
+                                    message,
+                                    Align(
+                                      alignment: AlignmentDirectional.centerEnd,
+                                      child: actions,
+                                    ),
+                                  ],
+                                );
+                        },
+                      ),
               ),
             ),
           ),
@@ -214,6 +273,65 @@ class _NoticePopupState extends State<_NoticePopup> {
     );
   }
 }
+
+/// A small foreground surface used by banners and playback feedback.
+class AuralisOverlayCard extends StatelessWidget {
+  const AuralisOverlayCard({
+    super.key,
+    required this.child,
+    this.padding = EdgeInsets.zero,
+    this.radius = 20,
+    this.video = false,
+    this.animateEntrance = false,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+  final bool video, animateEntrance;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final surface = Material(
+      color: video
+          ? Color.alphaBlend(
+              colors.primary.withValues(alpha: .05),
+              const Color(0xE61B1920),
+            )
+          : colors.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      shadowColor: colors.shadow.withValues(alpha: .58),
+      shape: auralisPopupShape(colors, radius: radius),
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: BoxDecoration(gradient: _popupLighting(colors)),
+        child: Padding(padding: padding, child: child),
+      ),
+    );
+    if (!animateEntrance || AuralisMotion.disabledOf(context)) return surface;
+    return TweenAnimationBuilder<double>(
+      duration: _popupDuration,
+      curve: _popupCurve,
+      tween: Tween(begin: 0, end: 1),
+      builder: (_, progress, child) => Opacity(
+        opacity: progress,
+        child: Transform.translate(
+          offset: Offset(0, -9 * (1 - progress)),
+          child: child,
+        ),
+      ),
+      child: surface,
+    );
+  }
+}
+
+LinearGradient _popupLighting(ColorScheme colors) => LinearGradient(
+  begin: AlignmentDirectional.topStart,
+  end: AlignmentDirectional.bottomEnd,
+  colors: [colors.primary.withValues(alpha: .09), Colors.transparent],
+);
 
 Future<T?> showAuralisDialog<T>({
   required BuildContext context,
@@ -309,7 +427,10 @@ class _AuralisDialogRoute<T> extends RawDialogRoute<T> {
             opacity: animation.drive(_popupFade),
             child: SlideTransition(
               position: animation.drive(_dialogSlide),
-              child: child,
+              child: ScaleTransition(
+                scale: animation.drive(_dialogScale),
+                child: child,
+              ),
             ),
           )
         : child,
@@ -325,6 +446,8 @@ class AuralisDialog extends StatelessWidget {
     required this.title,
     required this.content,
     this.description,
+    this.icon,
+    this.destructive = false,
     this.actions = const [],
     this.width = 440,
     this.maxWidth,
@@ -335,6 +458,8 @@ class AuralisDialog extends StatelessWidget {
 
   final Widget title, content;
   final Widget? description;
+  final IconData? icon;
+  final bool destructive;
   final List<Widget> actions;
   final double width;
   final double? maxWidth, maxHeight;
@@ -352,22 +477,93 @@ class AuralisDialog extends StatelessWidget {
         media.size.height - media.viewInsets.vertical - media.padding.vertical <
         420;
     final surface = auralisDialogTheme(colors);
+    final accent = auralisPopupAccent(colors, destructive: destructive);
     const buttonSize = Size(64, 40);
-    const buttonPadding = EdgeInsets.symmetric(horizontal: 14, vertical: 8);
-    ButtonStyle compactButton(ButtonStyle? base) =>
+    const buttonPadding = EdgeInsets.symmetric(horizontal: 17, vertical: 9);
+    ButtonStyle popupButton(ButtonStyle? base, {bool filled = false}) =>
         (base ?? const ButtonStyle()).copyWith(
           minimumSize: const WidgetStatePropertyAll(buttonSize),
           padding: const WidgetStatePropertyAll(buttonPadding),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(filled ? 20 : 14),
+            ),
+          ),
+          textStyle: WidgetStatePropertyAll(
+            theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          side: filled
+              ? const WidgetStatePropertyAll(BorderSide.none)
+              : base?.side,
         );
+    final dimOutline = colors.outlineVariant.withValues(alpha: .8);
     final popupTheme = theme.copyWith(
       filledButtonTheme: FilledButtonThemeData(
-        style: compactButton(theme.filledButtonTheme.style),
+        style: popupButton(theme.filledButtonTheme.style, filled: true),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: compactButton(theme.outlinedButtonTheme.style),
+        style: popupButton(theme.outlinedButtonTheme.style).copyWith(
+          side: WidgetStateProperty.resolveWith(
+            (states) => BorderSide(
+              color: states.contains(WidgetState.disabled)
+                  ? colors.outlineVariant.withValues(alpha: .45)
+                  : dimOutline,
+            ),
+          ),
+        ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: compactButton(theme.textButtonTheme.style),
+        style: popupButton(theme.textButtonTheme.style),
+      ),
+      inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+        filled: true,
+        fillColor: WidgetStateColor.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.surfaceContainerHighest.withValues(alpha: .30);
+          }
+          return states.contains(WidgetState.hovered)
+              ? colors.surfaceContainer
+              : colors.surfaceContainerLow;
+        }),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 13,
+        ),
+        enabledBorder: auralisFieldBorder(
+          radius: 13,
+          side: BorderSide(color: dimOutline),
+        ),
+        focusedBorder: auralisFieldBorder(
+          radius: 13,
+          side: BorderSide(color: accent, width: 1.5),
+        ),
+        disabledBorder: auralisFieldBorder(
+          radius: 13,
+          side: BorderSide(color: colors.outlineVariant.withValues(alpha: .35)),
+        ),
+        errorBorder: auralisFieldBorder(
+          radius: 13,
+          side: BorderSide(color: colors.error),
+        ),
+        focusedErrorBorder: auralisFieldBorder(
+          radius: 13,
+          side: BorderSide(color: colors.error, width: 1.5),
+        ),
+        labelStyle: TextStyle(color: colors.onSurfaceVariant),
+        floatingLabelStyle: TextStyle(
+          color: accent,
+          fontWeight: FontWeight.w600,
+        ),
+        hintStyle: TextStyle(
+          color: colors.onSurfaceVariant.withValues(alpha: .82),
+        ),
+        prefixIconColor: colors.onSurfaceVariant,
+        suffixIconColor: colors.onSurfaceVariant,
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: accent,
+        selectionColor: accent.withValues(alpha: .27),
+        selectionHandleColor: accent,
       ),
     );
     return DialogTheme(
@@ -393,41 +589,72 @@ class AuralisDialog extends StatelessWidget {
             width: width,
             child: LayoutBuilder(
               builder: (context, box) {
-                final gutter = box.maxWidth < 360 ? 12.0 : 18.0;
-                final header = Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    gutter,
-                    compact ? 8 : 14,
-                    gutter,
-                    compact ? 6 : 10,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Semantics(
-                        namesRoute: true,
-                        container: true,
-                        header: true,
-                        child: DefaultTextStyle(
-                          style: theme.textTheme.titleLarge!.copyWith(
-                            color: colors.onSurface,
-                            fontWeight: FontWeight.w700,
-                            height: 1.18,
-                          ),
-                          child: title,
+                final gutter = box.maxWidth < 360 ? 14.0 : 22.0;
+                final titleStyle =
+                    (compact
+                            ? theme.textTheme.titleMedium!
+                            : theme.textTheme.titleLarge!)
+                        .copyWith(
+                          color: colors.onSurface,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -.35,
+                          height: 1.16,
+                        );
+                final heading = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    Semantics(
+                      namesRoute: true,
+                      container: true,
+                      header: true,
+                      child: DefaultTextStyle(style: titleStyle, child: title),
+                    ),
+                    if (description case final detail?)
+                      DefaultTextStyle(
+                        style: theme.textTheme.bodyMedium!.copyWith(
+                          color: colors.onSurfaceVariant,
+                          height: 1.3,
                         ),
+                        child: detail,
                       ),
-                      if (description case final detail?) ...[
-                        const SizedBox(height: 4),
-                        DefaultTextStyle(
-                          style: theme.textTheme.bodyMedium!.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                          child: detail,
-                        ),
+                  ],
+                );
+                final header = DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        accent.withValues(alpha: .115),
+                        Colors.transparent,
                       ],
-                    ],
+                    ),
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      gutter,
+                      compact ? 11 : 18,
+                      gutter,
+                      compact ? 9 : 14,
+                    ),
+                    child: icon == null
+                        ? heading
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            spacing: 11,
+                            children: [
+                              ExcludeSemantics(
+                                child: AuralisDialogIcon(
+                                  icon!,
+                                  destructive: destructive,
+                                  size: compact ? 34 : 42,
+                                ),
+                              ),
+                              Expanded(child: heading),
+                            ],
+                          ),
                   ),
                 );
                 final body = Padding(
@@ -435,28 +662,38 @@ class AuralisDialog extends StatelessWidget {
                     gutter,
                     0,
                     gutter,
-                    actions.isEmpty ? (compact ? 10 : 16) : 6,
+                    actions.isEmpty ? (compact ? 12 : 20) : (compact ? 8 : 14),
                   ),
                   child: DefaultTextStyle(
                     style: theme.textTheme.bodyMedium!.copyWith(
                       color: colors.onSurface,
+                      height: 1.4,
                     ),
                     child: content,
                   ),
                 );
-                final footer = Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    gutter,
-                    2,
-                    gutter,
-                    compact ? 6 : 10,
+                final footer = DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color.alphaBlend(
+                      accent.withValues(alpha: .035),
+                      colors.surfaceContainerLow,
+                    ),
+                    border: Border(top: BorderSide(color: dimOutline)),
                   ),
-                  child: OverflowBar(
-                    alignment: MainAxisAlignment.end,
-                    overflowAlignment: OverflowBarAlignment.end,
-                    spacing: 8,
-                    overflowSpacing: 4,
-                    children: actions,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      gutter,
+                      compact ? 4 : 8,
+                      gutter,
+                      compact ? 4 : 9,
+                    ),
+                    child: OverflowBar(
+                      alignment: MainAxisAlignment.end,
+                      overflowAlignment: OverflowBarAlignment.end,
+                      spacing: 8,
+                      overflowSpacing: 4,
+                      children: actions,
+                    ),
                   ),
                 );
                 final actionHeight = math.max(
@@ -504,21 +741,41 @@ class AuralisDialog extends StatelessWidget {
 }
 
 class AuralisDialogIcon extends StatelessWidget {
-  const AuralisDialogIcon(this.icon, {super.key});
+  const AuralisDialogIcon(
+    this.icon, {
+    super.key,
+    this.destructive = false,
+    this.size = 40,
+  });
 
   final IconData icon;
+  final bool destructive;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final fill = destructive ? colors.errorContainer : colors.primaryContainer;
+    final foreground = destructive
+        ? colors.onErrorContainer
+        : colors.onPrimaryContainer;
     return SizedBox.square(
-      dimension: 34,
+      dimension: size,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: colors.primaryContainer,
-          borderRadius: const BorderRadius.all(Radius.circular(10)),
+          color: fill,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.alphaBlend(colors.onSurface.withValues(alpha: .09), fill),
+              fill,
+            ],
+          ),
+          border: Border.all(color: foreground.withValues(alpha: .15)),
+          borderRadius: BorderRadius.circular(size * .34),
         ),
-        child: Icon(icon, size: 18, color: colors.onPrimaryContainer),
+        child: Icon(icon, size: size * .52, color: foreground),
       ),
     );
   }
@@ -532,6 +789,13 @@ class AuralisDialogClose extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
     tooltip: tooltip,
+    style: IconButton.styleFrom(
+      backgroundColor: Theme.of(context).colorScheme.onSurface
+          .withValues(alpha: .065),
+      minimumSize: const Size.square(36),
+      padding: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+    ),
     icon: const Icon(Icons.close_rounded, size: 18),
     onPressed: () => Navigator.maybePop(context),
   );
@@ -559,7 +823,7 @@ class AuralisDialogTitle extends StatelessWidget {
   );
 }
 
-const _optionRadius = BorderRadius.all(Radius.circular(12));
+const _optionRadius = BorderRadius.all(Radius.circular(14));
 
 RoundedRectangleBorder auralisOptionShape(
   ColorScheme colors, {
@@ -569,7 +833,7 @@ RoundedRectangleBorder auralisOptionShape(
   side: BorderSide(
     color: selected
         ? colors.primary.withValues(alpha: .65)
-        : colors.outlineVariant.withValues(alpha: .65),
+        : colors.outlineVariant.withValues(alpha: .55),
   ),
 );
 
@@ -810,6 +1074,8 @@ Future<bool?> confirmAuralisAction(
     final colors = Theme.of(context).colorScheme;
     return AuralisDialog(
       title: Text(title),
+      icon: destructive ? Icons.warning_amber_rounded : Icons.task_alt_rounded,
+      destructive: destructive,
       content: Text(message),
       actions: [
         TextButton(
@@ -837,10 +1103,27 @@ Future<bool?> confirmAuralisAction(
 Widget auralisTextContextMenu(
   BuildContext context,
   EditableTextState editableText,
+) => _selectionToolbar(
+  context,
+  editableText.contextMenuButtonItems,
+  editableText.contextMenuAnchors,
+);
+
+Widget auralisSelectionContextMenu(
+  BuildContext context,
+  SelectableRegionState selection,
+) => _selectionToolbar(
+  context,
+  selection.contextMenuButtonItems,
+  selection.contextMenuAnchors,
+);
+
+Widget _selectionToolbar(
+  BuildContext context,
+  List<ContextMenuButtonItem> items,
+  TextSelectionToolbarAnchors anchors,
 ) {
-  final items = editableText.contextMenuButtonItems;
   if (items.isEmpty) return const SizedBox.shrink();
-  final anchors = editableText.contextMenuAnchors;
   final platform = Theme.of(context).platform;
   final desktop =
       platform == TargetPlatform.windows ||
@@ -899,25 +1182,16 @@ Widget auralisTextContextMenu(
   );
 }
 
-Widget _textToolbarSurface(BuildContext context, Widget child) {
-  final theme = auralisPopupMenuTheme(Theme.of(context).colorScheme);
-  return TweenAnimationBuilder<double>(
-    duration: AuralisMotion.disabledOf(context)
-        ? Duration.zero
-        : _popupDuration,
-    curve: _popupCurve,
-    tween: Tween(begin: 0, end: 1),
-    builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
-    child: Material(
-      color: theme.color,
-      shape: theme.shape,
-      shadowColor: theme.shadowColor,
-      elevation: theme.elevation!,
-      clipBehavior: Clip.antiAlias,
-      child: Padding(padding: const EdgeInsets.all(4), child: child),
-    ),
-  );
-}
+Widget _textToolbarSurface(BuildContext context, Widget child) =>
+    TweenAnimationBuilder<double>(
+      duration: AuralisMotion.disabledOf(context)
+          ? Duration.zero
+          : _popupDuration,
+      curve: _popupCurve,
+      tween: Tween(begin: 0, end: 1),
+      builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
+      child: AuralisOverlayCard(padding: const EdgeInsets.all(5), child: child),
+    );
 
 class AuralisPopupMenu<T> extends StatelessWidget {
   const AuralisPopupMenu({
@@ -969,7 +1243,7 @@ class AuralisPopupMenu<T> extends StatelessWidget {
               reverseCurve: _popupCurve,
             ),
       position: PopupMenuPosition.under,
-      offset: const Offset(0, 6),
+      offset: const Offset(0, 7),
       clipBehavior: Clip.antiAlias,
       icon: icon,
       child: child,
@@ -1063,7 +1337,10 @@ class AuralisMenuRow extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 42),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
                 child: Row(
                   children: [
                     if (icon != null) ...[
