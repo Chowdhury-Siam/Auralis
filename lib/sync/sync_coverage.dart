@@ -5,7 +5,7 @@ import '../storage.dart';
 import '../video_playback_data.dart';
 import 'merge_replica.dart';
 
-/// Each preference, queue occurrence and offline choice has its own manifest.
+/// Each preference and queue occurrence has its own manifest.
 /// Older clients already retain these manifests and chunks in their journals.
 class SyncCoverage {
   SyncCoverage(this.settings) : content = PortableContent(settings);
@@ -13,12 +13,11 @@ class SyncCoverage {
   final PortableContent content;
   static const _prefix = 'appPreference:';
   static const _viewBucket = 'syncCoverageView';
-  static const _planBucket = 'offlinePlan';
   static const _initialized = '_initialized';
   static const maxQueue = 500;
   static final _telegramTrack = RegExp(r'^-?\d{1,19}:\d{1,19}$');
   static final _hiddenKey = RegExp(r'^hidden:(music|video):(-?\d{1,19})$');
-  static final _offlineKey = RegExp(
+  static final _legacyOfflineKey = RegExp(
     r'^offline:(music|video):(-?\d{1,19}:\d{1,19})$',
   );
   static final _queueKey = RegExp(r'^queue:(-?\d{1,19}:\d{1,19}):\d{1,3}$');
@@ -31,28 +30,69 @@ class SyncCoverage {
           field.path[2].startsWith('playlistArtwork:'));
 
   Json get _view => settings.portableMedia.putIfAbsent(_viewBucket, () => {});
-  Json get _plan => settings.portableMedia.putIfAbsent(_planBucket, () => {});
   static String _id(String name) => PortableContent.key('appPreference', name);
 
-  Iterable<({bool video, String id})> get offlinePlan sync* {
-    for (final name in _plan.keys) {
-      final match = _offlineKey.firstMatch(name);
-      if (match != null) yield (video: match[1] == 'video', id: match[2]!);
+  /// Discard legacy download choices without submitting queued edits or
+  /// deletions to the cloud. Saved media lives in the device's offline store.
+  void retireOfflineDownloads(MergeReplica? replica) {
+    settings.portableMedia.remove('offlinePlan');
+    final view = settings.portableMedia[_viewBucket];
+    view?.remove('_downloadSeed');
+    final headers = settings.portableMedia['content'];
+    final chunks = settings.portableMedia['contentPart'];
+    final manifests = <String, Object?>{...?headers};
+    for (final edit in replica?.pending.values ?? const <MergeEdit>[]) {
+      if (edit.field.path case ['portable', 'content', final String id]) {
+        manifests.putIfAbsent(id, () => edit.field.value);
+      }
+    }
+
+    void discard(String kind, String key) {
+      final id = MergeField(['portable', kind, key], null).id;
+      replica?.pending.remove(id);
+      replica?.observed.remove(id);
+      replica?.records.remove(id);
+    }
+
+    final retired = <String, String>{};
+    for (final entry in view?.entries ?? const <MapEntry<String, dynamic>>[]) {
+      if (entry.value case [final String name, final String digest, _]
+          when _legacyOfflineKey.hasMatch(name) && _id(name) == entry.key) {
+        retired[entry.key] = digest;
+      }
+    }
+    for (final entry in manifests.entries) {
+      if (!entry.key.startsWith(_prefix)) continue;
+      final bytes = PortableContent.decodeSmall(entry.value, chunks);
+      if (bytes == null) continue;
+      try {
+        final data = jsonDecode(utf8.decode(bytes));
+        if (data case [final String name, true]
+            when _legacyOfflineKey.hasMatch(name) && _id(name) == entry.key) {
+          retired[entry.key] = (entry.value as Map)['digest'] as String;
+        }
+      } on FormatException {
+        // Leave malformed metadata for the normal sync validation path.
+      }
+    }
+    for (final id in retired.keys) {
+      headers?.remove(id);
+      view?.remove(id);
+      discard('content', id);
+    }
+    final retiredDigests = retired.values.toSet();
+    for (final entry in manifests.entries) {
+      if (retired.containsKey(entry.key)) continue;
+      if (entry.value case {'digest': final String digest}) {
+        retiredDigests.remove(digest);
+      }
+    }
+    for (final digest in retiredDigests) {
+      final part = '$digest:0';
+      chunks?.remove(part);
+      discard('contentPart', part);
     }
   }
-
-  void setOffline(String id, {required bool video, required bool saved}) {
-    if (!_telegramTrack.hasMatch(id)) return;
-    final key = 'offline:${video ? 'video' : 'music'}:$id';
-    if (saved) {
-      _plan[key] = true;
-    } else {
-      _plan.remove(key);
-    }
-  }
-
-  bool get importedLocalDownloads => _view['_downloadSeed'] == true;
-  set importedLocalDownloads(bool value) => _view['_downloadSeed'] = value;
 
   Json _readLocal() {
     final video = settings.videoPlayback;
@@ -84,7 +124,6 @@ class SyncCoverage {
       'video:hdrProfile': video.hdrProfile.name,
       for (final id in settings.hiddenMusicChannelIds) 'hidden:music:$id': true,
       for (final id in settings.hiddenVideoChannelIds) 'hidden:video:$id': true,
-      ..._plan,
       ...items,
       'queue-current': session is Map ? session['current'] : null,
       'queue-shuffle': session is Map && session['shuffle'] == true,
@@ -139,7 +178,7 @@ class SyncCoverage {
     if (name == 'queue-current') {
       return value == null || value is String && _telegramTrack.hasMatch(value);
     }
-    if (_hiddenKey.hasMatch(name) || _offlineKey.hasMatch(name)) {
+    if (_hiddenKey.hasMatch(name)) {
       return value == true;
     }
     final track = _queueKey.firstMatch(name);
@@ -201,12 +240,6 @@ class SyncCoverage {
           set.add(id);
         } else {
           set.remove(id);
-        }
-      } else if (_offlineKey.hasMatch(name)) {
-        if (value == true) {
-          _plan[name] = true;
-        } else {
-          _plan.remove(name);
         }
       }
       if (removed.contains(name)) {
