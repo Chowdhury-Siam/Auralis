@@ -74,6 +74,7 @@ class AccountClient extends Fake implements HttpClient {
   bool supportsCredentialSync = true;
   bool closed = false;
   Map<String, dynamic>? deployment;
+  String? workerSubdomain;
   final credentialKeys = <String, String>{};
   Response Function(AccountRequest, Map<String, dynamic>)? syncReply;
   FutureOr<Response> Function(AccountRequest, Map<String, dynamic>)? roomReply;
@@ -101,6 +102,14 @@ class AccountClient extends Fake implements HttpClient {
         : jsonDecode(utf8.decode(r.bytes)) as Map<String, dynamic>;
     if (r.uri.path.startsWith('/v1/listen') && roomReply != null) {
       return roomReply!(r, data);
+    }
+    if (r.uri.host == 'api.cloudflare.com' &&
+        r.uri.path.endsWith('/workers/subdomain') &&
+        workerSubdomain != null) {
+      return response({
+        'success': true,
+        'result': {'subdomain': workerSubdomain},
+      });
     }
     if (r.uri.path == '/health') {
       return response({
@@ -1471,11 +1480,14 @@ void main() {
   test(
     'automatic checks target active Worker and respect manual deployment lock',
     () async {
-      final client = AccountClient()..owner = true;
+      const endpoint = 'https://sync.test-account.workers.dev';
+      final client = AccountClient()
+        ..owner = true
+        ..workerSubdomain = 'test-account';
       await HttpOverrides.runZoned(() async {
         final deployment = AccountVault()
           ..data = {
-            'url': 'https://sync.example',
+            'url': endpoint,
             'worker': 'sync',
             'account': 'a' * 32,
             'cloudflareToken': 'cf-token',
@@ -1492,21 +1504,28 @@ void main() {
           deploymentVault: deployment,
         );
         try {
-          await sync.signIn('https://sync.example', 'alice', 'test-password');
+          await sync.signIn(endpoint, 'alice', 'test-password');
           while (sync.busy) {
             await Future<void>.delayed(Duration.zero);
           }
           await sync.validateWorker('https://other.example');
           await sync.checkWorkerUpdates();
-          expect(client.requests.last.uri.host, 'sync.example');
-          expect(client.requests.last.uri.path, '/health');
+          expect(client.requests.last.uri.host, 'api.cloudflare.com');
+          expect(
+            client.requests.last.uri.path,
+            endsWith('/workers/scripts/sync/settings'),
+          );
+          expect(
+            sync.workerUpdateError,
+            'The linked Worker could not be found.',
+          );
           expect(sync.beginWorkerOperation(), true);
           expect(sync.beginWorkerOperation(), false);
           final count = client.requests.length;
           await sync.checkWorkerUpdates();
           expect(client.requests.length, count);
           await expectLater(
-            sync.signIn('https://sync.example', 'bob', 'test-password'),
+            sync.signIn(endpoint, 'bob', 'test-password'),
             throwsFormatException,
           );
           sync.endWorkerOperation();
