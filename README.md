@@ -36,7 +36,7 @@ Bring your Telegram channels together for music, synced lyrics, and video. Save 
 - [Playback and lyrics](#playback-and-lyrics)
 - [Video mode](#video-mode)
 - [Playlist photos and motion](#playlist-photos-and-motion)
-- [Stats, sync, and backups](#stats-exports-and-backups)
+- [Stats and backups](#-stats-and-backups)
 - [Settings and privacy](#settings-and-privacy)
 - [Development](#development)
 - [Publishing](#publishing)
@@ -108,7 +108,7 @@ Choose a package from [GitHub Releases](https://github.com/Chowdhury-Siam/Aurali
 | **Windows x64** | `auralis-<version>-windows-x64-setup.exe` | Run the per-user installer. It needs the Microsoft Visual C++ 2015–2022 x64 runtime. |
 | **Windows portable** | Windows x64 ZIP | Extract the complete archive and run `auralis.exe` with the bundled DLLs and data. |
 
-1. On the welcome screen, connect to your private Worker Sync service, choose **Customize setup**, or choose **Skip setup** to go to Home.
+1. On the welcome screen, choose **Customize setup**, or choose **Skip setup** to go to Home.
 2. Open **Browse → Connect Telegram**. Enter your phone number, login code and, if requested, two-step verification password. Custom builds without bundled Telegram application credentials prompt for your own API ID and hash.
 3. In Music, select one or more channels and open **Library**. In Video, select a channel in **Browse**. Saved Telegram copies are available from **Home** in either mode.
 4. Pull down to refresh supported Library and Browse views after new posts arrive. Music Browse also offers **Refresh library** to scan selected channels and cache missing artwork or lyrics.
@@ -183,16 +183,15 @@ Choose a device image for a Music playlist. Photos are stored on the device. Pho
 
 <a id="stats-exports-and-backups"></a>
 
-## 💾 Stats, Sync, and Backups
+## 💾 Stats and Backups
 
 | Feature | Where to find it |
 | --- | --- |
 | **Listening stats** | Music Home or **Settings → Data & sync**. Review listening time, play counts, and track and artist rankings. |
 | **Watching stats** | Video Home or **Settings → Data & sync**. Review watch time and activity. |
 | **Backup & Restore** | **Settings → Data & sync**. Select sections to export, inspect a restore preview, or recover the previous snapshot. |
-| **Worker Sync** | **Settings → Data & sync → Account & sync**. Connect supported settings, collections and stats across Android and Windows with your private Cloudflare Worker and Turso database. |
 
-A password-protected backup can include your Telegram connection. Worker Sync covers music activity, supported Telegram video activity and watching stats with a compatible Worker. Downloaded media, active playback and device volume stay local. See the [backup and recovery guide](docs/GUIDE.md#listening-stats-export-and-backups) and [Worker Sync setup](docs/SYNC.md).
+A password-protected backup can include your Telegram connection. See the [backup and recovery guide](docs/GUIDE.md#listening-stats-export-and-backups).
 
 ---
 
@@ -228,7 +227,6 @@ python3 tool/verify-android.py --source-only
 | --- | --- | --- |
 | **Windows x64** | Visual Studio C++ desktop tools, Windows SDK, CMake, PowerShell and TDLib | [Dependencies and build](docs/GUIDE.md#dependencies-and-build) |
 | **Android** | Java 17, Android SDK 36, build tools 36.0.0, NDK 28.2.13676358 and ABI-matched TDLib | [Local Android build](docs/ANDROID.md#local-build-on-linux) |
-| **Worker Sync** | Cloudflare and Turso accounts, plus the credentials documented in the setup guide | [Worker deployment](docs/SYNC.md#deployment-and-validation) |
 
 ---
 
@@ -279,7 +277,6 @@ Auralis is under active development. See the [changelog](CHANGELOG.md) for versi
 | `lib/telegram/` | TDLib transport, library indexing, streaming, and metadata |
 | `lib/telegram_video_view.dart`, `lib/video_playback*.dart` | Video Library, playback, and controls |
 | `lib/music_visualizer*.dart`, `assets/visualizer/` | Output capture, Spectrum, and the visualizer |
-| `lib/sync/`, `cloud/worker/` | Sync client, private Worker, and database integration |
 | `test/`, `tool/`, `.github/workflows/` | Tests, build tools, and release automation |
 
 ---
