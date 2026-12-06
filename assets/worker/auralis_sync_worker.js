@@ -134,9 +134,9 @@ var __commonJS = (cb, mod) => function __require() {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    for (let key2 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key2) && key2 !== except)
+        __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
   }
   return to;
 };
@@ -149,9 +149,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// node_modules/promise-limit/index.js
+// ../../../../Auralis-main/cloud/worker/node_modules/promise-limit/index.js
 var require_promise_limit = __commonJS({
-  "node_modules/promise-limit/index.js"(exports, module) {
+  "../../../../Auralis-main/cloud/worker/node_modules/promise-limit/index.js"(exports, module) {
     function limiter(count) {
       var outstanding = 0;
       var jobs = [];
@@ -237,7 +237,7 @@ var require_promise_limit = __commonJS({
   }
 });
 
-// node_modules/@libsql/core/lib-esm/api.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/core/lib-esm/api.js
 var LibsqlError = class extends Error {
   static {
     __name(this, "LibsqlError");
@@ -257,7 +257,7 @@ var LibsqlError = class extends Error {
   }
 };
 
-// node_modules/@libsql/core/lib-esm/uri.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/core/lib-esm/uri.js
 function parseUri(text) {
   const match = URI_RE.exec(text);
   if (match === null) {
@@ -305,18 +305,18 @@ function parseQuery(text) {
     if (sequence === "") {
       continue;
     }
-    let key;
+    let key2;
     let value;
     const splitIdx = sequence.indexOf("=");
     if (splitIdx < 0) {
-      key = sequence;
+      key2 = sequence;
       value = "";
     } else {
-      key = sequence.substring(0, splitIdx);
+      key2 = sequence.substring(0, splitIdx);
       value = sequence.substring(splitIdx + 1);
     }
     pairs.push({
-      key: percentDecode(key.replaceAll("+", " ")),
+      key: percentDecode(key2.replaceAll("+", " ")),
       value: percentDecode(value.replaceAll("+", " "))
     });
   }
@@ -368,7 +368,7 @@ function encodeUserinfo(userinfo) {
 }
 __name(encodeUserinfo, "encodeUserinfo");
 
-// node_modules/js-base64/base64.mjs
+// ../../../../Auralis-main/cloud/worker/node_modules/js-base64/base64.mjs
 var version = "3.9.8";
 var VERSION = version;
 var _TD = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { ignoreBOM: true }) : void 0;
@@ -537,7 +537,7 @@ var gBase64 = {
   extendBuiltins
 };
 
-// node_modules/@libsql/core/lib-esm/util.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/core/lib-esm/util.js
 var supportedUrlLink = "https://github.com/libsql/libsql-client-ts#supported-urls";
 function transactionModeToBegin(mode) {
   if (mode === "write") {
@@ -592,7 +592,7 @@ function valueToJson(value) {
 }
 __name(valueToJson, "valueToJson");
 
-// node_modules/@libsql/core/lib-esm/config.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/core/lib-esm/config.js
 var inMemoryMode = ":memory:";
 function expandConfig(config, preferHttp) {
   if (typeof config !== "object") {
@@ -613,7 +613,7 @@ function expandConfig(config, preferHttp) {
     queryParamsDef = {
       cache: {
         values: ["shared", "private"],
-        update: /* @__PURE__ */ __name((key, value) => connectionQueryParams.push(`${key}=${value}`), "update")
+        update: /* @__PURE__ */ __name((key2, value) => connectionQueryParams.push(`${key2}=${value}`), "update")
       }
     };
   } else {
@@ -627,16 +627,16 @@ function expandConfig(config, preferHttp) {
       }
     };
   }
-  for (const { key, value } of uri.query?.pairs ?? []) {
-    if (!Object.hasOwn(queryParamsDef, key)) {
-      throw new LibsqlError(`Unsupported URL query parameter ${JSON.stringify(key)}`, "URL_PARAM_NOT_SUPPORTED");
+  for (const { key: key2, value } of uri.query?.pairs ?? []) {
+    if (!Object.hasOwn(queryParamsDef, key2)) {
+      throw new LibsqlError(`Unsupported URL query parameter ${JSON.stringify(key2)}`, "URL_PARAM_NOT_SUPPORTED");
     }
-    const queryParamDef = queryParamsDef[key];
+    const queryParamDef = queryParamsDef[key2];
     if (queryParamDef.values !== void 0 && !queryParamDef.values.includes(value)) {
-      throw new LibsqlError(`Unknown value for the "${key}" query argument: ${JSON.stringify(value)}. Supported values are: [${queryParamDef.values.map((x) => '"' + x + '"').join(", ")}]`, "URL_INVALID");
+      throw new LibsqlError(`Unknown value for the "${key2}" query argument: ${JSON.stringify(value)}. Supported values are: [${queryParamDef.values.map((x) => '"' + x + '"').join(", ")}]`, "URL_INVALID");
     }
     if (queryParamDef.update !== void 0) {
-      queryParamDef?.update(key, value);
+      queryParamDef?.update(key2, value);
     }
   }
   const connectionQueryParamsString = connectionQueryParams.length === 0 ? "" : `?${connectionQueryParams.join("&")}`;
@@ -703,7 +703,7 @@ function expandConfig(config, preferHttp) {
 }
 __name(expandConfig, "expandConfig");
 
-// node_modules/@libsql/isomorphic-ws/web.mjs
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/isomorphic-ws/web.mjs
 var _WebSocket;
 if (typeof WebSocket !== "undefined") {
   _WebSocket = WebSocket;
@@ -715,7 +715,7 @@ if (typeof WebSocket !== "undefined") {
   _WebSocket = self.WebSocket;
 }
 
-// node_modules/@libsql/hrana-client/lib-esm/client.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/client.js
 var Client = class {
   static {
     __name(this, "Client");
@@ -732,7 +732,7 @@ var Client = class {
   intMode;
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/errors.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/errors.js
 var ClientError = class extends Error {
   static {
     __name(this, "ClientError");
@@ -847,7 +847,7 @@ var MisuseError = class extends ClientError {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/json/decode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/json/decode.js
 function string(value) {
   if (typeof value === "string") {
     return value;
@@ -914,7 +914,7 @@ function readJsonObject(value, fun) {
 }
 __name(readJsonObject, "readJsonObject");
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/json/encode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/json/encode.js
 var ObjectWriter = class {
   static {
     __name(this, "ObjectWriter");
@@ -991,13 +991,13 @@ function writeJsonObject(value, fun) {
 }
 __name(writeJsonObject, "writeJsonObject");
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/util.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/util.js
 var VARINT = 0;
 var FIXED_64 = 1;
 var LENGTH_DELIMITED = 2;
 var FIXED_32 = 5;
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/decode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/decode.js
 var MessageReader = class {
   static {
     __name(this, "MessageReader");
@@ -1132,9 +1132,9 @@ function readProtobufMessage(data, def) {
   const fieldReader = new FieldReader(msgReader);
   let value = def.default();
   while (!msgReader.eof()) {
-    const key = msgReader.varint();
-    const tag = key >> 3;
-    const wireType = key & 7;
+    const key2 = msgReader.varint();
+    const tag = key2 >> 3;
+    const wireType = key2 & 7;
     fieldReader.setup(wireType);
     const tagFun = def[tag];
     if (tagFun !== void 0) {
@@ -1149,7 +1149,7 @@ function readProtobufMessage(data, def) {
 }
 __name(readProtobufMessage, "readProtobufMessage");
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/encode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/encode.js
 var MessageWriter = class _MessageWriter {
   static {
     __name(this, "MessageWriter");
@@ -1249,7 +1249,7 @@ function writeProtobufMessage(value, fun) {
 }
 __name(writeProtobufMessage, "writeProtobufMessage");
 
-// node_modules/@libsql/hrana-client/lib-esm/id_alloc.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/id_alloc.js
 var IdAlloc = class {
   static {
     __name(this, "IdAlloc");
@@ -1287,13 +1287,13 @@ var IdAlloc = class {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/util.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/util.js
 function impossible(value, message) {
   throw new InternalError(message);
 }
 __name(impossible, "impossible");
 
-// node_modules/@libsql/hrana-client/lib-esm/value.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/value.js
 function valueToProto(value) {
   if (value === null) {
     return null;
@@ -1357,7 +1357,7 @@ function valueFromProto(value, intMode) {
 }
 __name(valueFromProto, "valueFromProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/result.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/result.js
 function stmtResultFromProto(result) {
   return {
     affectedRowCount: result.affectedRowCount,
@@ -1410,7 +1410,7 @@ function errorFromProto(error) {
 }
 __name(errorFromProto, "errorFromProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/sql.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/sql.js
 var Sql = class {
   static {
     __name(this, "Sql");
@@ -1458,7 +1458,7 @@ function sqlToProto(owner2, sql) {
 }
 __name(sqlToProto, "sqlToProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/queue.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/queue.js
 var Queue = class {
   static {
     __name(this, "Queue");
@@ -1487,7 +1487,7 @@ var Queue = class {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/stmt.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/stmt.js
 var Stmt = class {
   static {
     __name(this, "Stmt");
@@ -1562,7 +1562,7 @@ function stmtToProto(sqlOwner, stmt, wantRows) {
 }
 __name(stmtToProto, "stmtToProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/batch.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/batch.js
 var Batch = class {
   static {
     __name(this, "Batch");
@@ -1827,7 +1827,7 @@ function checkCondBatch(expectedBatch, cond) {
 }
 __name(checkCondBatch, "checkCondBatch");
 
-// node_modules/@libsql/hrana-client/lib-esm/describe.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/describe.js
 function describeResultFromProto(result) {
   return {
     paramNames: result.params.map((p) => p.name),
@@ -1838,7 +1838,7 @@ function describeResultFromProto(result) {
 }
 __name(describeResultFromProto, "describeResultFromProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/stream.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/stream.js
 var Stream = class {
   static {
     __name(this, "Stream");
@@ -1894,14 +1894,14 @@ var Stream = class {
   intMode;
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/cursor.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/cursor.js
 var Cursor = class {
   static {
     __name(this, "Cursor");
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/cursor.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/cursor.js
 var fetchChunkSize = 1e3;
 var fetchQueueSize = 10;
 var WsCursor = class extends Cursor {
@@ -1982,7 +1982,7 @@ var WsCursor = class extends Cursor {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/stream.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/stream.js
 var WsStream = class _WsStream extends Stream {
   static {
     __name(this, "WsStream");
@@ -2187,7 +2187,7 @@ var WsStream = class _WsStream extends Stream {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/shared/json_encode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/shared/json_encode.js
 function Stmt2(w, msg) {
   if (msg.sql !== void 0) {
     w.string("sql", msg.sql);
@@ -2252,7 +2252,7 @@ function Value(w, msg) {
 }
 __name(Value, "Value");
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/json_encode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/json_encode.js
 function ClientMsg(w, msg) {
   w.stringRaw("type", msg.type);
   if (msg.type === "hello") {
@@ -2317,7 +2317,7 @@ function Request2(w, msg) {
 }
 __name(Request2, "Request");
 
-// node_modules/@libsql/hrana-client/lib-esm/shared/protobuf_encode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/shared/protobuf_encode.js
 function Stmt3(w, msg) {
   if (msg.sql !== void 0) {
     w.string(1, msg.sql);
@@ -2397,7 +2397,7 @@ function Empty(_w, _msg) {
 }
 __name(Empty, "Empty");
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/protobuf_encode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/protobuf_encode.js
 function ClientMsg2(w, msg) {
   if (msg.type === "hello") {
     w.message(1, msg, HelloMsg);
@@ -2513,7 +2513,7 @@ function GetAutocommitReq(w, msg) {
 }
 __name(GetAutocommitReq, "GetAutocommitReq");
 
-// node_modules/@libsql/hrana-client/lib-esm/shared/json_decode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/shared/json_decode.js
 function Error2(obj) {
   const message = string(obj["message"]);
   const code = stringOpt(obj["code"]);
@@ -2615,7 +2615,7 @@ function Value3(obj) {
 }
 __name(Value3, "Value");
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/json_decode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/json_decode.js
 function ServerMsg(obj) {
   const type = string(obj["type"]);
   if (type === "hello_ok") {
@@ -2674,7 +2674,7 @@ function Response2(obj) {
 }
 __name(Response2, "Response");
 
-// node_modules/@libsql/hrana-client/lib-esm/shared/protobuf_decode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/shared/protobuf_decode.js
 var Error3 = {
   default() {
     return { message: "", code: void 0 };
@@ -2732,12 +2732,12 @@ var BatchResult2 = {
     return { stepResults: /* @__PURE__ */ new Map(), stepErrors: /* @__PURE__ */ new Map() };
   },
   1(r, msg) {
-    const [key, value] = r.message(BatchResultStepResult);
-    msg.stepResults.set(key, value);
+    const [key2, value] = r.message(BatchResultStepResult);
+    msg.stepResults.set(key2, value);
   },
   2(r, msg) {
-    const [key, value] = r.message(BatchResultStepError);
-    msg.stepErrors.set(key, value);
+    const [key2, value] = r.message(BatchResultStepError);
+    msg.stepErrors.set(key2, value);
   }
 };
 var BatchResultStepResult = {
@@ -2885,7 +2885,7 @@ var Value4 = {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/protobuf_decode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/protobuf_decode.js
 var ServerMsg2 = {
   default() {
     return { type: "none" };
@@ -3014,7 +3014,7 @@ var GetAutocommitResp = {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/client.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/client.js
 var subprotocolsV2 = /* @__PURE__ */ new Map([
   ["hrana2", { version: 2, encoding: "json" }],
   ["hrana1", { version: 1, encoding: "json" }]
@@ -3303,12 +3303,12 @@ var WsClient = class extends Client {
   }
 };
 
-// node_modules/@libsql/isomorphic-fetch/web.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/isomorphic-fetch/web.js
 var _fetch = fetch;
 var _Request = Request;
 var _Headers = Headers;
 
-// node_modules/@libsql/hrana-client/lib-esm/queue_microtask.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/queue_microtask.js
 var _queueMicrotask;
 if (typeof queueMicrotask !== "undefined") {
   _queueMicrotask = queueMicrotask;
@@ -3319,7 +3319,7 @@ if (typeof queueMicrotask !== "undefined") {
   }, "_queueMicrotask");
 }
 
-// node_modules/@libsql/hrana-client/lib-esm/byte_queue.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/byte_queue.js
 var ByteQueue = class {
   static {
     __name(this, "ByteQueue");
@@ -3367,7 +3367,7 @@ var ByteQueue = class {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/http/json_decode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/json_decode.js
 function PipelineRespBody(obj) {
   const baton = stringOpt(obj["baton"]);
   const baseUrl = stringOpt(obj["base_url"]);
@@ -3422,7 +3422,7 @@ function CursorRespBody(obj) {
 }
 __name(CursorRespBody, "CursorRespBody");
 
-// node_modules/@libsql/hrana-client/lib-esm/http/protobuf_decode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/protobuf_decode.js
 var PipelineRespBody2 = {
   default() {
     return { baton: void 0, baseUrl: void 0, results: [] };
@@ -3521,7 +3521,7 @@ var CursorRespBody2 = {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/http/cursor.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/cursor.js
 var HttpCursor = class extends Cursor {
   static {
     __name(this, "HttpCursor");
@@ -3646,7 +3646,7 @@ var HttpCursor = class extends Cursor {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/http/json_encode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/json_encode.js
 function PipelineReqBody(w, msg) {
   if (msg.baton !== void 0) {
     w.string("baton", msg.baton);
@@ -3694,7 +3694,7 @@ function CursorReqBody(w, msg) {
 }
 __name(CursorReqBody, "CursorReqBody");
 
-// node_modules/@libsql/hrana-client/lib-esm/http/protobuf_encode.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/protobuf_encode.js
 function PipelineReqBody2(w, msg) {
   if (msg.baton !== void 0) {
     w.string(1, msg.baton);
@@ -3775,7 +3775,7 @@ function CursorReqBody2(w, msg) {
 }
 __name(CursorReqBody2, "CursorReqBody");
 
-// node_modules/@libsql/hrana-client/lib-esm/http/stream.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/stream.js
 var HttpStream = class extends Stream {
   static {
     __name(this, "HttpStream");
@@ -4114,7 +4114,7 @@ async function errorFromResponse(resp) {
 }
 __name(errorFromResponse, "errorFromResponse");
 
-// node_modules/@libsql/hrana-client/lib-esm/http/client.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/client.js
 var checkEndpoints = [
   {
     versionPath: "v3-protobuf",
@@ -4233,7 +4233,7 @@ async function findEndpoint(customFetch, clientUrl) {
 }
 __name(findEndpoint, "findEndpoint");
 
-// node_modules/@libsql/hrana-client/lib-esm/index.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/index.js
 function openWs(url, jwt, protocolVersion = 2) {
   if (typeof _WebSocket === "undefined") {
     throw new WebSocketUnsupportedError("WebSockets are not supported in this environment");
@@ -4253,7 +4253,7 @@ function openHttp(url, jwt, customFetch, protocolVersion = 2) {
 }
 __name(openHttp, "openHttp");
 
-// node_modules/@libsql/client/lib-esm/hrana.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/hrana.js
 var HranaTransaction = class {
   static {
     __name(this, "HranaTransaction");
@@ -4461,8 +4461,8 @@ function stmtToHrana(stmt) {
     if (Array.isArray(args)) {
       hranaStmt.bindIndexes(args);
     } else {
-      for (const [key, value] of Object.entries(args)) {
-        hranaStmt.bindName(key, value);
+      for (const [key2, value] of Object.entries(args)) {
+        hranaStmt.bindName(key2, value);
       }
     }
   }
@@ -4507,7 +4507,7 @@ function mapHranaErrorCode(e) {
 }
 __name(mapHranaErrorCode, "mapHranaErrorCode");
 
-// node_modules/@libsql/client/lib-esm/sql_cache.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/sql_cache.js
 var SqlCache = class {
   static {
     __name(this, "SqlCache");
@@ -4572,16 +4572,16 @@ var Lru = class {
   constructor() {
     this.#cache = /* @__PURE__ */ new Map();
   }
-  get(key) {
-    const value = this.#cache.get(key);
+  get(key2) {
+    const value = this.#cache.get(key2);
     if (value !== void 0) {
-      this.#cache.delete(key);
-      this.#cache.set(key, value);
+      this.#cache.delete(key2);
+      this.#cache.set(key2, value);
     }
     return value;
   }
-  set(key, value) {
-    this.#cache.set(key, value);
+  set(key2, value) {
+    this.#cache.set(key2, value);
   }
   peekLru() {
     for (const entry of this.#cache.entries()) {
@@ -4589,15 +4589,15 @@ var Lru = class {
     }
     return void 0;
   }
-  delete(key) {
-    this.#cache.delete(key);
+  delete(key2) {
+    this.#cache.delete(key2);
   }
   get size() {
     return this.#cache.size;
   }
 };
 
-// node_modules/@libsql/client/lib-esm/ws.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/ws.js
 var import_promise_limit = __toESM(require_promise_limit(), 1);
 function _createClient(config) {
   if (config.scheme !== "wss" && config.scheme !== "ws") {
@@ -4897,7 +4897,7 @@ var WsTransaction = class extends HranaTransaction {
   }
 };
 
-// node_modules/@libsql/client/lib-esm/http.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/http.js
 var import_promise_limit2 = __toESM(require_promise_limit(), 1);
 function _createClient2(config) {
   if (config.scheme !== "https" && config.scheme !== "http") {
@@ -5095,7 +5095,7 @@ var HttpTransaction = class extends HranaTransaction {
   }
 };
 
-// node_modules/@libsql/client/lib-esm/web.js
+// ../../../../Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/web.js
 function createClient(config) {
   return _createClient3(expandConfig(config, true));
 }
@@ -5115,8 +5115,8 @@ __name(_createClient3, "_createClient");
 var encoder = new TextEncoder();
 var rounds = 1e5;
 var header = encode2(encoder.encode('{"alg":"HS256","typ":"JWT"}'));
-function encode2(bytes) {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function encode2(bytes2) {
+  return btoa(String.fromCharCode(...bytes2)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 __name(encode2, "encode");
 function decode2(value) {
@@ -5131,10 +5131,10 @@ async function digest(value) {
   return encode2(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value))));
 }
 __name(digest, "digest");
-async function hmac(secret, purpose) {
+async function hmac(secret2, purpose) {
   return crypto.subtle.importKey(
     "raw",
-    encoder.encode(`${purpose}:${secret}`),
+    encoder.encode(`${purpose}:${secret2}`),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"]
@@ -5142,8 +5142,8 @@ async function hmac(secret, purpose) {
 }
 __name(hmac, "hmac");
 async function derive(password, salt) {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
-  return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: rounds }, key, 256);
+  const key2 = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: rounds }, key2, 256);
 }
 __name(derive, "derive");
 async function passwordHash(password) {
@@ -5160,20 +5160,20 @@ async function passwordMatches(password, hash) {
   return hash !== void 0 && difference === 0;
 }
 __name(passwordMatches, "passwordMatches");
-async function sign(secret, claims) {
+async function sign(secret2, claims) {
   const content = `${header}.${encode2(encoder.encode(JSON.stringify(claims)))}`;
-  const signature = await crypto.subtle.sign("HMAC", await hmac(secret, "auralis/access/v1"), encoder.encode(content));
+  const signature = await crypto.subtle.sign("HMAC", await hmac(secret2, "auralis/access/v1"), encoder.encode(content));
   return `${content}.${encode2(new Uint8Array(signature))}`;
 }
 __name(sign, "sign");
-async function verify(secret, access) {
+async function verify(secret2, access) {
   if (access.length > 2048) return null;
   try {
     const parts = access.split(".");
     if (parts.length !== 3 || parts[0] !== header) return null;
     const valid = await crypto.subtle.verify(
       "HMAC",
-      await hmac(secret, "auralis/access/v1"),
+      await hmac(secret2, "auralis/access/v1"),
       decode2(parts[2]),
       encoder.encode(`${parts[0]}.${parts[1]}`)
     );
@@ -5185,15 +5185,15 @@ async function verify(secret, access) {
   }
 }
 __name(verify, "verify");
-async function replacement(secret, incoming) {
-  const next = await crypto.subtle.sign("HMAC", await hmac(secret, "auralis/refresh/v1"), encoder.encode(incoming));
+async function replacement(secret2, incoming) {
+  const next = await crypto.subtle.sign("HMAC", await hmac(secret2, "auralis/refresh/v1"), encoder.encode(incoming));
   return encode2(new Uint8Array(next));
 }
 __name(replacement, "replacement");
 async function secretMatches(expected, supplied) {
-  const key = await hmac(expected, "auralis/bootstrap/v1");
-  const proof = await crypto.subtle.sign("HMAC", key, encoder.encode(expected));
-  return crypto.subtle.verify("HMAC", key, proof, encoder.encode(supplied));
+  const key2 = await hmac(expected, "auralis/bootstrap/v1");
+  const proof = await crypto.subtle.sign("HMAC", key2, encoder.encode(expected));
+  return crypto.subtle.verify("HMAC", key2, proof, encoder.encode(supplied));
 }
 __name(secretMatches, "secretMatches");
 
@@ -5381,7 +5381,7 @@ async function newSession(tx, userId, device) {
   return { sid, userId, deviceId: device.id, refreshToken };
 }
 __name(newSession, "newSession");
-async function response(secret, session, username, isOwner) {
+async function response(secret2, session, username, isOwner) {
   const exp = Math.floor(Date.now() / 1e3) + accessTtl;
   const { userId, deviceId, sid, refreshToken } = session;
   return {
@@ -5392,11 +5392,11 @@ async function response(secret, session, username, isOwner) {
     isOwner,
     refreshToken,
     expiresAt: exp * 1e3,
-    accessToken: await sign(secret, { sub: userId, deviceId, sid, exp })
+    accessToken: await sign(secret2, { sub: userId, deviceId, sid, exp })
   };
 }
 __name(response, "response");
-async function register(db, secret, bootstrap, input, ip) {
+async function register(db, secret2, bootstrap, input, ip) {
   const { username, password } = credentials(input);
   const device = deviceDetails(input);
   const code = matching(input.bootstrapCode, tokenPattern, "INVALID_BOOTSTRAP_CODE");
@@ -5417,10 +5417,10 @@ async function register(db, secret, bootstrap, input, ip) {
     });
     return newSession(tx, userId, device);
   });
-  return response(secret, session, username, true);
+  return response(secret2, session, username, true);
 }
 __name(register, "register");
-async function login(db, secret, input, ip) {
+async function login(db, secret2, input, ip) {
   const { username, password } = credentials(input);
   const device = deviceDetails(input);
   await limit(db, "login", ip, username);
@@ -5440,7 +5440,7 @@ async function login(db, secret, input, ip) {
     if (!rows.length) throw new ApiError(401, "INVALID_CREDENTIALS");
     return { session: await newSession(tx, id, device), isOwner: await owner(tx, id) };
   });
-  return response(secret, session, username, isOwner);
+  return response(secret2, session, username, isOwner);
 }
 __name(login, "login");
 async function owner(db, userId) {
@@ -5459,18 +5459,18 @@ async function checkSession(db, claims) {
   if (!row) throw new ApiError(401, "UNAUTHORIZED");
 }
 __name(checkSession, "checkSession");
-async function authenticate(db, secret, request) {
+async function authenticate(db, secret2, request) {
   const bearer = request.headers.get("Authorization");
-  const claims = bearer?.startsWith("Bearer ") ? await verify(secret, bearer.slice(7)) : null;
+  const claims = bearer?.startsWith("Bearer ") ? await verify(secret2, bearer.slice(7)) : null;
   if (!claims) throw new ApiError(401, "UNAUTHORIZED");
   await checkSession(db, claims);
   return claims;
 }
 __name(authenticate, "authenticate");
-async function refresh(db, secret, input) {
+async function refresh(db, secret2, input) {
   const deviceId = matching(input.deviceId, opaqueId, "INVALID_DEVICE");
   const old = matching(input.refreshToken, tokenPattern, "INVALID_REFRESH_TOKEN");
-  const refreshToken = await replacement(secret, old);
+  const refreshToken = await replacement(secret2, old);
   const previousHash = await digest(old);
   const replacementHash = await digest(refreshToken);
   const data = await write(db, async (tx) => {
@@ -5502,7 +5502,7 @@ async function refresh(db, secret, input) {
     const userId = String(session.user_id);
     return { sid: String(session.id), userId, username: String(session.username), isOwner: await owner(tx, userId) };
   });
-  return response(secret, { ...data, deviceId, refreshToken }, data.username, data.isOwner);
+  return response(secret2, { ...data, deviceId, refreshToken }, data.username, data.isOwner);
 }
 __name(refresh, "refresh");
 async function logout(db, claims) {
@@ -5657,7 +5657,7 @@ async function push(db, claims, body2) {
         } };
       }
       records.set(recordKey, { version: version2, payload: merged });
-      const key = [claims.sub, entityType, entityId];
+      const key2 = [claims.sub, entityType, entityId];
       const payloadJson = merged === null ? null : JSON.stringify(merged);
       pending.push({ operationId, version: version2, resultIndex: updates.length + 1 });
       updates.push(
@@ -5666,13 +5666,13 @@ async function push(db, claims, body2) {
             ON CONFLICT (user_id, entity_type, entity_id) DO UPDATE SET
             version=excluded.version, payload_json=excluded.payload_json,
             deleted_at=excluded.deleted_at, updated_at=excluded.updated_at`,
-          args: [...key, version2, payloadJson, operation2 === "delete" ? now : null, now]
+          args: [...key2, version2, payloadJson, operation2 === "delete" ? now : null, now]
         },
         {
           sql: `INSERT INTO sync_changes
             (user_id, entity_type, entity_id, operation, version, payload_json, device_id, operation_id, changed_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
-          args: [...key, operation2, version2, payloadJson, claims.deviceId, operationId, now]
+          args: [...key2, operation2, version2, payloadJson, claims.deviceId, operationId, now]
         },
         {
           // This statement immediately follows the change insert on the same
@@ -5724,13 +5724,545 @@ async function status(db, claims) {
 }
 __name(status, "status");
 
+// src/rooms.ts
+var roomCode = /^[A-HJ-NP-Z2-9]{26}$/;
+var mediaId = /^[a-f0-9-]{36}$/;
+var sessionToken = /^[A-Za-z0-9_-]{43}$/;
+var alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+var codePrefixLength = 10;
+var permissions = ["play", "pause", "seek", "skip", "queue"];
+var chunkSize = 1024 * 1024;
+var maxTrack = 48 * chunkSize;
+var maxRoomBytes = 192 * chunkSize;
+var lifetime = 6 * 60 * 6e4;
+var maxPosition = 24 * 60 * 6e4;
+var mimeTypes = ["audio/mpeg", "audio/flac", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav", "audio/x-ms-wma"];
+function randomCode(length) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(length)), (value) => alphabet[value & 31]).join("");
+}
+__name(randomCode, "randomCode");
+function secret(request) {
+  const value = request.headers.get("Authorization") ?? "";
+  return matching(value.startsWith("Bearer ") ? value.slice(7) : null, sessionToken, "ROOM_SESSION_REQUIRED");
+}
+__name(secret, "secret");
+function label(value, max, empty = false) {
+  if (typeof value !== "string") throw new ApiError(400, "INVALID_NAME");
+  const result = value.trim();
+  if (!empty && !result || result.length > max || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(result)) {
+    throw new ApiError(400, "INVALID_NAME");
+  }
+  return result;
+}
+__name(label, "label");
+function position(playback, now) {
+  return Math.min(maxPosition, playback.position + (playback.playing ? Math.max(0, now - playback.updatedAt) : 0));
+}
+__name(position, "position");
+function plausibleAudio(mime, bytes2) {
+  const starts = /* @__PURE__ */ __name((signature, offset = 0) => [...signature].every((value, index) => bytes2[offset + index] === value.charCodeAt(0)), "starts");
+  switch (mime) {
+    case "audio/mpeg":
+      return starts("ID3") || bytes2[0] === 255 && (bytes2[1] & 224) === 224;
+    case "audio/aac":
+      return starts("ID3") || bytes2[0] === 255 && (bytes2[1] & 246) === 240;
+    case "audio/flac":
+      return starts("fLaC") || starts("ID3");
+    case "audio/mp4":
+      return starts("ftyp", 4);
+    case "audio/ogg":
+      return starts("OggS");
+    case "audio/wav":
+      return (starts("RIFF") || starts("RF64")) && starts("WAVE", 8);
+    case "audio/x-ms-wma":
+      return bytes2[0] === 48 && bytes2[1] === 38 && bytes2[2] === 178 && bytes2[3] === 117;
+    default:
+      return false;
+  }
+}
+__name(plausibleAudio, "plausibleAudio");
+function audioRange(header2, size) {
+  if (header2 === null) return [0, size - 1];
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header2);
+  if (!match || !match[1] && !match[2]) return null;
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const requestedEnd = match[2] ? Number(match[2]) : size - 1;
+  const end = match[1] && match[2] ? Math.min(size - 1, requestedEnd) : size - 1;
+  return Number.isSafeInteger(start) && Number.isSafeInteger(requestedEnd) && start >= 0 && start <= end && start < size ? [start, end] : null;
+}
+__name(audioRange, "audioRange");
+function key(id, offset) {
+  return `audio:${id}:${offset}`;
+}
+__name(key, "key");
+async function bytes(request, expected) {
+  if (request.headers.get("Content-Length") !== String(expected)) {
+    throw new ApiError(400, "INVALID_AUDIO_CHUNK");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) throw new ApiError(400, "INVALID_AUDIO_CHUNK");
+  const result = new Uint8Array(expected);
+  let offset = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (offset + value.length > expected) {
+        await reader.cancel();
+        throw new ApiError(400, "INVALID_AUDIO_CHUNK");
+      }
+      result.set(value, offset);
+      offset += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (offset !== expected) throw new ApiError(400, "INVALID_AUDIO_CHUNK");
+  return result;
+}
+__name(bytes, "bytes");
+async function roomRoute(request, url, db, jwt, hub, ip) {
+  if (!hub) throw new ApiError(503, "ROOMS_UNAVAILABLE");
+  if (request.method === "POST" && url.pathname === "/v1/rooms") {
+    const claims = await authenticate(db, jwt, request);
+    await limit(db, "room-create", ip, claims.sub);
+    const input = await body(request);
+    const name = label(input.name, 40);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const prefix = randomCode(codePrefixLength);
+      const inviteSecret = randomCode(16);
+      const result = await hub.get(hub.idFromName(`listen:${prefix}`)).fetch("https://auralis.internal/room/create", {
+        method: "POST",
+        body: JSON.stringify({ name, inviteSecret }),
+        headers: { "Content-Type": "application/json" }
+      });
+      if (result.status === 409) continue;
+      if (!result.ok) return result;
+      return json({ ...await result.json(), code: prefix + inviteSecret }, 201);
+    }
+    throw new ApiError(503, "ROOMS_UNAVAILABLE");
+  }
+  const match = /^\/v1\/rooms\/([^/]+)\/(join|live|member|command|upload(?:\/[a-f0-9-]+(?:\/\d+)?)?|media\/[a-f0-9-]+)$/.exec(url.pathname);
+  if (!match || !roomCode.test(match[1])) throw new ApiError(404, "ROOM_NOT_FOUND");
+  const [, code, operation2] = match;
+  const target = hub.get(hub.idFromName(`listen:${code.slice(0, codePrefixLength)}`));
+  const internal = `https://auralis.internal/room/${operation2}`;
+  if (request.method === "POST" && operation2 === "join") {
+    const claims = request.headers.has("Authorization") ? await authenticate(db, jwt, request) : null;
+    await limit(db, "room-join", ip, `ip:${ip}`);
+    const input = await body(request);
+    return target.fetch(internal, {
+      method: "POST",
+      body: JSON.stringify({ name: label(input.name, 40), guest: claims === null, inviteSecret: code.slice(codePrefixLength) }),
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+  if (operation2 === "join") throw new ApiError(404, "NOT_FOUND");
+  return target.fetch(new Request(internal, request));
+}
+__name(roomRoute, "roomRoute");
+function invitation(code) {
+  if (!roomCode.test(code)) return new Response(null, { status: 404 });
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Auralis \u2022 Listen Together</title>
+<style>body{margin:12vh auto;padding:24px;max-width:32rem;background:#15121c;color:#f4edf9;font:1rem system-ui}
+input{box-sizing:border-box;width:100%;padding:12px;background:#2a2336;color:inherit;border:1px solid #a091b2;border-radius:12px}
+button{padding:12px 18px;margin-top:12px;border:0;border-radius:100px;background:#dac0ff;color:#24103e;font:inherit}</style>
+<h1>Listen Together</h1><p>Copy this invite, then open Listen Together in Auralis and paste it into Join a room.</p>
+<input aria-label="Room invitation" readonly><button>Copy invitation</button><p role="status"></p>
+<script>const field=document.querySelector('input');field.value=location.origin+location.pathname;
+document.querySelector('button').onclick=async()=>{field.select();try{await navigator.clipboard.writeText(field.value);
+document.querySelector('[role=status]').textContent='Invitation copied';}catch{document.querySelector('[role=status]').textContent='Select and copy the invitation above.';}};<\/script></html>`, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'"
+    }
+  });
+}
+__name(invitation, "invitation");
+var ListenRoom = class {
+  static {
+    __name(this, "ListenRoom");
+  }
+  pending = Promise.resolve();
+  state;
+  constructor(state) {
+    this.state = state;
+  }
+  // Serialize read/modify/write operations even when validation or storage yields.
+  serial(operation2) {
+    const result = this.pending.then(operation2);
+    this.pending = result.then(() => {
+    }, () => {
+    });
+    return result;
+  }
+  async fetch(request) {
+    try {
+      const [, , action, id, offset] = new URL(request.url).pathname.split("/");
+      const route = `${request.method} ${action}`;
+      if (route === "POST create" || route === "POST join") {
+        const input2 = await body(request);
+        const inviteSecret = matching(input2.inviteSecret, /^[A-HJ-NP-Z2-9]{16}$/, "ROOM_NOT_FOUND");
+        const bearer = token();
+        const member = {
+          id: crypto.randomUUID(),
+          name: label(input2.name, 40),
+          hash: await digest(bearer),
+          host: action === "create",
+          guest: action === "join" && input2.guest === true,
+          permissions: []
+        };
+        return await this.serial(async () => {
+          let room;
+          if (member.host) {
+            if (await this.state.storage.get("room")) throw new ApiError(409, "ROOM_EXISTS");
+            const now = Date.now();
+            room = {
+              inviteSecret,
+              expiresAt: now + lifetime,
+              revision: 0,
+              members: [],
+              queue: [],
+              uploads: {},
+              playback: { trackId: null, playing: false, position: 0, updatedAt: now }
+            };
+          } else {
+            room = await this.read();
+            if (room.inviteSecret !== inviteSecret) throw new ApiError(404, "ROOM_NOT_FOUND");
+            if (room.members.length >= 24) throw new ApiError(409, "ROOM_FULL");
+          }
+          room.members.push(member);
+          await this.save(room);
+          return json({ ok: true, memberId: member.id, roomToken: bearer, snapshot: this.snapshot(room) }, 201);
+        });
+      }
+      const hash = await digest(secret(request));
+      if ((request.method === "GET" || request.method === "HEAD") && action === "media") {
+        const track = await this.serial(async () => {
+          const room = await this.read();
+          this.member(room, hash);
+          const track2 = room.queue.find((item) => item.id === id);
+          if (!track2) throw new ApiError(404, "AUDIO_NOT_FOUND");
+          return track2;
+        });
+        return this.media(request, track, hash);
+      }
+      if (route === "PUT upload" && mediaId.test(id) && /^\d{1,9}$/.test(offset)) {
+        const start = Number(offset);
+        const expected = await this.serial(async () => {
+          const room = await this.read();
+          return this.checkChunk(room, this.member(room, hash), id, start);
+        });
+        const data = await bytes(request, expected);
+        return await this.serial(async () => {
+          const room = await this.read();
+          if (this.checkChunk(room, this.member(room, hash), id, start) !== data.length) {
+            throw new ApiError(409, "INVALID_AUDIO_CHUNK");
+          }
+          const upload = room.uploads[id];
+          if (start === 0 && !plausibleAudio(upload.track.mime, data)) {
+            throw new ApiError(415, "UNSUPPORTED_AUDIO");
+          }
+          upload.written += data.length;
+          await this.state.storage.put({ room, [key(id, start)]: data });
+          return json({ ok: true });
+        });
+      }
+      const input = ["POST command", "POST upload"].includes(route) ? await body(request) : {};
+      return await this.serial(async () => {
+        const room = await this.read();
+        const member = this.member(room, hash);
+        switch (route) {
+          case "GET live": {
+            if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+              throw new ApiError(426, "WEBSOCKET_REQUIRED");
+            }
+            for (const existing of this.state.getWebSockets(member.id)) this.close(existing, 4e3, "Reconnected");
+            const [client, server] = Object.values(new WebSocketPair());
+            this.state.acceptWebSocket(server, [member.id]);
+            server.serializeAttachment(member.id);
+            this.publish(room);
+            return new Response(null, { status: 101, webSocket: client });
+          }
+          case "GET member":
+            return json({ ok: true });
+          case "DELETE member":
+            await this.remove(room, member);
+            return json({ ok: true });
+          case "POST command":
+            await this.command(room, member, input);
+            return json({ ok: true });
+          case "POST upload":
+            this.allow(member, "queue");
+            if (id) {
+              const upload = room.uploads[id];
+              if (!upload || upload.memberId !== member.id || upload.written !== upload.track.length || upload.expiresAt <= Date.now()) throw new ApiError(409, "UPLOAD_INCOMPLETE");
+              room.queue.push(upload.track);
+              delete room.uploads[id];
+              if (!room.playback.trackId) this.select(room, upload.track, false);
+              await this.save(room);
+              return json({ ok: true });
+            }
+            return await this.beginUpload(room, member, input);
+          case "DELETE upload": {
+            if (!id || room.uploads[id]?.memberId !== member.id) throw new ApiError(404, "AUDIO_NOT_FOUND");
+            await this.dropUploads(room, [id]);
+            await this.schedule(room);
+            return json({ ok: true });
+          }
+          default:
+            throw new ApiError(404, "NOT_FOUND");
+        }
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return json({ ok: false, code: error.code }, error.status);
+      return json({ ok: false, code: "ROOM_BACKEND_ERROR" }, 503);
+    }
+  }
+  async read() {
+    const room = await this.state.storage.get("room");
+    if (!room || room.expiresAt <= Date.now()) throw new ApiError(404, "ROOM_NOT_FOUND");
+    return room;
+  }
+  member(room, hash) {
+    const member = room.members.find((item) => item.hash === hash);
+    if (!member) throw new ApiError(403, "ROOM_SESSION_REVOKED");
+    return member;
+  }
+  allow(member, permission) {
+    if (!member.host && !member.permissions.includes(permission)) throw new ApiError(403, "ROOM_PERMISSION_REQUIRED");
+  }
+  snapshot(room) {
+    return {
+      type: "room",
+      inviteSecret: room.inviteSecret,
+      serverTime: Date.now(),
+      expiresAt: room.expiresAt,
+      revision: room.revision,
+      playback: room.playback,
+      queue: room.queue.map(({ length, mime, ...track }) => track),
+      members: room.members.map(({ hash, ...item }) => ({
+        ...item,
+        permissions: item.host ? permissions : item.permissions,
+        connected: this.state.getWebSockets(item.id).some((socket) => socket.readyState === WebSocket.OPEN)
+      }))
+    };
+  }
+  publish(room, excluding) {
+    const data = JSON.stringify(this.snapshot(room));
+    const ids = new Set(room.members.map((member) => member.id));
+    for (const socket of this.state.getWebSockets()) {
+      if (socket !== excluding && socket.readyState === WebSocket.OPEN && ids.has(socket.deserializeAttachment())) {
+        try {
+          socket.send(data);
+        } catch {
+          this.close(socket, 1011, "Socket error");
+        }
+      }
+    }
+  }
+  close(socket, code, message) {
+    try {
+      socket.close(code, message);
+    } catch {
+    }
+  }
+  async schedule(room) {
+    const { trackId, playing, updatedAt, position: start } = room.playback;
+    const track = room.queue.find((item) => item.id === trackId);
+    const ends = playing && track?.duration ? updatedAt + Math.max(1, track.duration - start) : room.expiresAt;
+    const next = Math.min(ends, room.expiresAt, ...Object.values(room.uploads).map((upload) => upload.expiresAt));
+    await this.state.storage.setAlarm(Math.max(Date.now() + 20, next));
+  }
+  async save(room) {
+    room.revision++;
+    await this.state.storage.put("room", room);
+    await this.schedule(room);
+    this.publish(room);
+  }
+  select(room, track, playing, start = 0) {
+    room.playback = { trackId: track?.id ?? null, playing: Boolean(track && playing), position: start, updatedAt: Date.now() };
+  }
+  async command(room, member, input) {
+    const action = input.action;
+    const current = room.queue.find((item) => item.id === room.playback.trackId);
+    const now = Date.now();
+    if (action === "permissions" || action === "remove") {
+      if (!member.host) throw new ApiError(403, "HOST_REQUIRED");
+      const target = room.members.find((item) => item.id === input.memberId && !item.host);
+      if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+      if (action === "remove") {
+        room.inviteSecret = randomCode(16);
+        return this.remove(room, target);
+      }
+      if (!Array.isArray(input.permissions) || input.permissions.length > permissions.length || !input.permissions.every((permission) => permissions.includes(permission))) {
+        throw new ApiError(400, "INVALID_PERMISSIONS");
+      }
+      target.permissions = permissions.filter((permission) => input.permissions.includes(permission));
+      if (!target.permissions.includes("queue")) {
+        await this.dropUploads(room, Object.keys(room.uploads).filter((id) => room.uploads[id].memberId === target.id));
+      }
+    } else {
+      if (input.trackId !== room.playback.trackId) throw new ApiError(409, "PLAYBACK_CHANGED");
+      if (action === "play" || action === "pause" || action === "seek") {
+        this.allow(member, action);
+        if (!current) throw new ApiError(409, "PLAYBACK_CHANGED");
+        finalPlayback();
+      } else if (action === "skip") {
+        this.allow(member, "skip");
+        const next = input.target == null ? room.queue[(current ? room.queue.indexOf(current) : -1) + 1] : room.queue.find((item) => item.id === input.target);
+        if (!next) throw new ApiError(409, "PLAYBACK_CHANGED");
+        this.select(room, next, room.playback.playing);
+      } else if (action === "duration") {
+        if (!member.host) throw new ApiError(403, "HOST_REQUIRED");
+        if (!current || current.duration) return;
+        current.duration = integer(input.position, 1, maxPosition);
+      } else if (action === "ended") {
+        if (!member.host) throw new ApiError(403, "HOST_REQUIRED");
+        if (!current || current.duration || !room.playback.playing || position(room.playback, now) < 1e3) return;
+        this.advance(room, current);
+      } else throw new ApiError(400, "INVALID_COMMAND");
+    }
+    await this.save(room);
+    function finalPlayback() {
+      const playback = room.playback;
+      const end = current.duration || maxPosition;
+      const start = action === "seek" ? integer(input.position, 0, end) : Math.min(end, position(playback, now));
+      playback.position = action === "play" && start >= end ? 0 : start;
+      playback.playing = action === "seek" ? playback.playing : action === "play";
+      playback.updatedAt = now;
+    }
+    __name(finalPlayback, "finalPlayback");
+  }
+  advance(room, track) {
+    const next = room.queue[room.queue.indexOf(track) + 1];
+    this.select(room, next ?? track, !!next, next ? 0 : track.duration || position(room.playback, Date.now()));
+  }
+  async beginUpload(room, member, input) {
+    if (room.queue.length + Object.keys(room.uploads).length >= 40 || Object.values(room.uploads).some((upload) => upload.memberId === member.id)) {
+      throw new ApiError(409, "ROOM_QUEUE_LIMIT");
+    }
+    const length = integer(input.length, 16, maxTrack);
+    const used = [...room.queue, ...Object.values(room.uploads).map((upload) => upload.track)].reduce((total, track2) => total + track2.length, 0);
+    if (used + length > maxRoomBytes) throw new ApiError(409, "ROOM_QUEUE_LIMIT");
+    if (typeof input.mime !== "string" || !mimeTypes.includes(input.mime)) throw new ApiError(415, "UNSUPPORTED_AUDIO");
+    const track = {
+      id: crypto.randomUUID(),
+      title: label(input.title, 160),
+      artist: label(input.artist, 120, true),
+      length,
+      mime: input.mime,
+      duration: integer(input.duration, 0, maxPosition)
+    };
+    room.uploads[track.id] = { track, memberId: member.id, written: 0, expiresAt: Date.now() + 10 * 6e4 };
+    await this.state.storage.put("room", room);
+    await this.schedule(room);
+    return json({ ok: true, id: track.id, chunkSize }, 201);
+  }
+  checkChunk(room, member, id, start) {
+    this.allow(member, "queue");
+    const upload = room.uploads[id];
+    if (!upload || upload.memberId !== member.id || upload.expiresAt <= Date.now() || start !== upload.written || start >= upload.track.length) throw new ApiError(409, "INVALID_AUDIO_CHUNK");
+    return Math.min(chunkSize, upload.track.length - start);
+  }
+  async dropUploads(room, ids) {
+    if (!ids.length) return;
+    const keys = [];
+    for (const id of ids) {
+      for (let offset = 0; offset < room.uploads[id].written; offset += chunkSize) keys.push(key(id, offset));
+      delete room.uploads[id];
+    }
+    await this.state.storage.transaction(async (tx) => {
+      for (let start = 0; start < keys.length; start += 100) await tx.delete(keys.slice(start, start + 100));
+      await tx.put("room", room);
+    });
+  }
+  async remove(room, member) {
+    if (member.host) return this.end(4002, "Room ended");
+    room.members = room.members.filter((item) => item.id !== member.id);
+    await this.dropUploads(room, Object.keys(room.uploads).filter((id) => room.uploads[id].memberId === member.id));
+    await this.save(room);
+    for (const socket of this.state.getWebSockets(member.id)) this.close(socket, 4003, "Room session removed");
+  }
+  async end(code, reason) {
+    await this.state.storage.deleteAll();
+    await this.state.storage.deleteAlarm();
+    for (const socket of this.state.getWebSockets()) this.close(socket, code, reason);
+  }
+  media(request, track, hash) {
+    const rangeHeader = request.headers.get("Range");
+    const range = audioRange(rangeHeader, track.length);
+    const headers = new Headers({
+      "Cache-Control": "private, no-store",
+      "Content-Type": track.mime,
+      "Accept-Ranges": "bytes",
+      "X-Content-Type-Options": "nosniff"
+    });
+    if (!range) {
+      headers.set("Content-Range", `bytes */${track.length}`);
+      return new Response(null, { status: 416, headers });
+    }
+    const [start, end] = range;
+    headers.set("Content-Length", String(end - start + 1));
+    if (rangeHeader) headers.set("Content-Range", `bytes ${start}-${end}/${track.length}`);
+    let cursor = start;
+    const status2 = rangeHeader ? 206 : 200;
+    if (request.method === "HEAD") return new Response(null, { status: status2, headers });
+    const fixed = new FixedLengthStream(end - start + 1);
+    const stream = new ReadableStream({
+      pull: /* @__PURE__ */ __name(async (controller) => {
+        const offset = cursor - cursor % chunkSize;
+        const block = await this.serial(async () => {
+          this.member(await this.read(), hash);
+          return this.state.storage.get(key(track.id, offset));
+        });
+        if (!block) throw new Error("Audio is unavailable.");
+        const stop = Math.min(end + 1, offset + block.length);
+        controller.enqueue(block.subarray(cursor - offset, stop - offset));
+        cursor = stop;
+        if (cursor > end) controller.close();
+      }, "pull")
+    });
+    void stream.pipeTo(fixed.writable).catch(() => {
+    });
+    return new Response(fixed.readable, { status: status2, headers });
+  }
+  webSocketMessage(socket, message) {
+    if (typeof message !== "string" || !/^ping:\d{1,16}$/.test(message)) return;
+    socket.send(JSON.stringify({ type: "pong", sent: Number(message.slice(5)), serverTime: Date.now() }));
+  }
+  webSocketClose(socket, code) {
+    this.close(socket, code >= 1e3 && ![1004, 1005, 1006, 1015].includes(code) ? code : 1e3, "");
+    return this.serial(async () => {
+      const room = await this.state.storage.get("room");
+      if (room && room.expiresAt > Date.now()) this.publish(room, socket);
+    });
+  }
+  alarm() {
+    return this.serial(async () => {
+      const room = await this.state.storage.get("room");
+      const now = Date.now();
+      if (!room || room.expiresAt <= now) return this.end(4002, "Room expired");
+      await this.dropUploads(room, Object.keys(room.uploads).filter((id) => room.uploads[id].expiresAt <= now));
+      const current = room.queue.find((track) => track.id === room.playback.trackId);
+      if (current?.duration && room.playback.playing && position(room.playback, now) >= current.duration) {
+        this.advance(room, current);
+        await this.save(room);
+      } else await this.schedule(room);
+    });
+  }
+};
+
 // src/service.ts
 async function handle(request, env, db, ctx) {
   const url = new URL(request.url);
   const route = `${request.method} ${url.pathname}`;
-  const secret = env.JWT_SECRET;
+  const secret2 = env.JWT_SECRET;
   const bootstrap = env.OWNER_BOOTSTRAP_CODE;
-  const configured = Boolean(db && secret && secret.length >= 32 && bootstrap && /^[A-Za-z0-9_-]{43}$/.test(bootstrap));
+  const configured = Boolean(db && secret2 && secret2.length >= 32 && bootstrap && /^[A-Za-z0-9_-]{43}$/.test(bootstrap));
   try {
     if (route === "GET /") return json({ service: "auralis-sync", workerVersion: env.AURALIS_WORKER_VERSION });
     if (route === "GET /health") {
@@ -5754,17 +6286,22 @@ async function handle(request, env, db, ctx) {
         configured,
         databaseReachable,
         realtimeSyncAvailable,
+        listenTogetherProtocol: realtimeSyncAvailable ? 1 : 0,
         ...probe,
         ok
       }, ok ? 200 : 503);
     }
     if (route === "POST /v1/sync/replace") throw new ApiError(410, "REPLACE_DISABLED");
-    if (!configured || !db || !secret || !bootstrap) throw new ApiError(503, "WORKER_NOT_CONFIGURED");
+    if (!configured || !db || !secret2 || !bootstrap) throw new ApiError(503, "WORKER_NOT_CONFIGURED");
     const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-    if (route === "POST /v1/auth/register") return json(await register(db, secret, bootstrap, await body(request), ip), 201);
-    if (route === "POST /v1/auth/login") return json(await login(db, secret, await body(request), ip));
-    if (route === "POST /v1/auth/refresh") return json(await refresh(db, secret, await body(request)));
-    const claims = await authenticate(db, secret, request);
+    if (request.method === "GET" && url.pathname.startsWith("/listen/")) return invitation(url.pathname.slice(8));
+    if (url.pathname === "/v1/rooms" || url.pathname.startsWith("/v1/rooms/")) {
+      return await roomRoute(request, url, db, secret2, env.SYNC_HUB, ip);
+    }
+    if (route === "POST /v1/auth/register") return json(await register(db, secret2, bootstrap, await body(request), ip), 201);
+    if (route === "POST /v1/auth/login") return json(await login(db, secret2, await body(request), ip));
+    if (route === "POST /v1/auth/refresh") return json(await refresh(db, secret2, await body(request)));
+    const claims = await authenticate(db, secret2, request);
     const hub = /* @__PURE__ */ __name(() => env.SYNC_HUB?.get(env.SYNC_HUB.idFromName(claims.sub)), "hub");
     const signal = /* @__PURE__ */ __name((path) => {
       const target = hub();
@@ -5819,13 +6356,16 @@ __name(handle, "handle");
 var SyncHub = class {
   constructor(state) {
     this.state = state;
+    this.room = new ListenRoom(state);
   }
   state;
   static {
     __name(this, "SyncHub");
   }
+  room;
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/room/")) return this.room.fetch(request);
     if (url.pathname === "/live" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       const deviceId = url.searchParams.get("deviceId");
       const sid = url.searchParams.get("sid");
@@ -5856,6 +6396,7 @@ var SyncHub = class {
     return new Response(null, { status: 204 });
   }
   webSocketMessage(socket, message) {
+    if (typeof socket.deserializeAttachment() === "string") return this.room.webSocketMessage(socket, message);
     const client = socket.deserializeAttachment();
     if (!client || client.exp * 1e3 <= Date.now()) {
       socket.close(1008, "Session expired");
@@ -5864,9 +6405,14 @@ var SyncHub = class {
     }
   }
   webSocketClose(socket, code) {
+    if (typeof socket.deserializeAttachment() === "string") return this.room.webSocketClose(socket, code);
     socket.close(code >= 1e3 && ![1004, 1005, 1006, 1015].includes(code) ? code : 1e3);
   }
+  alarm() {
+    return this.room.alarm();
+  }
   webSocketError(socket) {
+    if (typeof socket.deserializeAttachment() === "string") return this.room.webSocketClose(socket, 1011);
     socket.close(1011, "Socket error");
   }
 };
