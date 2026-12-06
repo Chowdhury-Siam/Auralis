@@ -1,106 +1,320 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:auralis/release_notes.dart';
 import 'package:auralis/sync/controller.dart';
 import 'package:auralis/sync/deployment.dart';
 import 'package:auralis/sync/deployment_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'fakes.dart';
 import 'updater_test.dart' show Headers, Response;
 
 class DeployRequest extends Fake implements HttpClientRequest {
-  DeployRequest(this.method,this.uri,this.reply);
+  DeployRequest(this.method, this.uri, this.reply);
   @override
   final String method;
   @override
   final Uri uri;
   final Response Function(DeployRequest) reply;
-  final bytes=<int>[];
+  final bytes = <int>[];
   @override
-  final headers=Headers();
+  final headers = Headers();
   @override
-  bool followRedirects=true;
+  bool followRedirects = true;
   @override
-  void add(List<int> data)=>bytes.addAll(data);
+  int contentLength = -1;
   @override
-  Future<HttpClientResponse> close() async=>reply(this);
+  void add(List<int> data) => bytes.addAll(data);
+  @override
+  Future<HttpClientResponse> close() async => reply(this);
 }
+
 class DeployClient extends Fake implements HttpClient {
   DeployClient(this.reply);
   final Response Function(DeployRequest) reply;
-  final requests=<DeployRequest>[];
+  final requests = <DeployRequest>[];
   @override
   Duration? connectionTimeout;
   @override
-  Future<HttpClientRequest> openUrl(String method,Uri url) async {
-    final request=DeployRequest(method,url,reply);requests.add(request);return request;
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    final request = DeployRequest(method, url, reply);
+    requests.add(request);
+    return request;
   }
+
   @override
-  void close({bool force=false}) {}
+  void close({bool force = false}) {}
 }
-SyncDeploymentConfig config({String database='libsql://auralis-test.turso.io'})=>SyncDeploymentConfig(
-  worker:'auralis-sync',account:'a'*32,cloudflareToken:'cloudflare-token',database:database,databaseToken:'database-token',key:'b'*64,
+
+SyncDeploymentConfig config({
+  String database = 'libsql://auralis-test.turso.io',
+}) => SyncDeploymentConfig(
+  worker: 'auralis-sync',
+  account: 'a' * 32,
+  cloudflareToken: 'cloudflare-token',
+  database: database,
+  databaseToken: 'database-token',
+  key: 'b' * 64,
 );
-Response response(Map<String,dynamic> data,{int status=200})=>Response(utf8.encode(jsonEncode(data)),statusCode:status);
+Response response(Map<String, dynamic> data, {int status = 200}) =>
+    Response(utf8.encode(jsonEncode(data)), statusCode: status);
+
+Map<String, dynamic> workerSettings(String version) => {
+  'success': true,
+  'result': {
+    'bindings': [
+      {
+        'name': 'ROOM',
+        'type': 'durable_object_namespace',
+        'class_name': 'AuralisRoom',
+      },
+      {
+        'name': 'TURSO_DATABASE_URL',
+        'type': 'plain_text',
+        'text': config().databaseHttp(),
+      },
+      {'name': 'AURALIS_VERSION', 'type': 'plain_text', 'text': version},
+      for (final name in ['AURALIS_SYNC_KEY', 'JWT_SECRET', 'TURSO_AUTH_TOKEN'])
+        {'name': name, 'type': 'secret_text'},
+    ],
+  },
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final offline in [false, true]) {
+    test(
+      offline
+          ? 'startup updates the linked Worker when its public URL is offline'
+          : 'startup updates the owner’s linked Worker to the installed release',
+      () async {
+        const endpoint = 'https://auralis-sync.test-account.workers.dev';
+        const installedVersion = '0.1.400';
+        final deployment = config();
+        var deployedVersion = '0.1.371';
+        var uploads = 0, recoveryReads = 0;
+        var publicEnabled = !offline;
+        final client = DeployClient((request) {
+          final path = request.uri.path;
+          if (path == '/v1/account/deployment') {
+            expect(request.method, 'GET');
+            recoveryReads++;
+            return response({
+              'deployment': deployment.toJson(),
+              'version': deployedVersion,
+            });
+          }
+          if (request.uri.host == Uri.parse(endpoint).host && !publicEnabled) {
+            expect(path, '/v1/info');
+            return Response(
+              utf8.encode('<h1>Worker unavailable</h1>'),
+              statusCode: 503,
+            );
+          }
+          if (path == '/health') {
+            return response({
+              'service': 'auralis-sync',
+              'configured': true,
+              'accounts': true,
+              'backend': 'turso',
+              'version': deployedVersion,
+            });
+          }
+          if (path == '/v1/info') {
+            expect(
+              request.headers.value('authorization'),
+              'Bearer ${deployment.key}',
+            );
+            return response({
+              'service': 'auralis-sync',
+              'version': deployedVersion,
+            });
+          }
+          if (request.uri.host == 'api.cloudflare.com') {
+            expect(
+              request.headers.value('authorization'),
+              'Bearer ${deployment.cloudflareToken}',
+            );
+            if (path.endsWith('/workers/subdomain')) {
+              return response({
+                'success': true,
+                'result': {'subdomain': 'test-account'},
+              });
+            }
+            if (path.endsWith('/settings')) {
+              return response(workerSettings(deployedVersion));
+            }
+            if (request.method == 'PUT') {
+              uploads++;
+              final body = utf8.decode(request.bytes);
+              expect(request.contentLength, request.bytes.length);
+              expect(request.uri.queryParameters['bindings_inherit'], 'strict');
+              expect(
+                body,
+                contains('"name":"AURALIS_VERSION","text":"$installedVersion"'),
+              );
+              expect(body, contains('filename="worker.mjs"'));
+              expect(body, contains('filename="accounts.mjs"'));
+              for (final name in [
+                'ROOM',
+                'TURSO_DATABASE_URL',
+                'TURSO_AUTH_TOKEN',
+                'JWT_SECRET',
+                'AURALIS_SYNC_KEY',
+              ]) {
+                expect(body, contains('"type":"inherit","name":"$name"'));
+              }
+              expect(body, isNot(contains(deployment.key)));
+              expect(body, isNot(contains(deployment.databaseToken)));
+              expect(body, isNot(contains('"migrations"')));
+              deployedVersion = installedVersion;
+            } else {
+              expect(request.method, 'POST');
+              expect(path, endsWith('/scripts/auralis-sync/subdomain'));
+              publicEnabled = true;
+            }
+            return response({'success': true});
+          }
+          throw StateError('Unexpected request to $path');
+        });
+        final owner = SyncAccount({
+          'id': 'a' * 32,
+          'username': 'owner',
+          'admin': true,
+          'url': endpoint,
+          'token': 'owner-session',
+          'expires': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 86400,
+        });
+        final vault = MemoryVault()
+          ..data = {
+            'format': 2,
+            'profiles': [owner.data],
+            'active': owner.identity,
+          };
+        final deploymentVault = MemoryVault();
+        if (offline) {
+          deploymentVault.data = {
+            ...deployment.toJson(),
+            'url': endpoint,
+            'version': deployedVersion,
+            'ownerId': owner.id,
+          };
+        }
+        await HttpOverrides.runZoned(() async {
+          final sync = SyncController(
+            MemorySettings(),
+            vault,
+            onApplied: () {},
+            paused: () => true,
+            deploymentVault: deploymentVault,
+            workerVersion: installedVersion,
+          );
+          try {
+            final updated = Completer<void>();
+            final phases = <String>{};
+            sync.addListener(() {
+              if (sync.workerUpdateProgress case final phase?) {
+                phases.add(phase);
+              }
+              if (sync.status == 'Sync Worker updated.' &&
+                  !updated.isCompleted) {
+                updated.complete();
+              }
+            });
+            await sync.start();
+            await updated.future.timeout(const Duration(seconds: 5));
+            expect(
+              phases,
+              containsAll([
+                'Checking for Worker updates…',
+                'Checking Cloudflare…',
+                'Checking deployed service…',
+              ]),
+            );
+            expect(sync.workerUpdating, isFalse);
+            expect(sync.workerUpdateProgress, isNull);
+            expect(deploymentVault.data['version'], installedVersion);
+            await sync.checkWorkerUpdates();
+            expect(uploads, 1);
+            expect(recoveryReads, offline ? 0 : 1);
+            expect(sync.workerUpdateError, isNull);
+          } finally {
+            await sync.close();
+          }
+        }, createHttpClient: (_) => client);
+      },
+    );
+  }
+
   test(
-    'startup updates the owner’s linked Worker to the installed release',
+    'automatic update repairs a disabled route after an earlier upload',
     () async {
       const endpoint = 'https://auralis-sync.test-account.workers.dev';
-      const installedVersion = '0.1.400';
-      final deployment = config();
-      var deployedVersion = '0.1.368';
-      var uploads = 0;
+      var enabled = false;
       final client = DeployClient((request) {
         final path = request.uri.path;
-        if (path == '/v1/account/deployment') {
+        if (path.endsWith('/workers/subdomain')) {
+          return response({
+            'success': true,
+            'result': {'subdomain': 'test-account'},
+          });
+        }
+        if (path.endsWith('/settings')) {
+          return response(workerSettings(currentSyncWorkerVersion));
+        }
+        if (path.endsWith('/scripts/auralis-sync/subdomain')) {
+          if (request.method == 'GET') {
+            return response({
+              'success': true,
+              'result': {'enabled': enabled},
+            });
+          }
+          expect(request.method, 'POST');
+          enabled = true;
+          return response({'success': true});
+        }
+        if (!enabled) return response({'error': 'Not found'}, status: 404);
+        expect(request.uri.host, Uri.parse(endpoint).host);
+        return response({
+          'service': 'auralis-sync',
+          'configured': true,
+          'backend': 'turso',
+          'accounts': true,
+          'version': currentSyncWorkerVersion,
+        });
+      });
+      final deployment = SyncDeployment(client: client);
+      addTearDown(deployment.close);
+      expect(
+        await deployment.deploy(config(), (_) {}, updateEndpoint: endpoint),
+        endpoint,
+      );
+      expect(enabled, isTrue);
+      expect(
+        client.requests
+            .where((request) => request.method != 'GET')
+            .single
+            .method,
+        'POST',
+      );
+    },
+  );
+
+  test(
+    'automatic update refuses invalid ownership or a newer Cloudflare version',
+    () async {
+      const endpoint = 'https://auralis-sync.test-account.workers.dev';
+      for (final (cloudVersion, publicStatus) in [
+        ('0.1.371', 401),
+        ('99.0.0', 503),
+      ]) {
+        final client = DeployClient((request) {
+          final path = request.uri.path;
           expect(request.method, 'GET');
-          return response({
-            'deployment': deployment.toJson(),
-            'version': deployedVersion,
-          });
-        }
-        if (path == '/health') {
-          return response({
-            'service': 'auralis-sync',
-            'configured': true,
-            'accounts': true,
-            'backend': 'turso',
-            'version': deployedVersion,
-          });
-        }
-        if (path == '/v1/info') {
-          expect(
-            request.headers.value('authorization'),
-            'Bearer ${deployment.key}',
-          );
-          return response({
-            'service': 'auralis-sync',
-            'version': deployedVersion,
-          });
-        }
-        if (request.uri.host == 'auralis-test.turso.io') {
-          expect(
-            request.headers.value('authorization'),
-            'Bearer ${deployment.databaseToken}',
-          );
-          final body = jsonDecode(utf8.decode(request.bytes)) as Map;
-          return response({
-            'results': [
-              for (final _ in body['requests'] as List) {'type': 'ok'},
-            ],
-          });
-        }
-        if (request.uri.host == 'api.cloudflare.com') {
-          expect(
-            request.headers.value('authorization'),
-            'Bearer ${deployment.cloudflareToken}',
-          );
           if (path.endsWith('/workers/subdomain')) {
             return response({
               'success': true,
@@ -108,87 +322,20 @@ void main() {
             });
           }
           if (path.endsWith('/settings')) {
-            return response({
-              'success': true,
-              'result': {
-                'bindings': [
-                  {'name': 'ROOM', 'class_name': 'AuralisRoom'},
-                  {
-                    'name': 'TURSO_DATABASE_URL',
-                    'text': deployment.databaseHttp(),
-                  },
-                ],
-              },
-            });
+            return response(workerSettings(cloudVersion));
           }
-          if (request.method == 'PUT') {
-            uploads++;
-            final body = utf8.decode(request.bytes);
-            expect(
-              body,
-              contains(
-                '"name":"AURALIS_VERSION","text":"$installedVersion"',
-              ),
-            );
-            expect(body, contains('filename="worker.mjs"'));
-            expect(body, contains('filename="accounts.mjs"'));
-            expect(body, isNot(contains('"migrations"')));
-            deployedVersion = installedVersion;
-          }
-          return response({'success': true});
-        }
-        throw StateError('Unexpected request to $path');
-      });
-      final owner = SyncAccount({
-        'id': 'a' * 32,
-        'username': 'owner',
-        'admin': true,
-        'url': endpoint,
-        'token': 'owner-session',
-        'expires': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 86400,
-      });
-      final vault = MemoryVault()
-        ..data = {
-          'format': 2,
-          'profiles': [owner.data],
-          'active': owner.identity,
-        };
-      final deploymentVault = MemoryVault();
-      await HttpOverrides.runZoned(() async {
-        final sync = SyncController(
-          MemorySettings(),
-          vault,
-          onApplied: () {},
-          paused: () => true,
-          deploymentVault: deploymentVault,
-          workerVersion: installedVersion,
+          expect(path, '/v1/info');
+          return response({
+            'error': 'Worker unavailable',
+          }, status: publicStatus);
+        });
+        final deployment = SyncDeployment(client: client);
+        addTearDown(deployment.close);
+        await expectLater(
+          deployment.deploy(config(), (_) {}, updateEndpoint: endpoint),
+          throwsFormatException,
         );
-        try {
-          final updated = Completer<void>();
-          final phases = <String>{};
-          sync.addListener(() {
-            if (sync.workerUpdateProgress case final phase?) phases.add(phase);
-            if (sync.status == 'Sync Worker updated.' && !updated.isCompleted) {
-              updated.complete();
-            }
-          });
-          await sync.start();
-          await updated.future.timeout(const Duration(seconds: 5));
-          expect(phases, containsAll([
-            'Checking for Worker updates…',
-            'Checking Cloudflare…',
-            'Checking deployed service…',
-          ]));
-          expect(sync.workerUpdating, isFalse);
-          expect(sync.workerUpdateProgress, isNull);
-          expect(deploymentVault.data['version'], installedVersion);
-          await sync.checkWorkerUpdates();
-          expect(uploads, 1);
-          expect(sync.workerUpdateError, isNull);
-        } finally {
-          await sync.close();
-        }
-      }, createHttpClient: (_) => client);
+      }
     },
   );
 
