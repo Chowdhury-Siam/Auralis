@@ -36,6 +36,7 @@ class SetupView extends StatefulWidget {
     required this.version,
     required this.connectBuilder,
     required this.onFinished,
+    this.listenTogether,
     this.files = const DataFiles(),
     this.permissions = const SetupPermissions(),
   });
@@ -44,6 +45,7 @@ class SetupView extends StatefulWidget {
   final String version;
   final WidgetBuilder connectBuilder;
   final VoidCallback onFinished;
+  final WidgetBuilder? listenTogether;
   final DataFiles files;
   final SetupPermissions permissions;
   @override
@@ -690,6 +692,17 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   _hero(),
+                                  if (widget.listenTogether case final builder? when isWelcome)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 12),
+                                      child: OutlinedButton.icon(
+                                        onPressed: () => Navigator.of(context).push<void>(
+                                          MaterialPageRoute(builder: builder),
+                                        ),
+                                        icon: const Icon(Icons.groups_rounded),
+                                        label: const Text('Join Listen Together'),
+                                      ),
+                                    ),
                                   if (!isLast) ...[
                                     const SizedBox(height: 14),
                                     _controls(),
