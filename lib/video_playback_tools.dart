@@ -126,6 +126,7 @@ extension _VideoPlaybackTools on _VideoPlaybackState {
     final name = await showAuralisDialog<String>(
       context: context,
       builder: (dialog) => AuralisDialog(
+        icon: Icons.fast_forward_rounded,
         title: const Text('Name skip segment'),
         content: TextField(
           contextMenuBuilder: auralisTextContextMenu,
