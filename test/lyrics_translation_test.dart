@@ -713,7 +713,7 @@ void main() {
     expect(
       settings.toJson()['translationDirection'],
       'japaneseEnglish',
-      reason: 'Keep backup and Worker Sync compatibility',
+      reason: 'Keep saved translation compatibility',
     );
   });
 
