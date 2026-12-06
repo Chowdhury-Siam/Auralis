@@ -1,14 +1,17 @@
 import 'dart:io';
 
+import 'package:auralis/account_sync_page.dart';
 import 'package:auralis/data_files.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/rooms/listen_together.dart';
 import 'package:auralis/rooms/listen_together_view.dart';
 import 'package:auralis/rooms/room_protocol.dart';
+import 'package:auralis/rooms/room_delivery.dart';
 import 'package:auralis/sync/online_sync.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
@@ -44,9 +47,8 @@ Map<String, dynamic> _snapshot({required bool playing}) => {
       'permissions': ['play', 'pause', 'seek', 'skip', 'queue'],
     },
     {
-      'id': 'guest',
-      'name': 'Guest',
-      'guest': true,
+      'id': 'listener',
+      'name': 'Listener',
       'connected': false,
       'permissions': [],
     },
@@ -89,7 +91,7 @@ void main() {
   );
 
   testWidgets(
-    'a guest can join from a Worker-qualified code with a display name',
+    'a signed-in listener can join with a Worker-qualified code and display name',
     (tester) async {
       final rooms = _TestRooms();
       addTearDown(rooms.cleanUp);
@@ -102,22 +104,68 @@ void main() {
         find.byType(TextField).first,
         '$_code@auralis.example.com',
       );
-      await tester.tap(find.widgetWithText(FilledButton, 'Join room'));
+      final join = find.widgetWithText(FilledButton, 'Join room');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(join);
+      await tester.pumpAndSettle();
+      await tester.tap(join);
       await tester.pumpAndSettle();
       expect(
         find.text('Enter a display name of up to 40 characters.'),
         findsOneWidget,
       );
       expect(rooms.joined, isNull);
-      await tester.enterText(find.byType(TextField).last, 'Guest listener');
-      final join = find.widgetWithText(FilledButton, 'Join room');
+      await tester.enterText(find.byType(TextField).last, 'Room listener');
+      await tester.pumpAndSettle();
       await tester.ensureVisible(join);
       await tester.pumpAndSettle();
       await tester.tap(join);
       await tester.pumpAndSettle();
-      expect(rooms.joined, ('auralis.example.com', 'Guest listener'));
+      expect(rooms.joined, ('auralis.example.com', 'Room listener'));
       expect(tester.takeException(), isNull);
     },
+  );
+
+  testWidgets(
+    'an Android QR scan fills the invite and preserves the sign-in requirement',
+    (tester) async {
+      final rooms = _TestRooms(signedIn: false);
+      addTearDown(rooms.cleanUp);
+      const channel = MethodChannel('app.auralis/platform');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      String? scanned = 'https://auralis.example.com/other/$_code';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'scanRoomQr');
+        return scanned;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await tester.pumpWidget(_app(rooms));
+      final scan = find.widgetWithText(FilledButton, 'Scan QR code');
+      await tester.tap(scan);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This QR code is not an Auralis room invitation.'),
+        findsOneWidget,
+      );
+
+      scanned = 'https://auralis.example.com/listen/$_code';
+      await tester.tap(scan);
+      await tester.pumpAndSettle();
+      expect(find.text(scanned), findsOneWidget);
+      expect(find.text('Join room'), findsNothing);
+      expect(rooms.joined, isNull);
+
+      final signIn = find.widgetWithText(FilledButton, 'Sign in');
+      await tester.ensureVisible(signIn);
+      await tester.tap(signIn);
+      await tester.pumpAndSettle();
+      final page = tester.widget<AccountSyncPage>(find.byType(AccountSyncPage));
+      expect(page.initialWorker, Uri.https('auralis.example.com'));
+      expect(find.text('https://auralis.example.com'), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
 
   testWidgets(
@@ -133,7 +181,7 @@ void main() {
         await tester.pumpWidget(_app(rooms));
         await tester.pumpAndSettle();
         expect(find.text('Shared song'), findsWidgets);
-        final manage = find.byTooltip('Manage Guest');
+        final manage = find.byTooltip('Manage Listener');
         await tester.ensureVisible(manage);
         await tester.tap(manage);
         await tester.pumpAndSettle();
@@ -167,7 +215,7 @@ Widget _app(_TestRooms rooms) => MaterialApp(
 );
 
 class _TestRooms extends ListenTogether {
-  factory _TestRooms({bool host = false}) {
+  factory _TestRooms({bool host = false, bool signedIn = true}) {
     final settings = MemorySettings();
     final player = PlayerController(
       FakeAudio(),
@@ -178,9 +226,11 @@ class _TestRooms extends ListenTogether {
       Directory.systemTemp,
       MemoryVault(),
       transport: FakeTd(),
-    );
+    )..state = 'authorizationStateReady';
     return _TestRooms._(
-      OnlineSync(settings, MemoryVault()),
+      signedIn
+          ? _TestOnlineSync(settings)
+          : OnlineSync(settings, MemoryVault()),
       player,
       telegram,
       host,
@@ -218,7 +268,7 @@ class _TestRooms extends ListenTogether {
   Future<void> join(
     RoomInvite invite,
     String name, {
-    bool guest = false,
+    RoomDeliveryConsent consent = noRoomDeliveryConsent,
   }) async {
     if (name.trim().isEmpty) {
       throw const FormatException(
@@ -239,4 +289,11 @@ class _TestRooms extends ListenTogether {
     sync.dispose();
     player.dispose();
   }
+}
+
+class _TestOnlineSync extends OnlineSync {
+  _TestOnlineSync(MemorySettings settings) : super(settings, MemoryVault());
+
+  @override
+  Uri? get url => Uri.https('auralis.example.com');
 }
