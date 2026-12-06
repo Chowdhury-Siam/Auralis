@@ -26,11 +26,9 @@ MediaItemAction? offlineMediaAction(
     );
   }
   if (telegram.ready && (video || track.fileId != null)) {
-    return MediaItemAction(
+    return const MediaItemAction(
       'offline',
-      telegram.remoteOfflineRecord?.call(track.id, video) == true
-          ? 'Download here · saved on another device'
-          : 'Save for offline',
+      'Save for offline',
       Icons.download_rounded,
     );
   }
