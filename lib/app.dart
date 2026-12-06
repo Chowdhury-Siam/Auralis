@@ -4018,7 +4018,7 @@ class _PlayerShellState extends State<PlayerShell>
       SettingsActionTile(
         icon: Icons.manage_accounts_outlined,
         title: 'Account & sync',
-        subtitle: 'Under construction',
+        subtitle: 'Set up a self-hosted Worker',
         onTap: () => Navigator.of(context).push<void>(
           MaterialPageRoute(builder: (_) => const AccountSyncPage()),
         ),
