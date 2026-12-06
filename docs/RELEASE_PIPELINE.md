@@ -2,8 +2,8 @@
 
 Auralis 0.1.64 adapts the Yutaka pipeline to Android and Windows.
 
-1. **Android APK build** (`android.yml`) analyzes/tests the app, checks the sync
-   service and release policy, builds the APK and saves its artifacts.
+1. **Android APK build** (`android.yml`) analyzes/tests the app, checks the
+   release policy, builds the APK and saves its artifacts.
 2. **Windows x64 build** (`windows.yml`) independently checks/builds Windows and
    creates the ZIP, custom EXE installer, source and checksums. Existing native
    caches, signing setup, installer checks and streaming smoke checks are retained.
@@ -16,7 +16,7 @@ Auralis 0.1.64 adapts the Yutaka pipeline to Android and Windows.
    A repeat publish checks the stable tag before looking for Windows artifacts.
    An available Android bundle can still add a missing ABI to an existing release.
 4. **Clean completed Auralis runs** (`cleanup-runs.yml`) removes completed green
-   publisher/deployment/signing/older-cleanup runs. Successful `main` build runs
+   publisher/signing/older-cleanup runs. Successful `main` build runs
    are kept until a publication receipt proves their artifacts were consumed.
    Cleanup and publishing share a queue so cleanup waits for an active publisher.
    Successful feature/PR/tag builds do not wait for publication. Completed gray
@@ -70,7 +70,7 @@ remain visible; no release check uses Telegram credentials.
 ## Local verification
 
 ```sh
-node --test cloud/worker/worker.test.mjs cloud/worker/turso.test.mjs cloud/worker/deploy.test.mjs tool/release-policy.test.cjs
+node --test tool/release-policy.test.cjs
 python3 -m unittest discover -s tool -p 'test_android*.py'
 python3 tool/release-notes.py
 flutter analyze --no-pub --fatal-infos
