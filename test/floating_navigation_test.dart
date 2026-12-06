@@ -6,7 +6,10 @@ import 'package:auralis/app_navigation.dart';
 import 'package:auralis/discovery_widgets.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
+import 'package:auralis/rooms/listen_together.dart';
+import 'package:auralis/rooms/listen_together_view.dart';
 import 'package:auralis/stats_view.dart';
+import 'package:auralis/sync/online_sync.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:flutter/material.dart';
@@ -34,7 +37,7 @@ class NavigationTelegram extends TelegramService {
 }
 
 void main() {
-  testWidgets('Resume opens the saved track from the Music Home header', (
+  testWidgets('Music Home puts Listen Together beside the resume action', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -64,19 +67,42 @@ void main() {
       tracks.last.id: position.inMilliseconds,
     };
     final telegram = NavigationTelegram(tracks);
+    final sync = OnlineSync(settings, MemoryVault());
+    final rooms = ListenTogether(
+      sync: sync,
+      player: player,
+      telegram: telegram,
+      audio: FakeAudio.new,
+    );
     addTearDown(player.shutdown);
     addTearDown(telegram.shutdown);
-    await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
+    addTearDown(sync.dispose);
+    addTearDown(rooms.dispose);
+    await tester.pumpWidget(
+      AuralisApp(player: player, telegram: telegram, rooms: rooms),
+    );
     await tester.pumpAndSettle();
 
     final resume = find.byTooltip('Resume Saved track');
+    final listenTogether = find.byTooltip('Listen Together');
     final hero = find.byType(DiscoveryHero);
     expect(resume.hitTestable(), findsOneWidget);
     expect(tester.getRect(resume).bottom, lessThan(tester.getRect(hero).top));
+    expect(
+      tester.getRect(listenTogether).bottom,
+      lessThan(tester.getRect(hero).top),
+    );
+
+    await tester.tap(listenTogether);
+    await tester.pumpAndSettle();
+    expect(find.byType(ListenTogetherPage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpAndSettle();
     expect(find.descendant(of: hero, matching: resume), findsOneWidget);
+    expect(find.descendant(of: hero, matching: listenTogether), findsOneWidget);
     await tester.tap(resume);
     await tester.pumpAndSettle();
     expect(player.current, same(tracks.last));
