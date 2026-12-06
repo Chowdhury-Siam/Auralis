@@ -82,16 +82,7 @@ extension _DiscoveryPages on _PlayerShellState {
           padding: EdgeInsets.only(bottom: _dockPadding),
           children: [
             if (!desktop) ...[
-              if (resume != null)
-                Row(
-                  spacing: 6,
-                  children: [
-                    const Expanded(child: HomeWordmark()),
-                    resume,
-                  ],
-                )
-              else
-                const HomeWordmark(),
+              _homeHeading(desktop: false, resume: resume),
               const SizedBox(height: 10),
             ],
             _homeHero(
@@ -99,21 +90,6 @@ extension _DiscoveryPages on _PlayerShellState {
               desktop: desktop,
               resumeAction: desktop ? resume : null,
             ),
-            if (widget.rooms case final rooms?)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: ListenableBuilder(
-                  listenable: rooms,
-                  builder: (context, _) => PreferenceCard(child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    leading: Icon(rooms.active ? Icons.spatial_audio_rounded : Icons.groups_rounded),
-                    title: const Text('Listen Together'),
-                    subtitle: Text(rooms.active ? (rooms.current?.title ?? 'Open your room') : 'Host or join a music room'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: _listenTogether,
-                  )),
-                ),
-              ),
             TelegramDownloads(
               downloads: telegram.offline,
               video: false,
@@ -140,6 +116,40 @@ extension _DiscoveryPages on _PlayerShellState {
       },
     );
   }
+
+  Widget _homeHeading({required bool desktop, Widget? resume}) => Row(
+    spacing: 6,
+    children: [
+      const Expanded(child: HomeWordmark()),
+      if (widget.rooms case final rooms?)
+        ListenableBuilder(
+          listenable: rooms,
+          builder: (context, _) {
+            final icon = Icon(
+              rooms.active ? Icons.spatial_audio_rounded : Icons.groups_rounded,
+            );
+            final tooltip = rooms.active
+                ? 'Open your Listen Together room'
+                : 'Listen Together';
+            return desktop
+                ? Tooltip(
+                    message: tooltip,
+                    child: FilledButton.tonalIcon(
+                      onPressed: _listenTogether,
+                      icon: icon,
+                      label: const Text('Listen Together'),
+                    ),
+                  )
+                : IconButton.filledTonal(
+                    tooltip: tooltip,
+                    onPressed: _listenTogether,
+                    icon: icon,
+                  );
+          },
+        ),
+      ?resume,
+    ],
+  );
 
   Widget? _homeResumeAction({required bool compact}) {
     final track = player.queuedResumeTrack;
@@ -222,6 +232,7 @@ extension _DiscoveryPages on _PlayerShellState {
           );
     return DiscoveryHero(
       desktop: desktop,
+      desktopHeading: desktop ? _homeHeading(desktop: true) : null,
       tracks: daily.take(4).toList(),
       artwork: (track, decodeWidth) => Artwork(
         seed: track.title,
@@ -767,15 +778,19 @@ extension _DiscoveryPages on _PlayerShellState {
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
           final matches = names.where((name) => ArtistMerges.key(name).contains(filter)).toList();
-          return AlertDialog(
+          return AuralisDialog(
+            icon: Icons.merge_type_rounded,
             title: const Text('Merge artists'),
+            scrollable: false,
             content: SizedBox(
               width: 440,
               height: MediaQuery.sizeOf(context).height * .50,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                spacing: 8,
                 children: [
                   TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
                     decoration: const InputDecoration(labelText: 'Find artists'),
                     onChanged: (value) => update(() => filter = ArtistMerges.key(value)),
                   ),
@@ -785,33 +800,45 @@ extension _DiscoveryPages on _PlayerShellState {
                       itemCount: matches.length,
                       itemBuilder: (_, index) {
                         final name = matches[index];
-                        return CheckboxListTile(
-                          title: Text(name),
-                          value: selected.contains(name),
-                          onChanged: (value) => update(() {
-                            if (value == true && selected.length < 41) {
-                              selected.add(name);
-                              target ??= name;
-                            } else if (value == false) {
-                              selected.remove(name);
-                              if (target == name) target = selected.firstOrNull;
-                            }
-                          }),
+                        final checked = selected.contains(name);
+                        return AuralisOptionCard(
+                          selected: checked,
+                          child: CheckboxListTile(
+                            title: Text(name),
+                            value: checked,
+                            onChanged: (value) => update(() {
+                              if (value == true && selected.length < 41) {
+                                selected.add(name);
+                                target ??= name;
+                              } else if (value == false) {
+                                selected.remove(name);
+                                if (target == name) target = selected.firstOrNull;
+                              }
+                            }),
+                          ),
                         );
                       },
                     ),
                   ),
                   if (selected.length >= 2)
-                    DropdownButtonFormField<String>(
-                      key: ValueKey(target),
-                      initialValue: target,
-                      decoration: const InputDecoration(labelText: 'Keep artist name'),
-                      isExpanded: true,
-                      items: [
+                    AuralisPopupMenu<String>(
+                      tooltip: 'Keep artist name',
+                      onSelected: (value) => update(() => target = value),
+                      itemBuilder: (_) => [
                         for (final name in selected)
-                          DropdownMenuItem(value: name, child: Text(name)),
+                          PopupMenuItem(
+                            value: name,
+                            padding: EdgeInsets.zero,
+                            child: AuralisMenuRow(title: name, selected: target == name),
+                          ),
                       ],
-                      onChanged: (value) => update(() => target = value),
+                      child: InputDecorator(
+                        decoration: const InputDecoration(
+                          labelText: 'Keep artist name',
+                          suffixIcon: Icon(Icons.expand_more_rounded),
+                        ),
+                        child: Text(target ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
                     ),
                 ],
               ),
@@ -849,8 +876,10 @@ extension _DiscoveryPages on _PlayerShellState {
       ..sort((a, b) => b.compareTo(a));
     final id = await showAuralisDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
+      builder: (dialog) => AuralisDialog(
         title: const Text('Undo artist merge'),
+        icon: Icons.undo_rounded,
+        scrollable: false,
         content: SizedBox(
           width: 440,
           height: MediaQuery.sizeOf(dialog).height * .45,
@@ -859,7 +888,7 @@ extension _DiscoveryPages on _PlayerShellState {
             itemCount: ids.length,
             itemBuilder: (_, index) {
               final item = operations[ids[index]] as Map;
-              return ListTile(
+              return AuralisChoiceTile(
                 leading: const Icon(Icons.undo_rounded),
                 title: Text(item['target'] as String),
                 subtitle: Text((item['aliases'] as List).join(', ')),
