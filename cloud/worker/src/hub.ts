@@ -1,10 +1,17 @@
+import {ListenRoom} from './rooms.ts';
+
 type Message = {deviceId: string; sid: string; exp: number};
 
 export class SyncHub {
-  constructor(private readonly state: DurableObjectState) {}
+  private readonly room: ListenRoom;
+
+  constructor(private readonly state: DurableObjectState) {
+    this.room = new ListenRoom(state);
+  }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/room/')) return this.room.fetch(request);
     if (url.pathname === '/live' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const deviceId = url.searchParams.get('deviceId');
       const sid = url.searchParams.get('sid');
@@ -37,6 +44,7 @@ export class SyncHub {
   }
 
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
+    if (typeof socket.deserializeAttachment() === 'string') return this.room.webSocketMessage(socket, message);
     const client = socket.deserializeAttachment() as Message;
     if (!client || client.exp * 1000 <= Date.now()) {
       socket.close(1008, 'Session expired');
@@ -45,11 +53,17 @@ export class SyncHub {
     }
   }
 
-  webSocketClose(socket: WebSocket, code: number): void {
+  webSocketClose(socket: WebSocket, code: number): void | Promise<void> {
+    if (typeof socket.deserializeAttachment() === 'string') return this.room.webSocketClose(socket, code);
     socket.close(code >= 1000 && ![1004, 1005, 1006, 1015].includes(code) ? code : 1000);
   }
 
-  webSocketError(socket: WebSocket): void {
+  alarm(): Promise<void> {
+    return this.room.alarm();
+  }
+
+  webSocketError(socket: WebSocket): void | Promise<void> {
+    if (typeof socket.deserializeAttachment() === 'string') return this.room.webSocketClose(socket, 1011);
     socket.close(1011, 'Socket error');
   }
 }
