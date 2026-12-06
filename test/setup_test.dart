@@ -452,10 +452,10 @@ void main() {
           final theme = Theme.of(tester.element(items.first));
           expect(menu.color, theme.colorScheme.surfaceContainerHigh);
           expect(menu.color, theme.dialogTheme.backgroundColor);
-          expect(menu.shape, theme.dialogTheme.shape);
+          expect(menu.shape, theme.popupMenuTheme.shape);
           expect(
             (menu.shape! as RoundedRectangleBorder).borderRadius,
-            BorderRadius.circular(24),
+            BorderRadius.circular(20),
           );
           expect(menu.clipBehavior, Clip.antiAlias);
           expect(find.byIcon(Icons.check_rounded), findsOneWidget);
