@@ -1464,7 +1464,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
             ).copyWith(
               animationDuration: Duration(milliseconds: reduced ? 0 : 220),
             ),
-        onPressed: _track == null || player.loading || player.roomPlaybackReadOnly
+        onPressed: _track == null || player.loading
             ? null
             : () async {
                 try {
@@ -1535,7 +1535,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                 format: (value) => clockText(
                   Duration(milliseconds: (value * duration).round()),
                 ),
-                onChanged: duration <= 0 || player.roomPlaybackReadOnly
+                onChanged: duration <= 0
                     ? null
                     : (value) async {
                         try {
@@ -1570,9 +1570,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
 
   Widget _transportDock({required bool reduced, required bool wide}) {
     final player = widget.player;
-    final canPlay = _track != null &&
-        !player.restoringData &&
-        !player.roomPlaybackReadOnly;
+    final canPlay = _track != null && !player.restoringData;
     final showModes = _lyrics != null && !_lyrics!.instrumental;
     final scale = MediaQuery.textScalerOf(context);
     final stackModes =
