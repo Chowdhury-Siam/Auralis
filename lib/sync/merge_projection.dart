@@ -9,10 +9,12 @@ import '../models.dart';
 import '../storage.dart';
 import '../video_playback_data.dart';
 import 'merge_replica.dart';
+import 'sync_coverage.dart';
 
 class MergeProjection {
-  MergeProjection(this.settings);
+  MergeProjection(this.settings) : coverage = SyncCoverage(settings);
   final AppSettings settings;
+  final SyncCoverage coverage;
 
   static final _defaults = AppSettings(File(''));
   static final _preferences = {
@@ -166,6 +168,7 @@ class MergeProjection {
   }
 
   void capture(MergeReplica replica, Json raw, {bool initial = false}) {
+    coverage.capture();
     final previousHead = replica.observed['recent-head'];
     final credentials = _credentialObservations(replica);
     final current = read(replica, raw);
@@ -177,7 +180,8 @@ class MergeProjection {
       if (before == field.fingerprint) continue;
       if (!initial || !_isDefault(field)) {
         // A filtered or truncated history view must never create a deletion.
-        replica.edit(field, seed: initial);
+        replica.edit(field, seed: initial || (before == null &&
+            !replica.versions.containsKey(field.id) && SyncCoverage.isExtension(field)));
       }
     }
     for (final id in replica.observed.keys) {
@@ -657,6 +661,7 @@ class MergeProjection {
           ),
         );
       }
+      coverage.apply();
     }
     resetView(next);
   }
