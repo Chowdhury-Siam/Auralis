@@ -22,6 +22,7 @@ import '../storage.dart';
 import 'td_transport.dart';
 import 'embedded_cover.dart';
 import 'phone_login.dart';
+import 'synced_profile.dart';
 import 'video_stream_cache.dart';
 
 typedef _Cover = ({Uint8List bytes, int shortEdge});
@@ -838,7 +839,9 @@ class TelegramService extends ChangeNotifier {
     }
   }
 
-  Future<void> saveOffline(Track track, {required bool video}) async {
+  Future<void> saveOffline(
+    Track track, {required bool video, bool recordSelection = true}
+  ) async {
     final client = transport;
     bool current() => ready && identical(client, transport);
     if (!current()) throw StateError('Connect Telegram to save this media.');
@@ -852,6 +855,7 @@ class TelegramService extends ChangeNotifier {
     await offline.save(
       resolved,
       video: video,
+      recordSelection: recordSelection,
       download: (copy, reportProgress) async {
         final saved = await _withTemporaryFile(
           id,
@@ -1015,59 +1019,6 @@ class TelegramService extends ChangeNotifier {
       );
     }
     return result;
-  }
-
-  Future<void> withRoomAudio(
-    Track reference, {
-    required bool Function() active,
-    required Future<void> Function(Track, File) share,
-    required Future<void> Function(Track, Future<void> Function()) release,
-  }) async {
-    final resolved = await restoreMusic(reference);
-    final id = resolved?.fileId;
-    if (resolved == null || id == null || !active()) {
-      throw StateError('Connect Telegram to share this song.');
-    }
-    if (resolved.size < 16 || resolved.size > 48 * 1024 * 1024) {
-      throw StateError('Rooms support audio files up to 48 MiB.');
-    }
-    final ids = resolved.id.split(':').map(int.parse).toList();
-    final client = transport;
-    bool current() => ready && identical(client, transport) && active();
-    Future<void> checkSharing() async {
-      if (!current()) throw StateError('Sharing was cancelled.');
-      final properties = await client.request({
-        '@type': 'getMessageProperties', 'chat_id': ids[0], 'message_id': ids[1],
-      });
-      if (!current()) throw StateError('Sharing was cancelled.');
-      if (properties['can_be_forwarded'] != true) {
-        throw StateError('Telegram has disabled sharing for this song.');
-      }
-    }
-
-    await checkSharing();
-    final shared = await _withTemporaryFile(id, _imageGeneration, () async {
-      Future<void> upload(File file) async {
-        await checkSharing();
-        await share(resolved, file);
-      }
-
-      final cached = _completeMedia(
-        await client.request({'@type': 'getFile', 'file_id': id}), resolved.size,
-      );
-      if (cached != null) {
-        await upload(cached);
-      } else {
-        await release(resolved, () => _withFullFile(id, () async {
-          final file = await _downloadOfflineFile(
-            client, id, resolved.size, current, (_) {},
-          );
-          await upload(file);
-        }));
-      }
-      return true;
-    }, isCurrent: current);
-    if (shared != true) throw StateError('Sharing was cancelled.');
   }
 
   Future<({Json message, String? fileName})> editableSong(Track track) async {
@@ -1302,6 +1253,35 @@ class TelegramService extends ChangeNotifier {
           _sessionRecovery = null;
           notifyListeners();
         }));
+  }
+
+  SyncedTelegramProfile? _suggestedProfile;
+  SyncedTelegramProfile? get suggestedProfile => _suggestedProfile;
+
+  void suggestSyncProfile(SyncedTelegramProfile? value) {
+    if (jsonEncode(_suggestedProfile?.toJson()) == jsonEncode(value?.toJson())) return;
+    _suggestedProfile = value;
+    notifyListeners();
+  }
+
+  SyncedTelegramProfile? _lastSyncProfile;
+  int? _lastSyncProfileAuthorization;
+
+  Future<SyncedTelegramProfile?> readSyncProfile() async {
+    if (!ready || busy) return null;
+    final revision = _authorizationRevision;
+    if (_lastSyncProfileAuthorization == revision) return _lastSyncProfile;
+    final client = transport;
+    final identity = await client.request({'@type': 'getMe'}, timeout: const Duration(seconds: 4));
+    if (!ready || !identical(client, transport) || revision != _authorizationRevision) return null;
+    final profile = SyncedTelegramProfile.fromJson({
+      'userId': identity['id'],
+      'phone': identity['phone_number'],
+      'apiId': _secrets['apiId'],
+      'apiHash': _secrets['apiHash'],
+    });
+    _lastSyncProfileAuthorization = revision;
+    return _lastSyncProfile = profile;
   }
 
   Future<void> start({
