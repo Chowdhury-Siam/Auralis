@@ -120,11 +120,15 @@ class PortableContent {
     if (_stage(id, encoded)) await settings.save();
   }
 
-  Uint8List? readSmall(String id) {
-    final header = settings.portableMedia['content']?[id];
+  Uint8List? readSmall(String id) => decodeSmall(
+    settings.portableMedia['content']?[id],
+    settings.portableMedia['contentPart'],
+  );
+
+  static Uint8List? decodeSmall(Object? header, Map<String, dynamic>? chunks) {
     if (header is! Map || header['parts'] != 1 || header['digest'] is! String) return null;
     final digest = header['digest'] as String;
-    final part = settings.portableMedia['contentPart']?['$digest:0'];
+    final part = chunks?['$digest:0'];
     if (part is! String || part.length > _partSize) return null;
     final data = _decode([part], digest);
     return data != null && data.length <= 6000 ? data : null;
