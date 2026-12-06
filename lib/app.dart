@@ -17,8 +17,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
 import 'artist_merges.dart';
-import 'listen_together.dart';
-import 'sync/document.dart' show newSyncKey;
+import 'account_sync_page.dart';
 import 'channel_metadata.dart';
 import 'media_item_sheet.dart';
 import 'offline_media_actions.dart';
@@ -50,8 +49,6 @@ import 'translation_direction_picker.dart';
 import 'translation_usage.dart';
 import 'stats_view.dart';
 import 'listening.dart';
-import 'sync/controller.dart';
-import 'sync/settings_view.dart';
 import 'release_notes.dart';
 import 'app_navigation.dart';
 import 'app_theme.dart';
@@ -78,7 +75,6 @@ class AuralisApp extends StatefulWidget {
     this.translationUsage,
     this.startupWarning,
     this.channelMetadata,
-    this.sync,
     this.installedVersion,
     this.updater,
     this.dataFiles = const DataFiles(),
@@ -91,7 +87,6 @@ class AuralisApp extends StatefulWidget {
   final TranslationUsage? translationUsage;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
-  final SyncController? sync;
   final String? installedVersion;
   final AppUpdater? updater;
   final DataFiles dataFiles;
@@ -242,7 +237,6 @@ class _AuralisAppState extends State<AuralisApp> {
             player: widget.player,
             telegram: widget.telegram,
             version: widget.installedVersion ?? currentReleaseVersion,
-            sync: widget.sync,
             files: widget.dataFiles,
             connectBuilder: (_) => PlayerShell(
               player: widget.player,
@@ -260,7 +254,6 @@ class _AuralisAppState extends State<AuralisApp> {
             translationUsage: widget.translationUsage,
             startupWarning: widget.startupWarning,
             updater: widget.updater,
-            sync: widget.sync,
             installedVersion: widget.installedVersion,
             dataFiles: widget.dataFiles,
             createVideoController: widget.createVideoController,
@@ -281,7 +274,6 @@ class PlayerShell extends StatefulWidget {
     this.translationUsage,
     this.startupWarning,
     this.channelMetadata,
-    this.sync,
     this.installedVersion,
     this.updater,
     this.dataFiles = const DataFiles(),
@@ -295,7 +287,6 @@ class PlayerShell extends StatefulWidget {
   final TranslationUsage? translationUsage;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
-  final SyncController? sync;
   final String? installedVersion;
   final AppUpdater? updater;
   final DataFiles dataFiles;
@@ -311,8 +302,6 @@ class _PlayerShellState extends State<PlayerShell>
   _Page get _rootPage => widget.startOnHome ? _Page.home : _Page.library;
   late _Page destination = _rootPage;
   late _Page _primaryPage = _rootPage;
-  late final ListeningRoom? _room = widget.sync == null
-      ? null : ListeningRoom(widget.sync!, player, library.trackById);
   bool _mixExpanded = false;
   ({int day, int revision, List<Track> tracks})? _dailyShuffle;
   late bool _videoMode;
@@ -411,10 +400,6 @@ class _PlayerShellState extends State<PlayerShell>
       if (mounted) _prepareMedia();
     });
     search.addListener(_changed);
-    _syncedChannels = player.settings.selectedChannels
-        .map((c) => c.id)
-        .join(',');
-    widget.sync?.addListener(_syncChanged);
     if (widget.installedVersion != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -608,23 +593,6 @@ class _PlayerShellState extends State<PlayerShell>
         math.max(0, MediaQuery.textScalerOf(context).scale(1) - 1) * 40;
   }
 
-  String _syncedChannels = '';
-  int _lastSyncRevision = 0;
-  void _syncChanged() {
-    final revision = widget.sync?.revision ?? 0;
-    if (_lastSyncRevision != revision) {
-      _lastSyncRevision = revision;
-      unawaited(lyrics.applySharedLyrics(player.current));
-    }
-    final channels = player.settings.selectedChannels
-        .map((c) => c.id)
-        .join(',');
-    if (channels != _syncedChannels) {
-      _syncedChannels = channels;
-      if (telegram.ready && !player.restoringData) unawaited(library.refresh());
-    }
-  }
-
   void _changed() {
     final text = search.text;
     if (!mounted || text == _searchText) return;
@@ -739,9 +707,7 @@ class _PlayerShellState extends State<PlayerShell>
     library.removeListener(_prepareMedia);
     _dismissPlayer.dispose();
     lyrics.close();
-    _room?.dispose();
     library.dispose();
-    widget.sync?.removeListener(_syncChanged);
     search.dispose();
     _discoveryFocus.dispose();
     _librarySearchFocus.dispose();
@@ -1350,7 +1316,6 @@ class _PlayerShellState extends State<PlayerShell>
         player: player,
         telegram: telegram,
         version: widget.installedVersion ?? currentReleaseVersion,
-        sync: widget.sync,
         files: widget.dataFiles,
         connectBuilder: (_) =>
             PlayerShell(player: player, telegram: telegram, setupMode: true),
@@ -1542,7 +1507,6 @@ class _PlayerShellState extends State<PlayerShell>
             destination != _Page.settings &&
             destination != _Page.telegram) {
           return TelegramVideoView(
-            syncRevision: widget.sync?.revision ?? 0,
             channelMetadata: widget.channelMetadata,
             telegram: telegram,
             music: player,
@@ -3527,13 +3491,11 @@ class _PlayerShellState extends State<PlayerShell>
         skip(
           label: 'Previous track',
           icon: Icons.skip_previous_rounded,
-          onPressed: player.roomPlaybackReadOnly ? null : player.previous,
+          onPressed: player.previous,
         ),
         const SizedBox(width: 3),
         IconButton.filled(
-          onPressed: player.loading || player.roomPlaybackReadOnly
-              ? null
-              : player.togglePlayback,
+          onPressed: player.loading ? null : player.togglePlayback,
           tooltip: audio.playing ? 'Pause' : 'Play',
           style: IconButton.styleFrom(
             backgroundColor: colors.primary,
@@ -3567,7 +3529,7 @@ class _PlayerShellState extends State<PlayerShell>
         skip(
           label: 'Next track',
           icon: Icons.skip_next_rounded,
-          onPressed: player.roomPlaybackReadOnly ? null : player.next,
+          onPressed: player.next,
         ),
       ],
     );
@@ -3604,7 +3566,7 @@ class _PlayerShellState extends State<PlayerShell>
                       format: (value) => clockText(
                         Duration(milliseconds: (value * duration).round()),
                       ),
-                      onChanged: duration <= 0 || player.roomPlaybackReadOnly
+                      onChanged: duration <= 0
                           ? null
                           : (value) => player.seek(
                               Duration(
@@ -4046,14 +4008,21 @@ class _PlayerShellState extends State<PlayerShell>
             : 'Listening time & play counts',
         onTap: _videoMode ? _openWatchingStats : () => _stats(),
       ),
-      const PreferenceSection(title: 'Backup & sync'),
+      const PreferenceSection(title: 'Backup'),
       SettingsActionTile(
         icon: Icons.backup_outlined,
         title: 'Backup & Restore',
         subtitle: 'Stats, collections and preferences',
         onTap: () => _stats(backup: true),
       ),
-      if (widget.sync != null) SyncSettings(controller: widget.sync!),
+      SettingsActionTile(
+        icon: Icons.manage_accounts_outlined,
+        title: 'Account & sync',
+        subtitle: 'Under construction',
+        onTap: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => const AccountSyncPage()),
+        ),
+      ),
     ],
     SettingsSection.privacy => [
       const PreferenceSection(title: 'Telegram account'),
@@ -4078,9 +4047,7 @@ class _PlayerShellState extends State<PlayerShell>
                   }
                   if (!telegram.ready) {
                     player.settings.selectedChannels = [];
-                    player.settings.videoPlayback.clearTelegram(
-                      keepActivity: widget.sync?.connected == true,
-                    );
+                    player.settings.videoPlayback.clearTelegram();
                     try {
                       await player.settings.save();
                     } catch (_) {
@@ -4351,11 +4318,6 @@ class _AuthFormState extends State<AuthForm> {
                 child: const Text('Cancel number change'),
               ),
             ),
-        ] else if (td.state ==
-            'authorizationStateWaitOtherDeviceConfirmation') ...[
-          const Text(
-            'Open Settings → Data & sync → Account & sync to see this device’s sign-in code and approve it on a connected device, or choose phone sign-in there.',
-          ),
         ] else if (label != null) ...[
           if (td.state == 'authorizationStateWaitCode') ...[
             Text(
