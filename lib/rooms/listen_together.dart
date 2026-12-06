@@ -11,7 +11,9 @@ import '../player.dart';
 import '../sync/online_sync.dart';
 import '../sync/worker_deployment.dart';
 import '../telegram/telegram_service.dart';
-import 'room_media_relay.dart';
+import 'room_bot.dart';
+import 'room_delivery.dart';
+import 'room_telegram.dart';
 import 'room_protocol.dart';
 
 class ListenTogether extends ChangeNotifier {
@@ -20,8 +22,11 @@ class ListenTogether extends ChangeNotifier {
     required this.player,
     required this.telegram,
     required AudioBackend Function() audio,
+    this.botSettings,
   }) : _newAudio = audio {
     sync.addListener(_accountChanged);
+    telegram.addListener(_telegramChanged);
+    if (telegram.ready) _telegramChanged();
     player.viewChanges.addListener(_personalPlayerChanged);
     player.beforeLocalPlayback = _beforeLocalPlayback;
   }
@@ -33,7 +38,17 @@ class ListenTogether extends ChangeNotifier {
   final _clock = Stopwatch()..start();
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   final progress = ValueNotifier<Duration>(Duration.zero);
-  final uploadProgress = ValueNotifier<double?>(null);
+  final RoomBotSettings? botSettings;
+  late final _memberships = RoomMemberships(
+    telegram,
+    File('${telegram.directory.path}.room-memberships.json'),
+  );
+  bool get hasTelegramStream => _delivery?.proxy.hasActiveSource == true;
+  bool isStreamingTelegram(int id) => _delivery?.proxy.isStreaming(id) == true;
+  bool isPreloadingTelegram(int id) =>
+      _delivery?.proxy.isPreloading(id) == true;
+  String? get botNotice => _delivery?.botNotice;
+
   AudioBackend? _audio;
   AudioBackend? get audio => _audio;
   _RoomSession? _session;
@@ -56,7 +71,7 @@ class ListenTogether extends ChangeNotifier {
   bool get active => _session != null;
   bool connected = false,
       busy = false,
-      uploading = false,
+      addingSong = false,
       commandPending = false;
   bool locallyPaused = false;
   bool _interrupted = false, _disposed = false, _audioPending = false;
@@ -65,7 +80,10 @@ class ListenTogether extends ChangeNotifier {
   WebSocket? _socket;
   Timer? _retry, _tick;
   Future<void>? _reconciling, _leaving;
-  RoomMediaRelay? _relay;
+  RoomDelivery? _delivery;
+  Timer? _cleanupRetry;
+  Future<void>? _recovering;
+  int? _offlineSince;
   String? _loaded, _reportedDuration;
   ({String? id, bool playing, int position, int updatedAt})? _applied;
   int _lastSignal = 0, _lastCorrection = 0, _retryCount = 0;
@@ -97,26 +115,35 @@ class ListenTogether extends ChangeNotifier {
       'Could not reach Listen Together. Check your connection and try again.',
   };
 
-  Future<void> create(String name) async {
+  Future<void> create(
+    String name, {
+    RoomDeliveryConsent consent = noRoomDeliveryConsent,
+  }) async {
     final backend = sync.url;
     if (backend == null) {
       throw const FormatException(
         'Sign in to your Auralis account to create a room.',
       );
     }
-    await _join(backend, null, name, guest: false);
+    await _join(backend, null, name, consent);
   }
 
-  Future<void> join(RoomInvite invite, String name, {bool guest = false}) =>
-      _join(invite.backend, invite.code, name, guest: guest);
+  Future<void> join(
+    RoomInvite invite,
+    String name, {
+    RoomDeliveryConsent consent = noRoomDeliveryConsent,
+  }) => _join(invite.backend, invite.code, name, consent);
 
   Future<void> _join(
     Uri backend,
     String? code,
-    String name, {
-    required bool guest,
-  }) async {
+    String name,
+    RoomDeliveryConsent consent,
+  ) async {
     if (busy || active || _disposed) return;
+    if (!telegram.ready) {
+      throw StateError('Connect your Telegram account to use Listen Together.');
+    }
     final input = name.trim();
     if (input.isEmpty || input.length > 40) {
       throw const FormatException(
@@ -128,11 +155,18 @@ class ListenTogether extends ChangeNotifier {
     _notify();
     final generation = ++_generation;
     try {
-      final accountToken = guest ? null : await sync.roomAccess(backend);
-      if (code == null && accountToken == null) {
-        throw const FormatException(
-          'Sign in to your Auralis account to create a room.',
+      final accountToken = await sync.roomAccess(backend);
+      if (accountToken == null) {
+        throw FormatException(
+          'Sign in to your Auralis account on ${backend.host} to use this room.',
         );
+      }
+      final account = await RoomTelegramAccount.current(telegram);
+      await _recovering;
+      if (!_isCurrent(generation) ||
+          !account.currentSession ||
+          sync.url != backend) {
+        return;
       }
       final start = _now;
       final data = await _request(
@@ -141,30 +175,56 @@ class ListenTogether extends ChangeNotifier {
           path: code == null ? '/v1/rooms' : '/v1/rooms/$code/join',
         ),
         token: accountToken,
-        json: {'name': input},
+        json: {'name': input, 'telegramReady': true},
       );
       final room = RoomInvite(backend, code ?? data['code'] as String);
       final session = _RoomSession(
         room,
         data['memberId'] as String,
         data['roomToken'] as String,
-        accountToken != null,
       );
       if (!_isCurrent(generation) ||
-          (session.registered && sync.url != backend)) {
+          sync.url != backend ||
+          !account.currentSession) {
         unawaited(_releaseRemote(session));
         return;
       }
+      if (data['deliveryProtocol'] != 2) {
+        unawaited(_releaseRemote(session));
+        throw const FormatException(
+          'Update the Auralis Worker to use Telegram delivery.',
+        );
+      }
       _session = session;
+      _delivery = RoomDelivery(
+        account: account,
+        telegram: telegram,
+        memberships: _memberships,
+        settings: botSettings,
+        session: session.id,
+        consent: consent,
+        onChanged: () {
+          if (!_isCurrent(generation)) return;
+          _applyAudio();
+          _notify();
+        },
+        requestBot: (requests) async {
+          if (_session != session || !connected) {
+            throw StateError('The room is disconnected.');
+          }
+          await _request(
+            'POST',
+            session.uri('command'),
+            token: session.token,
+            json: {'action': 'requestBot', 'requests': requests},
+          );
+        },
+      );
+      _offlineSince = _now;
       _serverOffset = 0;
       _bestRtt = 1 << 30;
       _lastClockSample = 0;
       _installSnapshot(data['snapshot'] as RoomJson, sent: start);
-      _relay = RoomMediaRelay(
-        _http,
-        (id) => session.uri('media/$id'),
-        session.token,
-      );
       _retryCount = 0;
       locallyPaused = false;
       _interrupted = false;
@@ -306,6 +366,8 @@ class ListenTogether extends ChangeNotifier {
     if (!identical(_socket, socket) || _disposed) return;
     _socket = null;
     connected = false;
+    _offlineSince ??= _now;
+    if (snapshot case final state?) _delivery?.update(state, false);
     final code = socket.closeCode;
     unawaited(socket.close());
     if (code == 4002 || code == 4003 || code == 4000) {
@@ -333,6 +395,7 @@ class ListenTogether extends ChangeNotifier {
   }
 
   void reconnect() {
+    _telegramChanged();
     if (!active || connected) return;
     _retry?.cancel();
     unawaited(_connect());
@@ -342,6 +405,20 @@ class ListenTogether extends ChangeNotifier {
     final value = snapshot;
     if (value == null) return;
     final now = _now;
+    if (connected) {
+      _offlineSince = null;
+    } else {
+      final since = _offlineSince ??= now;
+      if (now - since >= 90000) {
+        unawaited(
+          leave(
+            reason: 'The room stayed disconnected. Temporary channel access was closed.',
+          ),
+        );
+        return;
+      }
+    }
+    _delivery?.update(value, connected && telegram.ready);
     if (now + _serverOffset >= value.expiresAt) {
       unawaited(leave(remote: false, reason: 'The room expired.'));
       return;
@@ -371,6 +448,7 @@ class ListenTogether extends ChangeNotifier {
           await _reconcile(generation);
         } catch (_) {
           if (!_isCurrent(generation)) return;
+          if (current case final song?) _delivery?.retry(song);
           _loaded = null;
           _applied = null;
           notice = 'Could not open the room audio. Retrying…';
@@ -383,10 +461,11 @@ class ListenTogether extends ChangeNotifier {
   Future<void> _reconcile(int generation) async {
     final value = snapshot;
     final song = value?.current;
-    final relay = _relay;
-    if (value == null || song == null || relay == null) return;
+    final delivery = _delivery;
+    if (value == null || song == null || delivery == null) return;
     final suppressed =
         !connected ||
+        !telegram.ready ||
         locallyPaused ||
         _interrupted ||
         player.audio.playing ||
@@ -408,8 +487,17 @@ class ListenTogether extends ChangeNotifier {
     if (_loaded != song.id || audio.error != null) {
       if (_now - _lastOpenAttempt < 1800) return;
       _lastOpenAttempt = _now;
-      final uri = await relay.open(song.id);
-      if (!_isCurrent(generation)) return;
+      if (audio.playing) await audio.setPlaying(false, keepFocus: true);
+      final uri = await delivery.uri(song);
+      if (!_isCurrent(generation) || snapshot?.current?.id != song.id) return;
+      if (uri == null) {
+        final message = delivery.notice ?? 'Preparing audio from Telegram…';
+        if (notice != message) {
+          notice = message;
+          _notify();
+        }
+        return;
+      }
       await audio.open(
         uri.toString(),
         play: false,
@@ -522,9 +610,38 @@ class ListenTogether extends ChangeNotifier {
     _applyAudio();
   }
 
+  void _telegramChanged() {
+    final room = _delivery;
+    if (room != null && !room.account.currentSession) {
+      _applyAudio();
+      if (!telegram.reconnecting) {
+        unawaited(leave(reason: 'Telegram disconnected from this room.'));
+      }
+      return;
+    }
+    if (telegram.ready &&
+        _recovering == null &&
+        !_disposed &&
+        _cleanupRetry?.isActive != true) {
+      unawaited(_recoverMemberships());
+    }
+  }
+
+  Future<void> _recoverMemberships() => _recovering ??= () async {
+    try {
+      final pending = await _memberships.recover(keepSession: _session?.id);
+      if (pending && !_disposed) {
+        _cleanupRetry = Timer(const Duration(seconds: 50), _telegramChanged);
+      }
+    } catch (_) {
+      if (!_disposed && telegram.ready) {
+        _cleanupRetry = Timer(const Duration(seconds: 50), _telegramChanged);
+      }
+    }
+  }().whenComplete(() => _recovering = null);
+
   void _accountChanged() {
-    if (_session case final session?
-        when session.registered && sync.url != session.invite.backend) {
+    if (_session case final session? when sync.url != session.invite.backend) {
       unawaited(
         leave(reason: 'Signed out of the Auralis account for this room.'),
       );
@@ -578,93 +695,41 @@ class ListenTogether extends ChangeNotifier {
 
   Future<void> add(Track track) async {
     final session = _session;
-    if (session == null || !allows(RoomPermission.queue) || uploading) return;
-    uploading = true;
-    uploadProgress.value = null;
+    final delivery = _delivery;
+    final room = snapshot;
+    if (session == null ||
+        delivery == null ||
+        room == null ||
+        !allows(RoomPermission.queue) ||
+        addingSong) {
+      return;
+    }
+    addingSong = true;
     notice = null;
     _notify();
-    String? id;
-    bool active() => _session == session && !_disposed;
     try {
-      await telegram.withRoomAudio(
-        track,
-        active: active,
-        release: (track, action) => player.withAudioReleased(track, action),
-        share: (resolved, file) async {
-          final handle = await file.open();
-          try {
-            final length = await handle.length();
-            final prefix = await handle.read(16);
-            await handle.setPosition(0);
-            if (!active()) return;
-            final remote = await _request(
-              'POST',
-              session.uri('upload'),
-              token: session.token,
-              json: {
-                'title': _metadata(
-                  resolved.title,
-                  160,
-                  fallback: 'Shared audio',
-                ),
-                'artist': _metadata(resolved.artist, 120),
-                'length': length,
-                'duration': resolved.duration.inMilliseconds.clamp(
-                  0,
-                  24 * 60 * 60 * 1000,
-                ),
-                'mime': _mime(resolved, prefix),
-              },
-            );
-            id = remote['id'] as String;
-            final chunk = remote['chunkSize'] as int;
-            if (chunk < 1 || chunk > 1024 * 1024) {
-              throw const FormatException('Invalid upload chunk size.');
-            }
-            for (var offset = 0; offset < length; offset += chunk) {
-              if (!active() ||
-                  self?.permissions.contains(RoomPermission.queue) != true) {
-                throw StateError('Sharing was cancelled.');
-              }
-              uploadProgress.value = offset / length;
-              final bytes = await handle.read(min(chunk, length - offset));
-              await _request(
-                'PUT',
-                session.uri('upload/$id/$offset'),
-                token: session.token,
-                bytes: bytes,
-              );
-            }
-            if (!active()) return;
-            await _request(
-              'POST',
-              session.uri('upload/$id'),
-              token: session.token,
-              json: {},
-            );
-            id = null;
-          } finally {
-            await handle.close();
-          }
+      final source = await delivery.shareSource(track, room.expiresAt);
+      if (_session != session || !allows(RoomPermission.queue)) return;
+      await _request(
+        'POST',
+        session.uri('command'),
+        token: session.token,
+        json: {
+          'action': 'queueTelegram',
+          'telegram': source.toJson(),
+          'title': _metadata(track.title, 160, fallback: 'Shared audio'),
+          'artist': _metadata(track.artist, 120),
+          'duration': track.duration.inMilliseconds.clamp(
+            0,
+            24 * 60 * 60 * 1000,
+          ),
         },
       );
     } catch (error) {
-      if (active()) notice = describe(error);
+      if (_session == session) notice = describe(error);
     } finally {
-      if (id != null && active()) {
-        try {
-          await _request(
-            'DELETE',
-            session.uri('upload/$id'),
-            token: session.token,
-          );
-        } catch (_) {
-          // The Worker also removes incomplete uploads on its expiry timer.
-        }
-      }
-      if (active()) {
-        uploading = false;
-        uploadProgress.value = null;
+      if (_session == session) {
+        addingSong = false;
         _notify();
       }
     }
@@ -686,37 +751,11 @@ class ListenTogether extends ChangeNotifier {
     return text.toString();
   }
 
-  String _mime(Track track, List<int> bytes) {
-    bool starts(String text, [int offset = 0]) =>
-        bytes.length >= offset + text.length &&
-        listEquals(bytes.sublist(offset, offset + text.length), text.codeUnits);
-    if (starts('fLaC')) return 'audio/flac';
-    if (starts('ftyp', 4)) return 'audio/mp4';
-    if (starts('OggS')) return 'audio/ogg';
-    if ((starts('RIFF') || starts('RF64')) && starts('WAVE', 8)) {
-      return 'audio/wav';
-    }
-    if (bytes.length >= 4 &&
-        listEquals(bytes.sublist(0, 4), [0x30, 0x26, 0xb2, 0x75])) {
-      return 'audio/x-ms-wma';
-    }
-    if (track.mime == 'audio/flac' && starts('ID3')) return 'audio/flac';
-    if (bytes.length > 1 && bytes[0] == 255 && (bytes[1] & 246) == 240) {
-      return 'audio/aac';
-    }
-    if (starts('ID3') ||
-        (bytes.length > 1 && bytes[0] == 255 && (bytes[1] & 224) == 224)) {
-      return 'audio/mpeg';
-    }
-    throw const RoomException('UNSUPPORTED_AUDIO', 415);
-  }
-
   Future<RoomJson> _request(
     String method,
     Uri uri, {
     String? token,
     RoomJson? json,
-    List<int>? bytes,
   }) async {
     HttpClientRequest? pending;
     var timedOut = false;
@@ -730,11 +769,9 @@ class ListenTogether extends ChangeNotifier {
       if (token != null) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
-      if (json != null || bytes != null) {
-        final payload = bytes ?? utf8.encode(jsonEncode(json));
-        request.headers.contentType = json == null
-            ? ContentType.binary
-            : ContentType.json;
+      if (json != null) {
+        final payload = utf8.encode(jsonEncode(json));
+        request.headers.contentType = ContentType.json;
         request.contentLength = payload.length;
         request.add(payload);
       }
@@ -794,14 +831,15 @@ class ListenTogether extends ChangeNotifier {
 
   Future<void> _leave(bool remote, String? reason) async {
     final session = _session;
-    final relay = _relay;
+    final delivery = _delivery;
     final socket = _socket;
     final audio = _audio;
     final audioWork = _reconciling;
     ++_generation;
     _session = null;
     _audio = null;
-    _relay = null;
+    _delivery = null;
+    _offlineSince = null;
     _socket = null;
     _loaded = null;
     _volume = null;
@@ -811,7 +849,7 @@ class ListenTogether extends ChangeNotifier {
     _startingSocket = false;
     snapshot = null;
     connected = false;
-    uploading = false;
+    addingSong = false;
     commandPending = false;
     busy = true;
     notice = reason;
@@ -823,7 +861,12 @@ class ListenTogether extends ChangeNotifier {
         : null;
     if (socket != null) unawaited(socket.close());
     try {
-      await relay?.close();
+      await delivery?.close().catchError((Object _) {});
+      if (telegram.ready) {
+        _cleanupRetry?.cancel();
+        await _recovering;
+        await _recoverMemberships();
+      }
       await audioWork;
       if (audio != null) {
         audio.onCompleted = null;
@@ -853,6 +896,8 @@ class ListenTogether extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     sync.removeListener(_accountChanged);
+    telegram.removeListener(_telegramChanged);
+    _cleanupRetry?.cancel();
     player.viewChanges.removeListener(_personalPlayerChanged);
     if (player.beforeLocalPlayback == _beforeLocalPlayback) {
       player.beforeLocalPlayback = null;
@@ -861,16 +906,15 @@ class ListenTogether extends ChangeNotifier {
     _tick?.cancel();
     _http.close(force: true);
     progress.dispose();
-    uploadProgress.dispose();
+
     super.dispose();
   }
 }
 
 class _RoomSession {
-  const _RoomSession(this.invite, this.id, this.token, this.registered);
+  const _RoomSession(this.invite, this.id, this.token);
   final RoomInvite invite;
   final String id, token;
-  final bool registered;
   Uri uri(String operation) =>
       invite.backend.replace(path: '/v1/rooms/${invite.code}/$operation');
 }
