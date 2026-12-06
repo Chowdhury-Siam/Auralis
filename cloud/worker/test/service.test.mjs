@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {test} from 'node:test';
-import {createClient} from '@libsql/client';
 
 import {handle} from '../src/service.ts';
 
@@ -13,12 +11,50 @@ const deviceId = 'first-owner-device';
 const account = {username: 'Owner', password: 'working-test-password', deviceId, deviceName: 'Laptop', platform: 'windows'};
 const env = {AURALIS_WORKER_VERSION: '0.1.383', JWT_SECRET: 't'.repeat(43), OWNER_BOOTSTRAP_CODE: bootstrapCode};
 
+function sqliteFixture(t) {
+  const database = new DatabaseSync(':memory:');
+  t.after(() => database.close());
+
+  function execute(input) {
+    const {sql, args = []} = typeof input === 'string' ? {sql: input} : input;
+    const statement = database.prepare(sql);
+    if (statement.columns().length > 0) return {rows: statement.all(...args)};
+    return {rows: [], rowsAffected: statement.run(...args).changes};
+  }
+
+  function transaction() {
+    database.exec('BEGIN IMMEDIATE');
+    return {
+      execute,
+      batch: (statements) => statements.map(execute),
+      commit: () => database.exec('COMMIT'),
+      close: () => {
+        if (database.isTransaction) database.exec('ROLLBACK');
+      },
+    };
+  }
+
+  return {
+    execute,
+    executeMultiple: (sql) => database.exec(sql),
+    transaction,
+    batch(statements) {
+      const write = transaction();
+      try {
+        const results = write.batch(statements);
+        write.commit();
+        return results;
+      } finally {
+        write.close();
+      }
+    },
+  };
+}
+
 async function fixture(t, {initialize = true} = {}) {
-  const root = process.env.AURALIS_TEST_DB_DIR;
-  assert.ok(root, 'Run the Worker tests with npm test.');
-  const dir = mkdtempSync(join(root, 'service-'));
-  const db = createClient({url: pathToFileURL(join(dir, 'worker.db')).href});
-  t.after(() => db.close());
+  // Run the production schema and SQL on SQLite without loading the local
+  // libSQL addon or opening database files in the Windows test process.
+  const db = sqliteFixture(t);
   if (initialize) await db.executeMultiple(schema);
   const notifications = [];
   const taskQueue = [];
