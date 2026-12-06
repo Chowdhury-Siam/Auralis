@@ -61,6 +61,19 @@ class PendingLyrics extends LyricsRepository {
   }
 }
 
+class DetailedLyrics extends LyricsRepository {
+  final requests = <Track>[];
+
+  @override
+  Future<Lyrics?> findDetailedTiming(Track track, {bool automatic = false}) async {
+    requests.add(track);
+    return Lyrics.parse(
+      '[00:00.000]<00:00.100>Mor<00:00.350>ning<00:00.700>',
+      online: true,
+    );
+  }
+}
+
 class EditableSearchLyrics extends LyricsRepository {
   final searches = <({Track track, LyricsSearchBy by, String? query})>[];
   final pending = <Completer<List<LyricsSearchMatch>>>[];
@@ -137,7 +150,7 @@ class LrcFiles extends DataFiles {
 Future<void> chooseImport(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Lyrics options').first);
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Import .lrc file').last);
+  await tester.tap(find.text('Import timed lyrics').last);
   await tester.pumpAndSettle();
 }
 
@@ -199,7 +212,69 @@ void main() {
   });
 
   for (final size in [const Size(390, 844), const Size(1280, 800)]) {
-    testWidgets(
+    testWidgets('opening cached online lyrics upgrades line timing automatically', (tester) async {
+    final player = controller()..settings.automaticLyrics = true;
+    final repository = DetailedLyrics();
+    addTearDown(repository.close);
+    await repository.save(song, Lyrics.parse('[00:00]Morning', online: true));
+    await tester.pumpWidget(view(player, repository));
+    await tester.pumpAndSettle();
+    expect(repository.requests, [song]);
+    expect(repository.cached(song)?.hasFineTiming, isTrue);
+    expect(find.byKey(const ValueKey('syllable-highlight')), findsOneWidget);
+  });
+
+  testWidgets('syllable fill follows progress and clears after a backwards seek', (tester) async {
+    final player = controller();
+    final repository = LyricsRepository();
+    addTearDown(repository.close);
+    await repository.save(song, Lyrics.parse(
+      '[00:00.000]<00:00.200>Mor<00:00.800>ning<00:01.400>',
+      imported: true,
+    ));
+    final boundary = GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(key: boundary, child: view(player, repository)));
+    await tester.pumpAndSettle();
+    final fill = find.byKey(const ValueKey('syllable-highlight'));
+    expect(fill, findsOneWidget);
+
+    Future<int> primaryPixels() async => (await tester.runAsync(() async {
+      final repaint = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await repaint.toImage();
+      try {
+        final pixels = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        final rect = tester.getRect(fill);
+        final color = Theme.of(tester.element(fill)).colorScheme.primary.toARGB32();
+        var count = 0;
+        for (var y = rect.top.ceil(); y < rect.bottom.floor(); y++) {
+          for (var x = rect.left.ceil(); x < rect.right.floor(); x++) {
+            if (pixels.getUint32((y * image.width + x) * 4) ==
+                (((color << 8) | (color >>> 24)) & 0xffffffff)) {
+              count++;
+            }
+          }
+        }
+        return count;
+      } finally {
+        image.dispose();
+      }
+    }))!;
+
+    final before = await primaryPixels();
+    await player.seek(const Duration(milliseconds: 500));
+    await tester.pump();
+    final half = await primaryPixels();
+    await player.seek(const Duration(milliseconds: 790));
+    await tester.pump();
+    final whole = await primaryPixels();
+    expect(half, greaterThan(before));
+    expect(whole, greaterThan(half));
+    await player.seek(Duration.zero);
+    await tester.pump();
+    expect(await primaryPixels(), before);
+  });
+
+  testWidgets(
       'DeepL adds bilingual lyrics and explicitly exports both at $size',
       (tester) async {
         tester.view.devicePixelRatio = 1;
@@ -927,10 +1002,10 @@ void main() {
       addTearDown(repository.close);
       await tester.pumpWidget(view(player, repository, files: files));
       expect(
-        find.widgetWithText(TextButton, 'Import .lrc file').hitTestable(),
+        find.widgetWithText(TextButton, 'Import timed lyrics').hitTestable(),
         findsOneWidget,
       );
-      await tester.tap(find.widgetWithText(TextButton, 'Import .lrc file'));
+      await tester.tap(find.widgetWithText(TextButton, 'Import timed lyrics'));
       await tester.pumpAndSettle();
       expect(find.text('Original imported line'), findsOneWidget);
       expect(files.opens, 1);
@@ -962,10 +1037,10 @@ void main() {
     addTearDown(repository.close);
     await tester.pumpWidget(view(player, repository, files: files));
     expect(
-      find.widgetWithText(TextButton, 'Import .lrc file').hitTestable(),
+      find.widgetWithText(TextButton, 'Import timed lyrics').hitTestable(),
       findsOneWidget,
     );
-    await tester.tap(find.widgetWithText(TextButton, 'Import .lrc file'));
+    await tester.tap(find.widgetWithText(TextButton, 'Import timed lyrics'));
     await tester.pump();
     expect(files.opens, 1);
     expect(files.pending!.isCompleted, isFalse);
@@ -996,7 +1071,7 @@ void main() {
       addTearDown(repository.close);
       await tester.pumpWidget(view(player, repository, files: files));
       await tester.pumpAndSettle();
-      final import = find.widgetWithText(TextButton, 'Import .lrc file');
+      final import = find.widgetWithText(TextButton, 'Import timed lyrics');
       await tester.ensureVisible(import);
       await tester.pumpAndSettle();
       expect(import.hitTestable(), findsOneWidget);
@@ -1078,7 +1153,7 @@ void main() {
 
     await tester.tap(buttons);
     await tester.pumpAndSettle();
-    expect(find.text('Import .lrc file'), findsOneWidget);
+    expect(find.text('Import timed lyrics'), findsOneWidget);
     expect(find.text('Read lyrics from music file'), findsOneWidget);
     expect(find.text('Find lyrics online'), findsOneWidget);
     expect(find.text('Paste lyrics'), findsOneWidget);
@@ -1127,7 +1202,7 @@ void main() {
     );
     expect(find.text('Save song with lyrics'), findsOneWidget);
     expect(find.text('Update Telegram song'), findsOneWidget);
-    expect(find.text('Find word timing').hitTestable(), findsOneWidget);
+    expect(find.text('Find syllable timing').hitTestable(), findsOneWidget);
     expect(
       tester.getRect(entries.last).bottom - tester.getRect(entries.first).top,
       lessThanOrEqualTo(500),
@@ -1475,6 +1550,8 @@ void main() {
           Response(
             utf8.encode('{"syncedLyrics":"[00:00]Online fallback words"}'),
           ),
+          for (var attempt = 0; attempt < 3; attempt++)
+            Response([], statusCode: 404),
         ]);
         final repository = LyricsRepository(createClient: () => client);
         await tester.pumpWidget(
@@ -1496,7 +1573,9 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Online fallback words'), findsOneWidget);
-        expect(client.requests, hasLength(1));
+        expect(client.requests.map((uri) => uri.path), [
+          '/api/get', '/getLyrics', '/v1/lyrics', '/qq/getLyrics',
+        ]);
         expect(repository.cached(song)!.online, isTrue);
         expect(find.byTooltip('Lyrics options'), findsOneWidget);
         expect(find.text('Lyrics from music file'), findsNothing);
@@ -1505,8 +1584,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           client.requests,
-          hasLength(1),
-          reason: 'Reopening uses the session cache',
+          hasLength(4),
+          reason: 'Reopening uses the session cache and avoids another timing lookup',
         );
         await tester.pumpWidget(const SizedBox());
         repository.close();
@@ -1543,7 +1622,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       final importItem = find.widgetWithText(
         PopupMenuItem<String>,
-        'Import .lrc file',
+        'Import timed lyrics',
       );
       expect(importItem.hitTestable(), findsOneWidget);
       await tester.tap(importItem);
