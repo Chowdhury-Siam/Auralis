@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {mkdtempSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {test} from 'node:test';
@@ -15,12 +14,11 @@ const account = {username: 'Owner', password: 'working-test-password', deviceId,
 const env = {AURALIS_WORKER_VERSION: '0.1.382', JWT_SECRET: 't'.repeat(43), OWNER_BOOTSTRAP_CODE: bootstrapCode};
 
 async function fixture(t, {initialize = true} = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'auralis-test-'));
+  const root = process.env.AURALIS_TEST_DB_DIR;
+  assert.ok(root, 'Run the Worker tests with npm test.');
+  const dir = mkdtempSync(join(root, 'service-'));
   const db = createClient({url: pathToFileURL(join(dir, 'worker.db')).href});
-  t.after(() => {
-    db.close();
-    rmSync(dir, {recursive: true, force: true});
-  });
+  t.after(() => db.close());
   if (initialize) await db.executeMultiple(schema);
   const notifications = [];
   const taskQueue = [];
