@@ -75,6 +75,7 @@ class AccountClient extends Fake implements HttpClient {
   bool closed = false;
   Map<String, dynamic>? deployment;
   String? workerSubdomain;
+  String? workerDomain;
   final credentialKeys = <String, String>{};
   Response Function(AccountRequest, Map<String, dynamic>)? syncReply;
   FutureOr<Response> Function(AccountRequest, Map<String, dynamic>)? roomReply;
@@ -109,6 +110,16 @@ class AccountClient extends Fake implements HttpClient {
       return response({
         'success': true,
         'result': {'subdomain': workerSubdomain},
+      });
+    }
+    if (r.uri.host == 'api.cloudflare.com' &&
+        r.uri.path.endsWith('/workers/domains')) {
+      return response({
+        'success': true,
+        'result': [
+          if (workerDomain != null)
+            {'hostname': workerDomain, 'service': 'sync', 'enabled': true},
+        ],
       });
     }
     if (r.uri.path == '/health') {
@@ -1536,6 +1547,77 @@ void main() {
       }, createHttpClient: (_) => client);
     },
   );
+
+  test('verified custom domain keeps the account and pending sync state', () async {
+    const canonical = 'https://sync.test-account.workers.dev';
+    const alternate = 'https://auralis.example.com';
+    final client = AccountClient()
+      ..owner = true
+      ..workerSubdomain = 'test-account'
+      ..workerDomain = 'auralis.example.com';
+    await HttpOverrides.runZoned(() async {
+      final savedAccounts = AccountVault();
+      final deployment = AccountVault()
+        ..data = {
+          'url': canonical,
+          'worker': 'sync',
+          'account': 'a' * 32,
+          'cloudflareToken': 'cf-token',
+          'database': 'libsql://test.turso.io',
+          'databaseToken': 'db-token',
+          'key': 'd' * 64,
+          'automatic': false,
+        };
+      final settings = AccountSettings();
+      SyncController open() => SyncController(
+        settings,
+        savedAccounts,
+        onApplied: () {},
+        paused: () => true,
+        deploymentVault: deployment,
+      );
+      final sync = open();
+      try {
+        await sync.signIn(canonical, 'alice', 'test-password');
+        while (sync.busy) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        settings.favoriteIds = {'pending-song'};
+        await settings.save();
+        final identity = sync.account!.identity;
+        final state = detached(settings.syncState);
+        await expectLater(
+          sync.useCustomWorkerDomain('https://unverified.example.com'),
+          throwsFormatException,
+        );
+        expect(client.requests.any((r) => r.uri.host == 'unverified.example.com'), isFalse);
+        await sync.useCustomWorkerDomain(alternate);
+        expect(sync.account!.identity, identity);
+        expect(sync.url, canonical);
+        expect(sync.syncEndpoint, alternate);
+        expect(settings.syncState, state);
+        expect(sync.pendingChanges, greaterThan(0));
+        await sync.validateWorker(canonical);
+        expect(client.requests.last.uri.toString(), '$alternate/health');
+      } finally {
+        await sync.close();
+      }
+      final restarted = open();
+      try {
+        await restarted.start();
+        while (restarted.busy) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(restarted.url, canonical);
+        expect(restarted.syncEndpoint, alternate);
+        expect(settings.favoriteIds, {'pending-song'});
+        await restarted.useCustomWorkerDomain('');
+        expect(restarted.syncEndpoint, canonical);
+      } finally {
+        await restarted.close();
+      }
+    }, createHttpClient: (_) => client);
+  });
   testWidgets('account screens fit phone, landscape and desktop', (
     tester,
   ) async {
