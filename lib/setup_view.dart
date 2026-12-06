@@ -12,8 +12,6 @@ import 'preference_widgets.dart';
 import 'setup_permissions.dart';
 import 'stats_view.dart';
 import 'storage.dart';
-import 'sync/controller.dart';
-import 'sync/settings_view.dart';
 import 'telegram/telegram_service.dart';
 import 'translation_direction_picker.dart';
 
@@ -38,7 +36,6 @@ class SetupView extends StatefulWidget {
     required this.version,
     required this.connectBuilder,
     required this.onFinished,
-    this.sync,
     this.files = const DataFiles(),
     this.permissions = const SetupPermissions(),
   });
@@ -47,7 +44,6 @@ class SetupView extends StatefulWidget {
   final String version;
   final WidgetBuilder connectBuilder;
   final VoidCallback onFinished;
-  final SyncController? sync;
   final DataFiles files;
   final SetupPermissions permissions;
   @override
@@ -183,89 +179,6 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
     );
   });
 
-  Future<void> _openSync(SyncController sync, SyncAccountEntry entry) =>
-      _run(() async {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => SyncAccountPage(sync: sync, entry: entry),
-          ),
-        );
-      });
-
-  Widget _syncCard(SyncController sync) => ListenableBuilder(
-    listenable: sync,
-    builder: (context, _) {
-      final account = sync.signedIn ? sync.account : null;
-      final disabled = _busy || sync.busy;
-      return Card.filled(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: PreferenceIcon(
-                  account == null
-                      ? Icons.cloud_sync_rounded
-                      : Icons.cloud_done_rounded,
-                ),
-                title: Text(
-                  account == null ? 'Worker Sync' : 'Worker connected',
-                ),
-                subtitle: Text(
-                  account == null
-                      ? 'Sync favorites, playlists and listening history across devices.'
-                      : '${account.username} · ${sync.status}',
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (account == null) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    FilledButton.icon(
-                      key: const ValueKey('setup-sync-sign-in'),
-                      onPressed: disabled
-                          ? null
-                          : () => _openSync(sync, SyncAccountEntry.signIn),
-                      icon: const Icon(Icons.login_rounded),
-                      label: const Text('Sign in'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('setup-sync-register'),
-                      onPressed: disabled
-                          ? null
-                          : () => _openSync(sync, SyncAccountEntry.register),
-                      icon: const Icon(Icons.person_add_alt_1_rounded),
-                      label: const Text('Create account'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Optional. Connect anytime in Settings → Account & sync.',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: colors.onSurfaceVariant),
-                ),
-              ] else
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton(
-                    onPressed: disabled
-                        ? null
-                        : () => _openSync(sync, SyncAccountEntry.settings),
-                    child: const Text('Manage account'),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -369,18 +282,9 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
   };
 
   Widget _controls() => switch (_step) {
-    _Step.welcome => Column(
-      children: [
-        DefaultInterfacePreference(
-          value: prefs.defaultInterface,
-          onSelected: (mode) => _change(() => prefs.defaultInterface = mode),
-        ),
-        const SizedBox(height: 12),
-        switch (widget.sync) {
-          final SyncController sync => _syncCard(sync),
-          null => const SizedBox.shrink(),
-        },
-      ],
+    _Step.welcome => DefaultInterfacePreference(
+      value: prefs.defaultInterface,
+      onSelected: (mode) => _change(() => prefs.defaultInterface = mode),
     ),
     _Step.telegram => Column(
       children: [
