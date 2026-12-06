@@ -5,6 +5,11 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../deepl_api.dart';
+import '../models.dart';
+import '../playlist_photos.dart';
+import 'playlist_artwork_sync.dart';
+import '../telegram/telegram_service.dart';
+import 'telegram_profile_sync.dart';
 import '../storage.dart';
 import '../video_playback_data.dart';
 import 'merge_credentials.dart';
@@ -18,11 +23,14 @@ class OnlineSync extends ChangeNotifier {
     this.settings,
     this.vault, {
     this.deepL,
+    this.telegram,
+    PlaylistPhotoStore? playlistPhotoStore,
     this.workerUpdates,
     this.onApplied,
     WorkerDeploymentService? transport,
   }) : _transport = transport ?? WorkerDeploymentService(),
-       _projection = MergeProjection(settings) {
+       _projection = MergeProjection(settings),
+       _artwork = playlistPhotoStore == null ? null : PlaylistArtworkSync(settings, playlistPhotoStore) {
     try {
       final data = settings.syncState[_journal];
       if (data != null) _replica = MergeReplica.parse(data as Json);
@@ -33,19 +41,23 @@ class OnlineSync extends ChangeNotifier {
     settings.captureSync = _capture;
     settings.renameSyncPlaylist = _renamePlaylist;
     settings.videoPlayback.onRemoveSyncHistory = _removeVideoHistory;
+    telegram?.offline.onSelection = _offlineSelection;
   }
 
   static const _journal = 'mergeJournalV1';
   final AppSettings settings;
   final SecretVault vault;
   final DeepLApi? deepL;
+  final TelegramService? telegram;
   final WorkerUpdates? workerUpdates;
   final VoidCallback? onApplied;
   final MergeProjection _projection;
+  final PlaylistArtworkSync? _artwork;
   final WorkerDeploymentService _transport;
   MergeReplica? _replica;
   _Session? _session;
   MergeCredentials? _credentials;
+  TelegramProfileSync? _telegramProfile;
   Timer? _timer;
   Future<void>? _running;
   bool _disposed = false, _journalDamaged = false, _signingIn = false;
@@ -99,10 +111,10 @@ class OnlineSync extends ChangeNotifier {
       );
     }
     if (_session != null || _signingIn) return;
-    if (deepL != null &&
+    if ((deepL != null || telegram != null) &&
         (passphrase.trim().length < 12 || passphrase == password)) {
       throw const WorkerDeploymentException(
-        'Use a separate API key sync passphrase of at least 12 characters.',
+        'Use a separate sync encryption passphrase of at least 12 characters.',
       );
     }
     _signingIn = true;
@@ -131,7 +143,7 @@ class OnlineSync extends ChangeNotifier {
         },
       );
       final user = _text(body, 'userId');
-      final key = deepL == null
+      final key = deepL == null && telegram == null
           ? null
           : await MergeCredentials.derive(passphrase, user);
       final session = _Session.response(url, body, device, key);
@@ -169,6 +181,9 @@ class OnlineSync extends ChangeNotifier {
     _credentials = api == null || key == null
         ? null
         : MergeCredentials(api, key);
+    _telegramProfile = telegram == null || key == null
+        ? null
+        : TelegramProfileSync(settings, session.account, key);
     _timer?.cancel();
     _timer = Timer.periodic(
       const Duration(seconds: 20),
@@ -187,6 +202,8 @@ class OnlineSync extends ChangeNotifier {
       _generation++;
       _session = null;
       _credentials = null;
+      _telegramProfile = null;
+      telegram?.suggestSyncProfile(null);
       _timer?.cancel();
       message = 'Signed out. Local data and queued changes are kept.';
     } finally {
@@ -256,8 +273,17 @@ class OnlineSync extends ChangeNotifier {
 
   Future<void> _cycle(int generation) async {
     try {
+      await _seedDownloads();
+      _checkGeneration(generation);
       await settings.save();
       _checkCapture();
+      bool active() => !_disposed && generation == _generation;
+      final artwork = _artwork;
+      if (artwork != null) {
+        await artwork.capture(_replica!, active);
+        await settings.save();
+        _checkGeneration(generation);
+      }
       final credentials = _credentials;
       if (credentials != null) {
         await credentials.api.load();
@@ -320,6 +346,10 @@ class OnlineSync extends ChangeNotifier {
           }
           _projection.apply(next, previous, affected);
           _replica = next;
+          if (artwork != null) {
+            await artwork.apply(next, active);
+            _checkGeneration(generation);
+          }
           await _save();
           onApplied?.call();
         } else {
@@ -332,9 +362,24 @@ class OnlineSync extends ChangeNotifier {
         if (_replica!.cursor < cursor) {
           throw const FormatException('Cloud change history is incomplete.');
         }
+        if (artwork != null) {
+          final changed = await artwork.apply(_replica!, active);
+          _checkGeneration(generation);
+          if (changed) {
+            await _save();
+            onApplied?.call();
+          }
+        }
+        try {
+          await _syncTelegram(generation);
+          telegramProfileStatus = null;
+        } on FormatException catch (error) {
+          telegramProfileStatus = error.message;
+        }
+        _checkGeneration(generation);
         _checkCapture();
         if (_replica!.pending.isEmpty) {
-          message = 'Library changes merged.';
+          message = 'Settings and library changes merged.';
           return;
         }
         final batch = _batch(_replica!);
@@ -359,6 +404,104 @@ class OnlineSync extends ChangeNotifier {
         message = 'Sync could not finish. Local changes are kept for retry.';
       }
     }
+  }
+
+  bool restoringDownloads = false;
+  String? downloadStatus, telegramProfileStatus;
+  bool get telegramProfileAvailable => telegram?.suggestedProfile != null;
+  bool get telegramConnected => telegram?.ready == true;
+  int get pendingDownloads {
+    final service = telegram;
+    if (service == null) return 0;
+    return _projection.coverage.offlinePlan
+        .where((item) => !service.offline.contains(item.id, video: item.video)).length;
+  }
+
+  void _offlineSelection(String id, bool video, bool saved) {
+    _projection.coverage.setOffline(id, video: video, saved: saved);
+    unawaited(settings.save().then<void>((_) => _notify(), onError: (Object _) {}));
+  }
+
+  Future<void> _seedDownloads() async {
+    final service = telegram;
+    final coverage = _projection.coverage;
+    if (service == null || coverage.importedLocalDownloads) return;
+    await service.offline.load();
+    for (final video in [false, true]) {
+      for (final track in service.offline.tracks(video: video)) {
+        coverage.setOffline(track.id, video: video, saved: true);
+      }
+    }
+    coverage.importedLocalDownloads = true;
+  }
+
+  Future<void> restoreDownloads() async {
+    final service = telegram;
+    if (service == null || !service.ready || _session == null || restoringDownloads) return;
+    restoringDownloads = true;
+    final generation = _generation;
+    var saved = 0, unavailable = 0;
+    final items = _projection.coverage.offlinePlan.toList();
+    try {
+      for (final item in items) {
+        if (_disposed || generation != _generation || !service.ready) break;
+        if (service.offline.contains(item.id, video: item.video)) continue;
+        final reference = Track(id: item.id, title: '', artist: '', source: 'Telegram');
+        try {
+          downloadStatus = 'Restoring offline downloads… $saved saved';
+          _notify();
+          final track = item.video
+              ? await service.restoreVideo(reference)
+              : await service.restoreMusic(reference);
+          if (_disposed || generation != _generation || !service.ready) break;
+          if (track == null) {
+            unavailable++;
+            continue;
+          }
+          await service.saveOffline(track, video: item.video, recordSelection: false);
+          saved++;
+        } catch (_) {
+          unavailable++;
+        }
+      }
+    } finally {
+      restoringDownloads = false;
+      downloadStatus = unavailable == 0
+          ? '$saved downloads restored.'
+          : '$saved downloads restored. $unavailable could not be downloaded.';
+      _notify();
+    }
+  }
+
+  Future<void> _syncTelegram(int generation, {bool useLocal = false}) async {
+    final service = telegram;
+    final encrypted = _telegramProfile;
+    if (service == null || encrypted == null) return;
+    var profile = await encrypted.read();
+    _checkGeneration(generation);
+    if ((profile == null || useLocal) && service.ready) {
+      try {
+        final local = await service.readSyncProfile();
+        _checkGeneration(generation);
+        if (local != null) {
+          await encrypted.save(local, active: () => !_disposed && generation == _generation);
+          _checkGeneration(generation);
+          await settings.save();
+          profile = local;
+        } else if (useLocal) {
+          throw const FormatException('Connect Telegram and try again.');
+        }
+      } catch (_) {
+        if (useLocal || generation != _generation) rethrow;
+      }
+    }
+    service.suggestSyncProfile(profile);
+  }
+
+  Future<void> shareTelegramProfile() async {
+    if (busy || _session == null || _telegramProfile == null) return;
+    await _syncTelegram(_generation, useLocal: true);
+    await sync();
   }
 
   void _checkCapture() {
@@ -497,6 +640,7 @@ class OnlineSync extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _timer?.cancel();
+    telegram?.offline.onSelection = null;
     settings.captureSync = null;
     settings.renameSyncPlaylist = null;
     settings.videoPlayback.onRemoveSyncHistory = null;
