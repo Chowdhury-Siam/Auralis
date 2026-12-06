@@ -126,7 +126,10 @@ class WorkerDeploymentService {
   }
 
   Future<String> checkHealth(Uri url) async {
-    final (status, data) = await _request('GET', url.replace(path: '/health'));
+    final (status, data) = await requestJson(
+      'GET',
+      url.replace(path: '/health'),
+    );
     if (data['service'] != 'auralis-sync') {
       throw const WorkerDeploymentException(
         'This URL did not identify itself as an Auralis Sync Worker.',
@@ -175,7 +178,7 @@ class WorkerDeploymentService {
       );
     }
     await checkHealth(url);
-    final (status, data) = await _request(
+    final (status, data) = await requestJson(
       'POST',
       url.replace(path: '/v1/auth/register'),
       payload: jsonEncode({
@@ -199,7 +202,7 @@ class WorkerDeploymentService {
     }
     if (data['accessToken'] case final String token) {
       try {
-        await _request(
+        await requestJson(
           'POST',
           url.replace(path: '/v1/auth/logout'),
           token: token,
@@ -346,7 +349,7 @@ class WorkerDeploymentService {
     String contentType = 'application/json',
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    final (status, data) = await _request(
+    final (status, data) = await requestJson(
       method,
       Uri.https('api.cloudflare.com', path),
       token: config.cloudflareToken,
@@ -415,7 +418,7 @@ class WorkerDeploymentService {
       for (final statement in statements.skip(1)) stmt(statement),
       stmt('COMMIT'),
     ];
-    final (status, data) = await _request(
+    final (status, data) = await requestJson(
       'POST',
       config.database,
       token: config.databaseToken,
@@ -471,7 +474,7 @@ class WorkerDeploymentService {
     return value;
   }
 
-  Future<(int, Map<String, dynamic>)> _request(
+  Future<(int, Map<String, dynamic>)> requestJson(
     String method,
     Uri url, {
     String? token,
