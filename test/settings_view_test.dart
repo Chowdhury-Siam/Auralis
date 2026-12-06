@@ -6,8 +6,11 @@ import 'package:auralis/cache_management.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/preference_widgets.dart';
+import 'package:auralis/rooms/listen_together.dart';
+import 'package:auralis/rooms/room_bot.dart';
 import 'package:auralis/settings_view.dart';
 import 'package:auralis/settings_licenses.dart';
+import 'package:auralis/sync/online_sync.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:auralis/updater.dart';
@@ -73,11 +76,28 @@ void main() {
     addTearDown(player.shutdown);
     addTearDown(telegram.shutdown);
     addTearDown(updater.dispose);
+    final sync = OnlineSync(settings, MemoryVault());
+    final bot = RoomBotSettings(MemoryVault());
+    final rooms = ListenTogether(
+      sync: sync,
+      player: player,
+      telegram: telegram,
+      audio: FakeAudio.new,
+      botSettings: bot,
+    );
+    addTearDown(sync.dispose);
+    addTearDown(bot.dispose);
+    addTearDown(rooms.dispose);
     final boundary = GlobalKey();
     await tester.pumpWidget(
       RepaintBoundary(
         key: boundary,
-        child: AuralisApp(player: player, telegram: telegram, updater: updater),
+        child: AuralisApp(
+          player: player,
+          telegram: telegram,
+          updater: updater,
+          rooms: rooms,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -155,6 +175,14 @@ void main() {
           reason: 'Music Settings must not change Video sorting',
         );
         expect(settings.saves, greaterThan(0));
+      }
+      if (section == SettingsSection.listenTogether) {
+        await tester.tap(find.text('Add bot token'));
+        await tester.pumpAndSettle();
+        final tokenField = tester.widget<TextField>(find.byType(TextField));
+        expect(tokenField.obscureText, isTrue);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
       }
       if (section == SettingsSection.about) {
         expect(find.text('Set up Auralis'), findsOneWidget);
