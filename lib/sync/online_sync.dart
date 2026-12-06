@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../deepl_api.dart';
-import '../models.dart';
 import '../playlist_photos.dart';
 import 'playlist_artwork_sync.dart';
 import '../telegram/telegram_service.dart';
@@ -38,10 +37,12 @@ class OnlineSync extends ChangeNotifier {
       _journalDamaged = true;
       message = 'The saved sync journal could not be read. Your local library is still available.';
     }
+    _projection.coverage.retireOfflineDownloads(_replica);
     settings.captureSync = _capture;
     settings.renameSyncPlaylist = _renamePlaylist;
     settings.videoPlayback.onRemoveSyncHistory = _removeVideoHistory;
-    telegram?.offline.onSelection = _offlineSelection;
+    _telegramWasReady = telegramConnected;
+    telegram?.addListener(_telegramChanged);
   }
 
   static const _journal = 'mergeJournalV1';
@@ -256,13 +257,13 @@ class OnlineSync extends ChangeNotifier {
       return Future.value();
     }
     if (_running case final Future<void> running) return running;
-    final work = _cycle(_generation);
-    _running = work;
-    _notify();
-    return work.whenComplete(() {
+    final work = _cycle(_generation).whenComplete(() {
       _running = null;
       _notify();
     });
+    _running = work;
+    _notify();
+    return work;
   }
 
   void _checkGeneration(int generation) {
@@ -273,8 +274,6 @@ class OnlineSync extends ChangeNotifier {
 
   Future<void> _cycle(int generation) async {
     try {
-      await _seedDownloads();
-      _checkGeneration(generation);
       await settings.save();
       _checkCapture();
       bool active() => !_disposed && generation == _generation;
@@ -406,71 +405,16 @@ class OnlineSync extends ChangeNotifier {
     }
   }
 
-  bool restoringDownloads = false;
-  String? downloadStatus, telegramProfileStatus;
+  bool _telegramWasReady = false;
+  String? telegramProfileStatus;
   bool get telegramProfileAvailable => telegram?.suggestedProfile != null;
   bool get telegramConnected => telegram?.ready == true;
-  int get pendingDownloads {
-    final service = telegram;
-    if (service == null) return 0;
-    return _projection.coverage.offlinePlan
-        .where((item) => !service.offline.contains(item.id, video: item.video)).length;
-  }
 
-  void _offlineSelection(String id, bool video, bool saved) {
-    _projection.coverage.setOffline(id, video: video, saved: saved);
-    unawaited(settings.save().then<void>((_) => _notify(), onError: (Object _) {}));
-  }
-
-  Future<void> _seedDownloads() async {
-    final service = telegram;
-    final coverage = _projection.coverage;
-    if (service == null || coverage.importedLocalDownloads) return;
-    await service.offline.load();
-    for (final video in [false, true]) {
-      for (final track in service.offline.tracks(video: video)) {
-        coverage.setOffline(track.id, video: video, saved: true);
-      }
-    }
-    coverage.importedLocalDownloads = true;
-  }
-
-  Future<void> restoreDownloads() async {
-    final service = telegram;
-    if (service == null || !service.ready || _session == null || restoringDownloads) return;
-    restoringDownloads = true;
-    final generation = _generation;
-    var saved = 0, unavailable = 0;
-    final items = _projection.coverage.offlinePlan.toList();
-    try {
-      for (final item in items) {
-        if (_disposed || generation != _generation || !service.ready) break;
-        if (service.offline.contains(item.id, video: item.video)) continue;
-        final reference = Track(id: item.id, title: '', artist: '', source: 'Telegram');
-        try {
-          downloadStatus = 'Restoring offline downloads… $saved saved';
-          _notify();
-          final track = item.video
-              ? await service.restoreVideo(reference)
-              : await service.restoreMusic(reference);
-          if (_disposed || generation != _generation || !service.ready) break;
-          if (track == null) {
-            unavailable++;
-            continue;
-          }
-          await service.saveOffline(track, video: item.video, recordSelection: false);
-          saved++;
-        } catch (_) {
-          unavailable++;
-        }
-      }
-    } finally {
-      restoringDownloads = false;
-      downloadStatus = unavailable == 0
-          ? '$saved downloads restored.'
-          : '$saved downloads restored. $unavailable could not be downloaded.';
-      _notify();
-    }
+  void _telegramChanged() {
+    final ready = telegramConnected;
+    if (ready == _telegramWasReady) return;
+    _telegramWasReady = ready;
+    _notify();
   }
 
   Future<void> _syncTelegram(int generation, {bool useLocal = false}) async {
@@ -640,7 +584,7 @@ class OnlineSync extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _timer?.cancel();
-    telegram?.offline.onSelection = null;
+    telegram?.removeListener(_telegramChanged);
     settings.captureSync = null;
     settings.renameSyncPlaylist = null;
     settings.videoPlayback.onRemoveSyncHistory = null;
