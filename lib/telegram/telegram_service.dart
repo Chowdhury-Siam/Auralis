@@ -1017,6 +1017,59 @@ class TelegramService extends ChangeNotifier {
     return result;
   }
 
+  Future<void> withRoomAudio(
+    Track reference, {
+    required bool Function() active,
+    required Future<void> Function(Track, File) share,
+    required Future<void> Function(Track, Future<void> Function()) release,
+  }) async {
+    final resolved = await restoreMusic(reference);
+    final id = resolved?.fileId;
+    if (resolved == null || id == null || !active()) {
+      throw StateError('Connect Telegram to share this song.');
+    }
+    if (resolved.size < 16 || resolved.size > 48 * 1024 * 1024) {
+      throw StateError('Rooms support audio files up to 48 MiB.');
+    }
+    final ids = resolved.id.split(':').map(int.parse).toList();
+    final client = transport;
+    bool current() => ready && identical(client, transport) && active();
+    Future<void> checkSharing() async {
+      if (!current()) throw StateError('Sharing was cancelled.');
+      final properties = await client.request({
+        '@type': 'getMessageProperties', 'chat_id': ids[0], 'message_id': ids[1],
+      });
+      if (!current()) throw StateError('Sharing was cancelled.');
+      if (properties['can_be_forwarded'] != true) {
+        throw StateError('Telegram has disabled sharing for this song.');
+      }
+    }
+
+    await checkSharing();
+    final shared = await _withTemporaryFile(id, _imageGeneration, () async {
+      Future<void> upload(File file) async {
+        await checkSharing();
+        await share(resolved, file);
+      }
+
+      final cached = _completeMedia(
+        await client.request({'@type': 'getFile', 'file_id': id}), resolved.size,
+      );
+      if (cached != null) {
+        await upload(cached);
+      } else {
+        await release(resolved, () => _withFullFile(id, () async {
+          final file = await _downloadOfflineFile(
+            client, id, resolved.size, current, (_) {},
+          );
+          await upload(file);
+        }));
+      }
+      return true;
+    }, isCurrent: current);
+    if (shared != true) throw StateError('Sharing was cancelled.');
+  }
+
   Future<({Json message, String? fileName})> editableSong(Track track) async {
     final parts = track.id.split(':').map(int.tryParse).toList();
     if (!ready || parts.length != 2 || parts.any((part) => part == null)) {
