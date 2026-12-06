@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.380
+
+- Let administrators use a verified custom domain for their existing Sync Worker.
+- Keep the same account, local sync history and automatic Worker updates when switching domains.
+
 ## 0.1.379
 
 - Update the linked Worker through Cloudflare when its public URL is unavailable.
