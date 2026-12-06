@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: '2-57/5 * * * *'
   workflow_run:
-    workflows: [Android APK build, Windows x64 build, Publish Auralis release, Deploy Auralis sync service, Set up Android signing]
+    workflows: [Android APK build, Windows x64 build, Publish Auralis release, Set up Android signing]
     types: [completed]
 permissions:
   contents: read
