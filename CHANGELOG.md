@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.381
+
+- Account & sync now shows an upcoming feature page.
+- Keep your library, playback activity, and backups available on this device.
+
 ## 0.1.380
 
 - Let administrators use a verified custom domain for their existing Sync Worker.
