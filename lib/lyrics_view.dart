@@ -462,6 +462,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         String? error;
         return StatefulBuilder(
           builder: (context, update) => AuralisDialog(
+            icon: Icons.lyrics_outlined,
             title: const Text('Paste lyrics'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -562,6 +563,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
                   snapshot.connectionState == ConnectionState.waiting;
               final matches = snapshot.data ?? const <LyricsSearchMatch>[];
               return AuralisDialog(
+                icon: Icons.manage_search_rounded,
                 title: const Text('Search lyrics by'),
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -709,6 +711,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         await showAuralisDialog<bool>(
               context: context,
               builder: (context) => AuralisDialog(
+                icon: Icons.translate_rounded,
                 title: Text(widget.player.settings.translationDirection.label),
                 content: Text(
                   'Translate with ${widget.player.settings.translationFirst.label}'
@@ -771,6 +774,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     final selected = await showAuralisDialog<String>(
       context: context,
       builder: (context) => AuralisDialog(
+        icon: Icons.translate_rounded,
         title: const Text('Translate with DeepL'),
         content: Text(
           offerFiltered
@@ -887,6 +891,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
             }
 
             return AuralisDialog(
+              icon: Icons.translate_rounded,
               title: const Text('Add translation'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1004,6 +1009,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         context: context,
         builder: (dialog) => StatefulBuilder(
           builder: (context, update) => AuralisDialog(
+            icon: Icons.edit_note_rounded,
             title: const Text('Lyrics metadata'),
             content: AuralisSwitchTile(
               title: const Text('Include translation'),
