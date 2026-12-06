@@ -55,6 +55,8 @@ CI builds TDLib from its pinned public source instead. Preserve its generated `n
 
 ## Android native provenance
 
+- In-app QR scanning uses [ZXing Android Embedded 4.3.0](https://github.com/journeyapps/zxing-android-embedded/tree/v4.3.0) and [ZXing Core 3.4.1](https://github.com/zxing/zxing/tree/zxing-3.4.1), copyright ZXing authors and Journey Mobile. The Apache License 2.0 is retained in `android/app/src/main/assets/ZXING-LICENSE.txt`.
+
 `tool/build-tdlib-android.sh` builds the same TDLib revision as Windows (`a94b83d67ab4c8397c6245e541b31a4131ea2f79`) and OpenSSL 3.5.4 (`c1eeb9406b6142148f267594197d853403d10208`) with NDK 28.2.13676358, Android API 24, static OpenSSL/C++ and 16 KiB ELF alignment. Android supplies system zlib. The script retains TDLib/OpenSSL licenses and a build manifest under `native/android/`; the workflow includes them with the APK artifact. Binary inputs and signing files are excluded from this source ZIP.
 
 The Android media_kit plugin downloads v1.1.7 native archives from [libmpv-android-video-build](https://github.com/media-kit/libmpv-android-video-build/releases/tag/v1.1.7), verifies the upstream package's checksums and packages libmpv/FFmpeg/helper libraries. Its MIT wrapper does not relicense native codec libraries. As with the Windows milestone above, a complete native corresponding-source/security/license audit is still required before public binary distribution; this task does not claim a Play Store-ready or audited codec distribution. The workflow checks all packaged ELF libraries for the requested ABI and 16 KiB load alignment before retaining APK artifacts.
