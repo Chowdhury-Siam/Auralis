@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
-import 'app_theme.dart';
 import 'preference_widgets.dart';
 
 import 'external_links.dart';
@@ -217,22 +216,7 @@ class _UpdateBannerState extends State<UpdateBanner> {
           : 'Auralis $version';
       final summary = Row(
         children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: hasError ? colors.errorContainer : colors.primaryContainer,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Icon(
-                icon,
-                size: 20,
-                color: hasError
-                    ? colors.onErrorContainer
-                    : colors.onPrimaryContainer,
-              ),
-            ),
-          ),
+          AuralisDialogIcon(icon, destructive: hasError),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -294,54 +278,47 @@ class _UpdateBannerState extends State<UpdateBanner> {
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
-          child: Material(
+          child: AuralisOverlayCard(
             key: const ValueKey('update-card'),
-            color: colors.surfaceContainerHigh,
-            surfaceTintColor: Colors.transparent,
-            elevation: 6,
-            shadowColor: colors.shadow.withValues(alpha: .34),
-            shape: auralisSurfaceShape(colors),
-            clipBehavior: Clip.antiAlias,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  final wide =
-                      box.maxWidth >= 520 &&
-                      MediaQuery.textScalerOf(context).scale(14) <= 16;
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(flex: 2, child: summary),
-                          if (wide) ...[
-                            const SizedBox(width: 8),
-                            Expanded(flex: 3, child: actions),
-                          ],
-                          dismiss,
+            animateEntrance: true,
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final wide =
+                    box.maxWidth >= 520 &&
+                    MediaQuery.textScalerOf(context).scale(14) <= 16;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(flex: 2, child: summary),
+                        if (wide) ...[
+                          const SizedBox(width: 8),
+                          Expanded(flex: 3, child: actions),
                         ],
+                        dismiss,
+                      ],
+                    ),
+                    if (updater.downloading)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(2, 8, 4, 4),
+                        child: LinearProgressIndicator(
+                          value: updater.progress,
+                          minHeight: 4,
+                          borderRadius: BorderRadius.circular(4),
+                          semanticsLabel: 'Update download progress',
+                        ),
                       ),
-                      if (updater.downloading)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(2, 8, 4, 4),
-                          child: LinearProgressIndicator(
-                            value: updater.progress,
-                            minHeight: 4,
-                            borderRadius: BorderRadius.circular(4),
-                            semanticsLabel: 'Update download progress',
-                          ),
-                        ),
-                      if (!wide)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4, right: 4),
-                          child: actions,
-                        ),
-                    ],
-                  );
-                },
-              ),
+                    if (!wide)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, right: 4),
+                        child: actions,
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         ),
