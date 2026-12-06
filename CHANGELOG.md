@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.390
+
+- Open Resume and Listen Together from the shortcut cards below Your Mix on Music Home.
+- Sign in to Telegram by scanning a QR code with an already signed-in phone.
+
 ## 0.1.389
 
 - Play Listen Together songs through Telegram using existing access, temporary channel joins, or permitted bot forwarding.
