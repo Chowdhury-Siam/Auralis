@@ -335,6 +335,54 @@ class SyncDeployment {
     }
   }
 
+  Future<void> verifyCustomDomain(
+    SyncDeploymentConfig c,
+    String linkedUrl,
+    String endpoint,
+  ) async {
+    c.validateWorkerTarget();
+    if (await _workerUrl(c) != linkedUrl) {
+      throw const FormatException(
+        'The saved deployment points to a different Worker.',
+      );
+    }
+    await _checkCustomDomain(c, endpoint);
+  }
+
+  Future<void> _checkCustomDomain(
+    SyncDeploymentConfig c,
+    String endpoint,
+  ) async {
+    final address = Uri.tryParse(endpoint);
+    if (address == null ||
+        address.scheme != 'https' ||
+        address.host.isEmpty ||
+        address.origin != endpoint) {
+      throw const FormatException('Enter the HTTPS custom domain without a path.');
+    }
+    final host = address.host;
+    final query = Uri(queryParameters: {'hostname': host, 'service': c.worker})
+        .query;
+    final response = await _cf(
+      c,
+      'GET',
+      'workers/domains?$query',
+      operation: 'verifying the custom domain',
+    );
+    final domains = response['result'];
+    if (domains is! List ||
+        !domains.whereType<Map>().any(
+          (domain) =>
+              domain['hostname'] == host &&
+              domain['service'] == c.worker &&
+              domain['enabled'] == true,
+        )) {
+      throw const FormatException(
+        'Add this custom domain to the linked Worker in Cloudflare first.',
+      );
+    }
+  }
+
   Future<String?> _liveVersion(
     String url,
     String key, {
@@ -374,11 +422,12 @@ class SyncDeployment {
     SyncDeploymentConfig c,
     void Function(String) progress, {
     String? updateEndpoint,
+    String? serviceEndpoint,
   }) async {
     c.validate();
     progress('Checking Cloudflare…');
-    final url = await _workerUrl(c), path = 'workers/scripts/${c.worker}';
-    if (updateEndpoint != null && url != updateEndpoint) {
+    final workerUrl = await _workerUrl(c), path = 'workers/scripts/${c.worker}';
+    if (updateEndpoint != null && workerUrl != updateEndpoint) {
       throw const FormatException(
         'The saved deployment points to a different Worker. Check the deployment settings.',
       );
@@ -388,6 +437,8 @@ class SyncDeployment {
     if (!existing && updateEndpoint != null) {
       throw const FormatException('The linked Worker could not be found.');
     }
+    final url = serviceEndpoint ?? workerUrl;
+    if (url != workerUrl) await _checkCustomDomain(c, url);
     final bindings = <String, Map>{};
     if (settings != null) {
       final liveBindings = (settings['result'] as Map?)?['bindings'];
@@ -446,7 +497,7 @@ class SyncDeployment {
           );
         }
         if (versions.contains(version)) {
-          if (liveVersion == null) {
+          if (liveVersion == null && url == workerUrl) {
             final route = await _cf(
               c,
               'GET',
@@ -460,7 +511,7 @@ class SyncDeployment {
           }
           progress('Checking deployed service…');
           await _verifyDeployment(url, c, automatic: true);
-          return url;
+          return workerUrl;
         }
         if ([
           'AURALIS_SYNC_KEY',
@@ -487,10 +538,10 @@ class SyncDeployment {
       existing: existing,
       inherit: updateEndpoint == null ? null : bindings.keys,
     );
-    await _enablePublicUrl(c, path);
+    if (url == workerUrl) await _enablePublicUrl(c, path);
     progress('Checking deployed service…');
     await _verifyDeployment(url, c, automatic: updateEndpoint != null);
-    return url;
+    return workerUrl;
   }
 
   Future<void> _prepareDatabase(SyncDeploymentConfig c) async {
