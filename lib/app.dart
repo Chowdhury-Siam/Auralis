@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit_video/media_kit_video.dart' show VideoController;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:qr/qr.dart';
 
 import 'models.dart';
 import 'artist_merges.dart';
@@ -64,6 +65,7 @@ import 'settings_licenses.dart';
 import 'cache_management.dart';
 import 'media_cache.dart';
 import 'preference_widgets.dart';
+import 'qr_code_painter.dart';
 
 import 'discovery_widgets.dart';
 
@@ -4459,6 +4461,44 @@ class _AuthFormState extends State<AuthForm> {
             decoration: InputDecoration(labelText: label),
             onSubmitted: td.busy ? null : (_) => submit(),
           ),
+        ] else if (td.waitingForQrLogin) ...[
+          if (td.busy)
+            const Text('Connecting to Telegram…')
+          else if (td.authenticationQrLink case final link?) ...[
+            Text(
+              'Scan with Telegram',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'On a phone already signed in to Telegram, open Settings → Devices → Link Desktop Device and scan this code.',
+            ),
+            const SizedBox(height: 16),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 208),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: Semantics(
+                    label: 'Telegram sign-in QR code',
+                    image: true,
+                    child: CustomPaint(
+                      painter: QrCodePainter(
+                        QrImage(QrCode(payload: QrPayload.fromString(link))),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ] else
+            const Text('Waiting for Telegram to provide a QR code…'),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: td.busy ? null : td.cancelQrLogin,
+            icon: const Icon(Icons.phone_android_rounded),
+            label: const Text('Use phone number instead'),
+          ),
         ] else
           Text(switch (td.state) {
             'authorizationStateWaitRegistration' => 'Create your Telegram account in the official app first, then restart Auralis.',
@@ -4466,8 +4506,6 @@ class _AuthFormState extends State<AuthForm> {
               'Telegram was closed. Restart Auralis to reconnect.',
             'authorizationStateLoggingOut' => 'Signing out of Telegram… Keep your internet connection available. You can sign in again when sign-out finishes.',
             'authorizationStateWaitPremiumPurchase' => 'Telegram requires a Premium verification step. Complete it in the official app.',
-            'authorizationStateWaitOtherDeviceConfirmation' =>
-              'Confirm this sign-in in your Telegram application.',
             _ => 'Connecting securely to Telegram…',
           }, style: TextStyle(color: _colors.onSurfaceVariant, height: 1.6)),
         if (_phoneError ?? td.error case final String error)
@@ -4525,6 +4563,14 @@ class _AuthFormState extends State<AuthForm> {
                     ),
             ),
           ),
+        if (td.canRequestQrLogin && !_editingNumber) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: td.busy ? null : td.requestQrLogin,
+            icon: const Icon(Icons.qr_code_2_rounded),
+            label: const Text('Sign in with QR code'),
+          ),
+        ],
       ],
     );
   }
