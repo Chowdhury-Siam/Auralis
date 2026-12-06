@@ -11,7 +11,7 @@ const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
 const bootstrapCode = 'z'.repeat(43);
 const deviceId = 'first-owner-device';
 const account = {username: 'Owner', password: 'working-test-password', deviceId, deviceName: 'Laptop', platform: 'windows'};
-const env = {AURALIS_WORKER_VERSION: '0.1.382', JWT_SECRET: 't'.repeat(43), OWNER_BOOTSTRAP_CODE: bootstrapCode};
+const env = {AURALIS_WORKER_VERSION: '0.1.383', JWT_SECRET: 't'.repeat(43), OWNER_BOOTSTRAP_CODE: bootstrapCode};
 
 async function fixture(t, {initialize = true} = {}) {
   const root = process.env.AURALIS_TEST_DB_DIR;
@@ -166,4 +166,37 @@ test('the Worker rejects local paths, secrets, and unrecognized favorite fields 
   assert.equal((await send({...item, entityType: 'preferences'})).code, 'INVALID_ENTITY_TYPE');
   assert.equal((await send({...item, payload: {...item.payload, password: 'test-only'}})).code, 'INVALID_FAVORITE');
   assert.equal((await call('GET', '/v1/sync/status', {token})).serverCursor, 0);
+});
+
+test('merge records retain unrelated fields, use CAS, and keep counter maxima on replay', async (t) => {
+  const {call, register} = await fixture(t);
+  const {accessToken: token} = await register();
+  const digest = (await import('../src/crypto.ts')).digest;
+  const create = async (path, value, baseVersion = 0, operation = 'upsert') => {
+    const clientUpdatedAt = Date.now();
+    return {
+      operationId: crypto.randomUUID(), entityType: 'merge',
+      entityId: await digest(JSON.stringify(path)), operation, baseVersion, clientUpdatedAt,
+      payload: {path, editedAt: clientUpdatedAt, ...(operation === 'delete' ? {} : {value})},
+    };
+  };
+  const push = (...operations) => call('POST', '/v1/sync/push', {token, input: {operations}});
+  const volume = await create(['preference', 'volume'], 45);
+  const sort = await create(['preference', 'librarySort'], 'title');
+  assert.equal((await push(volume, sort)).accepted.length, 2);
+  const stale = await create(['preference', 'volume'], 10);
+  assert.equal((await push(stale)).conflicts[0].serverVersion, 1);
+  const watchPath = ['watch', 'a'.repeat(32)];
+  const activity = await create(watchPath, {source: 'local', milliseconds: 1200, plays: 2});
+  const older = await create(watchPath, {source: 'local', milliseconds: 100, plays: 1}, 1);
+  await push(activity);
+  const accepted = (await push(older)).accepted;
+  assert.deepEqual((await push(older)).accepted, accepted);
+  const history = await call('GET', '/v1/sync/pull', {token});
+  assert.equal(history.changes.length, 4);
+  assert.equal(history.changes[1].payload.value, 'title');
+  assert.deepEqual(history.changes.at(-1).payload.value, {source: 'local', milliseconds: 1200, plays: 2});
+  assert.equal((await push(await create(watchPath, null, 2, 'delete'))).code, 'INVALID_DELETE');
+  assert.equal((await call('POST', '/v1/sync/replace', {token, input: {}})).status, 410);
+  assert.equal((await call('GET', '/health')).mergeProtocol, 1);
 });
