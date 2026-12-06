@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 /// Device-local references only; original paths and image bytes never enter
-/// portable backups or Worker Sync. Music accounts have separate namespaces.
+/// portable backups. Account scopes retain separate photo namespaces.
 class PlaylistPhotos {
   final _photos = <String, String>{};
   final _generations = <String, int>{};
