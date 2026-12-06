@@ -41,6 +41,8 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
             (widget.sync.workerUpdating
                 ? 'Finishing Worker operation…'
                 : 'Finishing account operation…')
+      : widget.sync.bundledWorkerVerified && _savedVersion != _deployment.version
+      ? 'Saved Worker ${_deployment.version} · bundled Worker ${_deployment.version}'
       : _status;
   String? get _visibleError =>
       _controlsBusy ? null : _error ?? widget.sync.workerUpdateError;
@@ -218,6 +220,7 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
       widget.sync.endWorkerOperation();
       if (mounted) setState(() => _busy = false);
     }
+    if (localSaved && value) await widget.sync.checkWorkerUpdates();
   }
 
   Future<void> _forget() async {
@@ -469,6 +472,12 @@ class _SyncDeploymentPageState extends State<SyncDeploymentPage> {
                 error,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
+            ),
+          if (_automatic && widget.sync.workerUpdateError != null && _loaded)
+            TextButton.icon(
+              onPressed: _controlsBusy ? null : widget.sync.checkWorkerUpdates,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Retry automatic Worker update'),
             ),
           const SizedBox(height: 12),
           FilledButton.icon(
