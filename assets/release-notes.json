@@ -1,6 +1,13 @@
 {
-  "current": "0.1.379",
+  "current": "0.1.380",
   "releases": [
+    {
+      "version": "0.1.380",
+      "changes": [
+        "Let administrators use a verified custom domain for their existing Sync Worker.",
+        "Keep the same account, local sync history and automatic Worker updates when switching domains."
+      ]
+    },
     {
       "version": "0.1.379",
       "changes": [
