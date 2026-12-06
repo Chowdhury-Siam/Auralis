@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'app_popups.dart';
 import 'preference_widgets.dart';
 import 'settings_view.dart';
 
@@ -138,6 +139,7 @@ class _LicenseTextState extends State<_LicenseText> {
 
   @override
   Widget build(BuildContext context) => SelectionArea(
+    contextMenuBuilder: auralisSelectionContextMenu,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
