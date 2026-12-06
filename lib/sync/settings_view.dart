@@ -117,6 +117,57 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
       });
     }
   });
+
+  Future<void> _editWorkerDomain() async {
+    var address = sync.syncEndpoint == sync.url ? '' : sync.syncEndpoint;
+    final selected = await showAuralisDialog<String>(
+      context: context,
+      builder: (c) => AuralisDialog(
+        title: const Text('Custom Worker domain'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Enter the HTTPS address attached to this Worker in Cloudflare.',
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              initialValue: address,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              onChanged: (value) => address = value,
+              decoration: const InputDecoration(
+                labelText: 'Custom domain URL',
+                hintText: 'https://sync.example.com',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (sync.syncEndpoint != sync.url)
+            TextButton(
+              onPressed: () => Navigator.pop(c, ''),
+              child: const Text('Use default URL'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (address.trim().isNotEmpty) Navigator.pop(c, address);
+            },
+            child: const Text('Verify and use'),
+          ),
+        ],
+      ),
+    );
+    if (selected != null && mounted) {
+      await _run(() => sync.useCustomWorkerDomain(selected));
+    }
+  }
+
   Future<void> _showCode(String code) async {
     if (!mounted) return;
     await showAuralisDialog<void>(
@@ -600,7 +651,7 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
       ),
       const SizedBox(height: 4),
       SelectableText(
-        sync.serviceUrl,
+        sync.syncEndpoint == sync.url ? sync.serviceUrl : sync.syncEndpoint,
         contextMenuBuilder: auralisTextContextMenu,
       ),
       const SizedBox(height: 8),
@@ -641,6 +692,14 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
             connected ? 'Check connection' : 'Validate and use Worker',
           ),
         ),
+        if (connected &&
+            sync.account?.admin == true &&
+            sync.deploymentVault != null)
+          TextButton.icon(
+            onPressed: disabled ? null : _editWorkerDomain,
+            icon: const Icon(Icons.link_rounded),
+            label: const Text('Custom Worker domain'),
+          ),
         if (sync.deploymentVault != null &&
             (!sync.signedIn || sync.account!.admin)) ...[
           TextButton.icon(
@@ -662,17 +721,20 @@ class _SyncAccountPageState extends State<SyncAccountPage> {
     ),
   ]);
 
-  Widget _profileLink(bool disabled, String endpoint) => TextButton.icon(
-    onPressed: disabled
-        ? null
-        : () => _run(
-            () => openExternalLink(
-              '${SyncController.normalize(endpoint)}/profile',
+  Widget _profileLink(bool disabled, String endpoint) {
+    final target = endpoint == sync.url ? sync.syncEndpoint : endpoint;
+    return TextButton.icon(
+      onPressed: disabled
+          ? null
+          : () => _run(
+              () => openExternalLink(
+                '${SyncController.normalize(target)}/profile',
+              ),
             ),
-          ),
-    icon: const Icon(Icons.open_in_new_rounded),
-    label: const Text('Account recovery & administration'),
-  );
+      icon: const Icon(Icons.open_in_new_rounded),
+      label: const Text('Account recovery & administration'),
+    );
+  }
 
   Widget _accountActions(bool disabled) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
