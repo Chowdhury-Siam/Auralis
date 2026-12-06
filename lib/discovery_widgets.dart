@@ -410,6 +410,7 @@ class DiscoveryHero extends StatelessWidget {
     required this.tracks,
     required this.artwork,
     this.desktop = false,
+    this.desktopHeading,
     this.title = 'Your Mix',
     this.emptyIcon = Icons.graphic_eq_rounded,
     required this.description,
@@ -418,6 +419,7 @@ class DiscoveryHero extends StatelessWidget {
   final List<Track> tracks;
   final Widget Function(Track, int decodeWidth) artwork;
   final bool desktop;
+  final Widget? desktopHeading;
   final String title;
   final IconData emptyIcon;
   final String description;
@@ -449,7 +451,10 @@ class DiscoveryHero extends StatelessWidget {
           final title = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (desktop) ...[const HomeWordmark(), const SizedBox(height: 8)],
+              if (desktop) ...[
+                desktopHeading ?? const HomeWordmark(),
+                const SizedBox(height: 8),
+              ],
               Text(
                 this.title,
                 style: TextStyle(
