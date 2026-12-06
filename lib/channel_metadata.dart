@@ -1,4 +1,4 @@
-import 'sync/content.dart';
+import 'library_content.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -284,10 +284,6 @@ class ChannelMetadataRepository {
   final MetadataFetch? _customFetch;
   final PortableContent? portable;
 
-  String? sharedRevision(int channel) => portable?.revision(
-    PortableContent.key('metadata', 'channel-$channel'),
-    complete: true,
-  );
   final DateTime Function() _now;
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   final _identifying = <(int, String), Future<MetadataMatch>>{};
