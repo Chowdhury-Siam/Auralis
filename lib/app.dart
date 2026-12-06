@@ -4074,7 +4074,15 @@ class _PlayerShellState extends State<PlayerShell>
         title: 'Account & sync',
         subtitle: 'Sync settings, Telegram, and your library',
         onTap: () => Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => AccountSyncPage(onlineSync: widget.onlineSync)),
+          MaterialPageRoute(
+            builder: (pageContext) => AccountSyncPage(
+              onlineSync: widget.onlineSync,
+              onConnectTelegram: () {
+                Navigator.of(pageContext).pop();
+                _openTelegram();
+              },
+            ),
+          ),
         ),
       ),
     ],
