@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:auralis/deepl_api.dart';
+import 'package:auralis/library_content.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/storage.dart';
@@ -16,7 +17,7 @@ import 'package:auralis/sync/online_sync.dart';
 import 'package:auralis/sync/worker_deployment.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'fakes.dart' show FakeAudio, MemorySettings;
+import 'fakes.dart' show FakeAudio, FakeTd, MemorySettings;
 
 class _Vault extends SecretVault {
   _Vault(super.file, [Json? initial]) : value = initial ?? {};
@@ -172,9 +173,11 @@ void main() {
     DeepLApi? api,
     TelegramService? telegram,
     PlaylistPhotoStore? artwork,
+    AppSettings? savedSettings,
   }) {
     final folder = Directory('${root.path}/$name');
-    final settings = AppSettings(File('${folder.path}/settings.json'));
+    final settings =
+        savedSettings ?? AppSettings(File('${folder.path}/settings.json'));
     final sync = OnlineSync(
       settings,
       _Vault(File('${folder.path}/vault')),
@@ -300,7 +303,7 @@ void main() {
     },
   );
 
-  test('Telegram setup arrives encrypted and offline selections retain independent entries', () async {
+  test('Telegram setup arrives encrypted', () async {
     final profile = SyncedTelegramProfile.fromJson({
       'userId': 427316582,
       'apiId': 123456,
@@ -317,39 +320,123 @@ void main() {
       _Vault(File('${root.path}/td-b.vault')),
       null,
     );
-    final (source, one) = device('left', telegram: sourceTelegram);
+    final (_, one) = device('left', telegram: sourceTelegram);
     final (target, two) = device('right', telegram: targetTelegram);
-    sourceTelegram.offline.onSelection!(track.id, false, true);
-    targetTelegram.offline.onSelection!(another.id, true, true);
     await login(one);
     await login(two);
     await one.sync();
     expect(targetTelegram.suggestedProfile?.toJson(), profile.toJson());
     expect(targetTelegram.ready, isFalse);
-    expect(
-      source.portableMedia['offlinePlan']!.keys,
-      unorderedEquals([
-        'offline:music:${track.id}',
-        'offline:video:${another.id}',
-      ]),
-    );
-    expect(
-      target.portableMedia['offlinePlan'],
-      source.portableMedia['offlinePlan'],
-    );
-    expect(two.pendingDownloads, 2);
     final wire = jsonEncode(worker.pages);
     expect(wire, isNot(contains(profile.apiHash)));
     expect(wire, isNot(contains(profile.phone)));
     expect(await target.file.readAsString(), isNot(contains(profile.apiHash)));
-    sourceTelegram.offline.onSelection!(track.id, false, false);
-    await one.sync();
-    await two.sync();
-    expect(target.portableMedia['offlinePlan']!.keys, [
-      'offline:video:${another.id}',
-    ]);
     await two.signOut();
     expect(targetTelegram.suggestedProfile, isNull);
+  });
+
+  test('offline files stay local and old download selections are ignored', () async {
+    List<MergeField> legacySelection(AppSettings settings, String name) {
+      final id = PortableContent.key('appPreference', name);
+      PortableContent(settings).stageSmall(
+        id,
+        utf8.encode(jsonEncode([name, true])),
+      );
+      final header = settings.portableMedia['content']![id] as Json;
+      final part = '${header['digest']}:0';
+      return [
+        MergeField(['portable', 'content', id], header),
+        MergeField(
+          ['portable', 'contentPart', part],
+          settings.portableMedia['contentPart']![part],
+        ),
+      ];
+    }
+
+    // A previously deployed client can leave choices in the cloud history.
+    final oldCloud = AppSettings(File('${root.path}/old-cloud.json'));
+    final remoteFields = legacySelection(oldCloud, 'offline:video:${another.id}');
+    await worker.requestJson(
+      'POST',
+      url.replace(path: '/v1/sync/push'),
+      token: 'older-client',
+      payload: jsonEncode({
+        'operations': [
+          for (final field in remoteFields) MergeEdit(field, 1).request(0),
+        ],
+      }),
+    );
+
+    // An upgrade also needs to discard selections queued while offline.
+    final localSettings = AppSettings(File('${root.path}/local.json'));
+    final name = 'offline:music:${track.id}';
+    localSettings.portableMedia['offlinePlan'] = {name: true};
+    final localFields = legacySelection(localSettings, name);
+    final replica = MergeReplica(
+      account: mergeId([url.origin, 'member']),
+      device: 'upgrading-client',
+    );
+    for (final field in localFields) {
+      replica.edit(field);
+      replica.observed[field.id] = field.fingerprint;
+    }
+    localSettings.syncState['mergeJournalV1'] = replica.toJson();
+
+    final source = _Telegram(
+      Directory('${root.path}/td-source'),
+      _Vault(File('${root.path}/td-source.vault')),
+      null,
+    );
+    final media = await File('${root.path}/media').writeAsBytes([1, 2, 3]);
+    await source.offline.save(
+      track,
+      video: false,
+      download: (copy, _) => copy(media),
+    );
+    final (_, sender) = device(
+      'sender',
+      telegram: source,
+      savedSettings: localSettings,
+    );
+    expect(sender.queued, 0);
+    await login(sender);
+    final localIds = localFields.map((field) => field.id.split(':').last);
+    expect(
+      worker.pages.map((change) => change['entityId']).toSet().intersection(localIds.toSet()),
+      isEmpty,
+    );
+    expect(localSettings.portableMedia['offlinePlan'], isNull);
+    final existing = await source.offline.uri(track.id, video: false);
+    expect(await File.fromUri(existing!).readAsBytes(), [1, 2, 3]);
+
+    final transport = FakeTd();
+    final target = TelegramService(
+      Directory('${root.path}/td-target'),
+      _Vault(File('${root.path}/td-target.vault')),
+      transport: transport,
+    )..state = 'authorizationStateReady';
+    addTearDown(target.shutdown);
+    final (targetSettings, receiver) = device('receiver', telegram: target);
+    await login(receiver);
+    expect(targetSettings.portableMedia['offlinePlan'], isNull);
+    final syncedChanges = worker.pages.length;
+
+    await source.offline.save(
+      another,
+      video: true,
+      download: (copy, _) => copy(media),
+    );
+    await source.offline.remove(track.id, video: false);
+    await sender.sync();
+    await receiver.sync();
+    expect(worker.pages, hasLength(syncedChanges));
+    expect(source.offline.contains(another.id, video: true), isTrue);
+    expect(target.offline.tracks(video: false), isEmpty);
+    expect(target.offline.tracks(video: true), isEmpty);
+    expect(
+      transport.requests.where((call) => call['@type'] == 'getMessage'),
+      isEmpty,
+    );
   });
 
   test(
