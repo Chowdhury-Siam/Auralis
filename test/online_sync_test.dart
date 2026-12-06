@@ -3,12 +3,20 @@ import 'dart:io';
 
 import 'package:auralis/deepl_api.dart';
 import 'package:auralis/models.dart';
+import 'package:auralis/player.dart';
 import 'package:auralis/storage.dart';
+import 'package:auralis/playlist_photos.dart';
+import 'package:auralis/telegram/synced_profile.dart';
+import 'package:auralis/telegram/stream_proxy.dart';
+import 'package:auralis/telegram/telegram_service.dart';
+import 'package:crypto/crypto.dart';
 import 'package:auralis/video_playback_data.dart';
 import 'package:auralis/sync/merge_replica.dart';
 import 'package:auralis/sync/online_sync.dart';
 import 'package:auralis/sync/worker_deployment.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'fakes.dart' show FakeAudio, MemorySettings;
 
 class _Vault extends SecretVault {
   _Vault(super.file, [Json? initial]) : value = initial ?? {};
@@ -17,6 +25,16 @@ class _Vault extends SecretVault {
   Future<Json> read() async => Map.of(value);
   @override
   Future<void> write(Json secrets) async => value = Map.of(secrets);
+}
+
+class _Telegram extends TelegramService {
+  _Telegram(super.directory, super.vault, this.profile);
+  final SyncedTelegramProfile? profile;
+  @override
+  bool get ready => profile != null;
+
+  @override
+  Future<SyncedTelegramProfile?> readSyncProfile() async => profile;
 }
 
 class _Worker extends WorkerDeploymentService {
@@ -149,13 +167,20 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  (AppSettings, OnlineSync) device(String name, {DeepLApi? api}) {
+  (AppSettings, OnlineSync) device(
+    String name, {
+    DeepLApi? api,
+    TelegramService? telegram,
+    PlaylistPhotoStore? artwork,
+  }) {
     final folder = Directory('${root.path}/$name');
     final settings = AppSettings(File('${folder.path}/settings.json'));
     final sync = OnlineSync(
       settings,
       _Vault(File('${folder.path}/vault')),
       deepL: api,
+      telegram: telegram,
+      playlistPhotoStore: artwork,
       transport: worker,
     );
     actions.add(sync);
@@ -166,6 +191,205 @@ void main() {
     OnlineSync sync, [
     String passphrase = 'independent passphrase',
   ]) => sync.signIn(url, 'member', 'test-password', passphrase);
+
+  test('a synced queue removal lets the active song finish without restoring its entry', () async {
+    const playing = Track(
+      id: '-1001:1',
+      title: 'Current',
+      artist: '',
+      source: 'Telegram',
+    );
+    const upcoming = Track(
+      id: '-1001:2',
+      title: 'Next',
+      artist: '',
+      source: 'Telegram',
+    );
+    const added = Track(
+      id: '-1001:3',
+      title: 'Added',
+      artist: '',
+      source: 'Telegram',
+    );
+    final settings = MemorySettings();
+    final audio = FakeAudio()..playing = true;
+    final player = PlayerController(
+      audio,
+      TelegramStreamProxy((_) async => {}),
+      settings,
+    );
+    addTearDown(player.shutdown);
+    player.queue.addAll([playing, upcoming]);
+    player.index = 0;
+    settings.portableMedia['musicSession'] = {
+      'queue': {
+        'tracks': [
+          [upcoming.id, upcoming.title, upcoming.source],
+        ],
+        'current': upcoming.id,
+        'shuffle': false,
+      },
+    };
+    settings.syncedQueueRevision++;
+    player.refreshSettings();
+    expect(player.current, same(playing));
+    expect(audio.playing, isTrue);
+    player.enqueue(added);
+    final queue = settings.portableMedia['musicSession']!['queue'] as Map;
+    expect(queue['current'], upcoming.id);
+    expect((queue['tracks'] as List).map((row) => (row as List).first), [
+      upcoming.id,
+      added.id,
+    ]);
+  });
+
+  test(
+    'extended settings and queue entries merge between offline devices',
+    () async {
+      final (left, one) = device('left');
+      final (right, two) = device('right');
+      left.hiddenMusicChannelIds.add(-1001);
+      right.hiddenMusicChannelIds.add(-1002);
+      right.hiddenVideoChannelIds.add(-1003);
+      left.videoPlayback.gpuNext = true;
+      right.videoPlayback.hdrProfile = VideoHdrProfile.values.last;
+      left.portableMedia['musicSession'] = {
+        'queue': {
+          'tracks': [
+            [track.id, track.title, track.source],
+            [track.id, track.title, track.source],
+          ],
+          'current': track.id,
+          'shuffle': false,
+        },
+      };
+      right.portableMedia['musicSession'] = {
+        'queue': {
+          'tracks': [
+            [another.id, another.title, another.source],
+          ],
+          'shuffle': true,
+        },
+      };
+      await login(one);
+      await login(two);
+      await one.sync();
+      for (final settings in [left, right]) {
+        expect(settings.hiddenMusicChannelIds, {-1001, -1002});
+        expect(settings.hiddenVideoChannelIds, {-1003});
+        expect(settings.videoPlayback.gpuNext, isTrue);
+        expect(settings.videoPlayback.hdrProfile, VideoHdrProfile.values.last);
+        final queue = settings.portableMedia['musicSession']!['queue'] as Map;
+        expect(
+          (queue['tracks'] as List).map((row) => row[0]),
+          unorderedEquals([track.id, track.id, another.id]),
+        );
+        expect(queue['current'], track.id);
+        expect(queue['shuffle'], isTrue);
+      }
+      left.hiddenMusicChannelIds.remove(-1001);
+      left.videoPlayback.gpuNext = false;
+      await left.save();
+      await one.sync();
+      await two.sync();
+      expect(right.hiddenMusicChannelIds, {-1002});
+      expect(right.videoPlayback.gpuNext, isFalse);
+      expect(right.videoPlayback.hdrProfile, VideoHdrProfile.values.last);
+      expect(one.queued, 0);
+      expect(two.queued, 0);
+    },
+  );
+
+  test('Telegram setup arrives encrypted and offline selections retain independent entries', () async {
+    final profile = SyncedTelegramProfile.fromJson({
+      'userId': 427316582,
+      'apiId': 123456,
+      'apiHash': 'deadbeef' * 4,
+      'phone': '+8801700012345',
+    });
+    final sourceTelegram = _Telegram(
+      Directory('${root.path}/td-a'),
+      _Vault(File('${root.path}/td-a.vault')),
+      profile,
+    );
+    final targetTelegram = _Telegram(
+      Directory('${root.path}/td-b'),
+      _Vault(File('${root.path}/td-b.vault')),
+      null,
+    );
+    final (source, one) = device('left', telegram: sourceTelegram);
+    final (target, two) = device('right', telegram: targetTelegram);
+    sourceTelegram.offline.onSelection!(track.id, false, true);
+    targetTelegram.offline.onSelection!(another.id, true, true);
+    await login(one);
+    await login(two);
+    await one.sync();
+    expect(targetTelegram.suggestedProfile?.toJson(), profile.toJson());
+    expect(targetTelegram.ready, isFalse);
+    expect(
+      source.portableMedia['offlinePlan']!.keys,
+      unorderedEquals([
+        'offline:music:${track.id}',
+        'offline:video:${another.id}',
+      ]),
+    );
+    expect(
+      target.portableMedia['offlinePlan'],
+      source.portableMedia['offlinePlan'],
+    );
+    expect(two.pendingDownloads, 2);
+    final wire = jsonEncode(worker.pages);
+    expect(wire, isNot(contains(profile.apiHash)));
+    expect(wire, isNot(contains(profile.phone)));
+    expect(await target.file.readAsString(), isNot(contains(profile.apiHash)));
+    sourceTelegram.offline.onSelection!(track.id, false, false);
+    await one.sync();
+    await two.sync();
+    expect(target.portableMedia['offlinePlan']!.keys, [
+      'offline:video:${another.id}',
+    ]);
+    await two.signOut();
+    expect(targetTelegram.suggestedProfile, isNull);
+  });
+
+  test(
+    'playlist artwork arrives independently of playlist membership',
+    () async {
+      final leftPhotos = PlaylistPhotoStore(
+        directory: Directory('${root.path}/left-art'),
+      );
+      final rightPhotos = PlaylistPhotoStore(
+        directory: Directory('${root.path}/right-art'),
+      );
+      final (left, one) = device('left', artwork: leftPhotos);
+      final (right, two) = device('right', artwork: rightPhotos);
+      const photo = [137, 80, 78, 71, 13, 10, 26, 10];
+      final token = '${sha256.convert(photo)}.png';
+      final localPhoto = await leftPhotos.file(token);
+      await localPhoto.parent.create(recursive: true);
+      await localPhoto.writeAsBytes(photo);
+      left.playlists['Mix'] = [track.id];
+      right.playlists['Mix'] = [another.id];
+      left.playlistPhotos.set('music', left.musicPhotoScope, 'Mix', token);
+      await login(one);
+      await login(two);
+      expect(right.playlists['Mix'], unorderedEquals([track.id, another.id]));
+      expect(
+        right.playlistPhotos.photo('music', right.musicPhotoScope, 'Mix'),
+        token,
+      );
+      expect(await (await rightPhotos.file(token)).readAsBytes(), photo);
+      left.playlistPhotos.remove('music', left.musicPhotoScope, 'Mix');
+      await left.save();
+      await one.sync();
+      await two.sync();
+      expect(
+        right.playlistPhotos.photo('music', right.musicPhotoScope, 'Mix'),
+        isNull,
+      );
+      expect(right.playlists['Mix'], unorderedEquals([track.id, another.id]));
+    },
+  );
 
   test(
     'initial login merges both libraries, replayed history and offline changes',
