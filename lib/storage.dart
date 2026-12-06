@@ -140,6 +140,7 @@ class AppSettings {
   void Function(Map<String, dynamic>)? captureSync;
   void Function(String, String)? renameSyncPlaylist;
   final portableMedia = <String, Map<String, dynamic>>{};
+  int syncedQueueRevision = 0;
   final localMediaLinks = <String, String>{};
 
   void applyPortableVisualizer(Map<String, dynamic> visualizer) {
