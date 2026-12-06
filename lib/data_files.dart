@@ -18,6 +18,13 @@ class DataFiles {
     ],
   ))?.path;
 
+  Future<String?> savePngPath(String name) async => (await getSaveLocation(
+    suggestedName: name,
+    acceptedTypeGroups: const [
+      XTypeGroup(label: 'PNG image', extensions: ['png']),
+    ],
+  ))?.path;
+
   Future<String?> saveAudioPath(String name, String mime) async =>
       (await getSaveLocation(
         suggestedName: name,
@@ -45,7 +52,7 @@ class DataFiles {
 
   Future<String?> openLyrics() async => (await openFile(
     acceptedTypeGroups: const [
-      XTypeGroup(label: 'LRC lyrics', extensions: ['lrc']),
+      XTypeGroup(label: 'Timed lyrics', extensions: ['lrc', 'ttml', 'qrc']),
     ],
   ))?.path;
 
@@ -67,7 +74,10 @@ class DataFiles {
   Future<String> read(String path) async => utf8.decode(await readBytes(path));
 
   Future<void> write(String path, String text) =>
-      atomicWrite(File(path), utf8.encode(text));
+      writeBytes(path, utf8.encode(text));
+
+  Future<void> writeBytes(String path, Uint8List bytes) =>
+      atomicWrite(File(path), bytes);
 }
 
 /// Android document URIs are not filesystem paths; use the Storage Access Framework.
@@ -79,6 +89,12 @@ class AndroidDataFiles extends DataFiles {
     'createDocument',
     {'name': name, 'mime': 'application/json'},
   );
+  @override
+  Future<String?> savePngPath(String name) => _channel.invokeMethod<String>(
+    'createDocument',
+    {'name': name, 'mime': 'image/png'},
+  );
+
   @override
   Future<String?> saveAudioPath(String name, String mime) => _channel
       .invokeMethod<String>('createDocument', {'name': name, 'mime': mime});
@@ -120,9 +136,10 @@ class AndroidDataFiles extends DataFiles {
   }
 
   @override
-  Future<void> write(String path, String text) async {
-    if (Uri.tryParse(path)?.scheme != 'content') return super.write(path, text);
-    final bytes = utf8.encode(text);
+  Future<void> writeBytes(String path, Uint8List bytes) async {
+    if (Uri.tryParse(path)?.scheme != 'content') {
+      return super.writeBytes(path, bytes);
+    }
     if (bytes.length > DataBackup.maxBytes) {
       throw const FormatException('Export exceeds 64 MiB.');
     }
