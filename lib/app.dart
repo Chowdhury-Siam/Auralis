@@ -20,6 +20,7 @@ import 'artist_merges.dart';
 import 'account_sync_page.dart';
 import 'rooms/listen_together.dart';
 import 'rooms/listen_together_view.dart';
+import 'rooms/room_bot_settings_view.dart';
 import 'rooms/room_protocol.dart';
 import 'sync/online_sync.dart';
 import 'channel_metadata.dart';
@@ -252,9 +253,6 @@ class _AuralisAppState extends State<AuralisApp> {
               setupMode: true,
             ),
             onFinished: () => setState(() => _settingUp = false),
-            listenTogether: widget.rooms == null ? null : (_) => ListenTogetherPage(
-              rooms: widget.rooms!, tracks: () => widget.player.queue, files: widget.dataFiles,
-            ),
           )
         : PlayerShell(
             startOnHome: true,
@@ -339,6 +337,10 @@ class _PlayerShellState extends State<PlayerShell>
         tracks: () => [...library.tracks, ...player.queue],
         files: widget.dataFiles,
         initialSong: song,
+        onConnectTelegram: () {
+          Navigator.of(context).pop();
+          _openTelegram();
+        },
       ),
     ));
   }
@@ -1653,34 +1655,27 @@ class _PlayerShellState extends State<PlayerShell>
                               liveRegion: true,
                               label:
                                   'Volume ${player.settings.volume.round()} percent',
-                              child: Material(
+                              child: AuralisOverlayCard(
                                 key: const ValueKey('volume-osd'),
-                                elevation: 6,
-                                color: _colors.surfaceContainerHigh,
-                                borderRadius: BorderRadius.circular(18),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 12,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        player.settings.volume == 0
-                                            ? Icons.volume_off_rounded
-                                            : Icons.volume_up_rounded,
-                                        size: 20,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Text(
-                                        '${player.settings.volume.round()}%',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                animateEntrance: true,
+                                padding: const EdgeInsetsDirectional.fromSTEB(8, 7, 14, 7),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 10,
+                                  children: [
+                                    AuralisDialogIcon(
+                                      player.settings.volume == 0
+                                          ? Icons.volume_off_rounded
+                                          : Icons.volume_up_rounded,
+                                      size: 32,
+                                    ),
+                                    Text(
+                                      '${player.settings.volume.round()}%',
+                                      style: Theme.of(context)
+                                          .textTheme.titleSmall
+                                          ?.copyWith(fontWeight: FontWeight.w700),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -1898,6 +1893,7 @@ class _PlayerShellState extends State<PlayerShell>
               }
 
               return AuralisDialog(
+                icon: Icons.edit_note_rounded,
                 title: Text(
                   previous == null ? 'Create playlist' : 'Rename playlist',
                 ),
@@ -1938,6 +1934,7 @@ class _PlayerShellState extends State<PlayerShell>
     final selected = await showAuralisDialog<String>(
       context: context,
       builder: (context) => AuralisDialog(
+        icon: Icons.playlist_add_rounded,
         title: const Text('Add to playlist'),
         content: playlists.isEmpty
             ? const Text('Create a playlist to save this track.')
@@ -2010,6 +2007,7 @@ class _PlayerShellState extends State<PlayerShell>
     builder: (context) => ListenableBuilder(
       listenable: player,
       builder: (context, _) => AuralisDialog(
+        icon: Icons.bedtime_outlined,
         title: const Text('Sleep timer'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -4064,11 +4062,6 @@ class _PlayerShellState extends State<PlayerShell>
             : 'Listening time & play counts',
         onTap: _videoMode ? _openWatchingStats : () => _stats(),
       ),
-      if (widget.rooms != null)
-        SettingsActionTile(
-          icon: Icons.groups_rounded, title: 'Listen Together',
-          subtitle: 'Host or join a music room', onTap: _listenTogether,
-        ),
       const PreferenceSection(title: 'Backup'),
       SettingsActionTile(
         icon: Icons.backup_outlined,
@@ -4079,11 +4072,15 @@ class _PlayerShellState extends State<PlayerShell>
       SettingsActionTile(
         icon: Icons.manage_accounts_outlined,
         title: 'Account & sync',
-        subtitle: 'Set up a self-hosted Worker',
+        subtitle: 'Sync settings, Telegram, and your library',
         onTap: () => Navigator.of(context).push<void>(
           MaterialPageRoute(builder: (_) => AccountSyncPage(onlineSync: widget.onlineSync)),
         ),
       ),
+    ],
+    SettingsSection.listenTogether => [
+      if (widget.rooms?.botSettings case final settings?)
+        RoomBotSettingsPanel(settings: settings, telegram: telegram),
     ],
     SettingsSection.privacy => [
       const PreferenceSection(title: 'Telegram account'),
@@ -4101,6 +4098,7 @@ class _PlayerShellState extends State<PlayerShell>
           onTap: telegram.busy
               ? null
               : () async {
+                  await widget.rooms?.leave();
                   await player.clear();
                   await telegram.logout();
                   if (telegram.ready && telegram.error != null) {
@@ -4196,6 +4194,7 @@ class _PlayerShellState extends State<PlayerShell>
                       if (switch (section) {
                         SettingsSection.updates => widget.updater != null,
                         SettingsSection.media => !_videoMode,
+                        SettingsSection.listenTogether => !_videoMode && widget.rooms?.botSettings != null,
                         SettingsSection.video => _videoMode,
                         _ => true,
                       })
@@ -4324,6 +4323,25 @@ class _AuthFormState extends State<AuthForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (td.suggestedProfile case final profile?
+            when (initial || enteringPhone) && !_editingNumber && !td.credentialRecoveryRequired)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.devices_rounded),
+              label: Text('Use synced Telegram account (${profile.maskedPhone})'),
+              onPressed: td.busy ? null : () async {
+                setState(() {
+                  _country = null;
+                  _phoneError = null;
+                  phone.text = profile.phone;
+                });
+                if (initial) {
+                  await td.start(apiId: profile.apiId, apiHash: profile.apiHash);
+                }
+              },
+            ),
+          ),
         if (initial && td.hasApplicationCredentials)
           const Text(
             'Sign in with your Telegram account to access your music channels.',
