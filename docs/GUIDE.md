@@ -10,7 +10,7 @@ Settings uses individual cards and artwork-derived accents in Music and Video. T
 
 - **General** controls the startup interface, playback repeat, and library sort order. **Appearance** controls the navigation style and corner radius.
 - **Lyrics management** in Music groups lyric sources, automatic translation, and DeepL API keys. **Settings & diagnostics** in Video groups playback, gestures, player controls, and mpv configuration.
-- **Data & sync** opens activity stats, backups, and Account & sync. **Cache management** reviews temporary files for the active mode.
+- **Data & sync** opens activity stats and backups. **Account & sync** is under construction. **Cache management** reviews temporary files for the active mode.
 - **Privacy & security** manages Telegram sign-in. **About** opens release notes, setup, and dependency licenses. **App updates** appears when the platform provides an updater.
 
 ![Lyrics settings](screenshots/lyrics-settings-390.png)
@@ -19,7 +19,7 @@ Each control has a separate card. Selector menus mark the current choice, and **
 
 ## First-run setup and appearance
 
-Fresh installations open the illustrated Auralis setup. The Android sequence includes Telegram/channel selection, optional notification settings, backup restore, lyrics/translation, automatic artwork caching information, app navigation, playback tips, optional battery settings and completion. Desktop omits Android-only device steps. Back revisits choices; optional actions can be skipped. Preferences are saved as they change; completion is marked only after its save succeeds. Existing settings without a setup marker are treated as an existing installation and bypass the wizard. Setup completion stays on this device rather than being restored from a backup or synced.
+Fresh installations open the illustrated Auralis setup. The Android sequence includes Telegram/channel selection, optional notification settings, backup restore, lyrics/translation, automatic artwork caching information, app navigation, playback tips, optional battery settings and completion. Desktop omits Android-only device steps. Back revisits choices; optional actions can be skipped. Preferences are saved as they change; completion is marked only after its save succeeds. Existing settings without a setup marker are treated as an existing installation and bypass the wizard. Setup completion is stored on this device.
 
 Setup direction and provider choices use the app’s rounded, themed menus with a checkmark for the current value. Menus open below their fields when space permits and remain bounded on small screens. Dismissing a menu keeps the existing choice.
 
@@ -43,7 +43,7 @@ Use the **All songs**, **Favorites**, **Playlists** and **Recently played** chip
 
 Create a playlist in Library → Playlists or while adding a track. Open a playlist and click a track to play its saved order. Rename and Delete are explicit buttons; track actions inside a playlist can remove that entry. Duplicate entries are ignored. Names are trimmed, case-insensitively unique and limited to 60 characters. There are limits of 100 playlists, 5000 tracks per playlist and 10000 favorites. Saved playlists keep their order; Library sort does not reorder them or Recent music. Delete removes the playlist only, never the Telegram files.
 
-These are local collections, retained across sign-out and app restarts. They store message IDs and playlist names rather than native file IDs, artwork, credentials or audio copies. A saved track is playable only when its source channel is selected and its message appears in the loaded Library. Missing/inaccessible messages stay referenced but are not playable; choose the appropriate channels and refresh. The loaded/saved count is visible in larger windows. Optional multi-device sync shares playlist references and other library data through your private Auralis service; see [SYNC.md](SYNC.md). Downloaded playlist audio and queue restoration are not implemented.
+These are local collections, retained across sign-out and app restarts. They store message IDs and playlist names rather than native file IDs, artwork, credentials or audio copies. A saved track is playable only when its source channel is selected and its message appears in the loaded Library. Missing/inaccessible messages stay referenced but are not playable; choose the appropriate channels and refresh. The loaded/saved count is visible in larger windows. Downloaded playlist audio and queue restoration are not implemented.
 
 ## Repeat and sleep timer
 
@@ -55,7 +55,7 @@ The Library header shows compact track/channel counts with icon-only Refresh and
 
 ## Listening stats, export and backups
 
-Open **Settings → Data & sync → Listening stats** for total listening time, qualified plays, tracks/artists heard, top ten tracks/artists by listening time and daily activity for the last seven local calendar days. Stats start with this version; earlier recent history is not estimated. A play qualifies after 30 seconds or half the track duration, whichever is shorter, once per playback session. Repeat/replay starts a new session. Time is sampled from actual playback advancement, bounded by elapsed active time; pauses, buffering, app seeks and gaps longer than five seconds are excluded. Captured stats labels are limited to 1000 characters. The stats view refreshes when synced data arrives. Data is saved at the start of listening, when a play qualifies, about every five seconds during playback, and on pause, track changes, backup and orderly shutdown; an abrupt crash may lose the latest unsaved samples.
+Open **Settings → Data & sync → Listening stats** for total listening time, qualified plays, tracks/artists heard, top ten tracks/artists by listening time and daily activity for the last seven local calendar days. Stats start with this version; earlier recent history is not estimated. A play qualifies after 30 seconds or half the track duration, whichever is shorter, once per playback session. Repeat/replay starts a new session. Time is sampled from actual playback advancement, bounded by elapsed active time; pauses, buffering, app seeks and gaps longer than five seconds are excluded. Captured stats labels are limited to 1000 characters. Data is saved at the start of listening, when a play qualifies, about every five seconds during playback, and on pause, track changes, backup and orderly shutdown; an abrupt crash may lose the latest unsaved samples.
 
 Open **Settings → Data & sync → Backup & Restore**. Choose **Export backup**, then toggle listening stats, favorites, ordered playlists, recent music, channel selections, or app preferences individually. **Select all** and **Deselect all** update the whole selection. When connected, **Include Telegram account** defaults on. It adds the authenticated TDLib database, API ID/hash and database encryption key. Choose and confirm a backup password of at least ten characters; it is never saved by Auralis. Keep that password: without it the account backup cannot be unlocked. Music files, artwork, lyrics, the queue and sleep timer are excluded.
 
@@ -113,7 +113,7 @@ The top controls open decoder, audio, subtitle, and **More** panels. Use **Now p
 
 - **Home → Downloaded videos** opens Telegram copies saved in Auralis. Music Home offers the same access through **Downloaded music**.
 - **Save video frame** saves a PNG directly to `Download/Snapshots` on Android or `Downloads/Snapshots` on Windows.
-- Telegram episodes are marked watched when playback finishes. Use the check control beside an episode to mark it watched or unwatched. **Recently opened**, resume positions, and watched status sync when both devices use the same Auralis account and an updated sync Worker.
+- Telegram episodes are marked watched when playback finishes. Use the check control beside an episode to mark it watched or unwatched. **Recently opened**, resume positions, and watched status are saved on this device.
 - **More → HDR processing** includes BT.2100 PQ, BT.2100 HLG, BT.2020 gamut mapping, and Linear HDR when libmpv reports GPU-next. On Android, enable **GPU-next renderer** under **Player settings** and reopen playback. These profiles change color processing in the player. Native HDR display output depends on the renderer and display path. **Match video frame rate** requests a compatible refresh mode on Android.
 
 - Use **Subtitles → Search subtitles with Wyzie** with a TMDB or IMDb ID and a Wyzie API key. **More → Skip segments** lets you mark start and end times or look up AniSkip segments by MyAnimeList ID and episode. The seekbar shows saved segment boundaries.
@@ -205,7 +205,7 @@ The media notification and compatible launcher/lock-screen players receive the c
 
 ## Sync and release notes
 
-Settings → Data & sync includes **Account & sync** for connecting and pairing devices. Settings → About contains **What’s new** for installed-release changes. Use **Set up / redeploy cloud sync** to prepare your Turso database and deploy the private Cloudflare Worker directly from Android or Windows; follow [SYNC.md](SYNC.md). Administration credentials are stored separately in device-protected storage, and other devices pair using the URL/private sync key only. New-update banners provide **What changed**, using the same release notes published to GitHub. The app checks for updates at startup, on return to the app (at most once per five minutes) and every thirty minutes when automatic updates are enabled. Changes are shown once after installing a new version. The current build/publish/cleanup flow is documented in [RELEASE_PIPELINE.md](RELEASE_PIPELINE.md).
+Settings → About contains **What’s new** for installed-release changes. New-update banners provide **What changed**, using the same release notes published to GitHub. The app checks for updates at startup, on return to the app (at most once per five minutes) and every thirty minutes when automatic updates are enabled. Changes are shown once after installing a new version. The current build/publish/cleanup flow is documented in [RELEASE_PIPELINE.md](RELEASE_PIPELINE.md).
 
 
 ## Refresh and offline artwork/lyrics
