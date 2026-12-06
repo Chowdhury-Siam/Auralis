@@ -11,12 +11,14 @@ import 'merge_credentials.dart';
 import 'merge_projection.dart';
 import 'merge_replica.dart';
 import 'worker_deployment.dart';
+import 'worker_updates.dart';
 
 class OnlineSync extends ChangeNotifier {
   OnlineSync(
     this.settings,
     this.vault, {
     this.deepL,
+    this.workerUpdates,
     this.onApplied,
     WorkerDeploymentService? transport,
   }) : _transport = transport ?? WorkerDeploymentService(),
@@ -37,6 +39,7 @@ class OnlineSync extends ChangeNotifier {
   final AppSettings settings;
   final SecretVault vault;
   final DeepLApi? deepL;
+  final WorkerUpdates? workerUpdates;
   final VoidCallback? onApplied;
   final MergeProjection _projection;
   final WorkerDeploymentService _transport;
@@ -51,7 +54,8 @@ class OnlineSync extends ChangeNotifier {
   String? message;
   Uri? get url => _session?.url;
   String? get username => _session?.username;
-  bool get busy => _running != null || _signingIn;
+  bool get canManageWorker => _session != null && _session!.isOwner != false;
+  bool get busy => _running != null || _signingIn || _refreshing != null;
   int get queued => _replica?.pending.length ?? 0;
 
   void _notify() {
@@ -405,6 +409,43 @@ class OnlineSync extends ChangeNotifier {
     }
   }
 
+  Future<_Session>? _refreshing;
+
+  // Account tokens are only sent to the Worker that issued the sign-in.
+  Future<String?> roomAccess(Uri backend) async {
+    if (url != backend) return null;
+    return (await _activeSession(_generation)).access;
+  }
+
+  Future<_Session> _activeSession(int generation) async {
+    _checkGeneration(generation);
+    final session = _session!;
+    if (DateTime.now().millisecondsSinceEpoch + 5000 < session.expiresAt) {
+      return session;
+    }
+    return _refreshing ??= _refreshSession(generation, session)
+        .whenComplete(() => _refreshing = null);
+  }
+
+  Future<_Session> _refreshSession(int generation, _Session session) async {
+    final response = await _request(
+      session.url,
+      'POST',
+      '/v1/auth/refresh',
+      body: {'deviceId': session.device, 'refreshToken': session.refresh},
+    );
+    _checkGeneration(generation);
+    final updated = _Session.response(
+      session.url, response, session.device, session.key,
+    );
+    if (updated.account != session.account) {
+      throw const FormatException('Invalid refreshed session.');
+    }
+    await vault.write(updated.toJson());
+    _checkGeneration(generation);
+    return _session = updated;
+  }
+
   Future<Json> _authenticated(
     int generation,
     String method,
@@ -412,29 +453,8 @@ class OnlineSync extends ChangeNotifier {
     Json? body,
     Map<String, String>? query,
   }) async {
+    final session = await _activeSession(generation);
     _checkGeneration(generation);
-    var session = _session!;
-    if (DateTime.now().millisecondsSinceEpoch + 5000 >= session.expiresAt) {
-      final response = await _request(
-        session.url,
-        'POST',
-        '/v1/auth/refresh',
-        body: {'deviceId': session.device, 'refreshToken': session.refresh},
-      );
-      _checkGeneration(generation);
-      final updated = _Session.response(
-        session.url,
-        response,
-        session.device,
-        session.key,
-      );
-      if (updated.account != session.account) {
-        throw const FormatException('Invalid refreshed session.');
-      }
-      await vault.write(updated.toJson());
-      _checkGeneration(generation);
-      _session = session = updated;
-    }
     final result = await _request(
       session.url,
       method,
@@ -502,6 +522,7 @@ class _Session {
     this.refresh,
     this.expiresAt,
     this.key,
+    this.isOwner,
   );
 
   factory _Session.response(Uri url, Json data, String device, List<int>? key) {
@@ -517,6 +538,7 @@ class _Session {
       _text(data, 'refreshToken'),
       data['expiresAt'] as int,
       key,
+      data['isOwner'] is bool ? data['isOwner'] as bool : null,
     );
   }
 
@@ -537,6 +559,7 @@ class _Session {
   final Uri url;
   final String user, username, device, access, refresh;
   final int expiresAt;
+  final bool? isOwner;
   final List<int>? key;
   String get account => mergeId([url.origin, user]);
 
@@ -544,6 +567,7 @@ class _Session {
     'url': url.toString(),
     'userId': user,
     'username': username,
+    'isOwner': isOwner,
     'deviceId': device,
     'accessToken': access,
     'refreshToken': refresh,
