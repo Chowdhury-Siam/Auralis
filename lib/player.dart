@@ -378,12 +378,12 @@ class MpvBackend extends AudioBackend {
   }
 
   @override
-  Future<void> shutdown() async {
+  Future<void> shutdown({bool keepFocus = false}) async {
     await prepareMix(null);
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
-    await session?.setActive(false);
+    if (!keepFocus) await session?.setActive(false);
     await _player.dispose();
     dispose();
   }
@@ -425,6 +425,7 @@ class PlayerController extends ChangeNotifier {
   int _playCountRevision = 0;
   int get playCountRevision => _playCountRevision;
   Future<void> Function()? releaseVideo;
+  Future<void> Function()? beforeLocalPlayback;
   final _viewChanges = ChangeNotifier();
   final _statsChanges = ChangeNotifier();
   int? _lastStatsSecond;
@@ -651,6 +652,8 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     final generation = _generation;
+    if (beforeLocalPlayback case final suspend? when play) await suspend();
+    if (_closed || generation != _generation) return;
     _resumeAfterInterruption = false;
     _pauseAfterOpen = loading && !play;
     if (play && _focusInterrupted) {
@@ -706,6 +709,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> pauseForVideo() => _transitionVideoAudio(() async {
     if (_closed) return;
     _videoInterrupted = true;
+    if (beforeLocalPlayback case final suspend?) await suspend();
     await _pauseForInterruption();
     if (_openingAudio case final pending?) {
       await pending;
@@ -749,7 +753,13 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     _resumeAfterInterruption = false;
-    if (!audio.playing) await audio.setPlaying(true);
+    if (!audio.playing) {
+      final generation = _generation;
+      if (beforeLocalPlayback case final suspend?) await suspend();
+      if (!_closed && generation == _generation && !_videoInterrupted && !_focusInterrupted) {
+        await audio.setPlaying(true);
+      }
+    }
   }
 
   bool shuffleEnabled = false;
@@ -1232,6 +1242,10 @@ class PlayerController extends ChangeNotifier {
       try {
         if (previous != null) await previous;
         if (generation != _generation || _closed) return;
+        if (beforeLocalPlayback case final suspend? when !_pauseAfterOpen) {
+          await suspend();
+          if (generation != _generation || _closed) return;
+        }
         await audio.open(
           uri.toString(),
           play: !_pauseAfterOpen && !_focusInterrupted && !_videoInterrupted,
