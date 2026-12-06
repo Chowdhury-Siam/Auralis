@@ -1,5 +1,11 @@
 # Auralis changes
 
+## 0.1.383
+
+- Merge library data automatically, at sign-in, and when you select Sync now.
+- Keep offline edits, sync intentional deletions, and deduplicate Listening and Watching Stats.
+- Sync DeepL API keys with a separate encryption passphrase.
+
 ## 0.1.382
 
 - Set up a self-hosted Cloudflare Worker and Turso database from Account & sync.
