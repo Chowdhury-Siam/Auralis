@@ -39,7 +39,7 @@ npm run bundle:app
 
 The bundle command uses a Wrangler dry run and ships an Auralis version manifest, Worker module and schema in the Flutter assets. CI rebuilds the Worker for both supported platforms. Cloudflare management requests use the script upload API. Turso setup uses a conditional Hrana batch so a failed statement cannot commit a partially initialized schema.
 
-The integration tests use local SQLite via libSQL. They cover readiness, bootstrap registration, refresh rotation, account isolation, idempotent receipts, conflicts and tombstones. The tests require no cloud credentials.
+The integration tests run the Worker schema and SQL using Node 24’s built-in in-memory SQLite. They cover readiness, bootstrap registration, refresh rotation, account isolation, idempotent receipts, conflicts and tombstones. The tests require no cloud credentials.
 
 ## API available in this release
 
