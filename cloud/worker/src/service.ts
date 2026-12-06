@@ -3,6 +3,7 @@ import {authenticate, createUser, login, logout, refresh, register} from './auth
 import {readiness} from './db.ts';
 import {ApiError, body, json} from './http.ts';
 import {pull, push, status} from './sync.ts';
+import {invitation, roomRoute} from './rooms.ts';
 
 export type Env = {
   AURALIS_WORKER_VERSION: string;
@@ -43,12 +44,16 @@ export async function handle(
       return json({
         service: 'auralis-sync', workerVersion: env.AURALIS_WORKER_VERSION,
         registrationMode: 'first-user', mergeProtocol: 1, configured, databaseReachable,
-        realtimeSyncAvailable, ...probe, ok,
+        realtimeSyncAvailable, listenTogetherProtocol: realtimeSyncAvailable ? 1 : 0, ...probe, ok,
       }, ok ? 200 : 503);
     }
     if (route === 'POST /v1/sync/replace') throw new ApiError(410, 'REPLACE_DISABLED');
     if (!configured || !db || !secret || !bootstrap) throw new ApiError(503, 'WORKER_NOT_CONFIGURED');
     const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+    if (request.method === 'GET' && url.pathname.startsWith('/listen/')) return invitation(url.pathname.slice(8));
+    if (url.pathname === '/v1/rooms' || url.pathname.startsWith('/v1/rooms/')) {
+      return await roomRoute(request, url, db, secret, env.SYNC_HUB, ip);
+    }
     if (route === 'POST /v1/auth/register') return json(await register(db, secret, bootstrap, await body(request), ip), 201);
     if (route === 'POST /v1/auth/login') return json(await login(db, secret, await body(request), ip));
     if (route === 'POST /v1/auth/refresh') return json(await refresh(db, secret, await body(request)));
