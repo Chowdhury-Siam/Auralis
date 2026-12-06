@@ -33,17 +33,12 @@ class RoomInvite {
           link.hasFragment) {
         throw const FormatException('Paste an Auralis room invitation.');
       }
-      final backend = WorkerDeploymentService.backendUri(
-        link.replace(path: '').toString(),
-      );
+      final backend = _backend(link.replace(path: '').toString());
       return _validate(backend, parts[1]);
     }
     final parts = text.split('@');
     if (parts.length == 2) {
-      return _validate(
-        WorkerDeploymentService.backendUri('https://${parts.last.trim()}'),
-        parts.first,
-      );
+      return _validate(_backend('https://${parts.last.trim()}'), parts.first);
     }
     if (defaultBackend == null) {
       throw const FormatException(
@@ -51,6 +46,14 @@ class RoomInvite {
       );
     }
     return _validate(defaultBackend, text);
+  }
+
+  static Uri _backend(String value) {
+    try {
+      return WorkerDeploymentService.backendUri(value);
+    } on WorkerDeploymentException {
+      throw const FormatException('Paste a valid HTTPS room invitation.');
+    }
   }
 
   static RoomInvite _validate(Uri backend, String value) {
@@ -64,14 +67,65 @@ class RoomInvite {
 
 typedef RoomJson = Map<String, dynamic>;
 
+typedef RoomBotIdentity = ({int id, String username});
+typedef RoomBotRequest = ({String memberId, String proof, String track});
+
+class TelegramRoomSource {
+  const TelegramRoomSource({
+    required this.chat,
+    required this.message,
+    this.username,
+    this.invite,
+    this.bot,
+    this.cacheAllowed = false,
+    this.owner,
+  });
+
+  factory TelegramRoomSource.fromJson(RoomJson json) {
+    final bot = json['bot'] as RoomJson?;
+    return TelegramRoomSource(
+      chat: json['chat'] as int,
+      message: json['message'] as int,
+      username: json['username'] as String?,
+      invite: json['invite'] as String?,
+      bot: bot == null
+          ? null
+          : (id: bot['id'] as int, username: bot['username'] as String),
+      cacheAllowed: json['cacheAllowed'] == true,
+      owner: json['owner'] as String?,
+    );
+  }
+
+  final int chat, message;
+  final String? username, invite;
+  final RoomBotIdentity? bot;
+  final bool cacheAllowed;
+  final String? owner;
+  String get trackId => '$chat:$message';
+
+  RoomJson toJson() => {
+    'chat': chat,
+    'message': message,
+    'cacheAllowed': cacheAllowed,
+    'username': ?username,
+    'invite': ?invite,
+    if (bot case final identity?)
+      'bot': {'id': identity.id, 'username': identity.username},
+  };
+}
+
 class RoomSong {
   RoomSong.fromJson(RoomJson json)
     : id = json['id'] as String,
       title = json['title'] as String,
       artist = json['artist'] as String,
-      duration = Duration(milliseconds: json['duration'] as int);
+      duration = Duration(milliseconds: json['duration'] as int),
+      telegram = json['telegram'] == null
+          ? null
+          : TelegramRoomSource.fromJson(json['telegram'] as RoomJson);
   final String id, title, artist;
   final Duration duration;
+  final TelegramRoomSource? telegram;
 }
 
 class RoomMember {
@@ -79,7 +133,6 @@ class RoomMember {
     : id = json['id'] as String,
       name = json['name'] as String,
       host = json['host'] == true,
-      guest = json['guest'] == true,
       connected = json['connected'] == true,
       permissions = RoomPermission.values
           .where(
@@ -88,7 +141,7 @@ class RoomMember {
           )
           .toSet();
   final String id, name;
-  final bool host, guest, connected;
+  final bool host, connected;
   final Set<RoomPermission> permissions;
 }
 
@@ -106,11 +159,21 @@ class RoomSnapshot {
           .cast<RoomJson>()
           .map(RoomMember.fromJson)
           .toList(),
+      botRequests = [
+        for (final request
+            in (json['botRequests'] as List? ?? []).cast<RoomJson>())
+          (
+            memberId: request['memberId'] as String,
+            proof: request['proof'] as String,
+            track: request['track'] as String,
+          ),
+      ],
       playback = _playback(json['playback'] as RoomJson);
   final int revision, serverTime, expiresAt;
   final String inviteSecret;
   final List<RoomSong> songs;
   final List<RoomMember> members;
+  final List<RoomBotRequest> botRequests;
   final ({String? id, bool playing, int position, int updatedAt}) playback;
 
   static ({String? id, bool playing, int position, int updatedAt}) _playback(
@@ -153,11 +216,13 @@ class RoomException implements Exception {
     'ROOM_FULL' => 'This room is full.',
     'ROOM_PERMISSION_REQUIRED' ||
     'HOST_REQUIRED' => 'The host hasn’t given you permission for this action.',
-    'ROOM_QUEUE_LIMIT' => 'The room queue or audio storage is full.',
+    'ROOM_QUEUE_LIMIT' => 'The room queue is full.',
+    'BOT_IN_USE' => 'Someone else in this room is using that bot.',
     'PLAYBACK_CHANGED' => 'The song changed. Try again with the current song.',
-    'UNSUPPORTED_AUDIO' => 'This audio format cannot be shared.',
     'RATE_LIMITED' => 'Too many attempts. Try again in a few minutes.',
     'UNAUTHORIZED' => 'Your Auralis account session expired. Sign in again.',
+    'TELEGRAM_REQUIRED' =>
+      'Connect Telegram and use the latest Auralis app to join rooms.',
     'WORKER_NOT_CONFIGURED' || 'ROOMS_UNAVAILABLE' || 'NOT_FOUND' =>
       'This Worker needs the Listen Together update or is unavailable.',
     'INVALID_NAME' => 'Enter a display name of up to 40 characters.',
