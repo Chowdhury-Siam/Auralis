@@ -13,6 +13,7 @@ import 'package:zxing2/qrcode.dart' as zxing;
 
 import '../account_sync_page.dart';
 import '../app_popups.dart';
+import '../qr_code_painter.dart';
 import '../data_files.dart';
 import '../models.dart';
 import '../preference_widgets.dart';
@@ -257,7 +258,7 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: CustomPaint(
-                    painter: _QrPainter(qr),
+                    painter: QrCodePainter(qr),
                     size: const Size.square(192),
                   ),
                 ),
@@ -294,7 +295,7 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
       final path = await widget.files.savePngPath('Auralis-room.png');
       if (path == null) return;
       final recorder = ui.PictureRecorder();
-      _QrPainter(qr).paint(Canvas(recorder), const Size.square(640));
+      QrCodePainter(qr).paint(Canvas(recorder), const Size.square(640));
       final picture = recorder.endRecording();
       try {
         final image = await picture.toImage(640, 640);
@@ -1091,40 +1092,4 @@ String _decodeQr(({int width, int height, Int32List pixels}) image) {
   return zxing.QRCodeReader()
       .decode(zxing.BinaryBitmap(zxing.HybridBinarizer(source)))
       .text;
-}
-
-class _QrPainter extends CustomPainter {
-  const _QrPainter(this.image);
-  final QrImage image;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
-    final module = (size.shortestSide / (image.moduleCount + 8))
-        .floorToDouble();
-    final start = ((size.shortestSide - image.moduleCount * module) / 2)
-        .floorToDouble();
-    final paint = Paint()
-      ..color = Colors.black
-      ..isAntiAlias = false;
-    for (var row = 0; row < image.moduleCount; row++) {
-      for (var col = 0; col < image.moduleCount; col++) {
-        if (image.isDark(row, col)) {
-          canvas.drawRect(
-            Rect.fromLTWH(
-              start + col * module,
-              start + row * module,
-              module,
-              module,
-            ),
-            paint,
-          );
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _QrPainter oldDelegate) =>
-      oldDelegate.image != image;
 }
