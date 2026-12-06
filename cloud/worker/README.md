@@ -1,6 +1,21 @@
 # Auralis Sync Worker
 
-Auralis 0.1.382 introduces the self-hosted deployment flow and the first server-side sync API. The Worker authenticates accounts and stores versioned operations in a dedicated Turso database. A per-user Cloudflare Durable Object sends WebSocket notifications after committed changes. Media, library preferences, and playback activity stay on each device in this release.
+Auralis 0.1.383 synchronizes through an append-only change feed and a durable local queue. The app runs the same merge at sign-in, on a background interval, and when you select **Sync now**. A stalled connection, incomplete response, or older cloud cursor leaves local data and queued edits available.
+
+### Existing Auralis 0.1.382 deployments
+
+Update the existing Cloudflare Worker to the release's code using the same Worker name and account. The Turso schema and Durable Object migration tag are unchanged. The Wrangler configuration in this folder deploys the new code with `npx wrangler deploy --name YOUR_EXISTING_WORKER --keep-vars` and preserves the existing secret bindings. The health endpoint advertises `mergeProtocol: 1` when the new code is serving.
+
+[Cloudflare Wrangler deploy documentation](https://developers.cloudflare.com/workers/wrangler/commands/workers/)
+
+### What merges
+
+- Preferences merge by setting. Music playlists have stable IDs and sync their members individually. Favorites, channel selections, watched status, and removable history records use explicit deletions.
+- Listening counts recorded after linking are independent per device. Watching Stats use stable counter origins. Replaying an operation or importing the same counter twice cannot count it twice.
+- Pre-sync Listening Stats are aggregates with no original playback event IDs. The app retains the imported contributions and displays the highest existing baseline per track or day, then adds new device contributions. Partially overlapping historical totals cannot be reconstructed exactly from those aggregates.
+- Portable lyrics, metadata and supported positions sync by ID. Chunked content becomes visible only once its complete payload passes the existing digest check. Local file paths, downloads, playback queues, and Telegram login credentials stay on the device.
+- DeepL API keys merge individually. Enter the same separate API key sync passphrase on every device. The app encrypts keys on the device and sends ciphertext through the Worker. Keep the passphrase available for a new device.
+- The first account that completes sign-in links the local library. Signing out keeps its records and offline queue. Signing in again with that account resumes the merge.
 
 ## Set up the first owner
 
@@ -9,7 +24,7 @@ Auralis 0.1.382 introduces the self-hosted deployment flow and the first server-
 3. Keep the deployment page open through the health check. If upload or route setup times out, retry with the same values on that page. The app retains the generated signing secret and owner setup code in memory during the attempt.
 4. On a successful deployment, select **Continue**. Auralis carries the one-time owner setup code into the account form. Set a username and password, then select **Create owner account**. The deployment form can also copy the setup code if you need to complete registration manually after navigating away.
 
-The Worker requires the setup code for first-owner registration. Developer and integration endpoints for login, session refresh, owner-created accounts and favorites are available on the Worker. The app-side SQLite outbox, automatic updates, credential recovery, sign-in and library synchronization are planned separately. This flow provisions a new deployment. The app checks an existing Worker at its HTTPS URL and only resumes an unfinished deployment when the Cloudflare and database markers match the attempt.
+The Worker requires the setup code for first-owner registration. Developer and integration endpoints for login, session refresh, owner-created accounts and favorites are available on the Worker. This flow provisions a new deployment. The app checks an existing Worker at its HTTPS URL and only resumes an unfinished deployment when the Cloudflare and database markers match the attempt.
 
 ## Development
 
@@ -41,4 +56,4 @@ The integration tests use local SQLite via libSQL. They cover readiness, bootstr
 | `GET /v1/sync/status` | Read the current user's cloud cursor |
 | `GET /v1/sync/live` | Subscribe to that user's change notifications over WebSocket |
 
-For `favorites`, an upsert payload has `mediaId` and `favorite: true`. Entity IDs use Telegram chat/message pairs or `media:` followed by a SHA-256 fingerprint. Deletions are explicit and carry a null payload. Old push responses can be retried by repeating the original operation ID and payload. The Worker returns the original sequence and version for a replay.
+A `merge` operation carries one typed record path, edit timestamp and optional value. The Worker verifies that the ID matches the path, applies a version check, and publishes the committed change. The legacy favorite operation remains compatible. For `favorites`, an upsert payload has `mediaId` and `favorite: true`. Entity IDs use Telegram chat/message pairs or `media:` followed by a SHA-256 fingerprint. Deletions are explicit and carry a null payload. Old push responses can be retried by repeating the original operation ID and payload. The Worker returns the original sequence and version for a replay.
