@@ -18,6 +18,7 @@ import 'package:path_provider/path_provider.dart';
 import 'models.dart';
 import 'artist_merges.dart';
 import 'account_sync_page.dart';
+import 'sync/online_sync.dart';
 import 'channel_metadata.dart';
 import 'media_item_sheet.dart';
 import 'offline_media_actions.dart';
@@ -72,6 +73,7 @@ class AuralisApp extends StatefulWidget {
     required this.player,
     required this.telegram,
     this.deepL,
+    this.onlineSync,
     this.translationUsage,
     this.startupWarning,
     this.channelMetadata,
@@ -84,6 +86,7 @@ class AuralisApp extends StatefulWidget {
   final PlayerController player;
   final TelegramService telegram;
   final DeepLApi? deepL;
+  final OnlineSync? onlineSync;
   final TranslationUsage? translationUsage;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
@@ -251,6 +254,7 @@ class _AuralisAppState extends State<AuralisApp> {
             player: widget.player,
             telegram: widget.telegram,
             deepL: widget.deepL,
+            onlineSync: widget.onlineSync,
             translationUsage: widget.translationUsage,
             startupWarning: widget.startupWarning,
             updater: widget.updater,
@@ -271,6 +275,7 @@ class PlayerShell extends StatefulWidget {
     required this.player,
     required this.telegram,
     this.deepL,
+    this.onlineSync,
     this.translationUsage,
     this.startupWarning,
     this.channelMetadata,
@@ -284,6 +289,7 @@ class PlayerShell extends StatefulWidget {
   final PlayerController player;
   final TelegramService telegram;
   final DeepLApi? deepL;
+  final OnlineSync? onlineSync;
   final TranslationUsage? translationUsage;
   final String? startupWarning;
   final ChannelMetadataRepository? channelMetadata;
@@ -4020,7 +4026,7 @@ class _PlayerShellState extends State<PlayerShell>
         title: 'Account & sync',
         subtitle: 'Set up a self-hosted Worker',
         onTap: () => Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => const AccountSyncPage()),
+          MaterialPageRoute(builder: (_) => AccountSyncPage(onlineSync: widget.onlineSync)),
         ),
       ),
     ],
