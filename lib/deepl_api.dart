@@ -114,12 +114,15 @@ class DeepLApi extends ChangeNotifier {
     Iterable<Map<String, dynamic>> entries, {
     required String? selected,
     required String ifUnchanged,
+    Set<String> removed = const {},
   }) async {
     bool applied = false;
     await _write(() async {
       if (jsonEncode(syncConfiguration) != ifUnchanged) return;
       final old = {for (final key in _credentials) key.secret: key};
-      final keys = <_Credential>[];
+      final merged = Map<String, _Credential>.of(old)
+        ..removeWhere((secret, _) => removed.contains(secret));
+      final received = <String>{};
       for (final entry in entries) {
         final secret = entry['secret'],
             label = entry['label'],
@@ -131,20 +134,26 @@ class DeepLApi extends ChangeNotifier {
             label.length > 60 ||
             id is! String ||
             !RegExp(r'^[a-f0-9]{64}$').hasMatch(id) ||
-            keys.any((key) => key.secret == secret) ||
-            keys.length >= maxKeys) {
+            !received.add(secret)) {
           throw const DeepLApiFailure('Invalid encrypted DeepL configuration.');
         }
-        keys.add((
+        merged[secret] = (
           id: old[secret]?.id ?? id,
           label: label,
           secret: secret,
           deviceCharacters: old[secret]?.deviceCharacters ?? 0,
           counts: old[secret]?.counts ?? emptyTranslationCounts,
-        ));
+        );
       }
+      if (merged.length > 1000) {
+        throw const DeepLApiFailure(
+          'The merged API key vault exceeds its capacity.',
+        );
+      }
+      final keys = merged.values.toList();
       final choice =
-          keys.where((key) => key.secret == selected).firstOrNull?.id ??
+          merged[selected]?.id ??
+          keys.where((key) => key.id == _selectedId).firstOrNull?.id ??
           keys.firstOrNull?.id;
       final next = [
         for (final key in keys)
@@ -210,7 +219,7 @@ class DeepLApi extends ChangeNotifier {
 
   (List<_Credential>, String?) _decodeProfile(Map<String, dynamic> data) {
     final entries = data['keys'] as List? ?? const [];
-    if (entries.length > maxKeys) throw const FormatException();
+    if (entries.length > 1000) throw const FormatException();
     final keys = <_Credential>[];
     for (final entry in entries) {
       final id = entry['id'] as String;
