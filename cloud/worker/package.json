@@ -3,7 +3,7 @@
   "version": "0.1.383",
   "description": "Self-hosted Auralis synchronization Worker",
   "scripts": {
-    "test": "node scripts/run-tests.mjs",
+    "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "bundle:app": "node scripts/build-app-deploy-bundle.mjs"
   },
