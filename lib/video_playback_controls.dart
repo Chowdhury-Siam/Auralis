@@ -744,7 +744,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                         Text(
                           value,
                           style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(color: fg, fontWeight: FontWeight.w700),
+                              ?.copyWith(
+                                color: fg,
+                                fontWeight: FontWeight.w700,
+                              ),
                         ),
                       ],
                     ),
@@ -755,40 +758,18 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     );
   }
 
-  Widget _chrome(Key key, Widget child, {required EdgeInsetsGeometry padding}) =>
-      Stack(
-        key: key,
-        children: [
-          if (!session._data.transparentControls)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xE61B1920),
-                    border: Border.all(color: Colors.white12),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-              ),
-            ),
-          Padding(padding: padding, child: child),
-        ],
-      );
-
-  Widget _pill(
+  Widget _chrome(
+    Key key,
     Widget child, {
-    EdgeInsets padding = const EdgeInsets.symmetric(
-      horizontal: 14,
-      vertical: 9,
-    ),
-  }) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: colors.surfaceContainerHigh.withValues(alpha: .74),
-      border: Border.all(color: colors.onSurface.withValues(alpha: .13)),
-      borderRadius: BorderRadius.circular(26),
-    ),
-    child: Padding(padding: padding, child: child),
-  );
+    required EdgeInsetsGeometry padding,
+  }) => session._data.transparentControls
+      ? Padding(key: key, padding: padding, child: child)
+      : AuralisOverlayCard(
+          key: key,
+          padding: padding,
+          video: true,
+          child: child,
+        );
 
   Widget _titleButton() {
     final theme = Theme.of(context).textTheme;
@@ -899,10 +880,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                   child: _titleButton(),
                 ),
               ),
-              if (wide) ...[
-                ...end,
-                more,
-              ],
+              if (wide) ...[...end, more],
             ],
           ),
           if (!wide)
@@ -951,55 +929,53 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     final canGoNext =
         session._index + 1 < session._queue.length ||
         (session._shuffle && session._queue.length > 1);
-    return Material(
-      key: const ValueKey('video-transport'),
-      color: transparent ? Colors.transparent : const Color(0xD91B1920),
-      shape: StadiumBorder(
-        side: transparent
-            ? BorderSide.none
-            : const BorderSide(color: Colors.white24),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 8,
-          vertical: _transportPadding,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 4,
-          children: [
-            stepButton(
-              'Previous video',
-              Icons.skip_previous_rounded,
-              -1,
-              session._index > 0,
-            ),
-            IconButton.filled(
-              tooltip: _playing ? 'Pause video' : 'Play video',
-              onPressed: session._loading || session._error != null
-                  ? null
-                  : () => unawaited(_perform(session._togglePlayback)),
-              style: IconButton.styleFrom(
-                backgroundColor: colors.primary,
-                disabledBackgroundColor: colors.primary,
-                foregroundColor: colors.onPrimary,
-                fixedSize: const Size.square(_playButtonSize),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.standard,
-              ),
-              icon: _buffering
-                  ? const SizedBox.shrink()
-                  : Icon(
-                      _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      size: 32,
-                    ),
-            ),
-            stepButton('Next video', Icons.skip_next_rounded, 1, canGoNext),
-          ],
-        ),
-      ),
+    const key = ValueKey('video-transport');
+    const padding = EdgeInsets.symmetric(
+      horizontal: 8,
+      vertical: _transportPadding,
     );
+    final controls = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 4,
+      children: [
+        stepButton(
+          'Previous video',
+          Icons.skip_previous_rounded,
+          -1,
+          session._index > 0,
+        ),
+        IconButton.filled(
+          tooltip: _playing ? 'Pause video' : 'Play video',
+          onPressed: session._loading || session._error != null
+              ? null
+              : () => unawaited(_perform(session._togglePlayback)),
+          style: IconButton.styleFrom(
+            backgroundColor: colors.primary,
+            disabledBackgroundColor: colors.primary,
+            foregroundColor: colors.onPrimary,
+            fixedSize: const Size.square(_playButtonSize),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+          ),
+          icon: _buffering
+              ? const SizedBox.shrink()
+              : Icon(
+                  _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  size: 32,
+                ),
+        ),
+        stepButton('Next video', Icons.skip_next_rounded, 1, canGoNext),
+      ],
+    );
+    return transparent
+        ? Padding(key: key, padding: padding, child: controls)
+        : AuralisOverlayCard(
+            key: key,
+            padding: padding,
+            radius: 48,
+            video: true,
+            child: controls,
+          );
   }
 
   List<Widget> _zone(VideoControlZone zone, bool wide) => [
@@ -1222,7 +1198,9 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                           unawaited(
                             _perform(
                               () => session._seek(
-                                Duration(milliseconds: (value * length).round()),
+                                Duration(
+                                  milliseconds: (value * length).round(),
+                                ),
                               ),
                             ),
                           );
@@ -1286,12 +1264,16 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     return Center(
       child: Transform.translate(
         offset: Offset(0, -math.min(76.0, viewport.height / 4)),
-        child: _pill(
-          Row(
+        child: AuralisOverlayCard(
+          video: true,
+          padding: const EdgeInsetsDirectional.fromSTEB(8, 7, 14, 7),
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(_feedbackIcon, size: 20, color: colors.primary),
-              const SizedBox(width: 8),
+              if (_feedbackIcon case final icon?) ...[
+                AuralisDialogIcon(icon, size: 30),
+                const SizedBox(width: 8),
+              ],
               Flexible(
                 child: Text(
                   text,
@@ -1316,7 +1298,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     // prompt clear. Fit the meter into that band on short landscape screens.
     final height = viewport.height / 2 - top - _transportHeight / 2 - 6;
     if (height < 28) return const SizedBox.shrink();
-    final duration = MediaQuery.disableAnimationsOf(context)
+    final duration = AuralisMotion.disabledOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 140);
     return Align(
@@ -1378,73 +1360,64 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
       label: kind.label,
       value: value,
       excludeSemantics: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surfaceContainerHigh.withValues(alpha: .86),
-          border: Border.all(color: colors.onSurface.withValues(alpha: .13)),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                kind == _VideoLevel.volume && level.value == 0
-                    ? Icons.volume_off_rounded
-                    : kind.icon,
-                size: 18,
-                color: accent,
-              ),
-              const SizedBox(height: 7),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: RotatedBox(
-                  quarterTurns: -1,
-                  child: SizedBox(
-                    width: 44,
-                    child: LinearProgressIndicator(
-                      value: level.value / level.max,
-                      minHeight: 5,
-                      borderRadius: BorderRadius.circular(3),
-                      color: accent,
-                      backgroundColor: accent.withValues(alpha: .20),
-                      stopIndicatorRadius: 0,
-                      trackGap: 0,
-                    ),
+      child: AuralisOverlayCard(
+        video: true,
+        radius: 16,
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              kind == _VideoLevel.volume && level.value == 0
+                  ? Icons.volume_off_rounded
+                  : kind.icon,
+              size: 18,
+              color: accent,
+            ),
+            const SizedBox(height: 7),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: RotatedBox(
+                quarterTurns: -1,
+                child: SizedBox(
+                  width: 44,
+                  child: LinearProgressIndicator(
+                    value: level.value / level.max,
+                    minHeight: 5,
+                    borderRadius: BorderRadius.circular(3),
+                    color: accent,
+                    backgroundColor: accent.withValues(alpha: .20),
+                    stopIndicatorRadius: 0,
+                    trackGap: 0,
                   ),
                 ),
               ),
-              const SizedBox(height: 6),
-              SizedBox(
-                width: 32,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    value,
-                    style: TextStyle(
-                      color: colors.onSurface,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [ui.FontFeature.tabularFigures()],
-                    ),
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: 32,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value,
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _overlay(
-    bool wide,
-    double horizontalInset, {
-    required bool short,
-  }) {
+  Widget _overlay(bool wide, double horizontalInset, {required bool short}) {
     final shown = _visible && !session._locked && session._error == null;
-    final duration = MediaQuery.disableAnimationsOf(context)
+    final duration = AuralisMotion.disabledOf(context)
         ? Duration.zero
         : session._data.animation == VideoControlAnimation.fade
         ? const Duration(milliseconds: 110)
@@ -1499,10 +1472,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Color(0x99000000),
-                            Colors.transparent,
-                            Colors.transparent,
-                            Color(0xB8000000),
+                            Color(0xB015121B),
+                            Color(0x0015121B),
+                            Color(0x0015121B),
+                            Color(0xCA15121B),
                           ],
                           stops: [0, .24, .68, 1],
                         ),
