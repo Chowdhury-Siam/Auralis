@@ -135,6 +135,7 @@ class AppSettings {
     videoPlayback = _videoPlayback;
   }
   final File file;
+  // Retain the previous state for existing local storage scopes and upgrades.
   Map<String, dynamic> syncState = {};
   final portableMedia = <String, Map<String, dynamic>>{};
   final localMediaLinks = <String, String>{};
@@ -166,8 +167,6 @@ class AppSettings {
   }
 
   MusicVisualizerSettings musicVisualizer = MusicVisualizerSettings();
-  void Function(Map<String, dynamic>)? captureSync;
-  void Function()? onSaved;
   bool reducedMotion = false;
   bool automaticUpdates = true;
   double volume = 70;
@@ -402,17 +401,9 @@ class AppSettings {
         File('${file.parent.path}/auralis-before-restore.json'),
         recovery,
       );
-      final oldSync = jsonDecode(jsonEncode(syncState)) as Map<String, dynamic>;
-      try {
-        captureSync?.call(snapshot);
-        await atomicWrite(file, utf8.encode(jsonEncode(_diskJson(snapshot))));
-        _writtenDigest = null;
-        applyJson(snapshot);
-      } catch (_) {
-        syncState = oldSync;
-        rethrow;
-      }
-      onSaved?.call();
+      await atomicWrite(file, utf8.encode(jsonEncode(_diskJson(snapshot))));
+      _writtenDigest = null;
+      applyJson(snapshot);
     });
     _saving = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return next;
@@ -420,7 +411,6 @@ class AppSettings {
 
   Future<void> save() {
     final snapshot = toJson();
-    captureSync?.call(snapshot);
     final payload = _diskJson(snapshot);
     // Sending an isolate message copies the snapshot before returning to the
     // caller. Large histories encode and hash away from Flutter's UI isolate.
@@ -451,7 +441,6 @@ class AppSettings {
         await atomicWrite(file, data);
         _writtenDigest = digest;
       }
-      onSaved?.call();
     });
     _saving = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return next;
