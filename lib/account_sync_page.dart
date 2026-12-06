@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'app_popups.dart';
 import 'preference_widgets.dart';
 import 'settings_view.dart';
 import 'sync/worker_deployment.dart';
 import 'sync/online_sync.dart';
+import 'sync/worker_updates.dart';
 
 class AccountSyncPage extends StatefulWidget {
   const AccountSyncPage({super.key, this.onlineSync});
@@ -33,6 +35,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
   void initState() {
     super.initState();
     widget.onlineSync?.addListener(_refreshSync);
+    widget.onlineSync?.workerUpdates?.addListener(_refreshSync);
     _url.text = widget.onlineSync?.url?.toString() ?? '';
   }
 
@@ -43,6 +46,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
   @override
   void dispose() {
     widget.onlineSync?.removeListener(_refreshSync);
+    widget.onlineSync?.workerUpdates?.removeListener(_refreshSync);
     for (final input in [_url, _username, _password, _bootstrap, _passphrase]) {
       input.dispose();
     }
@@ -95,7 +99,12 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
 
   Future<void> _openDeployment() async {
     final result = await Navigator.of(context).push<(Uri, String)>(
-      MaterialPageRoute(builder: (_) => _DeployDatabasePage(service: _service)),
+      MaterialPageRoute(
+        builder: (_) => _DeployDatabasePage(
+          service: _service,
+          updates: widget.onlineSync?.workerUpdates,
+        ),
+      ),
     );
     if (!mounted || result == null) return;
     _ownerCreated = false;
@@ -153,6 +162,22 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
         });
       }
     }
+  }
+
+  Future<void> _updateWorker(OnlineSync sync, WorkerUpdates updates) async {
+    final url = sync.url;
+    if (url == null) return;
+    if (updates.backend == url) {
+      await updates.update();
+      return;
+    }
+    final result =
+        await showAuralisDialog<({WorkerUpdateTarget target, bool remember})>(
+          context: context,
+          builder: (_) => _LinkWorkerDialog(backend: url),
+        );
+    if (!mounted || result == null) return;
+    await updates.update(target: result.target, remember: result.remember);
   }
 
   @override
@@ -326,14 +351,152 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
             ),
           ],
         ],
+        if (widget.onlineSync?.workerUpdates case final updates?
+            when widget.onlineSync?.canManageWorker == true ||
+                updates.backend != null ||
+                updates.busy)
+          PreferenceCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Worker updates'),
+                if (updates.backend != null)
+                  const Text('Automatic updates are enabled on this device.'),
+                _ProgressStatus(
+                  message: updates.message,
+                  busy: updates.busy,
+                  error: updates.failed,
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    if (widget.onlineSync case final sync?
+                        when sync.canManageWorker)
+                      FilledButton.tonal(
+                        onPressed: updates.busy
+                            ? null
+                            : () => _updateWorker(sync, updates),
+                        child: const Text('Update Worker'),
+                      ),
+                    if (updates.backend != null)
+                      TextButton(
+                        onPressed: updates.busy
+                            ? null
+                            : () async {
+                                try {
+                                  await updates.forget();
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    showAuralisNotice(
+                                      context,
+                                      'Could not remove saved update credentials.',
+                                    );
+                                  }
+                                }
+                              },
+                        child: const Text('Disable auto-updates'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
       ],
     ),
   );
 }
 
+class _LinkWorkerDialog extends StatefulWidget {
+  const _LinkWorkerDialog({required this.backend});
+  final Uri backend;
+  @override
+  State<_LinkWorkerDialog> createState() => _LinkWorkerDialogState();
+}
+
+class _LinkWorkerDialogState extends State<_LinkWorkerDialog> {
+  final _account = TextEditingController();
+  final _token = TextEditingController();
+  late final _name = TextEditingController(
+    text: widget.backend.host.endsWith('.workers.dev')
+        ? widget.backend.host.split('.').first
+        : '',
+  );
+  bool _remember = true;
+  String? _error;
+
+  @override
+  void dispose() {
+    _account.dispose();
+    _token.dispose();
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    try {
+      final target = WorkerUpdateTarget(
+        backend: widget.backend,
+        accountId: _account.text,
+        name: _name.text,
+        token: _token.text,
+      );
+      Navigator.pop(context, (target: target, remember: _remember));
+    } on WorkerDeploymentException catch (error) {
+      setState(() => _error = error.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AuralisDialog(
+    title: const Text('Update this Worker'),
+    content: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        SelectableText(widget.backend.origin),
+        TextField(
+          controller: _name,
+          decoration: const InputDecoration(labelText: 'Worker name'),
+        ),
+        TextField(
+          controller: _account,
+          decoration: const InputDecoration(labelText: 'Cloudflare account ID'),
+        ),
+        _SecretField(
+          label: 'Cloudflare Workers API token',
+          controller: _token,
+          enabled: true,
+        ),
+        CheckboxListTile(
+          value: _remember,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Automatically update from this device'),
+          subtitle: const Text(
+            'Save the token in this device’s encrypted vault.',
+          ),
+          onChanged: (value) => setState(() => _remember = value ?? false),
+        ),
+        if (_error case final String error)
+          Text(
+            error,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('Update Worker')),
+    ],
+  );
+}
+
 class _DeployDatabasePage extends StatefulWidget {
-  const _DeployDatabasePage({required this.service});
+  const _DeployDatabasePage({required this.service, this.updates});
   final WorkerDeploymentService service;
+  final WorkerUpdates? updates;
 
   @override
   State<_DeployDatabasePage> createState() => _DeployDatabasePageState();
@@ -347,7 +510,7 @@ class _DeployDatabasePageState extends State<_DeployDatabasePage> {
   final _turso = TextEditingController();
   final _jwt = WorkerDeploymentConfig.generateSecret();
   final _bootstrap = WorkerDeploymentConfig.generateSecret();
-  var _busy = false, _error = false;
+  var _busy = false, _error = false, _remember = true;
   String? _status;
   Uri? _url;
 
@@ -383,12 +546,20 @@ class _DeployDatabasePageState extends State<_DeployDatabasePage> {
           if (mounted) setState(() => _status = '${stage.label}…');
         },
       );
+      var saved = true;
+      if (_remember && widget.updates != null) {
+        try {
+          await widget.updates!.save(config.updateTarget(url));
+        } catch (_) {
+          saved = false;
+        }
+      }
       if (!mounted) return;
       _cloudflare.clear();
       _turso.clear();
       setState(() {
         _url = url;
-        _status = 'Worker is ready.';
+        _status = saved ? 'Worker is ready.' : 'Worker is ready. Automatic update credentials could not be saved.';
       });
     } on WorkerDeploymentException catch (error) {
       if (mounted) {
@@ -450,6 +621,21 @@ class _DeployDatabasePageState extends State<_DeployDatabasePage> {
                         controller: _turso,
                         enabled: !_busy,
                       ),
+                      if (widget.updates != null)
+                        CheckboxListTile(
+                          value: _remember,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Automatically update from this device',
+                          ),
+                          subtitle: const Text(
+                            'Save the Cloudflare token in this device’s encrypted vault.',
+                          ),
+                          onChanged: _busy
+                              ? null
+                              : (value) =>
+                                    setState(() => _remember = value ?? false),
+                        ),
                       Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: FilledButton(
