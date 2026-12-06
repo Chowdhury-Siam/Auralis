@@ -62,6 +62,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Check and bundle the Sync Worker
+        working-directory: cloud/worker
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Worker dependency installation failed.' }
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { throw 'Worker type checking failed.' }
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Worker tests failed.' }
+          npm run bundle:app
       - name: Check release notes and workflow policy
         run: |
           python tool/release-notes.py
