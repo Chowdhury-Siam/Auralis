@@ -46,7 +46,6 @@ class TelegramService extends ChangeNotifier {
     File(p.join(directory.path, 'video-resume.cache')),
     namespace: () => _secrets['databaseKey']?.toString() ?? '',
   );
-  bool Function(String id, bool video)? remoteOfflineRecord;
   late final offline = OfflineMedia(
     Directory(p.join(directory.path, 'offline')),
   )..addListener(notifyListeners);
@@ -121,7 +120,6 @@ class TelegramService extends ChangeNotifier {
   String state = 'disconnected';
   String? error;
   String? authenticationPhoneNumber;
-  String? authenticationLink;
   bool busy = false;
   bool credentialRecoveryRequired = false;
   final Map<int, MusicChat> _channels = {};
@@ -1514,10 +1512,6 @@ class TelegramService extends ChangeNotifier {
       default:
         _resumeSavedSession = false;
     }
-    authenticationLink =
-        state == 'authorizationStateWaitOtherDeviceConfirmation'
-        ? auth['link'] as String?
-        : null;
     if (state == 'authorizationStateWaitCode') {
       final info = auth['code_info'];
       if (info is Map && info['phone_number'] is String) {
@@ -1975,80 +1969,6 @@ class TelegramService extends ChangeNotifier {
     );
   }
 
-  /// Only account identity and application API details are shared, never the
-  /// TDLib database/auth key: each device must obtain its own Telegram session.
-  Future<Map<String, dynamic>> cloudIdentity() async {
-    if (!ready || busy) {
-      throw const FormatException('Wait for Telegram to connect.');
-    }
-    final me = await transport.request({'@type': 'getMe'});
-    final id = me['id'];
-    if (id is! int ||
-        id <= 0 ||
-        _secrets['apiId'] is! int ||
-        _secrets['apiHash'] is! String) {
-      throw const FormatException(
-        'Could not read the connected Telegram account.',
-      );
-    }
-    final name = [
-      me['first_name'],
-      me['last_name'],
-    ].whereType<String>().where((v) => v.isNotEmpty).join(' ');
-    return {
-      'userId': id,
-      'name': name.isEmpty
-          ? 'Telegram account'
-          : name.substring(0, name.length > 160 ? 160 : name.length),
-      'apiId': _secrets['apiId'],
-      'apiHash': _secrets['apiHash'],
-    };
-  }
-
-  Future<void> requestCloudLogin() async {
-    if (busy || state != 'authorizationStateWaitPhoneNumber') {
-      throw const FormatException('Wait for Telegram sign-in to become ready.');
-    }
-    await transport.request({
-      '@type': 'requestQrCodeAuthentication',
-      'other_user_ids': <int>[],
-    });
-  }
-
-  Future<void> cancelCloudLogin() async {
-    if (busy || state != 'authorizationStateWaitOtherDeviceConfirmation') {
-      throw const FormatException(
-        'Telegram is not waiting for device approval.',
-      );
-    }
-    // TDLib explicitly supports logOut before authorization; it destroys only
-    // this unapproved device's temporary keys, not another device's session.
-    await transport.request({'@type': 'logOut'});
-    await shutdown();
-    await start();
-  }
-
-  Future<void> confirmCloudLogin(String link, int userId) async {
-    if (!RegExp(r'^tg://login\?token=[A-Za-z0-9_-]{20,256}$').hasMatch(link)) {
-      throw const FormatException('Invalid Telegram device request.');
-    }
-    final current = await cloudIdentity();
-    if (current['userId'] != userId) {
-      throw const FormatException(
-        'This device is signed in to a different Telegram account.',
-      );
-    }
-    final session = await transport.request({
-      '@type': 'confirmQrCodeAuthentication',
-      'link': link,
-    });
-    if (session['@type'] != 'session') {
-      throw const FormatException(
-        'Telegram did not confirm the new device. Retry there.',
-      );
-    }
-  }
-
   Future<TelegramAccount> backupAccount() async {
     if (!ready || busy) {
       throw const FormatException(
@@ -2251,7 +2171,6 @@ class TelegramService extends ChangeNotifier {
     _resumeSavedSession = false;
     _authorizationRevision++;
     state = 'disconnected';
-    authenticationLink = null;
     authenticationPhoneNumber = null;
     _clearChatFolders();
     _clearChannelMediaCounts();
