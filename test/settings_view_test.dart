@@ -339,6 +339,17 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Listening stats'), findsOneWidget);
         expect(find.text('Backup & Restore'), findsOneWidget);
+        final account = find.text('Account & sync');
+        await tester.ensureVisible(account);
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        expect(find.text('Under construction'), findsOneWidget);
+        expect(find.text('Online sync is upcoming.'), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text('Sign in'), findsNothing);
+        expect(find.text('Deploy Database'), findsNothing);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Back to Settings'));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
