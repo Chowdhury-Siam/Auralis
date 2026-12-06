@@ -28,6 +28,11 @@ enum SettingsSection {
     Icons.storage_rounded,
     'Activity and backups',
   ),
+  listenTogether(
+    'Listen Together',
+    Icons.groups_rounded,
+    'Telegram bot and music delivery',
+  ),
   cache(
     'Cache management',
     Icons.storage_rounded,
