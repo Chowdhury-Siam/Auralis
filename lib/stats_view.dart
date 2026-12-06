@@ -188,6 +188,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
         waitForExit: true,
         builder: (context) => StatefulBuilder(
           builder: (context, update) => AuralisDialog(
+            icon: Icons.lock_outline_rounded,
             title: Text(
               creating ? 'Protect your Telegram backup' : 'Unlock backup',
             ),
@@ -360,6 +361,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     final confirmed = await showAuralisDialog<bool>(
       context: context,
       builder: (context) => AuralisDialog(
+        icon: Icons.settings_backup_restore_rounded,
         title: const Text('Restore this backup?'),
         content: Text(
           'Created ${backup.createdAt.toLocal()}\n\n'
