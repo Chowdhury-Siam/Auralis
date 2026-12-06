@@ -17,6 +17,7 @@ class OfflineMedia extends ChangeNotifier {
   OfflineMedia(this.directory);
 
   final Directory directory;
+  void Function(String id, bool video, bool saved)? onSelection;
   final _entries = <(bool, String), Track>{};
   final _saving =
       <(bool, String), ({Future<void> job, ValueNotifier<double?> progress})>{};
@@ -107,6 +108,7 @@ class OfflineMedia extends ChangeNotifier {
     Track track, {
     required bool video,
     required OfflineDownload download,
+    bool recordSelection = true,
   }) {
     final key = (video, track.id);
     if (_saving[key] case final pending?) return pending.job;
@@ -117,7 +119,9 @@ class OfflineMedia extends ChangeNotifier {
           video,
           _removing[key],
           (copy) => download(copy, (value) => progress.value = value),
-        ).whenComplete(() {
+        ).then((_) {
+          if (recordSelection) onSelection?.call(track.id, video, true);
+        }).whenComplete(() {
           _saving.remove(key);
           progress.dispose();
           _changed();
@@ -189,6 +193,7 @@ class OfflineMedia extends ChangeNotifier {
       await _delete(stage);
     }
     _entries.remove((video, id));
+    onSelection?.call(id, video, false);
     _changed();
   }
 
