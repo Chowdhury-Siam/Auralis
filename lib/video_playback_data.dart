@@ -545,7 +545,9 @@ class VideoPlaybackData {
     final sameKind = history.values.where(
       (entry) => (entry.source.telegram != null) == (source.telegram != null),
     );
-    if (sameKind.length > _limit) history.remove(sameKind.first.source.id);
+    if (source.telegram == null && sameKind.length > _limit) {
+      history.remove(sameKind.first.source.id);
+    }
   }
 
   int _watchingTotal(String field, {String? source}) => _watching.values
@@ -721,10 +723,9 @@ class VideoPlaybackData {
     _watched
       ..clear()
       ..addAll(
-        (value['watched'] as List)
-            .whereType<String>()
-            .where(TelegramVideoActivity.isMessage)
-            .take(TelegramVideoActivity.watchedLimit),
+        (value['watched'] as List).whereType<String>().where(
+          TelegramVideoActivity.isMessage,
+        ),
       );
     final entries =
         (value['recent'] as Map).entries
@@ -733,7 +734,6 @@ class VideoPlaybackData {
                   TelegramVideoActivity.isMessage(entry.key) &&
                   TelegramVideoActivity.isRecent(entry.value),
             )
-            .take(TelegramVideoActivity.recentLimit)
             .toList()
           ..sort(
             (a, b) => ((a.value as Map)['openedAt'] as int).compareTo(
@@ -775,7 +775,58 @@ class VideoPlaybackData {
     }
   }
 
+  void beginWatchingSync() => _watchingOrigins.clear();
+
+  void mergeSyncCounter(String id, Map<String, dynamic> value) {
+    _watching[id] = Map.of(value);
+  }
+
+  void applySyncWatched(String id, bool watched) {
+    if (watched) {
+      _watched.add(id);
+    } else {
+      _watched.remove(id);
+    }
+  }
+
+  void applySyncRecent(String message, Map<String, dynamic>? raw) {
+    final id = 'telegram:$message';
+    if (raw == null) {
+      history.remove(id);
+      positions.remove(id);
+      return;
+    }
+    final old = history[id]?.source;
+    final source =
+        old != null &&
+            String.fromCharCodes(old.title.runes.take(256)) == raw['title'] &&
+            String.fromCharCodes(old.telegram!.source.runes.take(128)) ==
+                raw['channel']
+        ? old
+        : VideoSource.telegram(
+            Track(
+              id: message,
+              title: raw['title'] as String,
+              artist: '',
+              source: raw['channel'] as String,
+            ),
+          );
+    history[id] = VideoHistoryEntry(
+      source,
+      DateTime.fromMillisecondsSinceEpoch(raw['openedAt'] as int, isUtc: true),
+    );
+    final position = raw['position'] as int;
+    if (position == 0) {
+      positions.remove(id);
+    } else {
+      positions[id] = Duration(milliseconds: position);
+    }
+  }
+
+  void Function(String)? onRemoveSyncHistory;
+
   void removeHistory(String id) {
+    onRemoveSyncHistory?.call(id);
     history.remove(id);
     positions.remove(id);
     if (localMediaLinks[id] case final String fingerprint) {
@@ -787,6 +838,12 @@ class VideoPlaybackData {
   }
 
   void clearHistory() {
+    final remove = onRemoveSyncHistory;
+    if (remove != null) {
+      for (final id in history.keys) {
+        remove(id);
+      }
+    }
     portableMedia['localVideo']?.updateAll(
       (key, value) => key.endsWith(':position') ? 0 : value,
     );
@@ -939,7 +996,11 @@ class VideoPlaybackData {
             'plays': raw[1],
           };
           if (VideoWatchingStats.isCounter(counter)) {
-            data._addWatching(source, raw[0] as int, raw[1] as int);
+            final id = sha256
+                .convert(utf8.encode(jsonEncode(['legacy-watch', source, raw])))
+                .toString()
+                .substring(0, 32);
+            data._watching[id] = counter;
           }
         }
       }
@@ -969,10 +1030,7 @@ class VideoPlaybackData {
     );
     if (json['watched'] case final List watched) {
       data._watched.addAll(
-        watched
-            .whereType<String>()
-            .where(TelegramVideoActivity.isMessage)
-            .take(TelegramVideoActivity.watchedLimit),
+        watched.whereType<String>().where(TelegramVideoActivity.isMessage),
       );
     }
     if (json['watchedFiles'] case final List watched) {
