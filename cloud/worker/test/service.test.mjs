@@ -65,6 +65,7 @@ async function fixture(t, {initialize = true} = {}) {
       get: (id) => ({
         async fetch(url, options) {
           notifications.push({id, url, ...JSON.parse(options.body)});
+          if (url.endsWith('/room/join')) return Response.json({ok: true}, {status: 201});
           return new Response(null, {status: 204});
         },
       }),
@@ -100,6 +101,27 @@ test('health reports schema readiness and schema can be applied twice', async (t
   assert.equal(ready.status, 200);
   assert.equal(ready.schemaReady, true);
   assert.equal(ready.service, 'auralis-sync');
+});
+
+test('room invites require an authenticated account before forwarding a join', async t => {
+  const {call, register, notifications} = await fixture(t);
+  const code = 'ABCDEFGHJKLMNPQRSTUVW23456';
+  const path = `/v1/rooms/${code}/join`;
+  const input = {name: 'Listener', telegramReady: true};
+  assert.equal((await call('POST', path, {input})).status, 401);
+  assert.equal((await call('POST', path, {input, token: 'invalid'})).status, 401);
+  assert.equal(notifications.length, 0);
+
+  const {accessToken: token} = await register();
+  assert.equal((await call('POST', path, {input: {name: 'Listener'}, token})).code, 'TELEGRAM_REQUIRED');
+  assert.equal((await call('POST', path, {input, token})).status, 201);
+  assert.equal((await call('POST', '/v1/rooms/invalid/upload', {input, token})).status, 404);
+  assert.deepEqual(notifications, [{
+    id: 'listen:ABCDEFGHJK',
+    url: 'https://auralis.internal/room/join',
+    name: 'Listener',
+    inviteSecret: code.slice(10),
+  }]);
 });
 
 test('first owner registration requires setup code and closes after one account', async (t) => {
