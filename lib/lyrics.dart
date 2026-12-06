@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'sync/content.dart';
+import 'library_content.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -492,15 +492,6 @@ class LyricsRepository extends ChangeNotifier {
       }
     }
     return value;
-  }
-
-  Future<void> applySharedLyrics(Track? track) async {
-    if (_closed || track == null) return;
-    if (_portableVersions[_key(track)] == _sharedVersion(track)) {
-      return;
-    }
-    await loadCached(track);
-    if (!_closed) notifyListeners();
   }
 
   Future<bool> hasLyricsOnDisk(Track track) async =>
