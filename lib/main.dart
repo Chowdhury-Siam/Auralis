@@ -25,10 +25,12 @@ import 'deepl_api.dart';
 import 'translation_usage.dart';
 import 'frame_profile.dart';
 import 'player.dart';
+import 'playlist_photos.dart';
 import 'storage.dart';
 import 'sync/online_sync.dart';
 import 'sync/worker_updates.dart';
 import 'rooms/listen_together.dart';
+import 'rooms/room_bot.dart';
 import 'android_storage.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
@@ -104,9 +106,11 @@ Future<void> main() async {
             ),
           )
         : null;
-    telegram.isStreaming = player.proxy.isStreaming;
-    telegram.isPreloading = player.proxy.isPreloading;
-    telegram.hasActiveStream = () => player.proxy.hasActiveSource;
+    final roomBot = RoomBotSettings(
+      Platform.isAndroid
+          ? AndroidSecretVault.roomBot(File(p.join(root.path, 'room-bot.aesgcm')))
+          : SecretVault(File(p.join(root.path, 'room-bot.dpapi'))),
+    );
     final channelMetadata = ChannelMetadataRepository(
       Directory(p.join(root.path, 'channel-metadata')),
       portable: PortableContent(settings),
@@ -124,6 +128,8 @@ Future<void> main() async {
           ? AndroidSecretVault(File(p.join(root.path, 'online-sync.aesgcm')))
           : SecretVault(File(p.join(root.path, 'online-sync.dpapi'))),
       deepL: deepL,
+      telegram: telegram,
+      playlistPhotoStore: PlaylistPhotoStore.shared,
       workerUpdates: workerUpdates,
       onApplied: () {
         player.refreshSettings();
@@ -137,8 +143,15 @@ Future<void> main() async {
       sync: onlineSync,
       player: player,
       telegram: telegram,
+      botSettings: roomBot,
       audio: () => MpvBackend(session: session),
     );
+    telegram.isStreaming = (id) =>
+        player.proxy.isStreaming(id) || rooms.isStreamingTelegram(id);
+    telegram.isPreloading = (id) =>
+        player.proxy.isPreloading(id) || rooms.isPreloadingTelegram(id);
+    telegram.hasActiveStream = () =>
+        player.proxy.hasActiveSource || rooms.hasTelegramStream;
     final handler = Platform.isAndroid
         ? await AudioService.init(
             builder: () => AndroidAudioHandler(
@@ -175,6 +188,7 @@ Future<void> main() async {
         await player.flushListeningStats();
         await handler?.close();
         await rooms.shutdown();
+        roomBot.dispose();
         onlineSync.dispose();
         workerUpdates.dispose();
         deepL.dispose();
