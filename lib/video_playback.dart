@@ -14,8 +14,8 @@ import 'package:media_kit/media_kit.dart' as mpv;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_motion.dart';
 import 'app_popups.dart';
-import 'app_theme.dart';
 import 'discovery_widgets.dart';
 import 'models.dart';
 import 'player.dart';
@@ -1639,18 +1639,14 @@ class _VideoPlaybackState extends State<VideoPlayback>
   }
 
   Widget _miniPlayer(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: _changes,
       builder: (context, _) => StreamBuilder<bool>(
         stream: _player?.stream.playing,
         builder: (context, _) {
           final playing = _player?.state.playing == true;
-          return Material(
+          return AuralisOverlayCard(
             key: const ValueKey('video-mini-player'),
-            color: colors.surfaceContainerHigh,
-            shape: auralisSurfaceShape(colors, radius: 20),
-            clipBehavior: Clip.antiAlias,
             child: Row(
               children: [
                 Expanded(
