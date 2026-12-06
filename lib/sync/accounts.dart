@@ -393,9 +393,20 @@ extension AccountSync on SyncController {
     await _recoverOwnerDeployment();
   }
 
-  Future<void> _recoverOwnerDeployment() async {
-    if (_account?.admin != true) return;
+  Future<void> _recoverOwnerDeployment({bool onlyIfMissing = false}) async {
+    if (_account?.admin != true || deploymentVault == null) return;
     try {
+      if (onlyIfMissing) {
+        final local = await deploymentProfile(url);
+        if (local['url'] == url && local.containsKey('cloudflareToken')) {
+          try {
+            SyncDeploymentConfig.fromJson(local).validate();
+            return;
+          } on FormatException {
+            // Recover incomplete saved values from the owner vault.
+          }
+        }
+      }
       await recoverDeploymentCredentials();
     } catch (_) {
       deploymentError = 'Sign-in succeeded. Retry deployment credential recovery in Deploy Database.';
@@ -798,6 +809,7 @@ extension AccountSync on SyncController {
     final endpoint = _url;
     if (_closed ||
         busy ||
+        bundledWorkerVerified ||
         deploymentVault == null ||
         endpoint == null ||
         _account?.admin == false) {
@@ -807,9 +819,8 @@ extension AccountSync on SyncController {
     workerUpdateProgress = 'Checking for Worker updates…';
     workerUpdateError = null;
     _changed();
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-    final deployment = SyncDeployment(client: client, version: workerVersion);
-    String? updatedEndpoint;
+    final deployment = SyncDeployment(version: workerVersion);
+    var retrySync = false;
     try {
       final profile = await deploymentProfile(endpoint);
       if (profile['locked'] == true ||
@@ -817,20 +828,7 @@ extension AccountSync on SyncController {
           profile['url'] != endpoint) {
         return;
       }
-      final h = await accountRequest(
-        '/health',
-        endpoint: endpoint,
-        token: '',
-        method: 'GET',
-        client: client,
-      );
-      if (h['service'] != 'auralis-sync' ||
-          !deployment.updateAvailable(h['version'])) {
-        return;
-      }
       final config = SyncDeploymentConfig.fromJson(profile);
-      status = 'Updating your sync Worker…';
-      _changed();
       final deployed = await deployment.deploy(
         config,
         (progress) {
@@ -839,24 +837,26 @@ extension AccountSync on SyncController {
         },
         updateEndpoint: endpoint,
       );
-      await saveDeploymentProfile({
-        ...profile,
-        'url': deployed,
-        'version': workerVersion,
-      });
-      status = 'Sync Worker updated.';
-      updatedEndpoint = deployed;
+      if (_closed || endpoint != url) return;
+      if (profile['version'] != workerVersion) {
+        await saveDeploymentProfile({
+          ...profile,
+          'url': deployed,
+          'version': workerVersion,
+        });
+        status = 'Sync Worker updated.';
+        retrySync = true;
+      }
+      _verifiedWorkerEndpoint = deployed;
+      retrySync = retrySync || error != null;
     } catch (failure) {
       workerUpdateError = failure is FormatException
           ? failure.message
-          : 'Could not check or update the Worker. You can validate the connection here or retry the update in Deploy Database.';
-      if (status == 'Updating your sync Worker…') {
-        status = 'Worker update could not finish.';
-      }
+          : 'Could not finish the Worker update. Retry in Deploy Database.';
     } finally {
       deployment.close();
       endWorkerOperation();
     }
-    if (updatedEndpoint == url) await uploadLocalChanges();
+    if (retrySync && endpoint == url && !_closed) await uploadLocalChanges();
   }
 }
