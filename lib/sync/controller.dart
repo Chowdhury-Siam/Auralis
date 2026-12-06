@@ -131,6 +131,7 @@ class SyncController extends ChangeNotifier {
   HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 10);
   String? _url, _key;
+  final _workerRoutes = <String, String>{};
   SyncAccount? _account;
   final _profiles = <Map<String, dynamic>>[];
   String _serviceUrl = '';
@@ -168,6 +169,8 @@ class SyncController extends ChangeNotifier {
   String? error;
   bool get connected => _url != null;
   String get url => _url ?? '';
+  String get syncEndpoint => _routeFor(url);
+  String _routeFor(String endpoint) => _workerRoutes[endpoint] ?? endpoint;
   SyncDocument get document => SyncDocument(settings.syncState);
   DateTime? get lastSync {
     final stamp = settings.syncState['lastSync'];
@@ -334,7 +337,7 @@ class SyncController extends ChangeNotifier {
     Map<String, dynamic> data,
   ) async {
     final request = await _client
-        .postUrl(Uri.parse('$endpoint/v1/sync'))
+        .postUrl(Uri.parse('${_routeFor(endpoint)}/v1/sync'))
         .timeout(const Duration(seconds: 15));
     request.followRedirects = false;
     request.headers.set('Authorization', 'Bearer $key');
@@ -678,7 +681,7 @@ class SyncController extends ChangeNotifier {
     _connectingLive = generation;
     var abandoned = false;
     final pending = WebSocket.connect(
-      '${_url!.replaceFirst('https:', 'wss:')}/v1/live',
+      '${syncEndpoint.replaceFirst('https:', 'wss:')}/v1/live',
       headers: {'Authorization': 'Bearer $_key', ..._deviceHeaders},
       customClient: _client,
     );
