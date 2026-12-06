@@ -31,10 +31,10 @@ Future<SongNameEdits?> showTelegramSongUpdate(
         TextInputAction action,
         ValueChanged<String> onChanged,
       ) => TextFormField(
+        contextMenuBuilder: auralisTextContextMenu,
         decoration: InputDecoration(labelText: label, hintText: current),
         textInputAction: action,
         textCapitalization: TextCapitalization.words,
-        contextMenuBuilder: auralisTextContextMenu,
         maxLength: 64,
         onChanged: (value) => onChanged(value.trim()),
         validator: (value) => (value?.trim().runes.length ?? 0) > 64
@@ -46,6 +46,7 @@ Future<SongNameEdits?> showTelegramSongUpdate(
       );
 
       return AuralisDialog(
+        icon: Icons.edit_note_rounded,
         title: const Text('Update Telegram song?'),
         description: Text(
           'Replace the audio in “${track.source}” with a copy containing these lyrics. '
