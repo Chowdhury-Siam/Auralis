@@ -10,8 +10,9 @@ import 'sync/online_sync.dart';
 import 'sync/worker_updates.dart';
 
 class AccountSyncPage extends StatefulWidget {
-  const AccountSyncPage({super.key, this.onlineSync});
+  const AccountSyncPage({super.key, this.onlineSync, this.initialWorker});
   final OnlineSync? onlineSync;
+  final Uri? initialWorker;
 
   @override
   State<AccountSyncPage> createState() => _AccountSyncPageState();
@@ -36,7 +37,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
     super.initState();
     widget.onlineSync?.addListener(_refreshSync);
     widget.onlineSync?.workerUpdates?.addListener(_refreshSync);
-    _url.text = widget.onlineSync?.url?.toString() ?? '';
+    _url.text = (widget.initialWorker ?? widget.onlineSync?.url)?.toString() ?? '';
   }
 
   void _refreshSync() {
@@ -180,6 +181,19 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
     await updates.update(target: result.target, remember: result.remember);
   }
 
+  Future<void> _shareTelegram(OnlineSync sync) async {
+    try {
+      await sync.shareTelegramProfile();
+    } catch (_) {
+      if (mounted) {
+        showAuralisNotice(
+          context,
+          'Could not sync Telegram setup. Check your Telegram connection.',
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => SettingsScaffold(
     title: 'Account & sync',
@@ -187,7 +201,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
     body: ListView(
       children: [
         if (widget.onlineSync case final OnlineSync sync
-            when sync.username != null)
+            when sync.username != null) ...[
           PreferenceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -211,11 +225,61 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                 ),
               ],
             ),
-          )
-        else ...[
+          ),
+          if (sync.telegram != null) ...[
+            PreferenceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  const Text('Telegram account'),
+                  Text(
+                    sync.telegramProfileAvailable
+                        ? 'Encrypted sign-in details are available on this account.'
+                        : 'Connect Telegram to sync its encrypted sign-in details.',
+                  ),
+                  const Text('Telegram verifies each device during sign-in.'),
+                  if (sync.telegramProfileStatus case final status?)
+                    Text(status),
+                  if (sync.telegramConnected && sync.telegramProfileAvailable)
+                    TextButton(
+                      onPressed: sync.busy ? null : () => _shareTelegram(sync),
+                      child: const Text(
+                        'Sync the Telegram account on this device',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            PreferenceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  const Text('Offline downloads'),
+                  Text(
+                    sync.pendingDownloads == 0
+                        ? 'Offline selections are up to date.'
+                        : '${sync.pendingDownloads} synced items can be downloaded on this device.',
+                  ),
+                  if (sync.downloadStatus case final status?) Text(status),
+                  if (sync.restoringDownloads) const LinearProgressIndicator(),
+                  if (sync.pendingDownloads > 0)
+                    FilledButton.tonal(
+                      onPressed:
+                          sync.telegramConnected && !sync.restoringDownloads
+                          ? sync.restoreDownloads
+                          : null,
+                      child: const Text('Restore synced downloads'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ] else ...[
           const PreferenceSection(
             title: 'Online sync setup',
-            description: 'Merge changes with your other devices through your own Worker.',
+            description: 'Merge settings, Telegram setup, and library changes through your own Worker.',
           ),
           PreferenceCard(
             child: Padding(
@@ -225,6 +289,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                 spacing: 12,
                 children: [
                   TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
                     controller: _url,
                     enabled: !_busy,
                     keyboardType: TextInputType.url,
@@ -262,7 +327,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
           if (_ready && widget.onlineSync != null && !_registering) ...[
             const PreferenceSection(
               title: 'Sign in to sync',
-              description: 'Use the same API key sync passphrase on each device. The passphrase stays on your devices.',
+              description: 'Use the same sync encryption passphrase on each device to unlock Telegram setup details and API keys.',
             ),
             PreferenceCard(
               child: Column(
@@ -270,6 +335,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                 spacing: 12,
                 children: [
                   TextField(
+                    contextMenuBuilder: auralisTextContextMenu,
                     controller: _username,
                     enabled: !_busy,
                     autocorrect: false,
@@ -281,7 +347,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                     enabled: !_busy,
                   ),
                   _SecretField(
-                    label: 'API key sync passphrase',
+                    label: 'Sync encryption passphrase',
                     controller: _passphrase,
                     enabled: !_busy,
                   ),
@@ -323,6 +389,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                   spacing: 12,
                   children: [
                     TextField(
+                      contextMenuBuilder: auralisTextContextMenu,
                       controller: _username,
                       enabled: !_busy,
                       autocorrect: false,
@@ -448,17 +515,20 @@ class _LinkWorkerDialogState extends State<_LinkWorkerDialog> {
 
   @override
   Widget build(BuildContext context) => AuralisDialog(
+    icon: Icons.cloud_sync_rounded,
     title: const Text('Update this Worker'),
     content: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
       children: [
-        SelectableText(widget.backend.origin),
+        SelectableText(widget.backend.origin, contextMenuBuilder: auralisTextContextMenu),
         TextField(
+          contextMenuBuilder: auralisTextContextMenu,
           controller: _name,
           decoration: const InputDecoration(labelText: 'Worker name'),
         ),
         TextField(
+          contextMenuBuilder: auralisTextContextMenu,
           controller: _account,
           decoration: const InputDecoration(labelText: 'Cloudflare account ID'),
         ),
@@ -655,7 +725,7 @@ class _DeployDatabasePageState extends State<_DeployDatabasePage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 12,
                     children: [
-                      SelectableText(url.toString()),
+                      SelectableText(url.toString(), contextMenuBuilder: auralisTextContextMenu),
                       const Text('Continue to create the first owner account.'),
                       Wrap(
                         spacing: 8,
@@ -696,6 +766,7 @@ class _DeployDatabasePageState extends State<_DeployDatabasePage> {
     TextEditingController controller, {
     String? hint,
   }) => TextField(
+    contextMenuBuilder: auralisTextContextMenu,
     controller: controller,
     enabled: !_busy,
     autocorrect: false,
@@ -722,6 +793,7 @@ class _SecretFieldState extends State<_SecretField> {
 
   @override
   Widget build(BuildContext context) => TextField(
+    contextMenuBuilder: auralisTextContextMenu,
     controller: widget.controller,
     enabled: widget.enabled,
     obscureText: !_visible,
