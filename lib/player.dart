@@ -10,6 +10,7 @@ import 'package:media_kit/media_kit.dart' hide Track;
 
 import 'models.dart';
 import 'storage.dart';
+import 'sync/sync_coverage.dart';
 import 'data_backup.dart';
 import 'telegram/stream_proxy.dart';
 
@@ -904,9 +905,20 @@ class PlayerController extends ChangeNotifier {
 
   void _saveQueue() {
     final existing = settings.portableMedia['musicSession']?['queue'] as Map?;
+    final active = current;
+    String? savedCurrent;
+    if (active != null && _telegramTrack(active)) {
+      final saved = existing?['current'];
+      savedCurrent = identical(active, _retainedPlayingTrack)
+          ? (saved is String ? saved : null)
+          : active.id;
+    }
     final tracks = queue
-        .where(_telegramTrack)
-        .take(70)
+        .where(
+          (track) =>
+              _telegramTrack(track) && !identical(track, _retainedPlayingTrack),
+        )
+        .take(SyncCoverage.maxQueue)
         .map(
           (track) => [
             track.id,
@@ -918,24 +930,31 @@ class PlayerController extends ChangeNotifier {
     if (tracks.isEmpty && existing == null) return;
     final value = {
       'tracks': tracks,
-      'current': current?.id,
+      'current': savedCurrent,
       'shuffle': shuffleEnabled,
     };
     settings.portableMedia.putIfAbsent('musicSession', () => {})['queue'] =
         value;
   }
 
-  void _restoreQueue() {
-    if (loading ||
-        audio.playing ||
-        current != null ||
-        _listeningTrack != null) {
+  int _appliedQueueRevision = 0;
+  Track? _retainedPlayingTrack;
+
+  void _restoreQueue({bool openingFinished = false}) {
+    if ((loading && !openingFinished) || _clearing != null || restoringData) {
       return;
     }
+    final currentTrack = current;
+    final synced = _appliedQueueRevision != settings.syncedQueueRevision;
+    if (!synced &&
+        (audio.playing || currentTrack != null || _listeningTrack != null)) {
+      return;
+    }
+    _appliedQueueRevision = settings.syncedQueueRevision;
     final value = settings.portableMedia['musicSession']?['queue'];
     if (value is! Map || value['tracks'] is! List) return;
     final tracks = <Track>[
-      for (final row in (value['tracks'] as List).take(70))
+      for (final row in (value['tracks'] as List).take(SyncCoverage.maxQueue))
         if (row is List &&
             row.length == 3 &&
             _telegramTrackPattern.hasMatch('${row[0]}') &&
@@ -948,10 +967,40 @@ class PlayerController extends ChangeNotifier {
             source: row[2] as String,
           ),
     ];
+    var currentIndex = -1;
+    _retainedPlayingTrack = null;
+    if (currentTrack != null) {
+      final metadata = {for (final track in queue) track.id: track};
+      for (var i = 0; i < tracks.length; i++) {
+        final track = tracks[i];
+        tracks[i] = metadata[track.id] ?? track;
+      }
+      currentIndex = tracks.indexWhere((track) => track.id == currentTrack.id);
+      if (currentIndex >= 0) {
+        tracks[currentIndex] = currentTrack;
+      }
+    }
+    if (synced) {
+      for (final (position, track) in queue.indexed) {
+        if (_telegramTrack(track)) continue;
+        final target = position.clamp(0, tracks.length);
+        tracks.insert(target, track);
+        if (identical(track, currentTrack)) {
+          currentIndex = target;
+        } else if (currentIndex >= target) {
+          currentIndex++;
+        }
+      }
+    }
+    if (currentTrack != null && currentIndex == -1) {
+      currentIndex = index.clamp(0, tracks.length);
+      tracks.insert(currentIndex, currentTrack);
+      _retainedPlayingTrack = currentTrack;
+    }
     queue
       ..clear()
       ..addAll(tracks);
-    index = -1;
+    index = currentIndex;
     shuffleEnabled = value['shuffle'] == true;
   }
 
@@ -1177,6 +1226,7 @@ class PlayerController extends ChangeNotifier {
     _videoInterrupted = false;
     _resumeAfterInterruption = _focusInterrupted;
     if (from != null) {
+      _retainedPlayingTrack = null;
       queue
         ..clear()
         ..addAll(from.where((item) => item.localUri == null));
@@ -1225,6 +1275,9 @@ class PlayerController extends ChangeNotifier {
         if (index >= 0 && index < queue.length && queue[index].id == track.id) {
           queue[index] = resolved;
         }
+        if (identical(track, _retainedPlayingTrack)) {
+          _retainedPlayingTrack = resolved;
+        }
         track = resolved;
       }
       final Uri uri;
@@ -1264,6 +1317,9 @@ class PlayerController extends ChangeNotifier {
       await saving;
       if (generation != _generation || _closed) return;
       opened = true;
+      if (_appliedQueueRevision != settings.syncedQueueRevision) {
+        _restoreQueue(openingFinished: true);
+      }
       _saveQueue();
       settings.recentIds = [
         track.id,
@@ -1500,6 +1556,7 @@ class PlayerController extends ChangeNotifier {
       await proxy.stop();
     }
     queue.clear();
+    _retainedPlayingTrack = null;
     shuffleEnabled = false;
     _shuffleOrder = [];
     index = -1;
