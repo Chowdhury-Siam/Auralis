@@ -6,6 +6,7 @@ import 'storage.dart';
 class AndroidSecretVault extends SecretVault {
   AndroidSecretVault(super.file) : _suffix = '';
   AndroidSecretVault.deepL(super.file) : _suffix = 'DeepL';
+  AndroidSecretVault.roomBot(super.file) : _suffix = 'RoomBot';
   final String _suffix;
   static const _channel = MethodChannel('app.auralis/platform');
   @override
