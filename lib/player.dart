@@ -1037,6 +1037,7 @@ class PlayerController extends ChangeNotifier {
       for (final entry in settings.playlists.entries)
         (entry.key == previous ? name : entry.key): entry.value,
     };
+    settings.renameSyncPlaylist?.call(previous, name);
     settings.playlistPhotos.rename(
       'music',
       settings.musicPhotoScope,
