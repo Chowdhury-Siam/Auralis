@@ -181,6 +181,7 @@ class _TranslationDirectionDialogState
           ),
         const SizedBox(height: 6),
         TextField(
+          contextMenuBuilder: auralisTextContextMenu,
           key: const ValueKey('translation-language-search'),
           controller: _search,
           textInputAction: TextInputAction.search,
