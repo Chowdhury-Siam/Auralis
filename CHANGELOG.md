@@ -1,5 +1,20 @@
 # Auralis changes
 
+## 0.1.386
+
+- Sync individual syllables and words to playback with progressive highlighting and accurate seeks.
+- Find detailed timing online or import TTML, QRC, and enhanced LRC. Preserve timing when saving lyrics or reopening cached songs.
+
+## 0.1.385
+
+- Host or join Listen Together rooms with synchronized playback, shared queues and guest invitations.
+- Share authorized Telegram music temporarily with room members and manage individual playback permissions.
+- Upgrade an existing Auralis Worker from Account & sync and enable automatic updates on the deployment device.
+
+## 0.1.384
+
+- Accept regional Turso database URLs during Worker deployment.
+
 ## 0.1.383
 
 - Merge library data automatically, at sign-in, and when you select Sync now.
