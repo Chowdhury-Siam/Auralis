@@ -4,7 +4,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, compute, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr/qr.dart';
@@ -17,6 +18,7 @@ import '../models.dart';
 import '../preference_widgets.dart';
 import '../settings_view.dart';
 import 'listen_together.dart';
+import 'room_delivery.dart';
 import 'room_protocol.dart';
 
 class ListenTogetherPage extends StatefulWidget {
@@ -26,11 +28,13 @@ class ListenTogetherPage extends StatefulWidget {
     required this.tracks,
     required this.files,
     this.initialSong,
+    this.onConnectTelegram,
   });
   final ListenTogether rooms;
   final Iterable<Track> Function() tracks;
   final DataFiles files;
   final Track? initialSong;
+  final VoidCallback? onConnectTelegram;
 
   @override
   State<ListenTogetherPage> createState() => _ListenTogetherPageState();
@@ -39,7 +43,9 @@ class ListenTogetherPage extends StatefulWidget {
 class _ListenTogetherPageState extends State<ListenTogetherPage> {
   final _invite = TextEditingController();
   final _name = TextEditingController();
-  bool _creating = false, _joinAsGuest = false, _readingQr = false;
+  static const _platform = MethodChannel('app.auralis/platform');
+  bool _creating = false, _readingQr = false;
+  bool _temporaryChannels = false, _botDelivery = false;
   String? _error;
   ListenTogether get rooms => widget.rooms;
 
@@ -69,18 +75,21 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
     setState(() => _error = null);
     try {
       if (_creating) {
-        await rooms.create(_name.text);
+        await rooms.create(_name.text, consent: _consent);
       } else {
-        final invite = RoomInvite.parse(
-          _invite.text,
-          defaultBackend: rooms.sync.url,
+        await rooms.join(
+          _parseInvite(_invite.text),
+          _name.text,
+          consent: _consent,
         );
-        await rooms.join(invite, _name.text, guest: _joinAsGuest);
       }
     } catch (error) {
       if (mounted) setState(() => _error = ListenTogether.describe(error));
     }
   }
+
+  RoomDeliveryConsent get _consent =>
+      (channels: _temporaryChannels, bot: _botDelivery);
 
   void _clearError(String _) {
     if (_error != null) setState(() => _error = null);
@@ -88,92 +97,136 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
 
   Future<void> _paste() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    if (mounted && text != null) _invite.text = text.trim();
+    if (mounted && text != null) _setInvite(text.trim());
   }
 
-  Future<void> _readQr() async {
+  RoomInvite _parseInvite(String value) =>
+      RoomInvite.parse(value, defaultBackend: rooms.sync.url);
+
+  Uri? get _invitedWorker {
+    try {
+      return _parseInvite(_invite.text).backend;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  void _setInvite(String value) {
+    _invite.text = value;
+    setState(() => _error = null);
+  }
+
+  Future<void> _scanQr() => _importQr(
+    () => _platform.invokeMethod<String>('scanRoomQr'),
+    failure: 'Couldn’t scan a room QR code. Try opening a QR image.',
+  );
+
+  Future<void> _importQr(
+    Future<String?> Function() read, {
+    required String failure,
+  }) async {
+    FocusScope.of(context).unfocus();
     setState(() {
       _readingQr = true;
       _error = null;
     });
     try {
-      final picked = await openFile(
-        acceptedTypeGroups: const [
-          XTypeGroup(
-            label: 'QR code image',
-            extensions: ['png', 'jpg', 'jpeg', 'webp'],
-            mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-          ),
-        ],
-      );
-      if (picked == null) return;
-      if (await picked.length() > 12 * 1024 * 1024) {
-        throw const FormatException('Choose a QR image under 12 MiB.');
-      }
-      final buffer = await ui.ImmutableBuffer.fromUint8List(
-        await picked.readAsBytes(),
-      );
+      final value = await read();
+      if (!mounted || value == null) return;
       try {
-        final descriptor = await ui.ImageDescriptor.encoded(buffer);
-        try {
-          final factor = math.min(
-            1.0,
-            1000 / math.max(descriptor.width, descriptor.height),
-          );
-          final codec = await descriptor.instantiateCodec(
-            targetWidth: math.max(1, (descriptor.width * factor).round()),
-            targetHeight: math.max(1, (descriptor.height * factor).round()),
-          );
-          try {
-            final frame = await codec.getNextFrame();
-            final image = frame.image;
-            try {
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.rawRgba,
-              );
-              if (bytes == null) {
-                throw const FormatException('Could not read this QR image.');
-              }
-              final value = await compute(_decodeQr, (
-                width: image.width,
-                height: image.height,
-                pixels: bytes.buffer.asInt32List(
-                  bytes.offsetInBytes,
-                  bytes.lengthInBytes ~/ 4,
-                ),
-              ));
-              final parsed = RoomInvite.parse(value);
-              if (mounted) _invite.text = parsed.link.toString();
-            } finally {
-              image.dispose();
-            }
-          } finally {
-            codec.dispose();
-          }
-        } finally {
-          descriptor.dispose();
-        }
-      } finally {
-        buffer.dispose();
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => _error = 'Couldn’t find an Auralis room QR code in that image.',
+        _setInvite(_parseInvite(value).link.toString());
+      } on FormatException {
+        throw const FormatException(
+          'This QR code is not an Auralis room invitation.',
         );
       }
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _error = error.message ?? failure);
+    } catch (_) {
+      if (mounted) setState(() => _error = failure);
     } finally {
       if (mounted) setState(() => _readingQr = false);
     }
   }
 
-  Future<void> _account() async {
+  Future<void> _readQr() => _importQr(
+    _readQrImage,
+    failure: 'Couldn’t find an Auralis room QR code in that image.',
+  );
+
+  Future<String?> _readQrImage() async {
+    final picked = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'QR code image',
+          extensions: ['png', 'jpg', 'jpeg', 'webp'],
+          mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+        ),
+      ],
+    );
+    if (picked == null) return null;
+    if (await picked.length() > 12 * 1024 * 1024) {
+      throw const FormatException('Choose a QR image under 12 MiB.');
+    }
+    final buffer = await ui.ImmutableBuffer.fromUint8List(
+      await picked.readAsBytes(),
+    );
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        final factor = math.min(
+          1.0,
+          1000 / math.max(descriptor.width, descriptor.height),
+        );
+        final codec = await descriptor.instantiateCodec(
+          targetWidth: math.max(1, (descriptor.width * factor).round()),
+          targetHeight: math.max(1, (descriptor.height * factor).round()),
+        );
+        try {
+          final frame = await codec.getNextFrame();
+          final image = frame.image;
+          try {
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            );
+            if (bytes == null) {
+              throw const FormatException('Could not read this QR image.');
+            }
+            return await compute(_decodeQr, (
+              width: image.width,
+              height: image.height,
+              pixels: bytes.buffer.asInt32List(
+                bytes.offsetInBytes,
+                bytes.lengthInBytes ~/ 4,
+              ),
+            ));
+          } finally {
+            image.dispose();
+          }
+        } finally {
+          codec.dispose();
+        }
+      } finally {
+        descriptor.dispose();
+      }
+    } finally {
+      buffer.dispose();
+    }
+  }
+
+  Future<void> _account(Uri? worker) async {
+    final previousName = rooms.sync.username;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => AccountSyncPage(onlineSync: rooms.sync),
+        builder: (_) =>
+            AccountSyncPage(onlineSync: rooms.sync, initialWorker: worker),
       ),
     );
-    if (mounted && _name.text.isEmpty) _name.text = rooms.sync.username ?? '';
+    if (mounted && (_name.text.isEmpty || _name.text == previousName)) {
+      _name.text = rooms.sync.username ?? '';
+    }
   }
 
   Future<void> _showInvite() async {
@@ -193,6 +246,7 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
         }
 
         return AuralisDialog(
+          icon: Icons.qr_code_2_rounded,
           title: const Text('Invite friends'),
           content: Column(
             spacing: 12,
@@ -208,9 +262,9 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                   ),
                 ),
               ),
-              SelectableText(invite.shareCode, textAlign: TextAlign.center),
+              SelectableText(invite.shareCode, textAlign: TextAlign.center, contextMenuBuilder: auralisTextContextMenu),
               const Text(
-                'Scan the QR or share the full code. Guests only need a display name.',
+                'Share this QR or the full code with people signed in on this Worker.',
                 textAlign: TextAlign.center,
               ),
             ],
@@ -282,7 +336,7 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
       context,
       title: 'Share this song?',
       message:
-          '“${song.title}” will be temporarily uploaded to the room’s Worker so everyone in the room can play it. Share only audio you have permission to share.',
+          'Auralis will try to play “${song.title}” from Telegram for everyone. If your bot is configured, Auralis may forward the song through it where Telegram permits sharing.',
       confirmLabel: 'Add to room',
     );
     if (approved == true && mounted) await rooms.add(song);
@@ -294,6 +348,7 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, refresh) => AuralisDialog(
+          icon: Icons.manage_accounts_outlined,
           title: Text(member.name),
           content: Column(
             children: [
@@ -344,7 +399,7 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
       final confirmed = await confirmAuralisAction(
         context,
         title: 'End this room?',
-        message: 'Everyone will be disconnected and the room’s shared audio will be removed.',
+        message: 'Everyone will be disconnected and Auralis will clean up temporary Telegram channel access.',
         confirmLabel: 'End room',
         destructive: true,
       );
@@ -374,8 +429,12 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
 
   Widget _lobby(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final signedIn = rooms.sync.url != null;
+    final worker = _creating ? null : _invitedWorker;
+    final accountWorker = rooms.sync.url;
+    final signedIn =
+        accountWorker != null && (worker == null || worker == accountWorker);
     final busy = rooms.busy || _readingQr;
+    final telegramReady = rooms.telegram.ready;
     return ListView(
       children: [
         _RoomCard(
@@ -435,8 +494,9 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
             children: [
               if (!_creating) ...[
                 TextField(
+                  contextMenuBuilder: auralisTextContextMenu,
                   controller: _invite,
-                  onChanged: _clearError,
+                  onChanged: (_) => setState(() => _error = null),
                   enabled: !busy,
                   autocorrect: false,
                   enableSuggestions: false,
@@ -454,16 +514,23 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                       icon: const Icon(Icons.content_paste_rounded),
                       label: const Text('Paste invite'),
                     ),
+                    if (defaultTargetPlatform == TargetPlatform.android)
+                      FilledButton.tonalIcon(
+                        onPressed: busy ? null : _scanQr,
+                        icon: const Icon(Icons.qr_code_scanner_rounded),
+                        label: const Text('Scan QR code'),
+                      ),
                     TextButton.icon(
                       onPressed: busy ? null : _readQr,
-                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      icon: const Icon(Icons.image_outlined),
                       label: const Text('Open QR image'),
                     ),
                   ],
                 ),
               ],
-              if (!_creating || signedIn)
+              if (signedIn && telegramReady)
                 TextField(
+                  contextMenuBuilder: auralisTextContextMenu,
                   controller: _name,
                   onChanged: _clearError,
                   enabled: !busy,
@@ -476,21 +543,40 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                     counterText: '',
                   ),
                 ),
-              if (!_creating && signedIn)
-                CheckboxListTile(
+              if (!signedIn)
+                Text(
+                  worker == null
+                      ? 'Sign in to your Auralis account to host or join a room.'
+                      : 'Sign in to an Auralis account on ${worker.host} to join this room.',
+                ),
+              if (signedIn && !telegramReady)
+                const Text(
+                  'Connect your Telegram account to use Listen Together.',
+                ),
+              if (signedIn && telegramReady) ...[
+                SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('Join as a guest'),
-                  value: _joinAsGuest,
+                  title: const Text('Join music channels temporarily'),
+                  subtitle: const Text(
+                    'Auralis will leave channels it joins for this room.',
+                  ),
+                  value: _temporaryChannels,
                   onChanged: busy
                       ? null
-                      : (value) =>
-                            setState(() => _joinAsGuest = value ?? false),
+                      : (value) => setState(() => _temporaryChannels = value),
                 ),
-              if (_creating && !signedIn)
-                const Text(
-                  'Sign in to your Auralis account to host a room. Anyone with the invite can join as a guest.',
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Allow delivery through Telegram bots'),
+                  subtitle: const Text(
+                    'Auralis can start a room bot with your Telegram account when needed.',
+                  ),
+                  value: _botDelivery,
+                  onChanged: busy
+                      ? null
+                      : (value) => setState(() => _botDelivery = value),
                 ),
+              ],
               if (_error ?? rooms.notice case final String message)
                 Semantics(
                   liveRegion: true,
@@ -502,14 +588,22 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                 child: FilledButton.icon(
                   onPressed: busy
                       ? null
-                      : (_creating && !signedIn ? _account : _submit),
+                      : (!signedIn
+                            ? () => _account(worker)
+                            : (telegramReady
+                                  ? _submit
+                                  : widget.onConnectTelegram)),
                   icon: Icon(
-                    _creating ? Icons.add_rounded : Icons.login_rounded,
+                    _creating && signedIn
+                        ? Icons.add_rounded
+                        : Icons.login_rounded,
                   ),
                   label: Text(
-                    _creating
-                        ? (signedIn ? 'Create room' : 'Sign in')
-                        : 'Join room',
+                    signedIn
+                        ? (_creating ? 'Create room' : 'Join room')
+                        : (accountWorker == null
+                              ? 'Sign in'
+                              : 'Account & sync'),
                   ),
                 ),
               ),
@@ -570,6 +664,8 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
           ),
           if (current != null && current.artist.isNotEmpty)
             Text(current.artist),
+          if (rooms.botNotice case final botNotice?)
+            Semantics(liveRegion: true, child: Text(botNotice)),
           if (current == null)
             Text(
               rooms.allows(RoomPermission.queue)
@@ -661,10 +757,7 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                 spacing: 5,
                 runSpacing: 2,
                 children: [
-                  if (member.host)
-                    const Text('Host')
-                  else if (member.guest)
-                    const Text('Guest'),
+                  if (member.host) const Text('Host'),
                   if (member.id == rooms.self?.id) const Text('You'),
                   Text(member.connected ? 'Connected' : 'Offline'),
                   if (!member.host)
@@ -700,28 +793,16 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                 ? IconButton.filledTonal(
                     tooltip: 'Add song',
                     icon: const Icon(Icons.add_rounded),
-                    onPressed: rooms.connected && !rooms.uploading
+                    onPressed: rooms.connected && !rooms.addingSong
                         ? _pick
                         : null,
                   )
                 : null,
           ),
-          if (rooms.uploading)
-            ValueListenableBuilder<double?>(
-              valueListenable: rooms.uploadProgress,
-              builder: (context, transfer, _) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 6,
-                children: [
-                  Text(
-                    transfer == null
-                        ? 'Preparing Telegram audio…'
-                        : 'Sharing song…',
-                  ),
-                  LinearProgressIndicator(value: transfer),
-                ],
-              ),
-            ),
+          if (rooms.addingSong) ...[
+            const Text('Preparing the Telegram source…'),
+            const LinearProgressIndicator(),
+          ],
           if (songs.isEmpty) const Text('Shared songs will appear here.'),
           for (final song in songs)
             ListTile(
@@ -940,12 +1021,14 @@ class _SongPickerState extends State<_SongPicker> {
         )
         .toList();
     return AuralisDialog(
+      icon: Icons.playlist_add_rounded,
       title: const Text('Add a song'),
       scrollable: false,
       content: Column(
         spacing: 8,
         children: [
           TextField(
+            contextMenuBuilder: auralisTextContextMenu,
             autofocus: true,
             onChanged: (query) =>
                 setState(() => _query = query.trim().toLowerCase()),
