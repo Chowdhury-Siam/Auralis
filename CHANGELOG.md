@@ -1,5 +1,21 @@
 # Auralis changes
 
+## 0.1.389
+
+- Play Listen Together songs through Telegram using existing access, temporary channel joins, or permitted bot forwarding.
+- Configure and test a Telegram bot from Settings. Bot credentials are stored on the device.
+- Keep synchronized playback and participant controls while removing audio transfers through the Worker.
+
+## 0.1.388
+
+- Open Listen Together from the Music Home header and scan room invitations in Auralis on Android.
+- Require an Auralis account on the room’s Worker to join Listen Together.
+
+## 0.1.387
+
+- Merge music queues, hidden channels, video display settings, playlist artwork, and offline selections between devices.
+- Sync encrypted Telegram login details and restore offline selections from Account & sync.
+
 ## 0.1.386
 
 - Sync individual syllables and words to playback with progressive highlighting and accurate seeks.
