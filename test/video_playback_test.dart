@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:auralis/app_popups.dart';
 import 'package:auralis/app_theme.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
@@ -1752,12 +1753,9 @@ void main() {
             final drawer = find.byKey(const ValueKey('video-drawer-launcher'));
             Finder backing(Finder area) => find.descendant(
               of: area,
+              matchRoot: true,
               matching: find.byWidgetPredicate(
-                (widget) =>
-                    widget is DecoratedBox &&
-                    widget.decoration is BoxDecoration &&
-                    (widget.decoration as BoxDecoration).color ==
-                        const Color(0xE61B1920),
+                (widget) => widget is AuralisOverlayCard && widget.video,
               ),
             );
             expect(backing(top), findsNothing);
