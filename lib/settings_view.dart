@@ -25,8 +25,8 @@ enum SettingsSection {
   ),
   data(
     'Data & sync',
-    Icons.cloud_sync_rounded,
-    'Activity, backups and synced accounts',
+    Icons.storage_rounded,
+    'Activity and backups',
   ),
   cache(
     'Cache management',
