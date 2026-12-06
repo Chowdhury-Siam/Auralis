@@ -53,11 +53,9 @@ extension AccountSync on SyncController {
     String method = 'POST',
     HttpClient? client,
   }) async {
+    final target = _routeFor(SyncController.normalize(endpoint ?? url));
     final request = await (client ?? _client)
-        .openUrl(
-          method,
-          Uri.parse('${SyncController.normalize(endpoint ?? url)}$path'),
-        )
+        .openUrl(method, Uri.parse('$target$path'))
         .timeout(const Duration(seconds: 15));
     request.followRedirects = false;
     final credential = token ?? _key;
@@ -136,6 +134,7 @@ extension AccountSync on SyncController {
       'localOwner': _localOwner,
       'telegramOwner': _telegramOwner,
       'profiles': _profiles,
+      if (_workerRoutes.isNotEmpty) 'workerRoutes': _workerRoutes,
       'active': _account?.identity,
       'legacy': _legacy,
     });
@@ -146,6 +145,19 @@ extension AccountSync on SyncController {
 
   Future<bool> _loadAccounts(Map<String, dynamic> saved) async {
     if (saved['format'] != 2) return false;
+    final routes = saved['workerRoutes'];
+    if (routes is Map) {
+      for (final entry in routes.entries) {
+        if (entry.key is String && entry.value is String) {
+          try {
+            _workerRoutes[SyncController.normalize(entry.key as String)] =
+                SyncController.normalize(entry.value as String);
+          } on FormatException {
+            // Keep using the original address for a damaged route entry.
+          }
+        }
+      }
+    }
     _serviceUrl = saved['service'] as String? ?? '';
     _localOwner = saved['localOwner'] as String?;
     _telegramOwner = saved['telegramOwner'] as String?;
@@ -606,6 +618,67 @@ extension AccountSync on SyncController {
   }
 
   Future<void> uploadLocalChanges() => flush(retryCredentials: true);
+
+  Future<void> useCustomWorkerDomain(String address) async {
+    final user = _account;
+    if (user == null || !user.admin || !beginWorkerOperation()) {
+      throw const FormatException(
+        'Sign in as the Worker administrator and wait for current operations to finish.',
+      );
+    }
+    final deployment = SyncDeployment(version: workerVersion);
+    try {
+      final endpoint = address.trim().isEmpty
+          ? user.url
+          : SyncController.normalize(address);
+      if (endpoint == syncEndpoint) return;
+      if (endpoint != user.url) {
+        final profile = await deploymentProfile(user.url);
+        if (profile['url'] != user.url || profile['locked'] == true) {
+          throw const FormatException(
+            'Recover your saved Cloudflare deployment values in Deploy Database first.',
+          );
+        }
+        await deployment.verifyCustomDomain(
+          SyncDeploymentConfig.fromJson(profile),
+          user.url,
+          endpoint,
+        );
+        final response = await accountRequest(
+          '/v1/account',
+          endpoint: endpoint,
+          token: user.token,
+          method: 'GET',
+        );
+        if ((response['user'] as Map?)?['id'] != user.id) {
+          throw const FormatException(
+            'The custom domain did not recognize your current Auralis account.',
+          );
+        }
+      }
+      if (_closed || !identical(_account, user)) return;
+      await settings.save();
+      _stashCurrent();
+      final previous = _workerRoutes.remove(user.url);
+      if (endpoint != user.url) _workerRoutes[user.url] = endpoint;
+      try {
+        await _saveAccounts();
+      } catch (_) {
+        _workerRoutes.remove(user.url);
+        if (previous != null) _workerRoutes[user.url] = previous;
+        rethrow;
+      }
+      _activate(user.url, user.token);
+      workerUpdateError = null;
+    } finally {
+      deployment.close();
+      endWorkerOperation();
+    }
+    unawaited(uploadLocalChanges());
+    unawaited(syncTelegramAccount());
+    unawaited(checkWorkerUpdates());
+  }
+
   Future<void> deleteAccount(String password) async {
     if (!signedIn || busy) return;
     accountBusy = true;
@@ -836,6 +909,7 @@ extension AccountSync on SyncController {
           _changed();
         },
         updateEndpoint: endpoint,
+        serviceEndpoint: syncEndpoint,
       );
       if (_closed || endpoint != url) return;
       if (profile['version'] != workerVersion) {
