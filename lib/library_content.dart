@@ -46,6 +46,29 @@ class PortableContent {
     return digest;
   }
 
+  static bool validRevision(
+    Map<String, dynamic> header,
+    Map<String, dynamic> chunks,
+  ) {
+    final digest = header['digest'];
+    final count = header['parts'];
+    if (digest is! String ||
+        count is! int ||
+        count < 1 ||
+        count > maxBytes * 2 ~/ _partSize) {
+      return false;
+    }
+    final parts = <String>[];
+    for (var index = 0; index < count; index++) {
+      final part = chunks['$digest:$index'];
+      if (part is! String || part.isEmpty || part.length > _partSize) {
+        return false;
+      }
+      parts.add(part);
+    }
+    return _decode(parts, digest) != null;
+  }
+
   Future<Uint8List?> read(String id) async {
     final header = settings.portableMedia['content']?[id];
     if (header is! Map ||
