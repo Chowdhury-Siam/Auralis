@@ -286,8 +286,9 @@ class TelegramStreamProxy {
         bytes = base64Decode(part['data'] as String);
         if (bytes.length != length) return;
       }
-      if (!await cache.storePreloaded(key, offset, bytes, active: current))
+      if (!await cache.storePreloaded(key, offset, bytes, active: current)) {
         return;
+      }
       offset += bytes.length;
       stall.reset();
     }
