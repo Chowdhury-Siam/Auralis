@@ -4,56 +4,75 @@ import 'preference_widgets.dart';
 
 enum SettingsSection {
   general(
-    'General',
-    Icons.widgets_rounded,
-    'Startup mode, repeat and library order',
-  ),
-  appearance(
-    'Appearance',
-    Icons.palette_rounded,
-    'Navigation style and corner radius',
-  ),
-  media(
-    'Lyrics management',
-    Icons.lyrics_rounded,
-    'Lyric sources, translations and API keys',
+    'Music playback',
+    Icons.graphic_eq_rounded,
+    'Crossfade and repeat',
+    'automix audio queue song',
   ),
   video(
-    'Settings & diagnostics',
-    Icons.settings_outlined,
-    'Playback, gestures and player controls',
+    'Video player',
+    Icons.movie_outlined,
+    'Autoplay, gestures and controls',
+    'picture in picture pip preload next episode seek speed subtitles volume brightness '
+        'snapshot gpu renderer refresh rate double tap touch shortcuts sensitivity zones '
+        'swipe zoom space hold hide boost keyboard bindings command mpv decoder diagnostics',
   ),
-  data(
-    'Data & sync',
-    Icons.storage_rounded,
-    'Activity and backups',
+  library(
+    'Library',
+    Icons.sort_rounded,
+    'Music and video sort orders',
+    'alphabetical newest episodes most played sorting',
+  ),
+  media(
+    'Lyrics & translation',
+    Icons.lyrics_rounded,
+    'Sources, languages and DeepL',
+    'lyrics management fallback translator usage google mymemory lrclib api key',
+  ),
+  appearance(
+    'Appearance & startup',
+    Icons.palette_rounded,
+    'Navigation, animations and startup view',
+    'theme interface corners radius reduced motion access accessibility switch music video',
+  ),
+  privacy(
+    'Accounts & sync',
+    Icons.manage_accounts_outlined,
+    'Telegram, cloud sync and sign-in',
+    'privacy security logout worker cloudflare turso password device protection deploy',
   ),
   listenTogether(
     'Listen Together',
     Icons.groups_rounded,
-    'Telegram bot and music delivery',
+    'Telegram bot and track delivery',
+    'rooms music invite bot token',
   ),
-  cache(
-    'Cache management',
+  data(
+    'Storage & backup',
     Icons.storage_rounded,
-    'Review and clear temporary files',
+    'Caches, backups and activity',
+    'data space cache management clear delete export restore stats watch history listening watching',
   ),
-  privacy(
-    'Privacy & security',
-    Icons.lock_rounded,
-    'Telegram sign-in and device security',
-  ),
-  updates(
-    'App updates',
-    Icons.system_update_alt_rounded,
-    'Installed version and update preferences',
-  ),
-  about('About', Icons.info_rounded, 'Release notes, setup and licenses');
+  about(
+    'About & updates',
+    Icons.info_outline_rounded,
+    'App version, releases and licenses',
+    'download install version changelog what’s new setup wizard automatic',
+  );
 
-  const SettingsSection(this.title, this.icon, this.description);
+  const SettingsSection(this.title, this.icon, this.description, this.keywords);
   final String title;
   final IconData icon;
-  final String description;
+  final String description, keywords;
+
+  bool matches(String query) {
+    final searchable = '$title $description $keywords'.toLowerCase();
+    return query
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .every(searchable.contains);
+  }
 }
 
 class SettingsHeader extends StatelessWidget {
@@ -206,52 +225,132 @@ class SettingsDirectory extends StatelessWidget {
   const SettingsDirectory({
     super.key,
     required this.sections,
+    required this.search,
     required this.onSelected,
     required this.bottomPadding,
   });
   final List<SettingsSection> sections;
+  final TextEditingController search;
   final ValueChanged<SettingsSection> onSelected;
   final double bottomPadding;
 
-  @override
-  Widget build(BuildContext context) {
-    Widget tile(SettingsSection section, bool showDescription) =>
-        SettingsActionTile(
-          tileKey: ValueKey('settings-${section.name}'),
-          icon: section.icon,
-          title: section.title,
-          subtitle: showDescription ? section.description : null,
-          onTap: () => onSelected(section),
-        );
+  static const _groups = {
+    'Playback & library': [
+      SettingsSection.general,
+      SettingsSection.video,
+      SettingsSection.library,
+      SettingsSection.media,
+    ],
+    'App & accounts': [
+      SettingsSection.appearance,
+      SettingsSection.privacy,
+      SettingsSection.listenTogether,
+    ],
+    'Storage & support': [SettingsSection.data, SettingsSection.about],
+  };
 
-    return LayoutBuilder(
-      builder: (context, box) {
-        final showDescription =
-            MediaQuery.textScalerOf(context).scale(16) <= 24;
-        final desktop = box.maxWidth >= 720 && showDescription;
-        return ListView(
-          key: const PageStorageKey('settings-directory'),
-          padding: EdgeInsets.only(bottom: bottomPadding),
-          children: [
-            if (desktop)
-              for (var i = 0; i < sections.length; i += 2)
-                Row(
-                  spacing: 8,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: tile(sections[i], showDescription)),
-                    Expanded(
-                      child: i + 1 < sections.length
-                          ? tile(sections[i + 1], showDescription)
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
-                )
-            else
-              for (final section in sections) tile(section, showDescription),
-          ],
-        );
-      },
-    );
-  }
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final colors = Theme.of(context).colorScheme;
+      final descriptions = MediaQuery.textScalerOf(context).scale(16) <= 24;
+      final columns = box.maxWidth >= 720 && descriptions ? 2 : 1;
+      final tileWidth = (box.maxWidth - (columns - 1) * 8) / columns;
+      return ValueListenableBuilder<TextEditingValue>(
+        valueListenable: search,
+        builder: (context, value, searchField) {
+          final groups = {
+            for (final group in _groups.entries)
+              group.key: group.value
+                  .where(
+                    (section) =>
+                        sections.contains(section) &&
+                        section.matches(value.text),
+                  )
+                  .toList(),
+          }..removeWhere((_, matches) => matches.isEmpty);
+          return SingleChildScrollView(
+            key: const PageStorageKey('settings-directory'),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.only(bottom: bottomPadding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                searchField!,
+                for (final group in groups.entries) ...[
+                  PreferenceSection(title: group.key),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final section in group.value)
+                        SizedBox(
+                          width: tileWidth,
+                          child: SettingsActionTile(
+                            tileKey: ValueKey('settings-${section.name}'),
+                            icon: section.icon,
+                            title: section.title,
+                            subtitle: descriptions ? section.description : null,
+                            onTap: () {
+                              FocusScope.of(context).unfocus();
+                              onSelected(section);
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                if (groups.isEmpty)
+                  const PreferenceSection(
+                    title: 'No matching settings',
+                    description: 'Try a term like autoplay, lyrics or backups.',
+                  ),
+              ],
+            ),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 3),
+          child: SearchBar(
+            key: const ValueKey('settings-search'),
+            controller: search,
+            constraints: const BoxConstraints(minHeight: 48),
+            hintText: descriptions ? 'Search settings' : 'Search',
+            onSubmitted: (query) {
+              final matches = sections.where(
+                (section) => section.matches(query),
+              );
+              if (matches.length == 1) {
+                FocusScope.of(context).unfocus();
+                onSelected(matches.first);
+              }
+            },
+            leading: Icon(
+              Icons.search_rounded,
+              color: colors.primary,
+              size: 21,
+            ),
+            trailing: [
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: search,
+                builder: (context, value, _) => value.text.isEmpty
+                    ? const SizedBox.shrink()
+                    : IconButton(
+                        tooltip: 'Clear settings search',
+                        onPressed: search.clear,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+              ),
+            ],
+            elevation: const WidgetStatePropertyAll(0),
+            backgroundColor: WidgetStatePropertyAll(
+              colors.surfaceContainerHigh,
+            ),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
