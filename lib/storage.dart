@@ -135,6 +135,10 @@ class AppSettings {
     videoPlayback = _videoPlayback;
   }
   final File file;
+  static const backupVideo = '_videoPlayback';
+  static const backupVisualizer = '_musicVisualizer';
+  static const backupHiddenMusicChannels = '_hiddenMusicChannelIds';
+  static const backupHiddenVideoChannels = '_hiddenVideoChannelIds';
   // Retain the previous state for existing local storage scopes and upgrades.
   Map<String, dynamic> syncState = {};
   void Function(Map<String, dynamic>)? captureSync;
@@ -418,12 +422,44 @@ class AppSettings {
     List<int> recovery,
   ) {
     final next = _saving.then((_) async {
+      final disk = _diskJson(snapshot);
+      final video = snapshot[backupVideo];
+      if (video is Map<String, dynamic>) {
+        disk[backupVideo] = {...videoPlayback.toJson(), ...video};
+      }
+      for (final key in [
+        backupVisualizer,
+        backupHiddenMusicChannels,
+        backupHiddenVideoChannels,
+      ]) {
+        if (snapshot.containsKey(key)) disk[key] = snapshot[key];
+      }
       await atomicWrite(
         File('${file.parent.path}/auralis-before-restore.json'),
         recovery,
       );
-      await atomicWrite(file, utf8.encode(jsonEncode(_diskJson(snapshot))));
+      await atomicWrite(file, utf8.encode(jsonEncode(disk)));
       _writtenDigest = null;
+      if (video is Map<String, dynamic>) {
+        final onRemoveHistory = videoPlayback.onRemoveSyncHistory;
+        videoPlayback = VideoPlaybackData.fromJson(disk[backupVideo])
+          ..onRemoveSyncHistory = onRemoveHistory;
+      }
+      if (snapshot.containsKey(backupVisualizer)) {
+        musicVisualizer = MusicVisualizerSettings.fromJson(
+          disk[backupVisualizer],
+        );
+      }
+      if (snapshot[backupHiddenMusicChannels] case final List ids) {
+        hiddenMusicChannelIds
+          ..clear()
+          ..addAll(ids.whereType<int>());
+      }
+      if (snapshot[backupHiddenVideoChannels] case final List ids) {
+        hiddenVideoChannelIds
+          ..clear()
+          ..addAll(ids.whereType<int>());
+      }
       applyJson(snapshot);
     });
     _saving = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
