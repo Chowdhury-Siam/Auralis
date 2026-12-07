@@ -6,6 +6,23 @@ import 'package:auralis/channel_metadata.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fakes.dart';
+import 'updater_test.dart' show Client, Headers, Response;
+
+class _ImageHeaders extends Headers {
+  @override
+  ContentType get contentType => ContentType('image', 'webp');
+}
+
+class _ImageResponse extends Response {
+  _ImageResponse(super.bytes);
+
+  final _headers = _ImageHeaders();
+
+  @override
+  Headers get headers => _headers;
+}
+
 const first = ChannelTitle(
   id: '1',
   provider: 'AniList',
@@ -407,6 +424,94 @@ void main() {
     },
   );
 
+  test('catalogue artwork URLs survive the search TTL and restart', () async {
+    var now = DateTime(2026);
+    var requests = 0;
+    var offline = false;
+    final preview = {
+      'id': 'tt1234567',
+      'type': 'movie',
+      'name': 'Example Film',
+      'poster': 'https://example.com/poster.jpg',
+      'releaseInfo': '2024',
+    };
+    ChannelMetadataRepository open() => ChannelMetadataRepository(
+      root,
+      now: () => now,
+      fetch: (uri, _) async {
+        requests++;
+        if (offline) throw const SocketException('offline');
+        if (uri.path.startsWith('/meta/')) {
+          return {
+            'meta': {
+              ...preview,
+              'background': 'https://example.com/backdrop.jpg',
+              'runtime': '120 min',
+            },
+          };
+        }
+        return {
+          'metas': [preview],
+        };
+      },
+    );
+
+    final original = open();
+    final previewTitle = (await original.catalogueSearch(
+      'Example Film',
+      kind: MetadataKind.movie,
+    )).single;
+    final details = await original.titleDetails(previewTitle);
+    expect(details.banner, 'https://example.com/backdrop.jpg');
+    original.close();
+
+    now = now.add(const Duration(days: 30));
+    offline = true;
+    requests = 0;
+    final restarted = open();
+    addTearDown(restarted.close);
+    final saved = (await restarted.catalogueSearch(
+      'Example Film',
+      kind: MetadataKind.movie,
+    )).single;
+    expect(saved.cover, 'https://example.com/poster.jpg');
+    expect(requests, 0);
+    expect((await restarted.titleDetails(saved)).banner, details.banner);
+  });
+
+  test('a large artwork cache stays available after restart', () async {
+    final urls = List.generate(
+      140,
+      (i) => 'https://example.com/poster-$i.webp',
+    );
+    final bytes = await File('assets/branding/video-thumbnail-placeholder.webp')
+        .readAsBytes();
+    final network = Client([for (final _ in urls) _ImageResponse(bytes)]);
+    await HttpOverrides.runZoned(() async {
+      final repository = ChannelMetadataRepository(root);
+      try {
+        for (final url in urls) {
+          expect(await repository.image(url), isNotNull);
+        }
+        expect(network.requests, hasLength(urls.length));
+      } finally {
+        repository.close();
+      }
+    }, createHttpClient: (_) => network);
+
+    final offline = Client([]);
+    await HttpOverrides.runZoned(() async {
+      final restarted = ChannelMetadataRepository(root);
+      try {
+        final files = await Future.wait(urls.map(restarted.image));
+        expect(files, everyElement(isNotNull));
+        expect(offline.requests, isEmpty);
+      } finally {
+        restarted.close();
+      }
+    }, createHttpClient: (_) => offline);
+  });
+
   test(
     'existing artwork is served from disk without an HTTP request',
     () async {
@@ -420,4 +525,134 @@ void main() {
       expect((await repository.image(url))?.path, file.path);
     },
   );
+
+  test(
+    'movie searches prefer TMDB, cache results, and accept IMDb and TMDB links',
+    () async {
+      final vault = MemoryVault()..data = {'token': 'fake.header.signature'};
+      final requests = <Uri>[];
+      const movie = {
+        'id': 438631,
+        'title': 'Dune',
+        'release_date': '2021-09-15',
+        'poster_path': '/poster.jpg',
+        'vote_average': 8.0,
+        'vote_count': 100,
+      };
+      final repository = ChannelMetadataRepository(
+        root,
+        tmdbVault: vault,
+        fetch: (uri, _) async {
+          requests.add(uri);
+          return switch (uri.path) {
+            '/3/search/movie' => {
+              'results': [movie],
+            },
+            '/3/find/tt1160419' => {
+              'movie_results': [movie],
+            },
+            '/3/movie/438631' => {
+              ...movie,
+              'runtime': 155,
+              'overview': 'A desert world.',
+            },
+            _ => throw StateError('Unexpected request'),
+          };
+        },
+      );
+      addTearDown(repository.close);
+      await repository.loadTmdbToken();
+      final rows = await repository.search(
+        'Dune (2021)',
+        kind: MetadataKind.movie,
+      );
+      expect(requests.single.queryParameters, {
+        'query': 'dune',
+        'primary_release_year': '2021',
+        'include_adult': 'false',
+      });
+      expect(requests.single.host, 'api.themoviedb.org');
+      expect(rows.single.provider, 'TMDB');
+      expect(rows.single.cover, 'https://image.tmdb.org/t/p/w500/poster.jpg');
+      expect(rows.single.url, 'https://www.themoviedb.org/movie/438631');
+      expect(
+        (await repository.search(
+          'Dune 2021',
+          kind: MetadataKind.movie,
+        )).single.key,
+        rows.single.key,
+      );
+      expect(requests, hasLength(1));
+      expect((await repository.titleDetails(rows.single)).minutes, 155);
+      expect(
+        (await repository.search(
+          'https://www.imdb.com/title/tt1160419/',
+          kind: MetadataKind.movie,
+        )).single.id,
+        '438631',
+      );
+      expect(requests.last.queryParameters, {'external_source': 'imdb_id'});
+      expect(
+        (await repository.search(
+          'https://www.themoviedb.org/movie/438631-dune',
+        )).single.id,
+        '438631',
+      );
+      expect(requests.every((uri) => uri.host == 'api.themoviedb.org'), isTrue);
+    },
+  );
+
+  test('a rejected TMDB token falls back to movie-only Cinemeta and a new token retries', () async {
+    final vault = MemoryVault();
+    final requests = <Uri>[];
+    var online = false;
+    final repository = ChannelMetadataRepository(
+      root,
+      tmdbVault: vault,
+      fetch: (uri, _) async {
+        requests.add(uri);
+        if (uri.host == 'api.themoviedb.org') {
+          if (!online) throw const HttpException('unauthorized');
+          return {
+            'results': [
+              {'id': 157336, 'title': 'Interstellar'},
+            ],
+          };
+        }
+        return {
+          'metas': [film],
+        };
+      },
+    );
+    addTearDown(repository.close);
+    await expectLater(
+      repository.saveTmdbToken('bad-token'),
+      throwsFormatException,
+    );
+    await repository.saveTmdbToken('fake.first.token');
+    expect(vault.data, {'token': 'fake.first.token'});
+    expect(
+      (await repository.search(
+        'Interstellar',
+        kind: MetadataKind.movie,
+      )).single.provider,
+      'Cinemeta',
+    );
+    expect(requests.map((uri) => uri.path), [
+      '/3/search/movie',
+      '/catalog/movie/top/search=interstellar.json',
+    ]);
+    online = true;
+    await repository.saveTmdbToken('Bearer fake.second.token');
+    expect(
+      (await repository.search(
+        'Interstellar',
+        kind: MetadataKind.movie,
+      )).single.provider,
+      'TMDB',
+    );
+    await repository.saveTmdbToken('');
+    expect(vault.data, isEmpty);
+    expect(repository.tmdbConfigured, isFalse);
+  });
 }
