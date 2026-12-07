@@ -105,9 +105,9 @@ Before the first timed lyric and during blank timestamped gaps, lyrics stay full
 
 Choose **Music** or **Video** under **Open on startup** in setup or **Settings → General**. Hold **Home** on Android or Windows to switch interfaces. Choose a channel under **Video → Browse**, then open **Library** to view its episodes. Video Library sorts channel videos by Title (A–Z) by default.
 
-In the channel title picker, choose **Movies** for films or **TV & films** for a combined search. Movie searches accept titles, IMDb IDs, IMDb title links, and TMDB movie links. **Automatic** checks AniList first for anime titles.
+In the channel title picker, choose **Movies** for films or **TV & films** to search both on TMDB. The picker accepts titles, IMDb IDs and links, and TMDB movie and TV links. **Automatic** checks AniList first for anime titles.
 
-To use TMDB for movies, open **Settings → Library → TMDB movie metadata** and paste the **API Read Access Token** from your TMDB account. Auralis stores it in the device's credential vault. Movie searches use Cinemeta for fallback when TMDB is unavailable. [TMDB API settings](https://www.themoviedb.org/settings/api)
+For movie and TV lookups, open **Settings → Library → TMDB movie and TV metadata** and paste the **API Read Access Token** from your TMDB account. Auralis stores it in the device's credential vault. [TMDB API settings](https://www.themoviedb.org/settings/api)
 
 Use **Channel organization** in the Video Library toolbar to choose **Automatic**, **Single Series**, or **Mixed Media** for the selected channel. Mixed Media uses video filenames and captions to group titles as the channel loads. Search the poster catalogue, filter by media type, or use **All Videos** and **Uncategorized** to find individual files.
 
