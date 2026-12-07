@@ -22,7 +22,7 @@ void main() {
         home: Scaffold(body: TmdbSettingsTile(repository: repository)),
       ),
     );
-    final tile = find.text('TMDB movie metadata');
+    final tile = find.text('TMDB movie and TV metadata');
     await tester.tap(tile);
     await tester.pumpAndSettle();
     final input = find.byKey(const ValueKey('tmdb-access-token'));
