@@ -7,6 +7,7 @@ import 'package:auralis/app.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/storage.dart';
+import 'package:auralis/sync/sync_coverage.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:flutter/material.dart';
@@ -139,6 +140,122 @@ void main() {
     expect(restored.favoriteIds, isEmpty);
     expect(restored.recentIds, [a.id, b.id]);
     expect(restored.playlists, isEmpty);
+  });
+
+  test(
+    'song selections and queue navigation start over despite saved positions',
+    () async {
+      final settings = MemorySettings()
+        ..portableMedia['musicPositions'] = {a.id: 12000, b.id: 34000};
+      final audio = FakeAudio();
+      final player = makePlayer(audio: audio, settings: settings);
+      addTearDown(player.shutdown);
+
+      await player.play(a, from: [a, b]);
+      expect(audio.position, Duration.zero);
+      expect(settings.portableMedia['musicPositions']?[a.id], 0);
+
+      const position = Duration(seconds: 26);
+      await player.seek(position);
+      await player.setPlayback(false);
+      await player.setPlayback(true);
+      expect(audio.position, position);
+
+      await player.next();
+      expect(player.current, b);
+      expect(audio.position, Duration.zero);
+      expect(settings.portableMedia['musicPositions']?[b.id], 0);
+
+      await player.previous();
+      expect(player.current, a);
+      expect(audio.position, Duration.zero);
+
+      await player.seek(position);
+      await player.play(a);
+      expect(audio.position, Duration.zero);
+    },
+  );
+
+  test(
+    'transport resume restores the last played song after queue changes',
+    () async {
+      const position = Duration(seconds: 34);
+      final settings = MemorySettings()
+        ..portableMedia['musicPositions'] = {
+          a.id: 12000,
+          b.id: position.inMilliseconds,
+        }
+        ..portableMedia['musicSession'] = {
+          'queue': {
+            'tracks': [
+              [a.id, a.title, a.source],
+              [b.id, b.title, b.source],
+            ],
+            'current': b.id,
+          },
+        };
+      final audio = FakeAudio();
+      final player = PlayerController(
+        audio,
+        TelegramStreamProxy((_) async => {}),
+        settings,
+        offlineUri: (_) => Uri.file('/music/song.mp3'),
+      );
+      addTearDown(player.shutdown);
+
+      player.reorder(0, 1);
+      expect(player.queuedResumeTrack?.id, b.id);
+      await player.setPlayback(true);
+      expect(player.current?.id, b.id);
+      expect(audio.position, position);
+      await player.next(automatic: true);
+      expect(player.current?.id, a.id);
+      expect(audio.position, Duration.zero);
+    },
+  );
+
+  test('a queue with no last played song starts from zero', () async {
+    final settings = MemorySettings()
+      ..portableMedia['musicPositions'] = {a.id: 12000};
+    final player = makePlayer(settings: settings)..enqueue(a);
+    addTearDown(player.shutdown);
+
+    expect(player.queuedResumeTrack, isNull);
+    await player.setPlayback(true);
+    expect(player.current, a);
+    expect(player.audio.position, Duration.zero);
+  });
+
+  test('a long queue saves the last played song for resume', () async {
+    final settings = MemorySettings();
+    final tracks = List.generate(
+      SyncCoverage.maxQueue + 1,
+      (index) => Track(
+        id: '-1:${index + 1}',
+        title: 'Track ${index + 1}',
+        artist: '',
+        source: 'Music',
+      ),
+    );
+    PlayerController openPlayer() => PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy((_) async => {}),
+      settings,
+      offlineUri: (_) => Uri.file('/music/song.mp3'),
+    );
+
+    final player = openPlayer();
+    await player.play(tracks.last, from: tracks);
+    const position = Duration(seconds: 23);
+    await player.seek(position);
+    await player.shutdown();
+
+    final restored = openPlayer();
+    addTearDown(restored.shutdown);
+    expect(restored.queue, hasLength(SyncCoverage.maxQueue));
+    expect(restored.queuedResumeTrack?.id, tracks.last.id);
+    await restored.setPlayback(true);
+    expect(restored.audio.position, position);
   });
 
   test('Undo does not replace a queue started after the dismissal', () async {
