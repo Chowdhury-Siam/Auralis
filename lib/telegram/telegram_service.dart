@@ -226,6 +226,17 @@ class TelegramService extends ChangeNotifier {
   final _videoThumbnailBytes = <int, Uint8List>{};
   final _videoArtworkTracks = <String, Future<Track?>>{};
   int _imageGeneration = 0;
+  final _structureChanges = ChangeNotifier();
+  Listenable get structureChanges => _structureChanges;
+  final _coverChanges = ValueNotifier<({int id, int revision})?>(null);
+  ValueListenable<({int id, int revision})?> get coverChanges => _coverChanges;
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _structureChanges.notifyListeners();
+  }
   final Map<int, Future<Uint8List?>> _covers = {};
   final Map<int, Uint8List> _coverBytes = {};
   Uint8List? cachedCover(Track track) =>
@@ -480,9 +491,14 @@ class TelegramService extends ChangeNotifier {
         cover != null;
   }
 
-  void _notifyCover(int generation) {
+  void _notifyCover(int id, int generation) {
     scheduleMicrotask(() {
-      if (ready && generation == _imageGeneration) notifyListeners();
+      if (_disposed || !ready || generation != _imageGeneration) return;
+      _coverChanges.value = (
+        id: id,
+        revision: (_coverChanges.value?.revision ?? 0) + 1,
+      );
+      super.notifyListeners();
     });
   }
 
@@ -525,7 +541,7 @@ class TelegramService extends ChangeNotifier {
       }
       if (_covers.containsKey(id) && previous == null) {
         _coverBytes[id] = bytes;
-        _notifyCover(generation);
+        _notifyCover(id, generation);
       }
     }
     return (bytes: bytes, checked: saved.checked);
@@ -605,7 +621,7 @@ class TelegramService extends ChangeNotifier {
     void showWhileLoading(_Cover cover) {
       if (active() && _covers.containsKey(id) && _coverBytes[id] == null) {
         _coverBytes[id] = cover.bytes;
-        _notifyCover(generation);
+        _notifyCover(id, generation);
       }
     }
 
@@ -708,7 +724,7 @@ class TelegramService extends ChangeNotifier {
         if (_coverDirty.remove(id) && !checked && isStreaming(id)) {
           _covers.remove(id);
         }
-        _notifyCover(generation);
+        _notifyCover(id, generation);
       }
     }
   }
@@ -1535,7 +1551,7 @@ class TelegramService extends ChangeNotifier {
             _coverDirty.add(id);
           } else {
             _covers.remove(id);
-            notifyListeners();
+            _notifyCover(id, _imageGeneration);
           }
         }
     }
@@ -2239,11 +2255,14 @@ class TelegramService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _foreground = false;
     _resumeSavedSession = false;
     unawaited(_videoPosts.close());
     _clearChannelMediaCounts();
     browseMediaChanges.dispose();
+    _structureChanges.dispose();
+    _coverChanges.dispose();
     offline.dispose();
     super.dispose();
   }
