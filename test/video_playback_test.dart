@@ -1015,7 +1015,7 @@ void main() {
   );
 
   testWidgets(
-    'stable video playback preloads only the next episode after reaching 80%',
+    'a ready player preloads the next episode and yields while buffering',
     (tester) async {
       final fixture = _SkipVideoFixture();
       fixture.telegram.state = 'authorizationStateReady';
@@ -1036,19 +1036,16 @@ void main() {
           videoSource: episode(1),
           next: [episode(2), episode(3)],
         );
+        expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
         await _tapVideoSurface(tester);
-        expect(fixture.proxy.preloads, isEmpty);
-        await fixture.native.seek(
-          const Duration(seconds: 95, milliseconds: 999),
-        );
-        await tester.pumpAndSettle();
-        expect(fixture.proxy.preloads, isEmpty);
+        expect(fixture.proxy.hasPreload, isTrue);
         fixture.native.setBuffering(true);
-        await fixture.native.seek(const Duration(seconds: 96));
+        await fixture.native.seek(const Duration(seconds: 2));
         await tester.pump();
-        expect(fixture.proxy.preloads, isEmpty);
+        expect(fixture.proxy.hasPreload, isFalse);
         fixture.native.setBuffering(false);
         await tester.pumpAndSettle();
+        expect(fixture.proxy.hasPreload, isTrue);
         expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
         expect(fixture.settings.videoPlayback.isWatched(episode(1)), isFalse);
         await fixture.native.seek(const Duration(seconds: 98));
@@ -1065,19 +1062,13 @@ void main() {
         expect(fixture.proxy.warmedStarts, [32]);
         expect(stops, 0);
         expect(preview, findsNothing);
+        expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
         fixture.native.startPlayback();
         await tester.pumpAndSettle();
         expect(preview, findsNothing);
         _expectVideoControls(findsNothing);
         await _tapVideoSurface(tester);
         await fixture.native.seek(const Duration(seconds: 3));
-        await tester.pumpAndSettle();
-        expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
-        await fixture.native.pause();
-        await fixture.native.seek(const Duration(seconds: 96));
-        await tester.pumpAndSettle();
-        expect(fixture.proxy.preloads, [(32, const Duration(minutes: 2))]);
-        await fixture.native.play();
         await tester.pumpAndSettle();
         expect(fixture.proxy.preloads, [
           (32, const Duration(minutes: 2)),
@@ -1093,6 +1084,28 @@ void main() {
         fixture.native.startPlayback();
         await tester.pumpAndSettle();
         expect(preview, findsNothing);
+      } finally {
+        await fixture.close(tester);
+      }
+    },
+  );
+
+  testWidgets(
+    'the video preload preference leaves playback available',
+    (tester) async {
+      final fixture = _SkipVideoFixture();
+      fixture.telegram.state = 'authorizationStateReady';
+      fixture.settings.preloadNextVideo = false;
+      final next = _telegramFixtureVideo(2, 'Next');
+      try {
+        await fixture.mount(tester, next: [next]);
+        await _tapVideoSurface(tester);
+        expect(fixture.native.state.playing, isTrue);
+        expect(fixture.proxy.preloads, isEmpty);
+        fixture.settings.preloadNextVideo = true;
+        await fixture.native.seek(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        expect(fixture.proxy.preloads, hasLength(1));
       } finally {
         await fixture.close(tester);
       }
@@ -2874,12 +2887,12 @@ void main() {
         await tester.tap(find.byTooltip('More player controls'));
         await tester.pumpAndSettle();
         expect(find.text('Quality'), findsNothing);
-        expect(find.text('Settings & diagnostics'), findsNothing);
+        expect(find.text('Video player settings'), findsNothing);
         final settingsShortcut = find.text('Video settings');
         await tester.ensureVisible(settingsShortcut);
         await tester.tap(settingsShortcut);
         await tester.pumpAndSettle();
-        expect(find.text('Settings & diagnostics'), findsOneWidget);
+        expect(find.text('Video player settings'), findsOneWidget);
         final decoder = find.widgetWithText(ListTile, 'Video decoder');
         expect(tester.widget<ListTile>(decoder).enabled, isTrue);
         await tester.tap(find.text('Done'));
