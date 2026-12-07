@@ -389,7 +389,7 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
           }),
         ),
         const Text(
-          'Manage DeepL API keys and fallback order in Settings → Lyrics management → Lyrics & translation.',
+          'Manage DeepL API keys and fallback order in Settings → Lyrics & translation.',
           textAlign: TextAlign.center,
         ),
       ],
