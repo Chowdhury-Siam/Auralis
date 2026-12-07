@@ -127,11 +127,15 @@ void main() {
     expect(find.text('Lyrics'), findsNothing);
     await tester.tap(find.text('Video thumbnails'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Episode 1'));
+    await tester.enterText(find.byType(TextField), 'Episode 1');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select matches'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete selected (100 B)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '');
     await tester.pumpAndSettle();
     expect(find.text('Episode 1'), findsNothing);
     expect(find.text('Episode 2'), findsOneWidget);
