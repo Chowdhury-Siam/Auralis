@@ -13,10 +13,14 @@ const env = {AURALIS_WORKER_VERSION: '0.1.384', JWT_SECRET: 't'.repeat(43), OWNE
 
 function sqliteFixture(t) {
   const database = new DatabaseSync(':memory:');
+  const entityLookupPlans = [];
   t.after(() => database.close());
 
   function execute(input) {
     const {sql, args = []} = typeof input === 'string' ? {sql: input} : input;
+    if (sql.startsWith('SELECT entity_type, entity_id, version, payload_json FROM sync_entities')) {
+      entityLookupPlans.push(database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args));
+    }
     const statement = database.prepare(sql);
     if (statement.columns().length > 0) return {rows: statement.all(...args)};
     return {rows: [], rowsAffected: statement.run(...args).changes};
@@ -36,6 +40,7 @@ function sqliteFixture(t) {
 
   return {
     execute,
+    entityLookupPlans,
     executeMultiple: (sql) => database.exec(sql),
     transaction,
     batch(statements) {
@@ -193,6 +198,37 @@ test('favorites are idempotent, conflicts and deletes preserve versions, and pul
   await Promise.all(taskQueue);
   assert.equal(notifications.length, 2);
   assert.equal(notifications[0].id, owner.userId);
+});
+
+test('mixed push batches seek individual records in a large existing library', async (t) => {
+  const {db, call, register} = await fixture(t);
+  const {accessToken: token, userId} = await register();
+  db.execute({
+    sql: `WITH RECURSIVE numbers(n) AS (
+      SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<50000
+    ) INSERT INTO sync_entities
+      SELECT ?, 'merge', printf('%043d', n), 1, NULL, NULL, 0 FROM numbers`,
+    args: [userId],
+  });
+  const current = favorite();
+  const updatedAt = Date.now();
+  const path = ['listenDay', '2026-12-07', 'test-device'];
+  const {digest} = await import('../src/crypto.ts');
+  const activity = {
+    operationId: crypto.randomUUID(), entityType: 'merge',
+    entityId: await digest(JSON.stringify(path)), operation: 'upsert',
+    baseVersion: 0, clientUpdatedAt: updatedAt,
+    payload: {path, editedAt: updatedAt, value: {milliseconds: 20000, plays: 1}},
+  };
+  const push = (operations) => call('POST', '/v1/sync/push', {token, input: {operations}});
+  assert.equal((await push([current, activity])).accepted.length, 2);
+  const next = {...activity, operationId: crypto.randomUUID(), baseVersion: 1,
+    payload: {...activity.payload, value: {milliseconds: 40000, plays: 1}}};
+  assert.equal((await push([favorite(1), next])).accepted.length, 2);
+  assert.equal(db.entityLookupPlans.length, 4);
+  for (const plan of db.entityLookupPlans) {
+    assert(plan.some(({detail}) => /user_id=\? AND entity_type=\? AND entity_id=\?/.test(detail)), JSON.stringify(plan));
+  }
 });
 
 test('account isolation scopes favorites, receipts and owner actions', async (t) => {
