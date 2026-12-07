@@ -12,6 +12,7 @@ import 'package:auralis/stats_view.dart';
 import 'package:auralis/storage.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
+import 'package:auralis/video_playback_data.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -317,6 +318,116 @@ void main() {
     expect(player.queue, [song]);
     expect(audio.playing, isTrue);
   });
+
+  test(
+    'expanded backups restore only selected settings and activity on disk',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'auralis-backup-options-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final settings = AppSettings(File('${dir.path}/settings.json'))
+        ..volume = 31
+        ..lyricsFirst = LyricsSource.lrclib
+        ..recentIds = ['-7:1'];
+      settings.hiddenMusicChannelIds.add(-7);
+      settings.videoPlayback.seekSeconds = 17;
+      settings.videoPlayback.gpuNext = true;
+      settings.musicVisualizer.palette = 'sunset';
+      final candidate = MemorySettings()
+        ..volume = 80
+        ..lyricsFirst = LyricsSource.lyricsOvh
+        ..lyricsFallback = null
+        ..recentIds = ['-9:1'];
+      candidate.hiddenMusicChannelIds.add(-9);
+      candidate.videoPlayback.seekSeconds = 24;
+      candidate.musicVisualizer.palette = 'ocean';
+      final source = VideoSource.telegram(song);
+      final now = DateTime.utc(2026, 12, 6);
+      settings.videoPlayback.recordWatching(
+        source,
+        const Duration(seconds: 2),
+        newPlay: true,
+        at: now,
+      );
+      candidate.videoPlayback
+        ..recordVideo(source, at: now)
+        ..setWatched(source, true)
+        ..recordWatching(
+          source,
+          const Duration(seconds: 32),
+          newPlay: true,
+          at: now,
+        );
+
+      final backup = DataBackup.parse(
+        DataBackup.create(
+          candidate,
+          now,
+          sections: {
+            BackupSection.lyrics,
+            BackupSection.videoHistory,
+            BackupSection.videoControls,
+            BackupSection.hiddenChannels,
+          },
+        ).encode(),
+      );
+      expect(
+        backup.sections,
+        unorderedEquals([
+          BackupSection.lyrics,
+          BackupSection.videoHistory,
+          BackupSection.videoControls,
+          BackupSection.hiddenChannels,
+        ]),
+      );
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy((_) async => {}),
+        settings,
+      );
+      addTearDown(player.shutdown);
+      await player.restoreBackup(backup);
+
+      final disk = AppSettings(settings.file);
+      await disk.load();
+      for (final restored in [settings, disk]) {
+        expect(restored.volume, 31);
+        expect(restored.recentIds, ['-7:1']);
+        expect(restored.musicVisualizer.palette, 'sunset');
+        expect(restored.lyricsFirst, LyricsSource.lyricsOvh);
+        expect(restored.hiddenMusicChannelIds, {-9});
+        expect(restored.videoPlayback.seekSeconds, 24);
+        expect(restored.videoPlayback.gpuNext, isTrue);
+        expect(restored.videoPlayback.isWatched(source), isTrue);
+        expect(restored.videoPlayback.watchTime, const Duration(seconds: 2));
+      }
+      final recovery = DataBackup.parse(
+        await File('${dir.path}/auralis-before-restore.json').readAsString(),
+      );
+      await player.restoreBackup(recovery);
+      expect(settings.videoPlayback.seekSeconds, 17);
+      expect(settings.videoPlayback.isWatched(source), isFalse);
+      expect(settings.hiddenMusicChannelIds, {-7});
+      final watching = DataBackup.parse(
+        DataBackup.create(
+          candidate,
+          now,
+          sections: {BackupSection.watching},
+        ).encode(),
+      );
+      expect(watching.sections.single, BackupSection.watching);
+      await player.restoreBackup(watching);
+      final watchingDisk = AppSettings(settings.file);
+      await watchingDisk.load();
+      expect(watchingDisk.videoPlayback.watchTime, const Duration(seconds: 32));
+      expect(
+        watchingDisk.videoPlayback.watchingDays,
+        candidate.videoPlayback.watchingDays,
+      );
+      expect(watchingDisk.videoPlayback.isWatched(source), isFalse);
+    },
+  );
 
   test('restore writes valid data atomically and leaves a portable UTF-8 recovery backup', () async {
     final dir = await Directory.systemTemp.createTemp('auralis-restore-');
@@ -680,7 +791,11 @@ void main() {
 
       files.chosenSave = testExportPath('backup.json');
       await click('Export backup');
-      expect(find.text('6 of 6 sections selected'), findsOneWidget);
+      final sectionCount = BackupSection.values.length;
+      expect(
+        find.text('$sectionCount of $sectionCount sections selected'),
+        findsOneWidget,
+      );
       await tester.tap(submit);
       await tester.pumpAndSettle();
       expect(
@@ -693,15 +808,18 @@ void main() {
       await click('Export backup');
       await tester.tap(find.byTooltip('Deselect all'));
       await tester.pumpAndSettle();
-      expect(find.text('0 of 6 sections selected'), findsOneWidget);
+      expect(find.text('0 of $sectionCount sections selected'), findsOneWidget);
       expect(tester.widget<FilledButton>(submit).onPressed, isNull);
       await tester.tap(find.byTooltip('Select all'));
       await tester.pumpAndSettle();
-      expect(find.text('6 of 6 sections selected'), findsOneWidget);
+      expect(
+        find.text('$sectionCount of $sectionCount sections selected'),
+        findsOneWidget,
+      );
       await tester.tap(find.byTooltip('Deselect all'));
       await tester.pumpAndSettle();
       await click('Favorites');
-      final summary = find.text('1 of 6 sections selected');
+      final summary = find.text('1 of $sectionCount sections selected');
       await tester.ensureVisible(summary);
       await tester.pumpAndSettle();
       expect(summary.hitTestable(), findsOneWidget);
