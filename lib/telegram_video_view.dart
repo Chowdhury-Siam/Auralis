@@ -650,18 +650,37 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       _episodePresentation(source).title;
 
   Widget _episodeArtwork(VideoSource source, {int? decodeSize}) =>
-      _episodeCover(_episodePresentation(source).cover, decodeSize: decodeSize);
+      _episodeCover(
+        _episodePresentation(source).cover,
+        track: source.telegram,
+        decodeSize: decodeSize,
+      );
 
-  Widget _episodeCover(String? cover, {int? decodeSize}) {
+  Widget? _videoThumbnailFallback(Track? track) {
+    if (track == null ||
+        (track.coverFileId == null && track.coverPreview == null)) {
+      return null;
+    }
+    return _TelegramVideoThumbnail(
+      key: ValueKey((track.id, track.coverFileId)),
+      telegram: _telegram,
+      repository: widget.channelMetadata,
+      track: track,
+    );
+  }
+
+  Widget _episodeCover(String? cover, {Track? track, int? decodeSize}) {
     final repository = widget.channelMetadata;
-    const placeholder = VideoEpisodePlaceholder();
-    if (cover == null || repository == null) return placeholder;
+    final fallback =
+        _videoThumbnailFallback(track) ?? const VideoEpisodePlaceholder();
+    if (cover == null || repository == null) return fallback;
     return MetadataArtwork(
       key: ValueKey(cover),
       repository: repository,
       url: cover,
       decodeSize: decodeSize,
-      fallback: placeholder,
+      fallback: fallback,
+      loadingFallback: const VideoEpisodePlaceholder(),
     );
   }
 
@@ -838,6 +857,16 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     onPressed: () => _toggleWatched(episode),
   );
 
+  Widget _singleFilmDetails(Track video) {
+    final source = VideoSource.telegram(video);
+    return VideoRuntimeLabel(
+      duration: widget.music.settings.videoPlayback.durationOf(source),
+      lookup: _lookupVideoDuration(source),
+      status: _episodeStatus(video, _isWatched(video)),
+      style: Theme.of(context).textTheme.bodyMedium,
+    );
+  }
+
   Widget _videoActions(
     Track video,
     String title, {
@@ -846,30 +875,38 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   }) => IconButton.filledTonal(
     tooltip: 'Video actions for $title',
     icon: const Icon(Icons.more_vert_rounded, size: 20),
-    onPressed: () async {
-      final source = VideoSource.telegram(video);
-      final data = widget.music.settings.videoPlayback;
-      final action = await showVideoItemSheet(
-        context: context,
-        source: source,
-        displayTitle: _displayTitle(source),
-        data: data,
-        artwork: _episodeArtwork(source, decodeSize: 480),
-        telegram: _telegram,
-        lookupDuration: _lookupVideoDuration,
-        moveToCollection: onMove != null,
-      );
-      if (!mounted || action == null) return;
-      switch (action) {
-        case 'play':
-          await _play(video, editionVideos: editionVideos);
-        case 'watched':
-          _toggleWatched(video);
-        case 'move':
-          onMove?.call();
-      }
-    },
+    onPressed: () => unawaited(
+      _showVideoActions(video, editionVideos: editionVideos, onMove: onMove),
+    ),
   );
+
+  Future<void> _showVideoActions(
+    Track video, {
+    List<Track>? editionVideos,
+    VoidCallback? onMove,
+  }) async {
+    final source = VideoSource.telegram(video);
+    final data = widget.music.settings.videoPlayback;
+    final action = await showVideoItemSheet(
+      context: context,
+      source: source,
+      displayTitle: _displayTitle(source),
+      data: data,
+      artwork: _episodeArtwork(source, decodeSize: 480),
+      telegram: _telegram,
+      lookupDuration: _lookupVideoDuration,
+      moveToCollection: onMove != null,
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'play':
+        await _play(video, editionVideos: editionVideos);
+      case 'watched':
+        _toggleWatched(video);
+      case 'move':
+        onMove?.call();
+    }
+  }
 
   bool _available(VideoSource source) =>
       source.canPlay &&
@@ -1402,6 +1439,17 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
             otherEdition?.key,
           );
     final loading = results?.loading ?? false;
+    final filmTitle = selectedEdition == null
+        ? results?.editionMatch?.selected
+        : selectedEdition.title;
+    final film =
+        !searching &&
+            !loading &&
+            repository != null &&
+            allVideos.length == 1 &&
+            (selectedEdition?.isMovie == true || filmTitle?.isMovie == true)
+        ? videos.singleOrNull
+        : null;
     final failed = results?.failed ?? false;
     final list = LibraryRefresh(
       onRefresh: _refresh,
@@ -1425,6 +1473,19 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     match: results.metadata,
                     editions: showOptions ? options : const [],
                     edition: selectedEdition,
+                    videoDetails: film == null
+                        ? null
+                        : _singleFilmDetails(film),
+                    filmActions: film == null
+                        ? null
+                        : _videoActions(
+                            film,
+                            film.title,
+                            editionVideos: videos,
+                          ),
+                    posterFallback: film == null
+                        ? null
+                        : _videoThumbnailFallback(film),
                     onEditionSelected: (edition) => setState(() {
                       results.editionAnchor = allVideos
                           .firstWhere(
@@ -1472,56 +1533,58 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                               : null,
                         ),
                 ),
-              SliverList.separated(
-                itemCount: (videos.length + columns - 1) ~/ columns,
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (context, row) => libraryRowGroup(
-                  row: row,
-                  columns: columns,
-                  itemCount: videos.length,
-                  itemBuilder: (index) {
-                    final video = videos[index];
-                    final watched = _isWatched(video);
-                    final status = _episodeStatus(video, watched);
-                    final source = VideoSource.telegram(video);
-                    final (:title, :cover) = _episodePresentation(source);
-                    final artwork = _episodeCover(
-                      cover,
-                      decodeSize: decodeSize,
-                    );
-                    return VideoLibraryRow(
-                      key: ValueKey(video.id),
-                      title: title,
-                      watched: watched,
-                      subtitle: VideoRuntimeLabel(
-                        duration: widget.music.settings.videoPlayback
-                            .durationOf(source),
-                        lookup: _lookupVideoDuration(source),
-                        status: status,
-                      ),
-                      artwork: watched
-                          ? ColorFiltered(
-                              colorFilter: const ColorFilter.mode(
-                                Colors.grey,
-                                BlendMode.saturation,
-                              ),
-                              child: artwork,
-                            )
-                          : artwork,
-                      offline: (media: _telegram.offline, id: video.id),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _watchButton(video, watched),
-                          _videoActions(video, title, editionVideos: videos),
-                        ],
-                      ),
-                      onTap: () =>
-                          unawaited(_play(video, editionVideos: videos)),
-                    );
-                  },
+              if (film == null)
+                SliverList.separated(
+                  itemCount: (videos.length + columns - 1) ~/ columns,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, row) => libraryRowGroup(
+                    row: row,
+                    columns: columns,
+                    itemCount: videos.length,
+                    itemBuilder: (index) {
+                      final video = videos[index];
+                      final watched = _isWatched(video);
+                      final status = _episodeStatus(video, watched);
+                      final source = VideoSource.telegram(video);
+                      final (:title, :cover) = _episodePresentation(source);
+                      final artwork = _episodeCover(
+                        cover,
+                        track: video,
+                        decodeSize: decodeSize,
+                      );
+                      return VideoLibraryRow(
+                        key: ValueKey(video.id),
+                        title: title,
+                        watched: watched,
+                        subtitle: VideoRuntimeLabel(
+                          duration: widget.music.settings.videoPlayback
+                              .durationOf(source),
+                          lookup: _lookupVideoDuration(source),
+                          status: status,
+                        ),
+                        artwork: watched
+                            ? ColorFiltered(
+                                colorFilter: const ColorFilter.mode(
+                                  Colors.grey,
+                                  BlendMode.saturation,
+                                ),
+                                child: artwork,
+                              )
+                            : artwork,
+                        offline: (media: _telegram.offline, id: video.id),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _watchButton(video, watched),
+                            _videoActions(video, title, editionVideos: videos),
+                          ],
+                        ),
+                        onTap: () =>
+                            unawaited(_play(video, editionVideos: videos)),
+                      );
+                    },
+                  ),
                 ),
-              ),
               if (!searching && !loading && failed)
                 SliverToBoxAdapter(
                   child: Padding(
@@ -1571,6 +1634,89 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         if (loading) const LinearProgressIndicator(minHeight: 2),
         Expanded(child: list),
       ],
+    );
+  }
+}
+
+class _TelegramVideoThumbnail extends StatefulWidget {
+  const _TelegramVideoThumbnail({
+    super.key,
+    required this.telegram,
+    required this.repository,
+    required this.track,
+  });
+
+  final TelegramService telegram;
+  final ChannelMetadataRepository? repository;
+  final Track track;
+
+  @override
+  State<_TelegramVideoThumbnail> createState() =>
+      _TelegramVideoThumbnailState();
+}
+
+class _TelegramVideoThumbnailState extends State<_TelegramVideoThumbnail> {
+  Future<Uint8List?>? _thumbnail;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_TelegramVideoThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.coverFileId != widget.track.coverFileId ||
+        oldWidget.track.id != widget.track.id ||
+        oldWidget.repository != widget.repository ||
+        oldWidget.telegram != widget.telegram) {
+      _load();
+    }
+  }
+
+  void _load() {
+    final track = widget.track;
+    final file = track.coverFileId;
+    final telegram = widget.telegram;
+    if (file == null) {
+      _thumbnail = null;
+      return;
+    }
+    Future<Uint8List?> download() => telegram.videoThumbnail(file, track.title);
+    _thumbnail =
+        widget.repository?.videoThumbnailArtwork(
+          track.remoteFileUniqueId ?? track.id,
+          download,
+        ) ??
+        download();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const placeholder = VideoEpisodePlaceholder();
+    Widget artwork(Uint8List bytes, Widget fallback) => Image.memory(
+      bytes,
+      fit: BoxFit.cover,
+      width: double.infinity,
+      height: double.infinity,
+      errorBuilder: (_, _, _) => fallback,
+    );
+
+    final preview = widget.track.coverPreview;
+    final fallback = preview == null
+        ? placeholder
+        : artwork(preview, placeholder);
+    final thumbnail = _thumbnail;
+    if (thumbnail == null) return fallback;
+    return FutureBuilder(
+      future: thumbnail,
+      builder: (context, snapshot) {
+        final data = snapshot.data;
+        return snapshot.connectionState == ConnectionState.done && data != null
+            ? artwork(data, fallback)
+            : fallback;
+      },
     );
   }
 }
