@@ -13,10 +13,7 @@ import 'room_bot.dart';
 import 'room_protocol.dart';
 import 'room_telegram.dart';
 
-typedef RoomDeliveryConsent = ({bool channels, bool bot});
 typedef _Prepared = ({Track? track, Uri? cached});
-
-const noRoomDeliveryConsent = (channels: false, bot: false);
 
 /// Telegram media and bot state belong to a single room session. The Worker
 /// exchanges only the source references, requests and playback state.
@@ -60,6 +57,7 @@ class RoomDelivery {
   final _sentAfter = <(int, String), DateTime>{};
   final _forwardAfter = <String, DateTime>{};
   final _expectedMedia = <String, String>{};
+  final _forwardingBots = <int>{};
   final _botWaitStarted = <String, DateTime>{};
   final _pendingMedia = <String, RoomBotMedia>{};
   Future<void>? _working, _serving;
@@ -107,14 +105,14 @@ class RoomDelivery {
     final canForward = await account
         .canForward(source)
         .catchError((Object _) => false);
-    final botSettings = settings;
-    if (canForward && botSettings != null) await botSettings.load();
+    final botSettings = consent.bot && canForward ? settings : null;
+    await botSettings?.load();
     return TelegramRoomSource(
       chat: source.chat,
       message: source.message,
       username: access.username,
       invite: link,
-      bot: canForward ? botSettings?.identity : null,
+      bot: botSettings?.identity,
       cacheAllowed: canForward,
     );
   }
@@ -132,7 +130,8 @@ class RoomDelivery {
           })
           .whenComplete(() => _working = null);
     }
-    if (_serving == null &&
+    if (consent.bot &&
+        _serving == null &&
         state.botRequests.isNotEmpty &&
         !now.isBefore(_botAfter)) {
       _botAfter = now.add(const Duration(seconds: 3));
@@ -433,6 +432,11 @@ class RoomDelivery {
         if (!now.isBefore(_forwardAfter[key] ?? _telegramAfter)) {
           botChat ??= await account.botChat(bot);
           if (botChat != null && _active && _requested(request)) {
+            if (!_forwardingBots.contains(bot.id)) {
+              await account.startBot(bot, botChat, 'auralis_room_delivery');
+              _forwardingBots.add(bot.id);
+              if (!_active || !_requested(request)) return;
+            }
             _forwardAfter[key] = now.add(const Duration(seconds: 45));
             final original = await account.track(source);
             if (original?.remoteFileUniqueId case final unique?) {
