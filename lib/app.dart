@@ -341,21 +341,62 @@ class _PlayerShellState extends State<PlayerShell>
 
   void _openMusicChannels() => _navigate(_Page.browse);
 
-  Future<void> _listenTogether({Track? song}) async {
+  Future<void> _listenTogether() async {
     final rooms = widget.rooms;
     if (rooms == null) return;
-    await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => ListenTogetherPage(
-        rooms: rooms,
-        tracks: () => [...library.tracks, ...player.queue],
-        files: widget.dataFiles,
-        initialSong: song,
-        onConnectTelegram: () {
-          Navigator.of(context).pop();
-          _openTelegram();
-        },
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (roomContext) => ListenTogetherPage(
+          rooms: rooms,
+          files: widget.dataFiles,
+          onOpenLibrary: () {
+            Navigator.of(roomContext).pop();
+            _navigate(_Page.library);
+            _selectLibraryCollection('All songs');
+          },
+          onConnectTelegram: () {
+            Navigator.of(roomContext).pop();
+            _openTelegram();
+          },
+        ),
       ),
-    ));
+    );
+  }
+
+  Future<void> _playLibrarySong(Track track, List<Track> visible) async {
+    final rooms = widget.rooms;
+    if (rooms == null ||
+        !rooms.active ||
+        rooms.locallyPaused ||
+        !rooms.mayChooseLibrarySong ||
+        track.localUri != null ||
+        track.fileId == null) {
+      await player.play(track, from: visible);
+      return;
+    }
+    if (!rooms.connected) {
+      _notice('The room is reconnecting. Try this song again shortly.');
+      return;
+    }
+    if (rooms.addingSong) return;
+    await rooms.playSong(track);
+    if (rooms.notice case final message?) _notice(message);
+  }
+
+  Future<void> _addRoomSong(Track song) async {
+    final rooms = widget.rooms;
+    if (rooms == null || !rooms.allows(RoomPermission.queue)) return;
+    final approved = await confirmAuralisAction(
+      context,
+      title: 'Share this song?',
+      message:
+          'Auralis will try to play “${song.title}” from Telegram for everyone. If your bot is configured, Auralis may forward the song through it where Telegram permits sharing.',
+      confirmLabel: 'Add to room',
+    );
+    if (approved != true || !mounted || rooms.addingSong) return;
+    if (!rooms.allows(RoomPermission.queue)) return;
+    await rooms.add(song);
+    if (rooms.active) _notice(rooms.notice ?? 'Added to the room queue.');
   }
 
   void _handleRoomOrLocalTransport(String action) {
@@ -420,6 +461,8 @@ class _PlayerShellState extends State<PlayerShell>
   final _discoveryFocus = FocusNode(), _librarySearchFocus = FocusNode();
   bool _browseSearchOpen = false, _librarySearchOpen = false;
   SettingsSection? _settingsSection;
+  final _settingsSearch = TextEditingController();
+  bool _telegramFromSettings = false;
   late final ChannelLibrary library;
   late final Listenable _shellUpdates;
   late final AnimationController _dismissPlayer;
@@ -729,6 +772,7 @@ class _PlayerShellState extends State<PlayerShell>
     }
     if (page == _Page.settings) {
       _settingsSection = null;
+      _settingsSearch.clear();
     }
     final leavingPage = page != destination && page != _Page.nowPlaying;
     if (leavingPage) {
@@ -748,7 +792,13 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   void _back() {
-    if (destination == _Page.settings && _settingsSection != null) {
+    if (destination == _Page.telegram && _telegramFromSettings) {
+      setState(() {
+        _telegramFromSettings = false;
+        destination = _Page.settings;
+        _settingsSection = SettingsSection.privacy;
+      });
+    } else if (destination == _Page.settings && _settingsSection != null) {
       setState(() => _settingsSection = null);
     } else if (destination == _Page.nowPlaying) {
       if (showLyrics) {
@@ -784,6 +834,7 @@ class _PlayerShellState extends State<PlayerShell>
     lyrics.close();
     library.dispose();
     search.dispose();
+    _settingsSearch.dispose();
     _discoveryFocus.dispose();
     _librarySearchFocus.dispose();
     super.dispose();
@@ -1405,7 +1456,10 @@ class _PlayerShellState extends State<PlayerShell>
     ),
   );
 
-  void _openTelegram() => _navigate(_Page.telegram);
+  void _openTelegram() {
+    _telegramFromSettings = destination == _Page.settings;
+    _navigate(_Page.telegram);
+  }
 
   void _focusDiscovery() {
     if (destination != _Page.browse) _navigate(_Page.browse);
@@ -1547,7 +1601,7 @@ class _PlayerShellState extends State<PlayerShell>
         if (widget.setupMode || (_videoMode && destination == _Page.telegram)) {
           return SettingsScaffold(
             title: 'Connect Telegram',
-            parent: 'Privacy & security',
+            parent: 'Accounts & sync',
             maxWidth: 600,
             onBack: widget.setupMode ? null : _back,
             actions: [
@@ -2185,7 +2239,7 @@ class _PlayerShellState extends State<PlayerShell>
           case 'playlist':
             await _choosePlaylist(track);
           case 'room':
-            await _listenTogether(song: track);
+            await _addRoomSong(track);
           case 'offline':
             await changeOfflineMedia(context, telegram, track, video: false);
           case 'remove':
@@ -2516,6 +2570,34 @@ class _PlayerShellState extends State<PlayerShell>
               )
             : null,
         details: [
+          if (widget.rooms case final rooms? when !_librarySearchOpen)
+            ListenableBuilder(
+              listenable: rooms,
+              builder: (context, _) {
+                if (!rooms.active) return const SizedBox.shrink();
+                final sharing =
+                    rooms.mayChooseLibrarySong && !rooms.locallyPaused;
+                final status = rooms.addingSong
+                    ? 'Preparing the Telegram source…'
+                    : sharing
+                    ? 'Tap a Telegram song to play it for everyone.'
+                    : 'Songs you play here are personal.';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: PreferenceCard(
+                    padding: EdgeInsets.zero,
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.spatial_audio_off_rounded),
+                      title: const Text('Listen Together'),
+                      subtitle: Text(status),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: _listenTogether,
+                    ),
+                  ),
+                );
+              },
+            ),
           if (artist != null)
             Row(
               children: [
@@ -2733,7 +2815,7 @@ class _PlayerShellState extends State<PlayerShell>
             itemCount: visible.length,
             itemBuilder: (i) => _trackTile(
               visible[i],
-              onPlay: () => player.play(visible[i], from: visible),
+              onPlay: () => _playLibrarySong(visible[i], visible),
               separateCard: true,
               playCount: showPlayCount
                   ? player.settings.listening.playCount(visible[i].id)
@@ -3777,18 +3859,18 @@ class _PlayerShellState extends State<PlayerShell>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const PreferenceSection(title: 'Lyrics & translation'),
+        const PreferenceSection(title: 'Lyrics sources'),
         PreferenceSwitch(
           icon: Icons.lyrics_rounded,
           title: const Text('Find lyrics automatically'),
           subtitle: const Text(
-            'Includes Japanese catalogs when fallback is enabled.',
+            'Check your preferred sources when you open lyrics.',
           ),
           value: prefs.automaticLyrics,
           onChanged: (v) => _savePreferences(() => prefs.automaticLyrics = v),
         ),
         _preferenceChoice(
-          'Lyrics first',
+          'Preferred lyrics source',
           prefs.lyricsFirst,
           LyricsSource.values,
           (v) => v.label,
@@ -3804,14 +3886,14 @@ class _PlayerShellState extends State<PlayerShell>
           },
         ),
         _preferenceChoice(
-          'Lyrics fallback',
+          'Fallback lyrics source',
           prefs.lyricsFallback,
           LyricsSource.values.where((v) => v != prefs.lyricsFirst).toList(),
           (v) => v.label,
           (v) => _savePreferences(() => prefs.lyricsFallback = v),
           allowNone: true,
         ),
-        const PreferenceSection(title: 'Translation providers'),
+        const PreferenceSection(title: 'Translation'),
         PreferenceSwitch(
           icon: Icons.translate_rounded,
           title: const Text('Translate automatically'),
@@ -3826,7 +3908,7 @@ class _PlayerShellState extends State<PlayerShell>
               _savePreferences(() => prefs.translationDirection = value),
         ),
         _preferenceChoice(
-          'Translate first',
+          'Preferred translation provider',
           prefs.translationFirst,
           TranslationSource.values,
           (v) => v.label,
@@ -3844,7 +3926,7 @@ class _PlayerShellState extends State<PlayerShell>
           },
         ),
         _preferenceChoice(
-          'Translate fallback',
+          'Fallback translation provider',
           prefs.translationFallback,
           TranslationSource.values
               .where((v) => v != prefs.translationFirst)
@@ -3853,7 +3935,8 @@ class _PlayerShellState extends State<PlayerShell>
           (v) => _savePreferences(() => prefs.translationFallback = v),
           allowNone: true,
         ),
-        if (widget.translationUsage case final usage?)
+        if (widget.translationUsage case final usage?) ...[
+          const PreferenceSection(title: 'Usage on this device'),
           ListenableBuilder(
             listenable: usage,
             builder: (context, _) {
@@ -3866,7 +3949,7 @@ class _PlayerShellState extends State<PlayerShell>
                   ])
                     SettingsActionTile(
                       icon: Icons.query_stats_rounded,
-                      title: '${provider.label} usage on this device',
+                      title: provider.label,
                       subtitle:
                           '${format(usage[provider].submittedCharacters)} characters submitted · '
                           '${format(usage[provider].requests)} requests · '
@@ -3876,7 +3959,9 @@ class _PlayerShellState extends State<PlayerShell>
               );
             },
           ),
-        if (widget.deepL case final deepL?)
+        ],
+        if (widget.deepL case final deepL?) ...[
+          const PreferenceSection(title: 'API keys'),
           SettingsActionTile(
             icon: Icons.key_rounded,
             title: 'DeepL API keys',
@@ -3893,18 +3978,33 @@ class _PlayerShellState extends State<PlayerShell>
               }
             },
           ),
+        ],
       ],
     );
   }
 
-  String get _settingsTitle => _settingsSection == SettingsSection.cache
-      ? (_videoMode ? 'Video cache' : 'Music cache')
-      : _settingsSection?.title ?? 'Settings';
+  String get _settingsTitle => _settingsSection?.title ?? 'Settings';
 
   Widget _settingsBackButton() => SettingsBackButton(
     tooltip: _settingsSection == null ? _backToPrimary : 'Back to Settings',
     onPressed: _back,
   );
+
+  Future<void> _openPlaybackCache({required bool video}) =>
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => SettingsScaffold(
+            title: video ? 'Video cache' : 'Music cache',
+            parent: SettingsSection.data.title,
+            body: CacheManagement(
+              video: video,
+              load: () => _loadCache(video),
+              prepareRemoval: _prepareCacheRemoval,
+              bottomPadding: 16,
+            ),
+          ),
+        ),
+      );
 
   Future<({List<CacheEntry> entries, String? message})> _loadCache(
     bool video,
@@ -4003,30 +4103,65 @@ class _PlayerShellState extends State<PlayerShell>
     }
   }
 
+  List<Widget> _telegramSettings() => [
+    const PreferenceSection(title: 'Telegram account'),
+    SettingsActionTile(
+      icon: Icons.send_rounded,
+      title: telegram.ready ? 'Telegram connected' : 'Connect Telegram',
+      subtitle: telegram.ready
+          ? null
+          : 'Browse and play media from your channels',
+      accent: telegram.ready,
+      onTap: telegram.ready ? null : _openTelegram,
+    ),
+    if (telegram.ready)
+      SettingsActionTile(
+        icon: Icons.logout_rounded,
+        title: 'Sign out of Telegram',
+        destructive: true,
+        onTap: telegram.busy
+            ? null
+            : () async {
+                await widget.rooms?.leave();
+                await player.clear();
+                await telegram.logout();
+                if (telegram.ready && telegram.error != null) {
+                  _notice(telegram.error!);
+                }
+                if (!telegram.ready) {
+                  player.settings.selectedChannels = [];
+                  player.settings.videoPlayback.clearTelegram();
+                  try {
+                    await player.settings.save();
+                  } catch (_) {
+                    _notice(
+                      'Signed out, but the old channel selection could not be removed from settings.',
+                    );
+                  }
+                  if (mounted) _openTelegram();
+                }
+              },
+      ),
+    const SettingsActionTile(
+      icon: Icons.shield_outlined,
+      title: 'Device protection',
+      subtitle: 'Auralis encrypts Telegram credentials using Android Keystore or Windows DPAPI. Login codes and two-step verification passwords are never saved.',
+    ),
+  ];
+
   List<Widget> _settingsContent(SettingsSection section) => switch (section) {
     SettingsSection.general => [
-      const PreferenceSection(title: 'Interface'),
-      DefaultInterfacePreference(
-        value: player.settings.defaultInterface,
-        onSelected: (mode) =>
-            _savePreferences(() => player.settings.defaultInterface = mode),
+      const PreferenceSection(title: 'Queue behavior'),
+      PreferenceSwitch(
+        icon: Icons.graphic_eq_rounded,
+        title: const Text('AutoMix crossfade'),
+        subtitle: const Text('Crossfade compatible downloaded tracks.'),
+        value: player.settings.autoMix,
+        onChanged: (enabled) =>
+            _savePreferences(() => player.settings.autoMix = enabled),
       ),
-      SettingsActionTile(
-        onTap: _openVideos,
-        icon: _videoMode ? Icons.music_note_rounded : Icons.movie_rounded,
-        title: _videoMode ? 'Switch to Music' : 'Switch to Video',
-      ),
-      const PreferenceSection(title: 'Playback & library'),
-      if (!_videoMode)
-        PreferenceSwitch(
-          icon: Icons.graphic_eq_rounded,
-          title: const Text('AutoMix'),
-          subtitle: const Text('Prepare the next track and crossfade downloaded Telegram songs when possible.'),
-          value: player.settings.autoMix,
-          onChanged: (enabled) => _savePreferences(() => player.settings.autoMix = enabled),
-        ),
       PreferenceChoice<PlaybackRepeat>(
-        title: 'Playback repeat',
+        title: 'Music repeat',
         icon: Icons.repeat_rounded,
         value: player.repeatMode,
         values: PlaybackRepeat.values,
@@ -4038,139 +4173,121 @@ class _PlayerShellState extends State<PlayerShell>
         onSelected: (mode) =>
             _savePreferences(() => player.settings.repeatMode = mode),
       ),
-      PreferenceChoice<LibrarySort>(
-        key: ValueKey(
-          _videoMode ? 'video-sort-preference' : 'music-sort-preference',
+    ],
+    SettingsSection.video => [VideoSettingsOptions(settings: player.settings)],
+    SettingsSection.library => [
+      const PreferenceSection(title: 'Sorting'),
+      for (final video in [false, true])
+        PreferenceChoice<LibrarySort>(
+          key: ValueKey(
+            video ? 'video-sort-preference' : 'music-sort-preference',
+          ),
+          title: video ? 'Video library order' : 'Music library order',
+          icon: video
+              ? Icons.video_library_outlined
+              : Icons.library_music_outlined,
+          value: video
+              ? player.settings.videoPlayback.librarySort
+              : player.settings.librarySort,
+          values: video ? LibrarySort.videoValues : LibrarySort.values,
+          label: (sort) => sort.label,
+          onSelected: (sort) => _savePreferences(() {
+            if (video) {
+              player.settings.videoPlayback.librarySort = sort;
+            } else {
+              player.settings.librarySort = sort;
+            }
+          }),
         ),
-        title: 'Library sort order',
-        icon: Icons.sort_rounded,
-        value: _videoMode
-            ? player.settings.videoPlayback.librarySort
-            : player.settings.librarySort,
-        values: _videoMode ? LibrarySort.videoValues : LibrarySort.values,
-        label: (sort) => sort.label,
-        onSelected: (sort) => _savePreferences(() {
-          if (_videoMode) {
-            player.settings.videoPlayback.librarySort = sort;
-          } else {
-            player.settings.librarySort = sort;
-          }
-        }),
-      ),
     ],
     SettingsSection.appearance => [
+      const PreferenceSection(title: 'Startup & interface'),
+      DefaultInterfacePreference(
+        value: player.settings.defaultInterface,
+        onSelected: (mode) =>
+            _savePreferences(() => player.settings.defaultInterface = mode),
+      ),
+      SettingsActionTile(
+        onTap: _openVideos,
+        icon: _videoMode ? Icons.music_note_rounded : Icons.movie_rounded,
+        title: _videoMode ? 'Switch to Music now' : 'Switch to Video now',
+      ),
       const PreferenceSection(title: 'Navigation'),
       AppearancePreferences(
         settings: player.settings,
-        onChanged: () {
-          player.refreshSettings();
-          unawaited(
-            player.settings.save().catchError((Object _) {
-              _notice('Could not save appearance. Please try again.');
-            }),
-          );
-        },
+        onPreview: () => setState(() {}),
+        onChanged: () => unawaited(_savePreferences(() {})),
+      ),
+      const PreferenceSection(title: 'Accessibility'),
+      PreferenceSwitch(
+        icon: Icons.animation_rounded,
+        title: const Text('Reduce animations'),
+        subtitle: const Text(
+          'Use simpler transitions and less motion on this device.',
+        ),
+        value:
+            player.settings.reducedMotion ||
+            MediaQuery.disableAnimationsOf(context),
+        onChanged: MediaQuery.disableAnimationsOf(context)
+            ? null
+            : (enabled) => _savePreferences(
+                () => player.settings.reducedMotion = enabled,
+              ),
       ),
     ],
     SettingsSection.media => [_lyricPreferences()],
-    SettingsSection.video => [VideoSettingsOptions(settings: player.settings)],
-    SettingsSection.cache => const [],
     SettingsSection.data => [
-      const PreferenceSection(title: 'Activity'),
-      SettingsActionTile(
-        icon: Icons.bar_chart_rounded,
-        title: _videoMode ? 'Watching stats' : 'Listening stats',
-        subtitle: _videoMode
-            ? 'Watch time & video plays'
-            : 'Listening time & play counts',
-        onTap: _videoMode ? _openWatchingStats : () => _stats(),
-      ),
-      const PreferenceSection(title: 'Backup'),
+      const PreferenceSection(title: 'Temporary storage'),
+      for (final video in [false, true])
+        SettingsActionTile(
+          icon: video
+              ? Icons.video_library_outlined
+              : Icons.library_music_outlined,
+          title: video ? 'Video cache' : 'Music cache',
+          subtitle: video
+              ? 'Thumbnails and playback buffers'
+              : 'Artwork, lyrics and playback buffers',
+          onTap: () => _openPlaybackCache(video: video),
+        ),
+      const PreferenceSection(title: 'Backups'),
       SettingsActionTile(
         icon: Icons.backup_outlined,
         title: 'Backup & Restore',
-        subtitle: 'Stats, collections and preferences',
+        subtitle: 'Export or import your library, activity and preferences',
         onTap: () => _stats(backup: true),
       ),
+      const PreferenceSection(title: 'Activity'),
       SettingsActionTile(
-        icon: Icons.manage_accounts_outlined,
-        title: 'Account & sync',
-        subtitle: 'Sync settings, Telegram, and your library',
-        onTap: () => Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (pageContext) => AccountSyncPage(
-              onlineSync: widget.onlineSync,
-              onConnectTelegram: () {
-                Navigator.of(pageContext).pop();
-                _openTelegram();
-              },
-            ),
-          ),
-        ),
+        icon: Icons.headphones_rounded,
+        title: 'Listening stats',
+        subtitle: 'Listening time and play counts',
+        onTap: () => _stats(),
+      ),
+      SettingsActionTile(
+        icon: Icons.bar_chart_rounded,
+        title: 'Watching stats',
+        subtitle: 'Watch time and video plays',
+        onTap: _openWatchingStats,
       ),
     ],
     SettingsSection.listenTogether => [
       if (widget.rooms?.botSettings case final settings?)
         ListenTogetherSettingsPanel(settings: settings, telegram: telegram),
     ],
-    SettingsSection.privacy => [
-      const PreferenceSection(title: 'Telegram account'),
-      SettingsActionTile(
-        icon: Icons.send_rounded,
-        title: telegram.ready ? 'Telegram connected' : 'Connect Telegram',
-        accent: telegram.ready,
-        onTap: telegram.ready ? null : _openTelegram,
-      ),
-      if (telegram.ready)
-        SettingsActionTile(
-          icon: Icons.logout_rounded,
-          title: 'Sign out of Telegram',
-          destructive: true,
-          onTap: telegram.busy
-              ? null
-              : () async {
-                  await widget.rooms?.leave();
-                  await player.clear();
-                  await telegram.logout();
-                  if (telegram.ready && telegram.error != null) {
-                    _notice(telegram.error!);
-                  }
-                  if (!telegram.ready) {
-                    player.settings.selectedChannels = [];
-                    player.settings.videoPlayback.clearTelegram();
-                    try {
-                      await player.settings.save();
-                    } catch (_) {
-                      _notice(
-                        'Signed out, but the old channel selection could not be removed from settings.',
-                      );
-                    }
-                    if (mounted) _openTelegram();
-                  }
-                },
-        ),
-      const PreferenceSection(title: 'Device security'),
-      const SettingsActionTile(
-        icon: Icons.shield_outlined,
-        title: 'Protected on this device',
-        subtitle: 'Auralis encrypts Telegram credentials using Android Keystore or Windows DPAPI. Login codes and two-step verification passwords are never saved.',
-      ),
-    ],
-    SettingsSection.updates => [
-      if (widget.updater != null)
-        UpdateSettings(updater: widget.updater!, showHeading: false),
-    ],
+    SettingsSection.privacy => const [],
     SettingsSection.about => [
-      const PreferenceSection(title: 'Application'),
-      SettingsActionTile(
-        icon: Icons.graphic_eq_rounded,
-        title: 'Auralis',
-        subtitle:
-            '${widget.updater?.currentVersion ?? currentReleaseVersion} · AGPL-3.0-or-later\nlibmpv · TDLib',
-      ),
+      if (widget.updater case final updater?)
+        UpdateSettings(updater: updater)
+      else
+        SettingsActionTile(
+          icon: Icons.graphic_eq_rounded,
+          title: 'Auralis ${widget.installedVersion ?? currentReleaseVersion}',
+          subtitle: 'AGPL-3.0-or-later',
+        ),
+      const PreferenceSection(title: 'Help & information'),
       SettingsActionTile(
         icon: Icons.new_releases_outlined,
-        title: 'What’s new',
+        title: 'Release notes',
         onTap: () => showInstalledChanges(
           context,
           widget.installedVersion ??
@@ -4180,13 +4297,13 @@ class _PlayerShellState extends State<PlayerShell>
       ),
       SettingsActionTile(
         icon: Icons.auto_awesome_rounded,
-        title: 'Set up Auralis',
-        subtitle: 'Reopen the setup wizard',
+        title: 'Setup wizard',
+        subtitle: 'Review startup and device setup',
         onTap: _openSetup,
       ),
       SettingsActionTile(
         icon: Icons.description_outlined,
-        title: 'Licenses',
+        title: 'Open-source licenses',
         onTap: () => Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) => SettingsLicenses(
@@ -4222,25 +4339,20 @@ class _PlayerShellState extends State<PlayerShell>
               ? SettingsDirectory(
                   sections: [
                     for (final section in SettingsSection.values)
-                      if (switch (section) {
-                        SettingsSection.updates => widget.updater != null,
-                        SettingsSection.media => !_videoMode,
-                        SettingsSection.listenTogether => !_videoMode && widget.rooms?.botSettings != null,
-                        SettingsSection.video => _videoMode,
-                        _ => true,
-                      })
+                      if (section != SettingsSection.listenTogether ||
+                          widget.rooms?.botSettings != null)
                         section,
                   ],
+                  search: _settingsSearch,
                   onSelected: (section) =>
                       setState(() => _settingsSection = section),
                   bottomPadding: _dockPadding,
                 )
-              : _settingsSection == SettingsSection.cache
-              ? CacheManagement(
-                  key: ValueKey(_videoMode),
-                  video: _videoMode,
-                  load: () => _loadCache(_videoMode),
-                  prepareRemoval: _prepareCacheRemoval,
+              : _settingsSection == SettingsSection.privacy
+              ? AccountSyncPage(
+                  onlineSync: widget.onlineSync,
+                  embedded: true,
+                  leadingContent: _telegramSettings(),
                   bottomPadding: _dockPadding,
                 )
               : SingleChildScrollView(
