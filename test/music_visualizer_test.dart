@@ -214,7 +214,7 @@ void main() {
         return null;
       });
       final capture = MusicVisualizerCapture(
-        onFrame: (_, _, _) => frames++,
+        onFrame: (_) => frames++,
         onError: errors.add,
       );
       capture.setActive(true);
@@ -244,7 +244,7 @@ void main() {
         return null;
       });
       final capture = MusicVisualizerCapture(
-        onFrame: (_, _, _) {},
+        onFrame: (_) {},
         onError: (_) => fail('No capture error expected'),
       );
       capture.setActive(true, fps: 20);
@@ -283,8 +283,8 @@ void main() {
         return null;
       });
       final capture = MusicVisualizerCapture(
-        onFrame: (samples, rate, format) =>
-            received.add((samples.length, rate, format)),
+        onFrame: (frame) =>
+            received.add((frame.samples.length, frame.rate, frame.format)),
         onError: (_) => fail('No capture error expected'),
       );
       capture.setActive(true);
@@ -426,7 +426,7 @@ void main() {
       return null;
     });
     final capture = MusicVisualizerCapture(
-      onFrame: (_, _, _) => frames++,
+      onFrame: (_) => frames++,
       onError: (_) => fail('No error expected'),
     );
     capture.setActive(true);
@@ -455,7 +455,7 @@ void main() {
       });
       final capture = MusicVisualizerCapture(
         canRead: () => available,
-        onFrame: (_, _, _) => frames++,
+        onFrame: (_) => frames++,
         onError: (_) => fail('No capture error expected'),
       );
       capture.setActive(true);
@@ -490,7 +490,12 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'read') {
           reads++;
-          return {'samples': Uint8List(1024), 'rate': 44100};
+          return {
+            'samples': Uint8List(1024),
+            'rate': 44100,
+            'deviceVolume': 8,
+            'gain': 0.25,
+          };
         }
         return null;
       });
@@ -498,6 +503,7 @@ void main() {
         runScript: (script) async {
           scripts.add(script);
           if (script.contains('.feed(')) {
+            expect(script, contains('"gain":0.25,"deviceVolume":8'));
             feeds++;
             await feedGate?.future;
           }
@@ -669,7 +675,7 @@ void main() {
         return null;
       });
       final capture = MusicVisualizerCapture(
-        onFrame: (_, _, _) => frames++,
+        onFrame: (_) => frames++,
         onError: errors.add,
       );
       capture.setActive(true);
