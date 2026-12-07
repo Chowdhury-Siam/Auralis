@@ -105,6 +105,12 @@ Before the first timed lyric and during blank timestamped gaps, lyrics stay full
 
 Choose **Music** or **Video** under **Open on startup** in setup or **Settings → General**. Hold **Home** on Android or Windows to switch interfaces. Choose a channel under **Video → Browse**, then open **Library** to view its episodes. Video Library sorts channel videos by Title (A–Z) by default.
 
+In the channel title picker, choose **TV & films · Cinemeta** to search by name, IMDb ID, or IMDb title link. **Automatic** checks AniList first for anime titles.
+
+Use **Channel organization** in the Video Library toolbar to choose **Automatic**, **Single Series**, or **Mixed Media** for the selected channel. Mixed Media uses video filenames and captions to group titles as the channel loads. Search the poster catalogue, filter by media type, or use **All Videos** and **Uncategorized** to find individual files.
+
+Open a poster to see watching progress and its seasons and editions. Use **Collection actions** to correct metadata, rename, merge, or split a collection. Use a video's actions to move it, create a collection for it, or restore automatic classification. Playback from **All Videos** stays within the selected video's collection. When Online Sync is enabled, organization mode, collection edits, and video assignments sync as separate records.
+
 The player uses libmpv. Tap the video to show or hide controls. Double-tap the sides to seek or the center to play and pause. Swipe horizontally to seek. Swipe vertically on the left to adjust Android brightness, or on the right to adjust volume. Each meter appears on the opposite side. Hold for a temporary speed boost, and pinch to zoom. On Windows, tap **Space** to play or pause, or hold it to use **2×** speed until you release it. The arrow keys seek or adjust volume, and **F** toggles fullscreen.
 
 The top controls open decoder, audio, subtitle, and **More** panels. Use **Now playing queue** to switch between entries, remove them, or reorder them. **Chapters and bookmarks** lists seek points, and a long press on that button adds a named bookmark. **More** opens the control layout editor, frame navigation, sleep timer, ambient lighting, HDR tone mapping, and live playback statistics. **Detect and crop black bars** samples the playing video when the active decoder supports crop detection. Android includes orientation and picture-in-picture controls.
