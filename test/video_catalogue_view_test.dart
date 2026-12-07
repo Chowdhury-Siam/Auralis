@@ -1,10 +1,14 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:auralis/channel_metadata.dart';
+import 'package:auralis/library_content.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:auralis/telegram_video_view.dart';
 import 'package:auralis/player.dart';
+import 'package:auralis/video_catalogue.dart';
+import 'package:auralis/video_library.dart';
 import 'package:auralis/video_playback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +36,9 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
   }) => search(query, kind: kind);
 
   @override
+  Future<AnimeEditions?> animeEditions(ChannelTitle title) async => null;
+
+  @override
   Future<MetadataMatch> identify(int id, String name) async =>
       const MetadataMatch();
 
@@ -48,18 +55,27 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
         format: 'TV series',
         description: 'A series about a solar system in conflict.',
       ),
-    if (name.startsWith('Dune'))
+    if (name.startsWith('Ne Zha') && kind == MetadataKind.anime)
       const ChannelTitle(
-        id: 'tt1160419',
-        provider: 'TMDB',
-        title: 'Dune',
-        format: 'Film',
-        year: 2021,
-        rating: 8.2,
-        cover: 'https://example.com/dune-poster.jpg',
-        banner: 'https://example.com/dune-backdrop.jpg',
+        id: '12345',
+        provider: 'AniList',
+        title: 'Ne Zha 2',
+        format: 'MOVIE',
+        episodes: 1,
+        year: 2025,
+        rating: 82,
+        cover: 'https://example.com/film-poster.jpg',
+        banner: 'https://example.com/film-backdrop.jpg',
         minutes: 155,
         genres: ['Science Fiction'],
+      ),
+    if (name.startsWith('418'))
+      const ChannelTitle(
+        id: '418',
+        provider: 'TMDB',
+        title: 'Picked film',
+        format: 'Film',
+        cover: 'https://example.com/picked-poster.jpg',
       ),
   ];
 
@@ -76,11 +92,17 @@ void main() {
       tester.view.physicalSize = size;
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
+      final unmatched = post(1004, 'VID_20260101.mkv');
+      unmatched['content']['video']['minithumbnail'] = {
+        'data': 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGMsTVrIwMDAxMDAwMDAAAARngF80MIqSQAAAABJRU5ErkJggg==',
+      };
       final posts = [
         post(1001, 'The Expanse S01E01.mkv'),
         post(1002, 'The Expanse S02E01.mkv'),
-        post(1003, 'Dune (2021).mkv'),
-        post(1004, 'VID_20260101.mkv'),
+        post(1003, 'Ne Zha 2 (2025).mkv'),
+        unmatched,
+        post(1005, '418 2026.mkv'),
+        post(1006, 'VID_20260102.mkv'),
       ];
       final metadata = _CatalogueMetadata();
       final td = FakeTd()
@@ -138,21 +160,21 @@ void main() {
       await tap(find.byTooltip('Library'));
       expect(find.text('All Videos'), findsOneWidget);
       expect(find.text('The Expanse'), findsOneWidget);
-      expect(find.text('Dune'), findsOneWidget);
+      expect(find.text('Ne Zha 2'), findsOneWidget);
       await tap(find.byTooltip('Sort collections: Title (A–Z)'));
       await tap(find.text('Title (Z–A)'));
       expect(
         tester.getTopLeft(find.text('The Expanse')).dx,
-        lessThan(tester.getTopLeft(find.text('Dune')).dx),
+        lessThan(tester.getTopLeft(find.text('Ne Zha 2')).dx),
       );
       await tap(find.byTooltip('Sort collections: Title (Z–A)'));
       await tap(find.text('Highest rated'));
       expect(
-        tester.getTopLeft(find.text('Dune')).dx,
+        tester.getTopLeft(find.text('Ne Zha 2')).dx,
         lessThan(tester.getTopLeft(find.text('The Expanse')).dx),
       );
       final search = find.byType(TextFormField);
-      await tester.enterText(search, 'dune');
+      await tester.enterText(search, 'ne zha');
       await tester.pumpAndSettle();
       expect(find.text('The Expanse'), findsNothing);
       await tester.enterText(search, '');
@@ -160,39 +182,48 @@ void main() {
       expect(
         metadata.artwork,
         containsAll([
-          'https://example.com/dune-poster.jpg',
-          'https://example.com/dune-backdrop.jpg',
+          'https://example.com/film-poster.jpg',
+          'https://example.com/film-backdrop.jpg',
         ]),
       );
-      await tap(find.text('Dune'));
+      await tap(find.text('Ne Zha 2'));
       final hero = find.byKey(const ValueKey('channel-metadata-title'));
       final poster = find.byKey(const ValueKey('channel-metadata-poster'));
       final film = find.byKey(ValueKey('${channel.id}:1003'));
-      expect(tester.widget<Text>(hero).data, 'Dune');
-      expect(find.text('2021 · Film · 8.2/10'), findsOneWidget);
-      expect(find.text('155 min'), findsOneWidget);
+      expect(tester.widget<Text>(hero).data, 'Ne Zha 2');
+      expect(find.text('2025 · MOVIE · 82.0/100'), findsOneWidget);
+      expect(find.textContaining('catalogue episodes'), findsNothing);
+      expect(find.byType(VideoRuntimeLabel), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('channel-metadata-play')),
+        findsOneWidget,
+      );
       expect(find.text('Science Fiction'), findsOneWidget);
       expect(find.text('Change title'), findsOneWidget);
-      expect(
-        tester.getTopLeft(film).dy,
-        greaterThan(tester.getTopLeft(poster).dy),
-      );
+      expect(film, findsNothing);
+      expect(find.byTooltip('Search videos'), findsNothing);
       if (size.width == 1280) {
-        expect(tester.getSize(poster), const Size(126, 184));
-        expect(
-          find.byKey(const ValueKey('channel-metadata-desktop-banner')),
-          findsOneWidget,
+        expect(tester.getSize(poster), const Size(194, 285));
+        final backdrop = find.byKey(
+          const ValueKey('channel-metadata-desktop-banner'),
         );
+        expect(tester.getSize(backdrop).height, greaterThanOrEqualTo(450));
       }
+      await tap(find.byTooltip('Collection actions'));
+      expect(find.text('Video actions'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Back to catalogue'));
+      await tap(find.text('The Expanse'));
+      final episode = find.byKey(ValueKey('${channel.id}:1001'));
+      expect(episode, findsOneWidget);
       expect(search, findsNothing);
       await tap(find.byTooltip('Search videos'));
       await tester.enterText(search, 'no such video');
       await tester.pumpAndSettle();
-      expect(film, findsNothing);
+      expect(episode, findsNothing);
       await tap(find.byTooltip('Close video search'));
-      expect(film, findsOneWidget);
-      await tap(find.byTooltip('Back to catalogue'));
-      await tap(find.text('The Expanse'));
+      expect(episode, findsOneWidget);
       expect(
         find.text('A series about a solar system in conflict.'),
         findsOneWidget,
@@ -219,6 +250,15 @@ void main() {
       await tap(find.text('Uncategorized'));
       final unknown = find.byKey(ValueKey('${channel.id}:1004'));
       expect(unknown, findsOneWidget);
+      expect(
+        find.descendant(
+          of: unknown,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Image && widget.image is MemoryImage,
+          ),
+        ),
+        findsOneWidget,
+      );
       await tap(
         find.descendant(
           of: unknown,
@@ -226,8 +266,53 @@ void main() {
         ),
       );
       await tap(find.text('Move to collection'));
-      await tap(find.widgetWithText(ListTile, 'Dune'));
+      await tap(find.widgetWithText(ListTile, 'Ne Zha 2'));
       expect(unknown, findsNothing);
+
+      final unidentifiedFilm = find.byKey(ValueKey('${channel.id}:1005'));
+      final secondVideo = find.byKey(ValueKey('${channel.id}:1006'));
+      final titleInput = find.byKey(const ValueKey('channel-metadata-query'));
+      final candidate = find.byKey(
+        const ValueKey(('metadata-candidate', 'TMDB:418')),
+      );
+      Future<void> openTitlePicker(Finder row) async {
+        await tester.ensureVisible(row);
+        await tester.longPress(
+          row,
+          kind: size.width == 1280
+              ? PointerDeviceKind.mouse
+              : PointerDeviceKind.touch,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Find a title'), findsOneWidget);
+        expect(find.byType(VideoPlayback), findsNothing);
+      }
+
+      await openTitlePicker(unidentifiedFilm);
+      expect(tester.widget<TextField>(titleInput).controller?.text, '418 2026');
+      await tap(find.byTooltip('Close title picker'));
+      expect(unidentifiedFilm, findsOneWidget);
+      await openTitlePicker(unidentifiedFilm);
+      await tap(candidate);
+      expect(unidentifiedFilm, findsNothing);
+
+      await openTitlePicker(secondVideo);
+      await tester.enterText(titleInput, '418');
+      await tap(find.byTooltip('Search titles'));
+      await tap(candidate);
+      expect(secondVideo, findsNothing);
+      final edits = VideoCatalogueEdits(PortableContent(settings), channel.id);
+      final collection = edits.assignment('${channel.id}:1005');
+      expect(collection, isNotNull);
+      expect(edits.assignment('${channel.id}:1006'), collection);
+      expect(edits.title(collection!)?.title, 'Picked film');
+      expect(
+        metadata.artwork,
+        contains('https://example.com/picked-poster.jpg'),
+      );
+
+      await tap(find.byTooltip('Back to catalogue'));
+      expect(find.text('Picked film'), findsOneWidget);
 
       await tap(find.byTooltip('Channel organization'));
       await tap(find.text('Single Series'));
