@@ -1568,7 +1568,12 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
     );
   }
 
-  Widget _seekBar(bool reduced) {
+  Widget _seekBar(bool reduced) => ListenableBuilder(
+    listenable: widget.player,
+    builder: (_, _) => _buildSeekBar(reduced),
+  );
+
+  Widget _buildSeekBar(bool reduced) {
     final player = widget.player, audio = player.audio;
     final duration = audio.duration.inMilliseconds;
     final timeWidth = MediaQuery.textScalerOf(context)
@@ -1799,7 +1804,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.player,
+    listenable: widget.player.viewChanges,
     builder: (context, _) => _buildPlayer(context),
   );
 
@@ -1864,6 +1869,10 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
   final _scroll = ScrollController();
   bool _follow = true;
   int? _lastActive;
+  int _active = -1;
+  Duration? _position;
+  bool _waiting = true, _playing = false;
+  bool _visible = false;
   double? _width, _height;
   TextScaler? _scaler;
   TextStyle? _style;
@@ -1878,7 +1887,58 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
   }
 
   @override
+  void initState() {
+    super.initState();
+    widget.player.addListener(_playbackChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+    if (_visible) _playbackChanged();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SyncedLyrics oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.player != widget.player) {
+      oldWidget.player.removeListener(_playbackChanged);
+      widget.player.addListener(_playbackChanged);
+    }
+    if (oldWidget.player != widget.player ||
+        oldWidget.lyrics != widget.lyrics) {
+      _position = null;
+      _width = null;
+      _active = -2;
+      _playbackChanged();
+    }
+  }
+
+  void _playbackChanged() {
+    if (!_visible) return;
+    final audio = widget.player.audio;
+    final playing = audio.playing && !audio.buffering;
+    final playingChanged = playing != _playing;
+    _playing = playing;
+    if (_position != audio.position) {
+      _position = audio.position;
+      final active = widget.lyrics.activeAt(audio.position);
+      if (active != _active) {
+        setState(() {
+          _active = active;
+          _waiting =
+              active < 0 || widget.lyrics.lines[active].text.trim().isEmpty;
+        });
+        return;
+      }
+    }
+    if (_waiting && playingChanged) setState(() {});
+  }
+
+  @override
   void dispose() {
+    widget.player.removeListener(_playbackChanged);
     _lineMotion.dispose();
     _scroll.dispose();
     super.dispose();
@@ -1887,9 +1947,7 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final active = widget.lyrics.activeAt(widget.player.audio.position);
-      final waiting =
-          active < 0 || widget.lyrics.lines[active].text.trim().isEmpty;
+      final active = _active, waiting = _waiting;
       final scaler = MediaQuery.textScalerOf(context);
       final reduced =
           widget.player.settings.reducedMotion ||
@@ -2107,9 +2165,7 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
               child: LyricsWaitingIndicator(
                 key: const ValueKey('lyrics-waiting'),
                 label: active < 0 ? 'Waiting for lyrics' : 'Instrumental break',
-                playing:
-                    widget.player.audio.playing &&
-                    !widget.player.audio.buffering,
+                playing: _playing,
                 reducedMotion: reduced,
               ),
             ),
