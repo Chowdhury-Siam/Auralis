@@ -1,5 +1,14 @@
 # Auralis changes
 
+## 0.1.407
+
+- Give single-video movies larger artwork and playback details in the header, with video actions in the menu.
+- Try an alternate catalogue when a confident movie or anime match lacks artwork, retry temporary download failures, and cache Telegram thumbnails for use when catalogue artwork is unavailable.
+
+## 0.1.406
+
+- Press and hold an Uncategorized video to open Find a title and assign the chosen title to that video.
+
 ## 0.1.405
 
 - Use TMDB for movie and TV metadata, and keep AniList as the first source in automatic anime matching.
