@@ -222,19 +222,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.requests, [song]);
     expect(repository.cached(song)?.hasFineTiming, isTrue);
-    expect(find.byKey(const ValueKey('syllable-highlight')), findsOneWidget);
+    expect(find.byKey(const ValueKey('word-highlight')), findsOneWidget);
   });
 
     testWidgets(
-      'syllable fill follows progress and clears after a backwards seek',
+      'whole words highlight at their first syllable and seek correctly at $size',
       (tester) async {
-        final player = controller();
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final player = controller()
+          ..settings.reducedMotion = size.width < 800;
         final repository = LyricsRepository();
         addTearDown(repository.close);
         await repository.save(
           song,
           Lyrics.parse(
-            '[00:00.000]<00:00.200>Mor<00:00.800>ning<00:01.400>',
+            '[00:00.000]<00:00.200>Mor<00:00.800>ning<00:01.400> '
+            '<00:01.600>lights<00:02.200>\n'
+            '[00:03.000]<00:03.200>東<00:03.800>京<00:04.400>は<00:04.800>夜',
             imported: true,
           ),
         );
@@ -246,51 +253,83 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final fill = find.byKey(const ValueKey('syllable-highlight'));
+        final fill = find.byKey(const ValueKey('word-highlight'));
         expect(fill, findsOneWidget);
         final syncedList = find.byKey(const ValueKey('synced-lyrics'));
 
-        Future<int> primaryPixels() async => (await tester.runAsync(() async {
-          final repaint =
-              boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary;
-          final image = await repaint.toImage();
-          try {
-            final pixels = (await image.toByteData(
-              format: ui.ImageByteFormat.rawRgba,
-            ))!;
-            final rect = tester.getRect(fill);
-            final color = Theme.of(tester.element(fill)).colorScheme.primary
-                .toARGB32();
-            var count = 0;
-            for (var y = rect.top.ceil(); y < rect.bottom.floor(); y++) {
-              for (var x = rect.left.ceil(); x < rect.right.floor(); x++) {
-                if (pixels.getUint32((y * image.width + x) * 4) ==
-                    (((color << 8) | (color >>> 24)) & 0xffffffff)) {
-                  count++;
+        Future<({int count, int left, int top})> highlight() async =>
+            (await tester.runAsync(() async {
+              final repaint =
+                  boundary.currentContext!.findRenderObject()!
+                      as RenderRepaintBoundary;
+              final image = await repaint.toImage();
+              try {
+                final pixels = (await image.toByteData(
+                  format: ui.ImageByteFormat.rawRgba,
+                ))!;
+                final rect = tester.getRect(fill);
+                final color = Theme.of(tester.element(fill)).colorScheme.primary
+                    .toARGB32();
+                var count = 0;
+                var left = image.width, top = image.height;
+                for (var y = rect.top.ceil(); y < rect.bottom.floor(); y++) {
+                  for (var x = rect.left.ceil(); x < rect.right.floor(); x++) {
+                    if (pixels.getUint32((y * image.width + x) * 4) ==
+                        (((color << 8) | (color >>> 24)) & 0xffffffff)) {
+                      count++;
+                      if (x < left) left = x;
+                      if (y < top) top = y;
+                    }
+                  }
                 }
+                return (count: count, left: left, top: top);
+              } finally {
+                image.dispose();
               }
-            }
-            return count;
-          } finally {
-            image.dispose();
-          }
-        }))!;
+            }))!;
 
-        final before = await primaryPixels();
-        await player.seek(const Duration(milliseconds: 500));
+        final before = await highlight();
+        expect(before.count, 0);
+        await player.seek(const Duration(milliseconds: 200));
         await tester.pump();
-        final half = await primaryPixels();
+        final first = await highlight();
+        expect(first.count, greaterThan(0));
         final viewport = tester.widget(syncedList);
-        await player.audio.seek(const Duration(milliseconds: 790));
+        await player.audio.seek(const Duration(milliseconds: 350));
+        await tester.pump();
+        final lifted = await highlight();
+        if (player.settings.reducedMotion) {
+          expect(lifted, first);
+        } else {
+          expect(lifted.top, lessThan(first.top));
+        }
+        await player.audio.seek(const Duration(milliseconds: 800));
         await tester.pump();
         expect(tester.widget(syncedList), same(viewport));
-        final whole = await primaryPixels();
-        expect(half, greaterThan(before));
-        expect(whole, greaterThan(half));
-        await player.seek(Duration.zero);
+        expect(await highlight(), lifted);
+        await player.seek(const Duration(milliseconds: 1500));
         await tester.pump();
-        expect(await primaryPixels(), before);
+        expect(await highlight(), before);
+        await player.seek(const Duration(milliseconds: 1600));
+        await tester.pump();
+        final second = await highlight();
+        expect(second.count, greaterThan(0));
+        expect(second.left, greaterThan(first.left));
+        await player.seek(const Duration(milliseconds: 3350));
+        await tester.pumpAndSettle();
+        final japanese = await highlight();
+        expect(japanese.count, greaterThan(0));
+        await player.audio.seek(const Duration(milliseconds: 3800));
+        await tester.pump();
+        expect(await highlight(), japanese);
+        await player.audio.seek(const Duration(milliseconds: 4550));
+        await tester.pump();
+        final particle = await highlight();
+        expect(particle.count, greaterThan(0));
+        expect(particle.left, greaterThan(japanese.left));
+        await player.seek(Duration.zero);
+        await tester.pumpAndSettle();
+        expect(await highlight(), before);
       },
     );
 
@@ -1222,7 +1261,7 @@ void main() {
     );
     expect(find.text('Save song with lyrics'), findsOneWidget);
     expect(find.text('Update Telegram song'), findsOneWidget);
-    expect(find.text('Find syllable timing').hitTestable(), findsOneWidget);
+    expect(find.text('Find word timing').hitTestable(), findsOneWidget);
     expect(
       tester.getRect(entries.last).bottom - tester.getRect(entries.first).top,
       lessThanOrEqualTo(500),
