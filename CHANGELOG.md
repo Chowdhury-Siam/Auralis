@@ -1,5 +1,15 @@
 # Auralis changes
 
+## 0.1.402
+
+- Organize Telegram video channels automatically or choose Single Series or Mixed Media in the Library.
+- Browse searchable poster collections with season and edition groups, watching progress, All Videos, and Uncategorized.
+- Correct collection metadata, move videos, and split or merge collections. Manual edits sync individually across devices.
+
+## 0.1.401
+
+- Search TV series and films in one Cinemeta catalogue by title, IMDb ID, or IMDb link.
+
 ## 0.1.400
 
 - Smooth the Windows transition between the mini-player and Now Playing by reusing a small blurred image and pausing updates to the hidden dock.
