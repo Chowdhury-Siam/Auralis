@@ -33,6 +33,7 @@
   const motionPulse=new Float32Array(3);
   const motionRelease=[145,105,72];
   let inputGain=1, gainChangedAt=-Infinity;
+  let deviceVolume, rebaseSection=false;
   const bandRms=new Float32Array(3), bandAverage=new Float32Array(3);
   const previousBandRms=new Float32Array(3);
   const bandRelease=new Float32Array(3);
@@ -204,9 +205,9 @@
     const previousEnergy=energyRms;
     energyRms=energy=Math.sqrt(energy/1024);
     const bass=bandRms[0], high=Math.hypot(bandRms[1],bandRms[2]);
-    // A native output buffer may straddle a software-volume update. Allow it
+    // A native output buffer may straddle a listening-volume update. Allow it
     // to settle without interpreting the gain adjustment as a musical attack.
-    const gainSettling=time-gainChangedAt<100 || captureGap;
+    const gainSettling=time-gainChangedAt<(deviceVolume===undefined?100:180) || captureGap;
     let strongOnset=false;
     for (let i=0;i<3;i++) {
       impulses[i]*=Math.exp(-Math.min(elapsed,250)/110);
@@ -254,9 +255,11 @@
     sectionSample[0]=20*Math.log10(energyRms);
     for (let i=0;i<3;i++) sectionSample[i+1]=bandRms[i]**2/power;
     sectionSample[4]=onset && sectionAudioMs>0?1000/dt:0;
-    if (sectionAudioMs===0) {
+    if (sectionAudioMs===0 || rebaseSection) {
+      if (rebaseSection && sectionAudioMs>0) sectionSample[4]=sectionRecent[4];
       sectionRecent.set(sectionSample);
       sectionReference.set(sectionSample);
+      rebaseSection=false;
     } else {
       const recentWeight=1-Math.exp(-dt/1000);
       for (let i=0;i<5;i++) {
@@ -337,8 +340,8 @@
         // An onset is relative to its own band history. Multiplying that
         // contrast by output loudness again suppresses quiet drums below the
         // imported presets' beat thresholds, especially with Android's
-        // as-played 8-bit capture. Keep sustained energy volume-sensitive,
-        // while a measured attack retains its strength at listening volume.
+        // as-played 8-bit capture. Keep sustained energy tied to the waveform,
+        // while a measured attack retains its strength in quiet passages.
         const value=Math.min(4,presence*(loudness*contrast+pulse*1.6*fresh));
         const weight=1-Math.exp(-elapsed/(value>bandRelease[i]?45:140));
         bandRelease[i]+=weight*(value-bandRelease[i]);
@@ -639,6 +642,8 @@
     if (analyzer) analyzer.stop();
     clearWaveform();clearSpectrum();lastAudio=-Infinity;
     gainChangedAt=-Infinity;
+    deviceVolume=undefined;
+    rebaseSection=false;
     energyRms=0;lastEnergyRender=0;bandRms.fill(0);bandAverage.fill(0);bandRelease.fill(0);
     previousMagnitude.fill(0);previousBandRms.fill(0);
     flux.fill(0);impulses.fill(0);impulseAt.fill(-Infinity);
@@ -848,10 +853,21 @@
         for (let i=0;i<bytes.length;i++) captureBytes[i]=bytes.charCodeAt(i);
       }
       const time=performance.now();
-      if (Math.abs(gain-inputGain)>Math.max(gain,inputGain,1e-9)*1e-6) {
-        inputGain=gain;
-        if (Number.isFinite(lastAudio)) gainChangedAt=time;
+      const gainChanged=Math.abs(gain-inputGain)>Math.max(gain,inputGain,1e-9)*1e-6;
+      const nextVolume=input.deviceVolume;
+      if (Number.isInteger(nextVolume) && nextVolume>=0) {
+        if (deviceVolume!==undefined && (deviceVolume!==nextVolume || gainChanged)) {
+          // The capture position relative to hardware gain can vary by device.
+          // Drop pending section changes and establish a fresh reference
+          // after the volume ramp while preserving elapsed listening time.
+          gainChangedAt=time;
+          sectionShiftMs=sectionSwitchDeadline=0;
+          rebaseSection=true;
+        }
+        deviceVolume=nextVolume;
       }
+      if (gainChanged && Number.isFinite(lastAudio)) gainChangedAt=time;
+      inputGain=gain;
       // Preserve full native precision through gain compensation and FFT.
       // Only Butterchurn's pinned waveform API needs unsigned 8-bit samples.
       const animated=options.mode==='visualizer';
