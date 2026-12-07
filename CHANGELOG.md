@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.399
+
+- Fix a static analysis lint in Telegram video preloading.
+
 ## 0.1.398
 
 - Organize Settings into searchable groups shared by Music and Video, with direct access to player controls, both caches, accounts, and updates.
