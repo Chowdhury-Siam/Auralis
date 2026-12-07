@@ -8,9 +8,24 @@ import 'app_popups.dart';
 import 'app_theme.dart';
 import 'channel_metadata.dart';
 import 'discovery_widgets.dart';
+import 'external_links.dart';
 import 'preference_widgets.dart';
 import 'video_channel_editions.dart';
 import 'video_library.dart' show VideoEpisodePlaceholder;
+
+Future<ChannelTitle?> showChannelTitlePicker(
+  BuildContext context, {
+  required ChannelMetadataRepository repository,
+  required String query,
+  ChannelTitle? selected,
+}) => showAuralisDialog<ChannelTitle>(
+  context: context,
+  builder: (_) => _TitleSearch(
+    repository: repository,
+    initialQuery: query,
+    selected: selected,
+  ),
+);
 
 class ChannelMetadataHeader extends StatefulWidget {
   const ChannelMetadataHeader({
@@ -69,13 +84,11 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   Future<void> _choose(ChannelTitle? selected) async {
     final repository = widget.repository;
     final id = widget.channelId, name = widget.channelName;
-    final result = await showAuralisDialog<ChannelTitle>(
-      context: context,
-      builder: (_) => _TitleSearch(
-        repository: repository,
-        initialQuery: name,
-        selected: selected,
-      ),
+    final result = await showChannelTitlePicker(
+      context,
+      repository: repository,
+      query: name,
+      selected: selected,
     );
     if (result == null) return;
     await repository.select(id, name, result);
@@ -640,8 +653,7 @@ class _TitleSearchState extends State<_TitleSearch> {
   static const _sources = {
     MetadataKind.any: 'Automatic · AniList first',
     MetadataKind.anime: 'Anime · AniList',
-    MetadataKind.series: 'TV series · TVmaze',
-    MetadataKind.film: 'Films · Wikipedia',
+    MetadataKind.tvAndFilm: 'TV & films · Cinemeta',
   };
 
   late final _query = TextEditingController(
@@ -717,10 +729,24 @@ class _TitleSearchState extends State<_TitleSearch> {
             if (title.provider == 'Wikipedia') 'Wikipedia contributors · CC BY-SA · Image rights vary; see the source article.',
             if (title.provider == 'AniList')
               'Title information and artwork from AniList.',
+            if (title.provider == 'Cinemeta') 'Title information and artwork from Cinemeta. The link opens the IMDb title page.',
           ].join('\n\n'),
           contextMenuBuilder: auralisTextContextMenu,
         ),
         actions: [
+          if (title.provider == 'Cinemeta' && title.url != null)
+            TextButton(
+              onPressed: () async {
+                try {
+                  await openExternalLink(title.url!);
+                } catch (_) {
+                  if (dialog.mounted) {
+                    showAuralisNotice(dialog, 'Could not open IMDb.');
+                  }
+                }
+              },
+              child: const Text('Open on IMDb'),
+            ),
           if (title.url case final url?)
             TextButton(
               onPressed: () => Clipboard.setData(ClipboardData(text: url)),
@@ -764,7 +790,9 @@ class _TitleSearchState extends State<_TitleSearch> {
                   });
                 },
                 decoration: InputDecoration(
-                  hintText: 'Anime, movie or TV series',
+                  hintText: _kind == MetadataKind.anime
+                      ? 'Anime title'
+                      : 'Title, IMDb ID or IMDb link',
                   filled: true,
                   fillColor: colors.surfaceContainerHighest,
                   contentPadding: const EdgeInsetsDirectional.fromSTEB(
