@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.408
+
+- Ignore leading list numbers in video titles, catalogue grouping and metadata searches.
+
 ## 0.1.407
 
 - Give single-video movies larger artwork and playback details in the header, with video actions in the menu.
