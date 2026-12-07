@@ -1,6 +1,12 @@
 {
-  "current": "0.1.398",
+  "current": "0.1.399",
   "releases": [
+    {
+      "version": "0.1.399",
+      "changes": [
+        "Fix a static analysis lint in Telegram video preloading."
+      ]
+    },
     {
       "version": "0.1.398",
       "changes": [
