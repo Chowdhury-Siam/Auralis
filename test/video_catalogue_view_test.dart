@@ -43,7 +43,7 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
     if (name.startsWith('The Expanse'))
       const ChannelTitle(
         id: 'tt3230854',
-        provider: 'Cinemeta',
+        provider: 'TMDB',
         title: 'The Expanse',
         format: 'TV series',
         description: 'A series about a solar system in conflict.',
@@ -51,7 +51,7 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
     if (name.startsWith('Dune'))
       const ChannelTitle(
         id: 'tt1160419',
-        provider: 'Cinemeta',
+        provider: 'TMDB',
         title: 'Dune',
         format: 'Film',
         year: 2021,
