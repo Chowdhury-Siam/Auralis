@@ -16,12 +16,15 @@ import 'app_navigation.dart';
 import 'app_motion.dart';
 import 'app_popups.dart';
 import 'app_theme.dart';
+import 'library_content.dart';
 import 'player.dart';
+import 'preference_widgets.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
 import 'telegram_downloads.dart';
 import 'video_playback.dart';
 import 'video_anime.dart';
+import 'video_catalogue.dart';
 import 'video_channel_editions.dart';
 import 'video_episode_title.dart';
 import 'video_playback_data.dart';
@@ -29,6 +32,7 @@ import 'video_library.dart';
 
 part 'video_home.dart';
 part 'video_browse.dart';
+part 'video_catalogue_view.dart';
 
 class TelegramVideoView extends StatefulWidget {
   const TelegramVideoView({
@@ -53,9 +57,29 @@ class TelegramVideoView extends StatefulWidget {
 }
 
 class _VideoResults {
-  _VideoResults(this.channel, this.metadata);
+  _VideoResults(this.channel, this.metadata, PortableContent portable)
+    : catalogue = VideoCatalogueIndex(
+        VideoCatalogueEdits(portable, channel.id),
+      );
 
   final MusicChat channel;
+  final VideoCatalogueIndex catalogue;
+  final cataloguePreviews = <String, Future<ChannelTitle?>>{};
+  final catalogueTitles = <String, ChannelTitle?>{};
+  final cataloguePending = <String, VideoCatalogueGroup>{};
+  final catalogueEditions = <String, VideoEditionGroups>{};
+  final catalogueDetails = <String, (String, int)>{};
+  bool catalogueWorking = false;
+  bool mixedDuringRefresh = false;
+  String? cataloguePage;
+  String catalogueQuery = '';
+  CatalogueType? catalogueFilter;
+  _CatalogueSort catalogueSort = _CatalogueSort.title;
+  bool get mixed =>
+      catalogue.mixed ||
+      (loading &&
+          mixedDuringRefresh &&
+          catalogue.mode == VideoChannelMode.automatic);
   Future<MetadataMatch>? metadata;
   final videos = <String, Track>{};
   Track? latest;
@@ -218,6 +242,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     _telegram.hasActiveStream = _hasActiveStream;
     _ready = _telegram.ready;
     _telegram.addListener(_authorizationChanged);
+    widget.music.viewChanges.addListener(_catalogueSettingsChanged);
     _postSubscription = _telegram.videoPosts.listen(_onVideoPost);
     _restoreLibraryChannel();
     if (_ready) unawaited(_refreshChannels());
@@ -230,6 +255,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       _videoMetadata.clear();
       _resetEpisodeEditions();
       if (_library case final results?) {
+        results.catalogueTitles.clear();
+        results.cataloguePreviews.clear();
+        results.cataloguePending.clear();
+        results.catalogueDetails.clear();
+        results.catalogueEditions.clear();
         results.sorted = null;
         _setEditionMatch(results, null);
         results.metadata = _readVideoMetadata(
@@ -309,9 +339,16 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         channel.id,
         widget.channelMetadata?.identify(channel.id, channel.title),
       ),
+      PortableContent(settings),
     );
     if (_library?.channel.id == channel.id) {
       results.editionAnchor = _library?.editionAnchor;
+      results.mixedDuringRefresh = _library!.mixed;
+      results.cataloguePage = _library?.cataloguePage;
+      results.catalogueFilter = _library?.catalogueFilter;
+      results.catalogueSort = _library?.catalogueSort ?? _CatalogueSort.title;
+      results.catalogueQuery = _library?.catalogueQuery ?? '';
+      results.catalogueTitles.addAll(_library!.catalogueTitles);
     }
     setState(() {
       _library = results;
@@ -499,8 +536,18 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     VideoSource source, {
     bool lookup = true,
   }) {
-    final parsed = parseAnimeEpisode(source.title);
     final library = _library;
+    if (library != null && library.mixed) {
+      if (library.catalogue.entry(source.telegram?.id ?? '')
+          case final entry?) {
+        return _cataloguePresentation(library, entry, lookup: lookup);
+      }
+    }
+    if (source.channelId case final channel?
+        when _catalogueModeFor(channel) == VideoChannelMode.mixedMedia) {
+      return (title: formatVideoTitle(source.title), cover: null);
+    }
+    final parsed = parseAnimeEpisode(source.title);
     final grouped = library == null
         ? null
         : _editions(library).byVideo[source.telegram?.id];
@@ -660,6 +707,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
           _videoCounts[results.channel.id] = results.videos.length;
         }
       });
+      _reloadActiveCatalogue(results);
     }
   }
 
@@ -667,6 +715,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     for (final video in videos) {
       if (results.videos.containsKey(video.id)) continue;
       results.videos[video.id] = video;
+      results.catalogue.add(video);
       if (results.latest == null || video.date > results.latest!.date) {
         results.latest = video;
       }
@@ -787,6 +836,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     Track video,
     String title, {
     List<Track>? editionVideos,
+    VoidCallback? onMove,
   }) => IconButton.filledTonal(
     tooltip: 'Video actions for $title',
     icon: const Icon(Icons.more_vert_rounded, size: 20),
@@ -801,6 +851,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         artwork: _episodeArtwork(source, decodeSize: 480),
         telegram: _telegram,
         lookupDuration: _lookupVideoDuration,
+        moveToCollection: onMove != null,
       );
       if (!mounted || action == null) return;
       switch (action) {
@@ -808,6 +859,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
           await _play(video, editionVideos: editionVideos);
         case 'watched':
           _toggleWatched(video);
+        case 'move':
+          onMove?.call();
       }
     },
   );
@@ -820,10 +873,14 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     if (!_available(VideoSource.telegram(video))) return;
     final library = _library;
     final videos =
-        editionVideos ??
-        (library != null && library.videos.containsKey(video.id)
-            ? _sortedVideos(library)
-            : [video]);
+        library != null &&
+            library.mixed &&
+            library.catalogue.entry(video.id) != null
+        ? _catalogueQueue(library.catalogue, video)
+        : editionVideos ??
+              (library != null && library.videos.containsKey(video.id)
+                  ? _sortedVideos(library)
+                  : [video]);
     await _launchPlayer(
       videos.map(VideoSource.telegram).toList(),
       videos.indexWhere((item) => item.id == video.id),
@@ -885,11 +942,39 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   void _minimizePlayer() => setState(() => _videoMinimized = true);
 
   Future<void> _playLibrarySelection(VideoSelection selected) async {
-    if (!_available(selected.$1[selected.$2])) {
+    final current = selected.$1[selected.$2];
+    final library = _library;
+    if (!_available(current)) {
       _notice('Reconnect Telegram to play this video.');
-    } else {
-      await _launchPlayer(selected.$1, selected.$2);
+      return;
     }
+    if (library != null &&
+        library.mixed &&
+        library.catalogue.entry(current.telegram?.id ?? '') != null) {
+      await _play(current.telegram!);
+      return;
+    }
+    if (current.channelId case final channel?) {
+      final id = int.tryParse(channel);
+      final mode = _catalogueModeFor(channel);
+      if (id != null && mode != VideoChannelMode.singleSeries) {
+        final index = VideoCatalogueIndex(
+          VideoCatalogueEdits(PortableContent(widget.music.settings), id),
+        );
+        for (final source in selected.$1) {
+          if (source.channelId == channel) index.add(source.telegram!);
+        }
+        if (index.mixed || (library?.channel.id == id && library!.mixed)) {
+          final videos = _catalogueQueue(index, current.telegram!);
+          await _launchPlayer(
+            videos.map(VideoSource.telegram).toList(),
+            videos.indexWhere((track) => track.id == current.telegram!.id),
+          );
+          return;
+        }
+      }
+    }
+    await _launchPlayer(selected.$1, selected.$2);
   }
 
   Future<void> _refresh({bool browseFolders = false}) async {
@@ -924,6 +1009,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     _flushDurations();
     unawaited(_postSubscription.cancel());
     _telegram.removeListener(_authorizationChanged);
+    widget.music.viewChanges.removeListener(_catalogueSettingsChanged);
     if (identical(_telegram.isStreaming, _isStreaming)) {
       _telegram.isStreaming = _previousStreaming;
     }
@@ -943,6 +1029,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   void _selectTab(int tab) {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _tab = tab);
+    if (tab == 2 && _library != null) _reloadActiveCatalogue(_library!);
   }
 
   void _showChannelSearch({bool resetFilters = false}) {
@@ -1052,6 +1139,14 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       canPop: _tab == 0,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || _showingPlayer) return;
+        if (_library case final results?
+            when _tab == 2 &&
+                _libraryCollection == 0 &&
+                results.mixed &&
+                results.cataloguePage != null) {
+          _openCataloguePage(results, null);
+          return;
+        }
         if (_tab == 2 && _libraryCollection != 0) {
           _selectVideoCollection(0);
           return;
@@ -1162,6 +1257,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     setState(() {
       _libraryCollection = index;
     });
+    if (index == 0 && _library != null) _reloadActiveCatalogue(_library!);
   }
 
   Widget _sortButton() => LibrarySortButton(
@@ -1178,6 +1274,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       collections: _collections,
       index: _libraryCollection,
       onSelected: _selectVideoCollection,
+      collectionAction: _libraryCollection == 0 && _library != null
+          ? _channelOrganization(_library!)
+          : null,
       onSettings: MediaQuery.sizeOf(context).width < 900
           ? widget.onSettings
           : null,
@@ -1258,6 +1357,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     final decodeSize = videoRowDecodeSize(context);
     final searching = _tab == 1;
     final results = _library;
+    if (!searching && results != null && results.mixed) {
+      return _mixedLibrary(context, results);
+    }
     final allVideos = results == null
         ? const <Track>[]
         : _sortedVideos(results);
