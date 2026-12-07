@@ -3,15 +3,27 @@ package com.auralis.siam
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.Visualizer
 import android.os.Build
+import android.os.SystemClock
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import kotlin.math.pow
 
 /** Output waveform only. Never creates AudioRecord or opens a microphone. */
 class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "app.auralis/visualizer")
+    private val audioManager = activity.getSystemService(AudioManager::class.java)
+    private val musicAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+    private var volumeIndex: Int? = null
+    private var volumeGain: Double? = null
+    private var refreshGainAt = 0L
     private var visualizer: Visualizer? = null
     private var waveform = ByteArray(0)
     private var pending: MethodChannel.Result? = null
@@ -48,7 +60,15 @@ class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger
                         // MethodChannel encodes the reply before the next call on this thread.
                         if (effect.getWaveForm(waveform) != Visualizer.SUCCESS) {
                             result.error("capture", "The device could not provide output audio.", null)
-                        } else result.success(mapOf("samples" to waveform, "rate" to effect.samplingRate / 1000))
+                        } else {
+                            readVolume()
+                            result.success(mapOf(
+                                "samples" to waveform,
+                                "rate" to effect.samplingRate / 1000,
+                                "deviceVolume" to volumeIndex,
+                                "gain" to volumeGain,
+                            ))
+                        }
                     } catch (_: Exception) {
                         stop()
                         result.error("capture", "Output audio analysis stopped.", null)
@@ -58,6 +78,53 @@ class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun readVolume() {
+        val manager = audioManager ?: return
+        try {
+            val index = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val now = SystemClock.elapsedRealtime()
+            if (index == volumeIndex && now < refreshGainAt) return
+            volumeIndex = index
+            refreshGainAt = now + 500
+            volumeGain = when {
+                index == 0 -> 0.0
+                Build.VERSION.SDK_INT >= 28 -> mediaGain(manager, index)
+                else -> null
+            }
+        } catch (_: RuntimeException) {
+            // Volume metadata is optional. Keep delivering the waveform if a
+            // device refuses the route or volume query.
+            volumeGain = null
+        }
+    }
+
+    private fun mediaGain(manager: AudioManager, index: Int): Double? {
+        if (Build.VERSION.SDK_INT < 28) return null
+        val type = if (Build.VERSION.SDK_INT >= 33) {
+            manager.getAudioDevicesForAttributes(musicAttributes).singleOrNull()?.type
+        } else {
+            // Before API 33, only assume the speaker route when all local
+            // output devices are built in.
+            val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            if (outputs.any { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } &&
+                outputs.all {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+                        it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                }
+            ) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else null
+        } ?: return null
+        // Bluetooth, USB and other external routes can apply volume in hardware.
+        if (type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER &&
+            type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE &&
+            type != AudioDeviceInfo.TYPE_WIRED_HEADPHONES &&
+            type != AudioDeviceInfo.TYPE_WIRED_HEADSET
+        ) return null
+        val db = manager.getStreamVolumeDb(AudioManager.STREAM_MUSIC, index, type)
+        if (!db.isFinite()) return null
+        // Deep attenuation can leave only quantization noise in an 8-bit capture.
+        return 10.0.pow(db.toDouble() / 20.0).coerceIn(0.04, 1.0)
     }
 
     private fun start(result: MethodChannel.Result) {
@@ -116,6 +183,9 @@ class MusicVisualizer(private val activity: Activity, messenger: BinaryMessenger
         requested = false
         try { visualizer?.release() } catch (_: Exception) {}
         visualizer = null
+        volumeIndex = null
+        volumeGain = null
+        refreshGainAt = 0L
     }
 
     fun pause() {
