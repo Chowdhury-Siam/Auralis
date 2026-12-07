@@ -194,6 +194,30 @@ void main() {
   });
 
   test(
+    'delivery permissions are saved independently of the bot token',
+    () async {
+      final vault = MemoryVault();
+      final settings = RoomBotSettings(vault, connect: (_) => _FakeBot());
+      addTearDown(settings.dispose);
+      await settings.load();
+      expect(settings.consent, noRoomDeliveryConsent);
+      await settings.setConsent(channels: true);
+      expect(settings.deliveryAllowed, isFalse);
+      await settings.setConsent(bot: true);
+      await settings.configure('123456:abcdefghijklmnopqrstuvwxyz1234567890');
+      await settings.remove();
+
+      final reopened = RoomBotSettings(vault, connect: (_) => _FakeBot());
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.deliveryAllowed, isTrue);
+      expect(reopened.configured, isFalse);
+      await reopened.setConsent(channels: false);
+      expect(vault.data, {'allowBotDelivery': true});
+    },
+  );
+
+  test(
     'one permitted Telegram forward supplies two authorized listeners',
     () async {
       final fixture = await _Fixture.create();
@@ -242,7 +266,7 @@ void main() {
         memberships: RoomMemberships(fixture.telegram, fixture.journal),
         settings: settings,
         session: 'room',
-        consent: noRoomDeliveryConsent,
+        consent: (channels: true, bot: true),
         onChanged: () {},
         requestBot: (_) async {},
       );
@@ -292,6 +316,10 @@ void main() {
         42: 'single-telegram-file',
       });
       expect(fixture.actions('forwardMessages'), hasLength(1));
+      expect(fixture.actions('sendBotStartMessage').single['chat_id'], 123456);
+      expect(fixture.actions('forwardMessages').single['chat_id'], 123456);
+      expect(fixture.actions('joinChat'), isEmpty);
+      expect(fixture.actions('addChatMember'), isEmpty);
       expect(settings.media('$_chat:$_song')?.fileId, 'single-telegram-file');
     },
   );
