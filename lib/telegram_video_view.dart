@@ -65,14 +65,18 @@ class _VideoResults {
   final MusicChat channel;
   final VideoCatalogueIndex catalogue;
   final cataloguePreviews = <String, Future<ChannelTitle?>>{};
-  final catalogueTitles = <String, ChannelTitle?>{};
-  final cataloguePending = <String, VideoCatalogueGroup>{};
+  final catalogueTitles = <String, ChannelTitle>{};
+  final cataloguePending = <String>{};
+  final catalogueArtworkPending = <String>{};
+  final catalogueArtworkAttempted = <String>{};
+  int? catalogueArtworkCount;
   final catalogueEditions = <String, VideoEditionGroups>{};
   final catalogueDetails = <String, (String, int)>{};
   bool catalogueWorking = false;
   bool mixedDuringRefresh = false;
   String? cataloguePage;
   String catalogueQuery = '';
+  bool catalogueSearchOpen = false;
   CatalogueType? catalogueFilter;
   _CatalogueSort catalogueSort = _CatalogueSort.title;
   bool get mixed =>
@@ -257,7 +261,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       if (_library case final results?) {
         results.catalogueTitles.clear();
         results.cataloguePreviews.clear();
-        results.cataloguePending.clear();
+        _resetCatalogueArtwork(results);
         results.catalogueDetails.clear();
         results.catalogueEditions.clear();
         results.sorted = null;
@@ -348,6 +352,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       results.catalogueFilter = _library?.catalogueFilter;
       results.catalogueSort = _library?.catalogueSort ?? _CatalogueSort.title;
       results.catalogueQuery = _library?.catalogueQuery ?? '';
+      results.catalogueSearchOpen = _library!.catalogueSearchOpen;
       results.catalogueTitles.addAll(_library!.catalogueTitles);
     }
     setState(() {
@@ -755,7 +760,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     bool current() =>
         mounted &&
         identical(settings.videoPlayback, data) &&
-        _ready && generation == _durationSession;
+        _ready &&
+        generation == _durationSession;
     final work = _durationWorkers[slot].then<Duration?>((_) async {
       if (!current()) return null;
       try {
