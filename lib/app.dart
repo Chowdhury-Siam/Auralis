@@ -3621,6 +3621,7 @@ class _PlayerShellState extends State<PlayerShell>
   Widget _dockContent({bool transitionCopy = false}) {
     final audio = player.audio;
     final track = player.current!;
+    final liveTimeline = !transitionCopy && destination != _Page.nowPlaying;
     final colors = _colors;
     final titleColor = colors.onPrimaryContainer;
     final detailColor = titleColor.withValues(alpha: .80);
@@ -3693,9 +3694,8 @@ class _PlayerShellState extends State<PlayerShell>
       ],
     );
 
-    Widget timeline({required bool showTimes}) => ListenableBuilder(
-      listenable: player,
-      builder: (context, _) {
+    Widget timeline({required bool showTimes}) {
+      Widget buildTimeline(BuildContext context) {
         final duration = audio.duration.inMilliseconds;
         final progress = duration <= 0
             ? 0.0
@@ -3744,8 +3744,17 @@ class _PlayerShellState extends State<PlayerShell>
             ],
           ),
         );
-      },
-    );
+      }
+
+      // The hidden dock and its transition copy only need one playback
+      // position. The interactive dock resumes listening when it returns.
+      return liveTimeline
+          ? ListenableBuilder(
+              listenable: player,
+              builder: (context, _) => buildTimeline(context),
+            )
+          : Builder(builder: buildTimeline);
+    }
 
     final preview = Material(
       color: Colors.transparent,
