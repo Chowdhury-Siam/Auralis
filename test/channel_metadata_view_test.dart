@@ -329,15 +329,15 @@ void main() {
       );
       expect(tester.widget<AuralisMenuRow>(automatic).selected, isTrue);
       const film = ChannelTitle(
-        id: 'tt0816692',
-        provider: 'Cinemeta',
+        id: '157336',
+        provider: 'TMDB',
         title: 'Interstellar',
-        url: 'https://www.imdb.com/title/tt0816692/',
+        url: 'https://www.themoviedb.org/movie/157336',
       );
       repository.results = [film];
       final catalogue = find.widgetWithText(
         AuralisMenuRow,
-        'TV & films · Cinemeta',
+        'TV & films · TMDB',
       );
       await tester.ensureVisible(catalogue);
       await tester.tap(catalogue);
@@ -346,10 +346,7 @@ void main() {
         MetadataKind.any,
         MetadataKind.tvAndFilm,
       ]);
-      expect(
-        find.byTooltip('Search in: TV & films · Cinemeta'),
-        findsOneWidget,
-      );
+      expect(find.byTooltip('Search in: TV & films · TMDB'), findsOneWidget);
       if (scale == 1) {
         await tester.tap(find.byTooltip('Metadata source'));
         await tester.pumpAndSettle();
@@ -372,7 +369,7 @@ void main() {
         expect(repository.searchedKinds.length, 3);
       }
       final candidate = find.byKey(
-        const ValueKey(('metadata-candidate', 'Cinemeta:tt0816692')),
+        const ValueKey(('metadata-candidate', 'TMDB:157336')),
       );
       await tester.ensureVisible(candidate);
       await tester.tap(candidate);
