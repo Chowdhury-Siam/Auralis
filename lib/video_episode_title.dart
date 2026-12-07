@@ -134,22 +134,38 @@ final _special = RegExp(
   caseSensitive: false,
 );
 
-typedef _TitleKey = (String, String?, String?);
+final _videoListNumber = RegExp(
+  r'^(?:[0-9]{1,3}[.)](?:\s+|(?=\p{L}))|'
+  r'[0-9]{1,3}(?:_+\s*|\s+[-–—:]\s*|[-–—:]\s+)|0[0-9]{1,2}\s+)(?=\S)',
+  unicode: true,
+);
+
+/// Strip an apparent list number while keeping numbers that are part of a title.
+String stripVideoListNumber(String title) =>
+    title.trim().replaceFirst(_videoListNumber, '');
+
+typedef _TitleKey = (String, String?, String?, bool);
 final _titles = <_TitleKey, String>{};
 
 String videoFilenameStem(String filename) =>
     filename.trim().replaceFirst(_extension, '');
 
 /// Formats a label without changing the original name or the video's ID.
-String formatVideoTitle(String filename, {String? series, String? channel}) {
-  final key = (filename, series, channel);
+String formatVideoTitle(
+  String filename, {
+  String? series,
+  String? channel,
+  bool ignoreListNumber = true,
+}) {
+  final key = (filename, series, channel, ignoreListNumber);
   if (_titles[key] case final cached?) return cached;
   if (_titles.length >= 8192) _titles.remove(_titles.keys.first);
-  return _titles[key] = _format(filename, series, channel);
+  return _titles[key] = _format(filename, series, channel, ignoreListNumber);
 }
 
-String _cleanEpisodeStem(String stem) {
-  final stripped = _stripReleaseTags(stem);
+String _cleanEpisodeStem(String stem, {required bool ignoreListNumber}) {
+  var stripped = _stripReleaseTags(stem);
+  if (ignoreListNumber) stripped = stripVideoListNumber(stripped);
   final unwrapped = stripped.replaceAllMapped(_brackets, (match) {
     final value = _bracketText(match);
     if (_explicitEpisode.matchAsPrefix(value)?.end == value.length) {
@@ -177,8 +193,16 @@ String _filenameForDisplay(String filename) => videoFilenameStem(
       .replaceAll('］', ']'),
 );
 
-String _format(String filename, String? series, String? channel) {
-  final title = _cleanEpisodeStem(_filenameForDisplay(filename));
+String _format(
+  String filename,
+  String? series,
+  String? channel,
+  bool ignoreListNumber,
+) {
+  final title = _cleanEpisodeStem(
+    _filenameForDisplay(filename),
+    ignoreListNumber: ignoreListNumber,
+  );
   if (title.isEmpty) return 'Video';
 
   final markers = _explicitEpisode.allMatches(title).iterator;
@@ -249,7 +273,9 @@ String _stripReleaseTags(String stem) {
   }
   final cleaned = untagged.replaceFirst(_technicalSuffix, '');
   final withoutTags = cleaned.replaceAll(_inlineRelease, ' ').trim();
-  if (withoutTags != untagged) return withoutTags.replaceFirst(_releaseTail, '');
+  if (withoutTags != untagged) {
+    return withoutTags.replaceFirst(_releaseTail, '');
+  }
   if (_audioSuffix.firstMatch(untagged) case final audio?) {
     final before = untagged.substring(0, audio.start);
     final normalized = _normalize(before);
@@ -289,11 +315,13 @@ String _normalize(String value) => value
     .trim();
 
 String _seriesName(String? series, String? channel) {
-  final name = series?.trim() ?? '';
+  final name = stripVideoListNumber(series ?? '');
   if (name.isNotEmpty) return name;
   final original = channel?.trim() ?? '';
   if (_genericChannel.hasMatch(original)) return '';
-  final fallback = _normalize(_stripReleaseTags(original));
+  final fallback = _normalize(
+    stripVideoListNumber(_stripReleaseTags(original)),
+  );
   return _letter.hasMatch(fallback) && !_genericChannel.hasMatch(fallback)
       ? fallback
       : '';
@@ -365,26 +393,30 @@ typedef AnimeEpisodeNumber = ({
   bool special,
 });
 
-final _episodes = <(String, bool), AnimeEpisodeNumber?>{};
+final _episodes = <(String, bool, bool), AnimeEpisodeNumber?>{};
 
 /// Analyze a possible unrecognized uploader tag only when the caller can
 /// confirm the candidate against the channel's identified anime edition.
 AnimeEpisodeNumber? parseAnimeEpisode(
   String filename, {
   bool unrecognizedUploader = false,
+  bool ignoreListNumber = true,
 }) {
-  final key = (filename, unrecognizedUploader);
+  final key = (filename, unrecognizedUploader, ignoreListNumber);
   if (_episodes.containsKey(key)) return _episodes[key];
   if (_episodes.length >= 4096) _episodes.remove(_episodes.keys.first);
   final stem = _filenameForDisplay(filename);
   if (unrecognizedUploader) {
-    return _episodes[key] = _parseTaggedEpisodeCandidate(stem);
+    return _episodes[key] = _parseTaggedEpisodeCandidate(
+      stem,
+      ignoreListNumber,
+    );
   }
   final uploaderTagged = _brackets
       .allMatches(stem)
       .any((match) => match[1] != null && _uploader.hasMatch(match[1]!.trim()));
   return _episodes[key] = _parseAnimeEpisode(
-    _cleanEpisodeStem(stem),
+    _cleanEpisodeStem(stem, ignoreListNumber: ignoreListNumber),
     uploaderTagged: uploaderTagged,
   );
 }
@@ -415,7 +447,10 @@ AnimeTitleParts? animeEpisodeRangeTitle(String cleaned) {
   return (name: title.name, season: season ?? title.season, cour: title.cour);
 }
 
-AnimeEpisodeNumber? _parseTaggedEpisodeCandidate(String stem) {
+AnimeEpisodeNumber? _parseTaggedEpisodeCandidate(
+  String stem,
+  bool ignoreListNumber,
+) {
   final cleaned = _stripReleaseTags(stem);
   final trailing = _trailingReleaseTag.firstMatch(cleaned);
   if (trailing == null) return null;
@@ -433,7 +468,10 @@ AnimeEpisodeNumber? _parseTaggedEpisodeCandidate(String stem) {
     return null;
   }
   return _parseAnimeEpisode(
-    _cleanEpisodeStem(cleaned.substring(0, trailing.start).trimRight()),
+    _cleanEpisodeStem(
+      cleaned.substring(0, trailing.start).trimRight(),
+      ignoreListNumber: ignoreListNumber,
+    ),
     uploaderTagged: true,
   );
 }
