@@ -1195,12 +1195,14 @@ extension _PlaybackPanels on _VideoPlaybackState {
       showAuralisDialog<void>(
         context: context,
         builder: (dialog) => VideoSettingsDialog(
-          title: 'Settings & diagnostics',
+          title: 'Video player settings',
           icon: Icons.tune_rounded,
-          description: 'Personalize Video and inspect the current playback.',
           content: VideoSettingsOptions(
             settings: widget.music.settings,
-            onChanged: _changed,
+            onChanged: () {
+              _updateNextPreload();
+              _changed();
+            },
             onVolumeBoostDisabled: () {
               final player = _player;
               if (_canPlay && player != null && player.state.volume > 100) {
