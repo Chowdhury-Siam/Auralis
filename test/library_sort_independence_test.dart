@@ -180,7 +180,7 @@ void main() {
 
   for (final size in [const Size(390, 844), const Size(1280, 800)]) {
     testWidgets(
-      'Settings sorts only the active mode and retains both choices at $size',
+      'Settings retains independent Music and Video sort choices at $size',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
@@ -223,7 +223,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('Settings').first);
           await tester.pumpAndSettle();
-          await tester.tap(find.byKey(const ValueKey('settings-general')));
+          await tester.tap(find.byKey(const ValueKey('settings-library')));
           await tester.pumpAndSettle();
           final video = mode == AppInterface.video;
           final preference = find.byKey(
@@ -238,7 +238,7 @@ void main() {
           expect(choice.values.contains(LibrarySort.mostPlayed), !video);
           final next = video ? LibrarySort.artist : LibrarySort.mostPlayed;
           final trigger = find.byTooltip(
-            'Library sort order: ${choice.value.label}',
+            '${video ? 'Video' : 'Music'} library order: ${choice.value.label}',
           );
           await tester.ensureVisible(trigger);
           await tester.pumpAndSettle();
