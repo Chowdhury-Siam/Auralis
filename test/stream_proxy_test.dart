@@ -286,20 +286,90 @@ void main() {
     },
   );
 
-  test('resuming a suspended preload fetches only its missing bytes', () async {
+  test('a partial next-video preload resumes from disk after a restart', () async {
     final fixture = await _VideoRanges.create();
-    final episode = _episode(2);
-    await fixture.proxy.preload(episode);
-    fixture.available[2] = const ByteRange(0, 2047);
+    final episode = _episode(2, remoteFileUniqueId: 'next-video');
+    final copied = Completer<void>();
+    fixture.override = (request) {
+      if (request['@type'] == 'downloadFile') {
+        fixture.available[2] = const ByteRange(0, 2047);
+        return Future.value({});
+      }
+      if (request['@type'] == 'getFileDownloadedPrefixSize' &&
+          request['offset'] == 2048 &&
+          !copied.isCompleted) {
+        copied.complete();
+      }
+      return null;
+    };
+    final preload = fixture.proxy.preload(episode);
+    await copied.future;
     await fixture.proxy.pausePreload(true);
-    await fixture.proxy.pausePreload(false);
-    expect(fixture.downloads, hasLength(2));
-    expect(fixture.downloads.last['offset'], 2048);
-    expect(fixture.downloads.last['limit'], episode.size ~/ 12 - 2048);
-    await fixture.proxy.pausePreload(true);
-    fixture.available[2] = ByteRange(0, episode.size - 1);
-    await fixture.proxy.pausePreload(false);
-    expect(fixture.downloads, hasLength(2));
+    await preload;
+    expect(
+      await fixture.cache.preloadedPrefix(
+        fixture.cache.keyFor(episode),
+        episode.size,
+      ),
+      2048,
+    );
+    final reopened = await fixture.reopen();
+    await reopened.proxy.preload(
+      _episode(2, fileId: 22, remoteFileUniqueId: 'next-video'),
+    );
+    expect(reopened.downloads.single['file_id'], 22);
+    expect(reopened.downloads.single['offset'], 2048);
+    expect(reopened.downloads.single['limit'], episode.size ~/ 12 - 2048);
+  });
+
+  test('the resume range and next opening both survive a restart and TDLib cleanup', () async {
+    final fixture = await _VideoRanges.create(pages: 8);
+    final current = _episode(1, remoteFileUniqueId: 'current-video');
+    final next = _episode(2, remoteFileUniqueId: 'next-video');
+    final position = current.size ~/ 2;
+    final limit = next.size ~/ 12;
+    final playing = await fixture.proxy.uri(current);
+    expect(await fixture.read(playing, 0, 1023), _VideoRanges.bytes(0, 1024));
+    expect(
+      await fixture.read(playing, position, position + 511),
+      _VideoRanges.bytes(position, 512),
+    );
+    await fixture.proxy.preload(next);
+    final reopened = await fixture.reopen();
+    expect(fixture.available, isEmpty);
+    final resumed = await reopened.proxy.uri(
+      _episode(1, fileId: 11, remoteFileUniqueId: 'current-video'),
+    );
+    expect(await reopened.read(resumed, 0, 1023), _VideoRanges.bytes(0, 1024));
+    expect(
+      await reopened.read(resumed, position, position + 511),
+      _VideoRanges.bytes(position, 512),
+    );
+    final restoredNext = _episode(
+      2,
+      fileId: 22,
+      remoteFileUniqueId: 'next-video',
+    );
+    await reopened.proxy.preload(restoredNext);
+    final openedNext = await reopened.proxy.uri(restoredNext, warmStart: true);
+    expect(
+      await reopened.read(openedNext, 0, 1023),
+      _VideoRanges.bytes(0, 1024),
+    );
+    expect(
+      await reopened.read(openedNext, limit - 512, limit - 1),
+      _VideoRanges.bytes(limit - 512, 512),
+    );
+    expect(
+      reopened.calls.where(
+        (call) => const {
+          'downloadFile',
+          'getFileDownloadedPrefixSize',
+          'readFilePart',
+        }.contains(call['@type']),
+      ),
+      isEmpty,
+    );
   });
 
   test('unknown and short videos get a partial preload', () async {
@@ -452,9 +522,19 @@ void main() {
           TelegramService(directory, MemoryVault(), transport: FakeTd());
       final first = service();
       final episode = _episode(1);
+      final next = _episode(2);
       final key = first.videoStreamCache.keyFor(episode);
       final bytes = Uint8List.fromList(_VideoRanges.bytes(0, 128));
       first.videoStreamCache.store(key, 0, bytes);
+      expect(
+        await first.videoStreamCache.storePreloaded(
+          first.videoStreamCache.keyFor(next),
+          0,
+          bytes,
+          active: () => true,
+        ),
+        isTrue,
+      );
       await first.shutdown();
       expect(await first.videoStreamCache.file.exists(), isTrue);
 
@@ -466,6 +546,7 @@ void main() {
         await otherAccount.read(otherAccount.keyFor(episode), 0, 128),
         isNull,
       );
+      expect(await otherAccount.read(otherAccount.keyFor(next), 0, 128), isNull);
       final second = service();
       addTearDown(second.shutdown);
       expect(
@@ -476,8 +557,17 @@ void main() {
         ),
         bytes,
       );
+      expect(
+        await second.videoStreamCache.read(
+          second.videoStreamCache.keyFor(next),
+          0,
+          128,
+        ),
+        bytes,
+      );
       await second.logout();
       expect(await second.videoStreamCache.file.exists(), isFalse);
+      expect(await second.videoStreamCache.bytes, 0);
     },
   );
 
@@ -1258,7 +1348,7 @@ Track _episode(
 );
 
 class _VideoRanges {
-  _VideoRanges(Directory directory, int pages)
+  _VideoRanges(Directory directory, this.pages)
     : cache = VideoStreamCache(
         File('${directory.path}/resume.cache'),
         pages: pages,
@@ -1279,6 +1369,7 @@ class _VideoRanges {
   }
 
   final VideoStreamCache cache;
+  final int pages;
   final client = HttpClient();
   final calls = <Json>[];
   final available = <int, ByteRange>{};
@@ -1287,6 +1378,19 @@ class _VideoRanges {
 
   List<Json> get downloads =>
       calls.where((json) => json['@type'] == 'downloadFile').toList();
+
+  Future<_VideoRanges> reopen() async {
+    client.close(force: true);
+    await proxy.close();
+    await cache.close();
+    final reopened = _VideoRanges(cache.file.parent, pages);
+    addTearDown(() async {
+      reopened.client.close(force: true);
+      await reopened.proxy.close();
+      await reopened.cache.close();
+    });
+    return reopened;
+  }
 
   static List<int> bytes(int offset, int length) =>
       List.generate(length, (index) => (index + offset) % 251);
