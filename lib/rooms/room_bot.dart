@@ -226,17 +226,28 @@ class RoomBotSettings extends ChangeNotifier {
   bool busy = false, verified = false, _disposed = false;
   bool get configured => _token != null;
   RoomBotApi? get api => verified ? _api : null;
+  RoomDeliveryConsent _consent = noRoomDeliveryConsent;
+  RoomDeliveryConsent get consent => _consent;
+  bool get deliveryAllowed => _consent.channels && _consent.bot;
   final _media = <String, RoomBotMedia>{};
   Future<void>? _loading;
   Future<void> _saving = Future.value();
+  bool _vaultUnavailable = false;
 
   Future<void> load() => _loading ??= _load();
   Future<void> _load() async {
     try {
       final data = await _vault.read();
       if (_disposed) return;
+      _consent = (
+        channels: data['allowTemporaryChannels'] == true,
+        bot: data['allowBotDelivery'] == true,
+      );
       final token = data['token'];
-      if (token is! String || !_validToken(token)) return;
+      if (token is! String || !_validToken(token)) {
+        _notify();
+        return;
+      }
       _token = token;
       final id = data['id'];
       final username = data['username'];
@@ -258,6 +269,7 @@ class RoomBotSettings extends ChangeNotifier {
       }
       _notify();
     } catch (_) {
+      _vaultUnavailable = true;
       status = 'Could not unlock the Telegram bot credentials.';
       _notify();
     }
@@ -299,6 +311,19 @@ class RoomBotSettings extends ChangeNotifier {
     if (token != null) await _verify(token);
   });
 
+  Future<void> setConsent({bool? channels, bool? bot}) => _run(() async {
+    if (_vaultUnavailable) {
+      throw StateError('Could not unlock the saved room delivery settings.');
+    }
+    final next = (
+      channels: channels ?? _consent.channels,
+      bot: bot ?? _consent.bot,
+    );
+    if (next == _consent) return;
+    await _persist(_token, identity, Map.of(_media), consent: next);
+    _consent = next;
+  });
+
   Future<void> configure(String value) => _run(() async {
     final token = value.trim();
     if (!_validToken(token)) throw const RoomBotException(401);
@@ -314,6 +339,7 @@ class RoomBotSettings extends ChangeNotifier {
       if (_disposed) return;
       if (!same || identity != bot) {
         await _persist(token, bot, {});
+        _vaultUnavailable = false;
         _media.clear();
         photo = null;
       }
@@ -396,14 +422,18 @@ class RoomBotSettings extends ChangeNotifier {
   Future<void> _persist(
     String? token,
     RoomBotIdentity? bot,
-    Map<String, RoomBotMedia> media,
-  ) {
+    Map<String, RoomBotMedia> media, {
+    RoomDeliveryConsent? consent,
+  }) {
+    final permissions = consent ?? _consent;
     final next = _saving.then(
       (_) => _vault.write({
-        if (token != null && bot != null) ...{
+        if (permissions.channels) 'allowTemporaryChannels': true,
+        if (permissions.bot) 'allowBotDelivery': true,
+        if (token != null) ...{
           'token': token,
-          'id': bot.id,
-          'username': bot.username,
+          if (bot != null) 'id': bot.id,
+          if (bot != null) 'username': bot.username,
           'media': media.map<String, RoomJson>(
             (key, value) =>
                 MapEntry(key, {'method': value.method, 'fileId': value.fileId}),
