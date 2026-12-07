@@ -62,18 +62,20 @@ Object animeResponse(List<Object?> rows) => {
 };
 
 const show = {
-  'id': 'tt0903747',
-  'type': 'series',
+  'id': 1396,
   'name': 'Breaking Bad',
-  'releaseInfo': '2008–2013',
-  'poster': 'https://example.test/poster.jpg',
+  'original_name': 'Breaking Bad',
+  'first_air_date': '2008-01-20',
+  'poster_path': '/breaking-bad.jpg',
 };
 const film = {
-  'imdb_id': 'tt0816692',
-  'type': 'movie',
-  'name': 'Interstellar',
-  'releaseInfo': '2014',
+  'id': 157336,
+  'title': 'Interstellar',
+  'release_date': '2014-11-05',
 };
+
+MemoryVault _tmdbVault() =>
+    MemoryVault()..data = {'token': 'fake.header.signature'};
 
 void main() {
   test(
@@ -135,13 +137,13 @@ void main() {
     () {
       const original = ChannelTitle(
         id: '1',
-        provider: 'Cinemeta',
+        provider: 'TMDB',
         title: 'Dune',
         year: 1984,
       );
       const remake = ChannelTitle(
         id: '2',
-        provider: 'Cinemeta',
+        provider: 'TMDB',
         title: 'Dune',
         year: 2021,
       );
@@ -208,119 +210,189 @@ void main() {
     expect(calls, 1);
   });
 
-  test(
-    'Cinemeta supplies TV and film results with details after selection',
-    () async {
-      final requests = <Uri>[];
-      final repository = ChannelMetadataRepository(
-        root,
-        fetch: (uri, _) async {
-          requests.add(uri);
-          if (uri.host == 'graphql.anilist.co') {
-            throw const HttpException('offline');
-          }
-          if (uri.path == '/meta/series/tt0903747.json') {
-            return {
-              'meta': {
-                ...show,
-                'description': '<p>Series overview</p>',
-                'background': 'https://example.test/banner.jpg',
-                'imdbRating': '9.5',
-                'runtime': '49 min',
-                'genres': ['Drama'],
-                'videos': [
-                  {'season': 0, 'episode': 1},
-                  {'season': 1, 'episode': 1},
-                  {'season': 1, 'episode': 2},
-                  {'season': 1, 'episode': 2},
-                  {'season': 2, 'episode': 1},
-                ],
-              },
-            };
-          }
-          if (uri.path == '/meta/movie/tt0816692.json') {
-            throw const HttpException('details unavailable');
-          }
-          return {
-            'metas': uri.pathSegments[1] == 'series'
-                ? [
-                    show,
-                    {'name': 'Incomplete'},
-                  ]
-                : [film],
-          };
-        },
-      );
-      addTearDown(repository.close);
-
-      final selected = (await repository.identify(-2, 'Breaking Bad')).selected;
-      expect(selected?.provider, 'Cinemeta');
-      expect(selected?.format, 'TV series');
-      expect(selected?.description, 'Series overview');
-      expect(selected?.cover, 'https://example.test/poster.jpg');
-      expect(selected?.banner, 'https://example.test/banner.jpg');
-      expect(selected?.episodes, 3);
-      expect(selected?.minutes, 49);
-      expect(selected?.rating, 9.5);
-      expect(selected?.year, 2008);
-      expect(selected?.url, 'https://www.imdb.com/title/tt0903747/');
-      expect(requests.first.host, 'graphql.anilist.co');
-      expect(requests.skip(1).map((uri) => uri.host).toSet(), {
-        'v3-cinemeta.strem.io',
-      });
-
-      final rows = await repository.search(
-        'Interstellar',
-        kind: MetadataKind.tvAndFilm,
-      );
-      expect(rows.map((row) => row.title), ['Interstellar', 'Breaking Bad']);
-      expect(rows.first.year, 2014);
-      expect(rows.first.format, 'Film');
-      await repository.select(-3, 'Interstellar', rows.first);
-      expect((await repository.identifySaved(-3)).selected?.id, 'tt0816692');
-      expect((await repository.identifySaved(-3)).manual, isTrue);
-    },
-  );
-
-  test('IMDb links and IDs share an exact Cinemeta search', () async {
-    final paths = <String>[];
+  test('TMDB provides movie and TV previews and enriches a TV match', () async {
+    final requests = <Uri>[];
     final repository = ChannelMetadataRepository(
       root,
+      tmdbVault: _tmdbVault(),
       fetch: (uri, _) async {
-        expect(uri.host, 'v3-cinemeta.strem.io');
-        paths.add(uri.path);
-        return {
-          'metas': uri.pathSegments[1] == 'series' ? [show] : [film],
+        requests.add(uri);
+        if (uri.host == 'graphql.anilist.co') return animeResponse([]);
+        expect(uri.host, 'api.themoviedb.org');
+        return switch (uri.path) {
+          '/3/search/movie' => {
+            'results': [film],
+          },
+          '/3/search/tv' => {
+            'results': [
+              show,
+              {'id': 123, 'name': 'Adult', 'adult': true},
+            ],
+          },
+          '/3/tv/1396' => {
+            ...show,
+            'overview': 'Series overview',
+            'backdrop_path': '/banner.jpg',
+            'vote_average': 9.5,
+            'vote_count': 200,
+            'number_of_episodes': 62,
+            'episode_run_time': [0, 49],
+            'genres': [
+              {'name': 'Drama'},
+            ],
+            'status': 'Ended',
+          },
+          _ => throw StateError('Details unavailable'),
         };
       },
     );
     addTearDown(repository.close);
-    final rows = await repository.search(
-      'https://www.imdb.com/title/tt0816692/?ref_=example',
+    await repository.loadTmdbToken();
+
+    final selected = (await repository.identify(
+      -2,
+      'Breaking Bad S02 2008',
+    )).selected;
+    expect(selected?.provider, 'TMDB');
+    expect(selected?.format, 'TV series');
+    expect(selected?.description, 'Series overview');
+    expect(selected?.cover, 'https://image.tmdb.org/t/p/w500/breaking-bad.jpg');
+    expect(selected?.banner, 'https://image.tmdb.org/t/p/w780/banner.jpg');
+    expect(selected?.episodes, 62);
+    expect(selected?.minutes, 49);
+    expect(selected?.rating, 9.5);
+    expect(selected?.year, 2008);
+    expect(selected?.status, 'Ended');
+    expect(selected?.genres, ['Drama']);
+    expect(selected?.url, 'https://www.themoviedb.org/tv/1396');
+    expect(requests.first.host, 'graphql.anilist.co');
+    expect(
+      requests.singleWhere((uri) => uri.path == '/3/search/tv').queryParameters,
+      {
+        'query': 'breaking bad',
+        'first_air_date_year': '2008',
+        'include_adult': 'false',
+      },
     );
-    expect(rows.single.id, 'tt0816692');
-    expect(paths, [
-      '/catalog/series/top/search=tt0816692.json',
-      '/catalog/movie/top/search=tt0816692.json',
-    ]);
-    expect((await repository.search('TT0816692')).single.id, rows.single.id);
-    expect(paths, hasLength(2));
-    final match = await repository.identify(-8, 'tt0816692');
-    expect(match.selected?.id, rows.single.id);
-    expect((await repository.identifySaved(-8)).selected?.id, rows.single.id);
+
+    final rows = await repository.search(
+      'Interstellar',
+      kind: MetadataKind.tvAndFilm,
+    );
+    expect(rows.map((row) => row.title), ['Interstellar', 'Breaking Bad']);
+    expect(rows.first.year, 2014);
+    expect(rows.first.format, 'Film');
+    await repository.select(-3, 'Interstellar', rows.first);
+    expect((await repository.identifySaved(-3)).selected?.id, '157336');
+    expect((await repository.identifySaved(-3)).manual, isTrue);
   });
+
+  test(
+    'IMDb IDs and links share exact TMDB lookups for movies and TV',
+    () async {
+      final paths = <String>[];
+      final repository = ChannelMetadataRepository(
+        root,
+        tmdbVault: _tmdbVault(),
+        fetch: (uri, _) async {
+          expect(uri.host, 'api.themoviedb.org');
+          paths.add(uri.path);
+          return switch (uri.path) {
+            '/3/find/tt0816692' => {
+              'movie_results': [film],
+              'tv_results': [],
+            },
+            '/3/find/tt0903747' => {
+              'movie_results': [],
+              'tv_results': [show],
+            },
+            '/3/movie/157336' => film,
+            '/3/tv/1396' => show,
+            _ => throw StateError('Unexpected request'),
+          };
+        },
+      );
+      addTearDown(repository.close);
+      await repository.loadTmdbToken();
+      final rows = await repository.search(
+        'https://www.imdb.com/title/tt0816692/?ref_=example',
+      );
+      expect(rows.single.id, '157336');
+      expect(
+        (await repository.search('TT0816692')).single.key,
+        rows.single.key,
+      );
+      expect(paths, ['/3/find/tt0816692']);
+      final match = await repository.identify(-8, 'tt0816692');
+      expect(match.selected?.key, rows.single.key);
+      expect(
+        (await repository.identifySaved(-8)).selected?.key,
+        rows.single.key,
+      );
+
+      final tv = await repository.search(
+        'https://www.imdb.com/title/tt0903747/',
+      );
+      expect(tv.single.key, 'TMDB:tv:1396');
+      expect(
+        (await repository.search(
+          'https://www.themoviedb.org/tv/1396-breaking-bad',
+        )).single.key,
+        tv.single.key,
+      );
+      expect(
+        await repository.search(
+          'https://www.themoviedb.org/tv/1396-breaking-bad',
+          kind: MetadataKind.movie,
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'movies and TV with identical TMDB IDs use separate cache entries',
+    () async {
+      final repository = ChannelMetadataRepository(
+        root,
+        tmdbVault: _tmdbVault(),
+        fetch: (uri, _) async => switch (uri.path) {
+          '/3/search/movie' => {
+            'results': [
+              {...film, 'id': 1396},
+            ],
+          },
+          '/3/search/tv' => {
+            'results': [show],
+          },
+          '/3/movie/1396' => {...film, 'id': 1396, 'runtime': 169},
+          '/3/tv/1396' => {...show, 'number_of_episodes': 62},
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      addTearDown(repository.close);
+      await repository.loadTmdbToken();
+      final rows = await repository.search(
+        'Breaking Bad',
+        kind: MetadataKind.tvAndFilm,
+      );
+      expect(rows.map((row) => row.key), ['TMDB:tv:1396', 'TMDB:1396']);
+      expect((await repository.titleDetails(rows.first)).episodes, 62);
+      expect((await repository.titleDetails(rows.last)).minutes, 169);
+    },
+  );
 
   test(
     'legacy automatic matches refresh while user selections remain saved',
     () async {
       const old = ChannelTitle(
-        id: '20',
-        provider: 'TVmaze',
+        id: 'tt0903747',
+        provider: 'Cinemeta',
         title: 'Breaking Bad',
         year: 2008,
       );
       final now = DateTime(2026, 1, 1);
-      final oldQuery = sha256.convert(utf8.encode('any:breaking bad'));
+      final oldQuery = sha256.convert(utf8.encode('any-tmdb:breaking bad'));
       await File('${root.path}/search-$oldQuery.json').writeAsString(
         jsonEncode({
           'at': now.toIso8601String(),
@@ -342,24 +414,33 @@ void main() {
       final repository = ChannelMetadataRepository(
         root,
         now: () => now,
+        tmdbVault: _tmdbVault(),
         fetch: (uri, _) async {
           requests.add(uri);
           if (uri.host == 'graphql.anilist.co') return animeResponse([]);
-          if (uri.path.startsWith('/meta/')) return {'meta': show};
-          return {
-            'metas': uri.pathSegments[1] == 'series' ? [show] : [],
+          return switch (uri.path) {
+            '/3/search/movie' => {'results': []},
+            '/3/search/tv' => {
+              'results': [show],
+            },
+            '/3/tv/1396' => show,
+            _ => throw StateError('Unexpected request'),
           };
         },
       );
       addTearDown(repository.close);
+      await repository.loadTmdbToken();
       final pinned = await repository.identify(-6, old.title);
       expect(pinned.selected?.key, old.key);
       expect(pinned.manual, isTrue);
       expect(requests, isEmpty);
       final refreshed = await repository.identify(-7, old.title);
-      expect(refreshed.selected?.key, 'Cinemeta:tt0903747');
+      expect(refreshed.selected?.key, 'TMDB:tv:1396');
       expect(refreshed.manual, isFalse);
-      expect(requests.any((uri) => uri.host == 'api.tvmaze.com'), isFalse);
+      expect(requests.map((uri) => uri.host).toSet(), {
+        'graphql.anilist.co',
+        'api.themoviedb.org',
+      });
     },
   );
 
@@ -428,41 +509,38 @@ void main() {
     var now = DateTime(2026);
     var requests = 0;
     var offline = false;
-    final preview = {
-      'id': 'tt1234567',
-      'type': 'movie',
-      'name': 'Example Film',
-      'poster': 'https://example.com/poster.jpg',
-      'releaseInfo': '2024',
-    };
+    final vault = _tmdbVault();
     ChannelMetadataRepository open() => ChannelMetadataRepository(
       root,
+      tmdbVault: vault,
       now: () => now,
       fetch: (uri, _) async {
         requests++;
         if (offline) throw const SocketException('offline');
-        if (uri.path.startsWith('/meta/')) {
-          return {
-            'meta': {
-              ...preview,
-              'background': 'https://example.com/backdrop.jpg',
-              'runtime': '120 min',
-            },
-          };
-        }
-        return {
-          'metas': [preview],
+        return switch (uri.path) {
+          '/3/search/movie' => {
+            'results': [
+              {...film, 'poster_path': '/poster.jpg'},
+            ],
+          },
+          '/3/movie/157336' => {
+            ...film,
+            'backdrop_path': '/backdrop.jpg',
+            'runtime': 169,
+          },
+          _ => throw StateError('Unexpected request'),
         };
       },
     );
 
     final original = open();
-    final previewTitle = (await original.catalogueSearch(
-      'Example Film',
+    await original.loadTmdbToken();
+    final preview = (await original.catalogueSearch(
+      'Interstellar',
       kind: MetadataKind.movie,
     )).single;
-    final details = await original.titleDetails(previewTitle);
-    expect(details.banner, 'https://example.com/backdrop.jpg');
+    final details = await original.titleDetails(preview);
+    expect(details.banner, 'https://image.tmdb.org/t/p/w780/backdrop.jpg');
     original.close();
 
     now = now.add(const Duration(days: 30));
@@ -471,12 +549,47 @@ void main() {
     final restarted = open();
     addTearDown(restarted.close);
     final saved = (await restarted.catalogueSearch(
-      'Example Film',
+      'Interstellar',
       kind: MetadataKind.movie,
     )).single;
-    expect(saved.cover, 'https://example.com/poster.jpg');
-    expect(requests, 0);
+    expect(saved.cover, 'https://image.tmdb.org/t/p/w500/poster.jpg');
     expect((await restarted.titleDetails(saved)).banner, details.banner);
+    expect(requests, 0);
+  });
+
+  test('catalogue can display an archived poster without exposing the old provider in search', () async {
+    const title = ChannelTitle(
+      id: 'tt0816692',
+      provider: 'Cinemeta',
+      title: 'Interstellar',
+      format: 'Film',
+      cover: 'https://example.com/archived-poster.jpg',
+    );
+    final query = sha256.convert(utf8.encode('movie-cinemeta:interstellar'));
+    await File('${root.path}/search-$query.json').writeAsString(
+      jsonEncode({
+        'rows': [title.toJson()],
+      }),
+    );
+    var requests = 0;
+    final repository = ChannelMetadataRepository(
+      root,
+      fetch: (_, _) async {
+        requests++;
+        throw const SocketException('offline');
+      },
+    );
+    addTearDown(repository.close);
+    await expectLater(
+      repository.search('Interstellar', kind: MetadataKind.movie),
+      throwsA(isA<TmdbTokenRequired>()),
+    );
+    final rows = await repository.catalogueSearch(
+      'Interstellar',
+      kind: MetadataKind.movie,
+    );
+    expect(rows.single.cover, title.cover);
+    expect(requests, 0);
   });
 
   test('a large artwork cache stays available after restart', () async {
@@ -602,57 +715,102 @@ void main() {
     },
   );
 
-  test('a rejected TMDB token falls back to movie-only Cinemeta and a new token retries', () async {
-    final vault = MemoryVault();
-    final requests = <Uri>[];
-    var online = false;
-    final repository = ChannelMetadataRepository(
-      root,
-      tmdbVault: vault,
-      fetch: (uri, _) async {
-        requests.add(uri);
-        if (uri.host == 'api.themoviedb.org') {
-          if (!online) throw const HttpException('unauthorized');
+  test(
+    'TMDB movie search retries when the title itself ends in a year',
+    () async {
+      final requests = <Uri>[];
+      final repository = ChannelMetadataRepository(
+        root,
+        tmdbVault: _tmdbVault(),
+        fetch: (uri, _) async {
+          requests.add(uri);
           return {
             'results': [
-              {'id': 157336, 'title': 'Interstellar'},
+              if (uri.queryParameters['query'] == 'blade runner 2049')
+                {
+                  'id': 335984,
+                  'title': 'Blade Runner 2049',
+                  'release_date': '2017-10-04',
+                },
             ],
           };
-        }
-        return {
-          'metas': [film],
-        };
-      },
-    );
-    addTearDown(repository.close);
-    await expectLater(
-      repository.saveTmdbToken('bad-token'),
-      throwsFormatException,
-    );
-    await repository.saveTmdbToken('fake.first.token');
-    expect(vault.data, {'token': 'fake.first.token'});
-    expect(
-      (await repository.search(
-        'Interstellar',
+        },
+      );
+      addTearDown(repository.close);
+      await repository.loadTmdbToken();
+      final rows = await repository.search(
+        'Blade Runner 2049',
         kind: MetadataKind.movie,
-      )).single.provider,
-      'Cinemeta',
-    );
-    expect(requests.map((uri) => uri.path), [
-      '/3/search/movie',
-      '/catalog/movie/top/search=interstellar.json',
-    ]);
-    online = true;
-    await repository.saveTmdbToken('Bearer fake.second.token');
-    expect(
-      (await repository.search(
-        'Interstellar',
-        kind: MetadataKind.movie,
-      )).single.provider,
-      'TMDB',
-    );
-    await repository.saveTmdbToken('');
-    expect(vault.data, isEmpty);
-    expect(repository.tmdbConfigured, isFalse);
-  });
+      );
+      expect(requests.first.queryParameters['primary_release_year'], '2049');
+      expect(requests.last.queryParameters['primary_release_year'], isNull);
+      expect(
+        ChannelTitleMatcher.confident('Blade Runner 2049', rows)?.id,
+        '335984',
+      );
+    },
+  );
+
+  test(
+    'TMDB token changes retry failed requests and unlock automatic matching',
+    () async {
+      final vault = MemoryVault();
+      final requests = <Uri>[];
+      var online = false;
+      final repository = ChannelMetadataRepository(
+        root,
+        tmdbVault: vault,
+        fetch: (uri, _) async {
+          requests.add(uri);
+          if (uri.host == 'graphql.anilist.co') return animeResponse([]);
+          expect(uri.host, 'api.themoviedb.org');
+          if (!online) throw const TmdbTokenRejected();
+          return switch (uri.path) {
+            '/3/search/movie' => {
+              'results': [film],
+            },
+            '/3/search/tv' => {'results': []},
+            '/3/movie/157336' => film,
+            _ => throw StateError('Unexpected request'),
+          };
+        },
+      );
+      addTearDown(repository.close);
+      await expectLater(
+        repository.saveTmdbToken('bad-token'),
+        throwsFormatException,
+      );
+      await expectLater(
+        repository.search('Interstellar', kind: MetadataKind.movie),
+        throwsA(isA<TmdbTokenRequired>()),
+      );
+      expect(requests, isEmpty);
+      expect((await repository.identify(-4, 'Interstellar')).selected, isNull);
+
+      await repository.saveTmdbToken('fake.first.token');
+      expect(vault.data, {'token': 'fake.first.token'});
+      await expectLater(
+        repository.search('Interstellar', kind: MetadataKind.movie),
+        throwsA(isA<TmdbTokenRejected>()),
+      );
+      expect(requests.map((uri) => uri.path), ['/', '/3/search/movie']);
+
+      online = true;
+      await repository.saveTmdbToken('Bearer fake.second.token');
+      expect(
+        (await repository.search(
+          'Interstellar',
+          kind: MetadataKind.movie,
+        )).single.provider,
+        'TMDB',
+      );
+      expect(
+        (await repository.identify(-4, 'Interstellar')).selected?.key,
+        'TMDB:157336',
+      );
+      await repository.saveTmdbToken('');
+      expect(vault.data, isEmpty);
+      expect(repository.tmdbConfigured, isFalse);
+    },
+  );
 }
