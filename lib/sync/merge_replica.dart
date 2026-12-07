@@ -40,9 +40,11 @@ class MergeField {
   final Object? value;
   String get domain => path.first;
   bool get favorite => domain == 'favorite';
-  String get id => favorite ? 'favorites:${path[1]}' : 'merge:${mergeId(path)}';
+  late final String id = favorite
+      ? 'favorites:${path[1]}'
+      : 'merge:${mergeId(path)}';
   Object toJson() => [path, value];
-  String get fingerprint => mergeId(toJson());
+  late final String fingerprint = mergeId(toJson());
 }
 
 class MergeEdit {
