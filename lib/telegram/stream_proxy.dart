@@ -137,7 +137,9 @@ class TelegramStreamProxy {
     try {
       final id = track.fileId!;
       final limit = min(_videoWindow, track.size);
-      final offset = await cache.contiguousPrefix(cache.keyFor(track), limit);
+      final key = cache.keyFor(track);
+      if (await cache.preloadedPrefix(key, limit) > 0) return;
+      final offset = await cache.contiguousPrefix(key, limit);
       if (_warmingVideoKey != sourceKey || offset >= limit) return;
       final downloaded = await _downloaded(id, offset);
       // Preserve bytes already held by TDLib and let the first GET take over
@@ -153,19 +155,16 @@ class TelegramStreamProxy {
   }
 
   /// TDLib takes a byte budget. Use the average bitrate for ten seconds,
-  /// with a small fallback for unknown runtimes and a cap below the full file.
+  /// with a small fallback for unknown runtimes and a fixed disk budget.
   Future<void> preload(Track? track, {Duration? duration}) {
     final runtime = duration ?? track?.duration ?? Duration.zero;
     final size = track?.size ?? 0;
     final estimate = runtime > Duration.zero
         ? size * 10000000 ~/ runtime.inMicroseconds
         : 1024 * 1024;
-    final partial = runtime > const Duration(seconds: 10)
-        ? size - min<int>(512 * 1024, max<int>(1, size ~/ 2))
-        : size ~/ 2;
-    final limit = min<int>(
-      min<int>(16 * 1024 * 1024, partial),
-      max<int>(1, estimate),
+    final limit = min(
+      min(VideoStreamCache.maxPreloadBytes, size),
+      max(1, estimate),
     );
     final id = _closing || limit <= 0 ? null : track?.fileId;
     final cacheKey = id == null || track == null
@@ -220,12 +219,17 @@ class TelegramStreamProxy {
               return;
             }
             final cache = videoCache;
-            final cached = cache == null || cacheKey == null
-                ? 0
-                : await cache.contiguousPrefix(cacheKey, limit);
-            if (!current(id)) return;
-            if (cached >= limit) return;
-            final start = cached + max<int>(0, await _downloaded(id, cached));
+            if (cache != null && cacheKey != null) {
+              await _persistPreload(
+                cache,
+                cacheKey,
+                id,
+                limit,
+                () => current(id),
+              );
+              return;
+            }
+            final start = max(0, await _downloaded(id, 0));
             if (current(id) && start < limit) {
               await _download(id, start, limit - start, priority: 2);
             }
@@ -236,6 +240,57 @@ class TelegramStreamProxy {
           if (identical(_preloadWork, work)) _preloadWork = null;
         });
     return _preloadWork = work;
+  }
+
+  Future<void> _persistPreload(
+    VideoStreamCache cache,
+    VideoCacheKey key,
+    int id,
+    int limit,
+    bool Function() current,
+  ) async {
+    var offset = await cache.preloadedPrefix(key, limit);
+    var availableEnd = offset;
+    var requested = false;
+    final stall = Stopwatch()..start();
+    while (current() && offset < limit && stall.elapsed < stallTimeout) {
+      final count = min(
+        limit - offset,
+        VideoStreamCache.pageSize - offset % VideoStreamCache.pageSize,
+      );
+      // A previous play may already have part of this video on disk.
+      var bytes = await cache.read(key, offset, count);
+      if (!current()) return;
+      if (bytes == null) {
+        if (offset >= availableEnd) {
+          availableEnd = offset + max(0, await _downloaded(id, offset));
+          if (!current()) return;
+        }
+        if (availableEnd <= offset) {
+          if (!requested) {
+            await _download(id, offset, limit - offset, priority: 2);
+            requested = true;
+          } else {
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+          }
+          continue;
+        }
+        final length = min(count, availableEnd - offset);
+        final part = await request({
+          '@type': 'readFilePart',
+          'file_id': id,
+          'offset': offset,
+          'count': length,
+        });
+        if (!current()) return;
+        bytes = base64Decode(part['data'] as String);
+        if (bytes.length != length) return;
+      }
+      if (!await cache.storePreloaded(key, offset, bytes, active: current))
+        return;
+      offset += bytes.length;
+      stall.reset();
+    }
   }
 
   Future<Json> _cancelDownload(int id) => request({
@@ -448,7 +503,9 @@ class TelegramStreamProxy {
             count,
             VideoStreamCache.pageSize - offset % VideoStreamCache.pageSize,
           );
-          final hit = await current(cache.read(cacheKey, offset, count));
+          final hit = await current(
+            cache.read(cacheKey, offset, count, promotePreload: active),
+          );
           if (!active()) break;
           if (hit != null) {
             response.add(hit);
@@ -529,7 +586,9 @@ class TelegramStreamProxy {
         }
         retried = false;
         if (cache != null && cacheKey != null) {
-          cache.store(cacheKey, offset, bytes);
+          await current(
+            cache.storeRange(cacheKey, offset, bytes, active: active),
+          );
         }
         response.add(bytes);
         await current(response.flush());
