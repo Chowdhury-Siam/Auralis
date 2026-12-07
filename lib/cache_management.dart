@@ -239,12 +239,21 @@ class _CacheManagementState extends State<CacheManagement> {
             CacheCategory.translations,
             CacheCategory.playback,
           ];
-    final all = _entries.where((entry) => !entry.inUse);
-    final visible = _entries.where(
-      (entry) => '${entry.title} ${entry.detail ?? ''} ${entry.category.label}'
-          .toLowerCase()
-          .contains(_query),
-    );
+    final visible = _entries
+        .where(
+          (entry) =>
+              '${entry.title} ${entry.detail ?? ''} ${entry.category.label}'
+                  .toLowerCase()
+                  .contains(_query),
+        )
+        .toList();
+    final matchingEntries = visible.where((entry) => !entry.inUse);
+    final allVisibleSelected =
+        matchingEntries.isNotEmpty &&
+        matchingEntries.every((entry) => _selected.contains(entry.id));
+    final hiddenSelections =
+        _selected.length -
+        visible.where((entry) => _selected.contains(entry.id)).length;
     final rows = <Object>[];
     for (final category in categories) {
       final items = visible
@@ -274,6 +283,9 @@ class _CacheManagementState extends State<CacheManagement> {
                         : Icons.music_note_rounded,
                   ),
                   title: Text('${_size(_total(_entries))} used'),
+                  subtitle: hiddenSelections == 0
+                      ? null
+                      : Text('$hiddenSelections selected outside this search'),
                   trailing: IconButton(
                     tooltip: 'Refresh cache',
                     icon: const Icon(Icons.refresh_rounded),
@@ -314,13 +326,17 @@ class _CacheManagementState extends State<CacheManagement> {
                   runSpacing: 2,
                   children: [
                     TextButton(
-                      onPressed: !_busy && all.isNotEmpty
-                          ? () => _select(all, _selected.length != all.length)
+                      onPressed: !_busy && matchingEntries.isNotEmpty
+                          ? () => _select(matchingEntries, !allVisibleSelected)
                           : null,
                       child: Text(
-                        all.isNotEmpty && _selected.length == all.length
-                            ? 'Deselect all'
-                            : 'Select all',
+                        _query.isEmpty
+                            ? (allVisibleSelected
+                                  ? 'Deselect all'
+                                  : 'Select all')
+                            : (allVisibleSelected
+                                  ? 'Deselect matches'
+                                  : 'Select matches'),
                       ),
                     ),
                     FilledButton.tonal(
