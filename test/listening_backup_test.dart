@@ -1009,9 +1009,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Settings').first);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('settings-search')), findsNothing);
-    await tester.tap(find.text('Data & sync'));
+    expect(find.byKey(const ValueKey('settings-search')), findsOneWidget);
+    await tester.ensureVisible(find.text('Storage & backup'));
+    await tester.tap(find.text('Storage & backup'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Listening stats'));
     await tester.tap(find.text('Listening stats'));
     await tester.pumpAndSettle();
     expect(find.byType(StatsDataDialog), findsOneWidget);
