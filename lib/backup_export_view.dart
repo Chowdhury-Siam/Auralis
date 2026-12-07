@@ -25,6 +25,31 @@ class BackupExportPage extends StatefulWidget {
 }
 
 class _BackupExportPageState extends State<BackupExportPage> {
+  static const _groups = {
+    'Activity': {
+      BackupSection.recent: Icons.history_rounded,
+      BackupSection.listening: Icons.insights_rounded,
+      BackupSection.videoHistory: Icons.video_library_outlined,
+      BackupSection.watching: Icons.bar_chart_rounded,
+      BackupSection.videoBookmarks: Icons.bookmarks_outlined,
+    },
+    'Library': {
+      BackupSection.playlists: Icons.playlist_play_rounded,
+      BackupSection.favorites: Icons.favorite_border_rounded,
+      BackupSection.channels: Icons.campaign_outlined,
+      BackupSection.hiddenChannels: Icons.visibility_off_outlined,
+    },
+    'Preferences': {
+      BackupSection.preferences: Icons.settings_outlined,
+      BackupSection.musicPlayback: Icons.music_note_rounded,
+      BackupSection.lyrics: Icons.lyrics_outlined,
+      BackupSection.visualizer: Icons.graphic_eq_rounded,
+      BackupSection.videoPlayback: Icons.play_circle_outline_rounded,
+      BackupSection.videoControls: Icons.tune_rounded,
+      BackupSection.videoSubtitles: Icons.subtitles_outlined,
+    },
+  };
+
   final _sections = BackupSection.values.toSet();
   late bool _includeTelegram = widget.telegramAvailable;
   bool _busy = false;
@@ -96,29 +121,27 @@ class _BackupExportPageState extends State<BackupExportPage> {
                 title: 'Choose what to include in your backup.',
                 description: '$_selected of $_available sections selected',
               ),
-              for (final section in BackupSection.values) ...[
-                _section(
-                  icon: switch (section) {
-                    BackupSection.playlists => Icons.playlist_play_rounded,
-                    BackupSection.preferences => Icons.settings_outlined,
-                    BackupSection.favorites => Icons.favorite_border_rounded,
-                    BackupSection.recent => Icons.history_rounded,
-                    BackupSection.listening => Icons.insights_rounded,
-                    BackupSection.channels => Icons.campaign_outlined,
-                  },
-                  title: section.label,
-                  description: section.description,
-                  selected: _sections.contains(section),
-                  onChanged: (selected) => setState(() {
-                    if (selected) {
-                      _sections.add(section);
-                    } else {
-                      _sections.remove(section);
-                    }
-                  }),
-                ),
+              for (final group in _groups.entries) ...[
+                PreferenceSection(title: group.key),
+                for (final MapEntry(key: section, value: icon)
+                    in group.value.entries)
+                  _section(
+                    icon: icon,
+                    title: section.label,
+                    description: section.description,
+                    selected: _sections.contains(section),
+                    onChanged: (selected) => setState(() {
+                      if (selected) {
+                        _sections.add(section);
+                      } else {
+                        _sections.remove(section);
+                      }
+                      _error = null;
+                    }),
+                  ),
               ],
-              if (widget.showTelegram)
+              if (widget.showTelegram) ...[
+                const PreferenceSection(title: 'Account'),
                 _section(
                   icon: Icons.lock_outline_rounded,
                   title: 'Include Telegram account',
@@ -131,6 +154,7 @@ class _BackupExportPageState extends State<BackupExportPage> {
                             setState(() => _includeTelegram = selected)
                       : null,
                 ),
+              ],
             ],
           ),
         ),
