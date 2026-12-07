@@ -68,262 +68,197 @@ class VideoSettingsOptions extends StatelessWidget {
   VideoPlaybackData get _data => settings.videoPlayback;
 
   @override
-  Widget build(BuildContext context) {
-    final active = [
-      for (final diagnostic in VideoDiagnostic.values)
-        if (diagnostics[diagnostic] case final open?) (diagnostic, open),
-    ];
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const PreferenceSection(title: 'Playback & controls'),
-        SettingsActionTile(
-          title: 'Player settings',
-          icon: Icons.tune_rounded,
-          onTap: () => _settingsPanel(context),
-        ),
-        SettingsActionTile(
-          title: 'Player control layout',
-          icon: Icons.dashboard_customize_outlined,
-          onTap: () => _layoutPanel(context),
-        ),
-        SettingsActionTile(
-          title: 'Custom buttons',
-          icon: Icons.extension_outlined,
-          onTap: () => _customControlsPanel(context),
-        ),
-        SettingsActionTile(
-          title: 'mpv configuration',
-          icon: Icons.code_rounded,
-          onTap: () => _configurationPanel(context),
-        ),
-        const PreferenceSection(title: 'Diagnostics'),
-        if (active.isEmpty)
-          const SettingsActionTile(
-            key: ValueKey('video-diagnostics-idle'),
-            title: 'Live diagnostics',
-            subtitle: 'Open a video and choose More → Video settings.',
-            icon: Icons.monitor_heart_outlined,
-          )
-        else
-          for (var i = 0; i < active.length; i++)
-            SettingsActionTile(
-              title: active[i].$1.label,
-              icon: active[i].$1.icon,
-              onTap: () => active[i].$2(context),
-            ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => StatefulBuilder(
+    builder: (context, update) {
+      Widget toggle(String label, bool value, ValueChanged<bool> setter) =>
+          PreferenceSwitch(
+            title: Text(label),
+            value: value,
+            onChanged: (next) {
+              update(() => setter(next));
+              _saveVideoSettings(context, settings, onChanged);
+            },
+          );
 
-  Future<T?> _choose<T>(
-    BuildContext context,
-    String title,
-    List<({T value, String label, bool selected})> choices,
-  ) => showAuralisDialog<T>(
-    context: context,
-    builder: (dialog) => VideoSettingsDialog(
-      title: title,
-      icon: title == 'mpv configuration'
-          ? Icons.code_rounded
-          : Icons.extension_outlined,
-      description: title == 'mpv configuration'
-          ? 'Choose a configuration file to edit. Changes apply when the player reopens.'
-          : 'Choose a slot to edit its name and command.',
-      content: Column(
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final choice in choices)
-            AuralisChoiceTile(
-              title: Text(choice.label),
-              subtitle: Text(
-                choice.selected ? 'Configured' : 'Not configured yet',
+          if (diagnostics.isNotEmpty)
+            const PreferenceSection(title: 'Live diagnostics'),
+          for (final diagnostic in VideoDiagnostic.values)
+            if (diagnostics[diagnostic] case final open?)
+              SettingsActionTile(
+                title: diagnostic.label,
+                icon: diagnostic.icon,
+                onTap: () => open(context),
               ),
-              trailing: const Icon(Icons.edit_outlined, size: 20),
-              onTap: () => Navigator.pop(dialog, choice.value),
-            ),
-        ],
-      ),
-    ),
-  );
-
-  Future<void> _customControlsPanel(BuildContext context) async {
-    final slot = await _choose<VideoControl>(context, 'Custom buttons', [
-      for (final slot in const [
-        VideoControl.customOne,
-        VideoControl.customTwo,
-        VideoControl.customThree,
-      ])
-        (
-          value: slot,
-          label: videoControlLabel(_data, slot),
-          selected: _data.commands.containsKey(slot),
-        ),
-    ]);
-    if (slot != null && context.mounted) {
-      await showVideoCommandEditor(
-        context,
-        settings,
-        slot,
-        onChanged: onChanged,
-      );
-    }
-  }
-
-  Future<void> _settingsPanel(BuildContext context) async {
-    await showAuralisDialog<void>(
-      context: context,
-      builder: (dialog) => StatefulBuilder(
-        builder: (context, update) {
-          Widget toggle(String label, bool value, ValueChanged<bool> setter) =>
+          VideoSettingsGroup(
+            title: 'Playback',
+            children: [
+              toggle(
+                'Autoplay on open',
+                _data.autoplay,
+                (value) => _data.autoplay = value,
+              ),
+              toggle(
+                'Auto-advance to the next video',
+                _data.autoAdvance,
+                (value) => _data.autoAdvance = value,
+              ),
               PreferenceSwitch(
-                title: Text(
-                  label,
-                  style: Theme.of(context).textTheme.bodyMedium,
+                icon: Icons.download_outlined,
+                title: const Text('Preload the next video'),
+                subtitle: const Text(
+                  'Save about 10 seconds ahead on this device.',
                 ),
-                value: value,
-                onChanged: (next) {
-                  update(() => setter(next));
+                value: settings.preloadNextVideo,
+                onChanged: (enabled) {
+                  update(() => settings.preloadNextVideo = enabled);
                   _saveVideoSettings(context, settings, onChanged);
                 },
-              );
-          return VideoSettingsDialog(
-            title: 'Player settings',
-            icon: Icons.tune_rounded,
-            description: 'Fine-tune how Video plays and responds.',
-            content: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                VideoSettingsGroup(
-                  title: 'Seeking & gestures',
-                  description: Platform.isAndroid
-                      ? 'Swipe vertically on the left for brightness and on the right for volume.'
-                      : 'Control how taps and swipes move through a video.',
-                  children: [
-                    PreferenceCard(
-                      child: PreferenceControl(
-                        title: 'Seek interval · ${_data.seekSeconds} seconds',
-                        icon: Icons.fast_forward_rounded,
-                        control: Slider(
-                          min: 5,
-                          max: 60,
-                          divisions: 11,
-                          value: _data.seekSeconds.toDouble().clamp(5, 60),
-                          label: '${_data.seekSeconds} seconds',
-                          semanticFormatterCallback: (value) =>
-                              '${value.round()} seconds',
-                          onChanged: (value) =>
-                              update(() => _data.seekSeconds = value.round()),
-                          onChangeEnd: (_) =>
-                              _saveVideoSettings(context, settings, onChanged),
-                        ),
-                      ),
-                    ),
-                    toggle(
-                      'Tap and swipe gestures',
-                      _data.gestures,
-                      (value) => _data.gestures = value,
-                    ),
-                    SettingsActionTile(
-                      onTap: () async {
-                        await _gesturePanel(context);
-                        if (context.mounted) update(() {});
-                      },
-                      icon: Icons.touch_app_outlined,
-                      title: 'Customize each gesture',
-                    ),
-                    toggle(
-                      'Require double tap for every seek',
-                      _data.strictDoubleTap,
-                      (value) => _data.strictDoubleTap = value,
-                    ),
-                  ],
-                ),
-                VideoSettingsGroup(
-                  title: 'Playback',
-                  description:
-                      'Choose what happens when a video opens or ends.',
-                  children: [
-                    toggle(
-                      'Play immediately when opened',
-                      _data.autoplay,
-                      (value) => _data.autoplay = value,
-                    ),
-                    toggle(
-                      'Play next video automatically',
-                      _data.autoAdvance,
-                      (value) => _data.autoAdvance = value,
-                    ),
-                    toggle(
-                      'Automatically skip saved segments',
-                      _data.autoSkip,
-                      (value) => _data.autoSkip = value,
-                    ),
-                    toggle(
-                      'Continue playing in the background',
-                      _data.background,
-                      (value) => _data.background = value,
-                    ),
-                  ],
-                ),
-                VideoSettingsGroup(
-                  title: 'Audio & snapshots',
-                  children: [
-                    toggle('Allow volume boost', _data.volumeBoost, (value) {
-                      _data.volumeBoost = value;
-                      if (!value) onVolumeBoostDisabled?.call();
-                    }),
-                    toggle(
-                      'Include subtitles in snapshots',
-                      _data.snapshotSubtitles,
-                      (value) => _data.snapshotSubtitles = value,
-                    ),
-                  ],
-                ),
-                if (Platform.isAndroid) ...[
-                  VideoSettingsGroup(
-                    title: 'Device behavior',
-                    description:
-                        'Display and picture-in-picture options for Android.',
-                    children: [
-                      toggle(
-                        'GPU-next renderer (reopen video)',
-                        _data.gpuNext,
-                        (value) {
-                          _data.gpuNext = value;
-                        },
-                      ),
-                      toggle('Match video frame rate', _data.matchRefreshRate, (
-                        value,
-                      ) {
-                        _data.matchRefreshRate = value;
-                        onFrameRateChanged?.call();
-                      }),
-                      toggle(
-                        'Picture in picture when leaving the app',
-                        _data.autoPip,
-                        (value) {
-                          _data.autoPip = value;
-                          onAutoPipChanged?.call();
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.pop(dialog),
-                child: const Text('Done'),
+              ),
+              toggle(
+                'Automatically skip saved segments',
+                _data.autoSkip,
+                (value) => _data.autoSkip = value,
+              ),
+              toggle(
+                'Continue playing in the background',
+                _data.background,
+                (value) => _data.background = value,
               ),
             ],
-          );
-        },
-      ),
-    );
-  }
+          ),
+          VideoSettingsGroup(
+            title: 'Gestures & seeking',
+            children: [
+              PreferenceCard(
+                child: PreferenceControl(
+                  title: 'Seek interval · ${_data.seekSeconds} seconds',
+                  icon: Icons.fast_forward_rounded,
+                  control: Slider(
+                    min: 5,
+                    max: 60,
+                    divisions: 11,
+                    value: _data.seekSeconds.toDouble().clamp(5, 60),
+                    label: '${_data.seekSeconds} seconds',
+                    semanticFormatterCallback: (value) =>
+                        '${value.round()} seconds',
+                    onChanged: (value) =>
+                        update(() => _data.seekSeconds = value.round()),
+                    onChangeEnd: (_) =>
+                        _saveVideoSettings(context, settings, onChanged),
+                  ),
+                ),
+              ),
+              toggle(
+                'Enable touch gestures',
+                _data.gestures,
+                (value) => _data.gestures = value,
+              ),
+              SettingsActionTile(
+                onTap: () async {
+                  await _gesturePanel(context);
+                  if (context.mounted) update(() {});
+                },
+                icon: Icons.touch_app_outlined,
+                title: 'Gesture shortcuts & sensitivity',
+              ),
+              toggle(
+                'Require double-tap to seek with touch',
+                _data.strictDoubleTap,
+                (value) => _data.strictDoubleTap = value,
+              ),
+            ],
+          ),
+          VideoSettingsGroup(
+            title: 'Audio & snapshots',
+            children: [
+              toggle('Allow volume boost', _data.volumeBoost, (value) {
+                _data.volumeBoost = value;
+                if (!value) onVolumeBoostDisabled?.call();
+              }),
+              toggle(
+                'Include subtitles in snapshots',
+                _data.snapshotSubtitles,
+                (value) => _data.snapshotSubtitles = value,
+              ),
+            ],
+          ),
+          if (Platform.isAndroid) ...[
+            VideoSettingsGroup(
+              title: 'Android display & multitasking',
+              children: [
+                toggle('GPU-next renderer on next open', _data.gpuNext, (
+                  value,
+                ) {
+                  _data.gpuNext = value;
+                }),
+                toggle(
+                  'Match display refresh rate to video',
+                  _data.matchRefreshRate,
+                  (value) {
+                    _data.matchRefreshRate = value;
+                    onFrameRateChanged?.call();
+                  },
+                ),
+                toggle(
+                  'Enter picture-in-picture automatically',
+                  _data.autoPip,
+                  (value) {
+                    _data.autoPip = value;
+                    onAutoPipChanged?.call();
+                  },
+                ),
+              ],
+            ),
+          ],
+
+          const PreferenceSection(title: 'Player controls'),
+          SettingsActionTile(
+            title: 'Player control layout',
+            subtitle: 'Arrange buttons for portrait and landscape',
+            icon: Icons.dashboard_customize_outlined,
+            onTap: () => _layoutPanel(context),
+          ),
+          const PreferenceSection(title: 'Custom commands'),
+          for (final slot in const [
+            VideoControl.customOne,
+            VideoControl.customTwo,
+            VideoControl.customThree,
+          ])
+            SettingsActionTile(
+              title: slot.label,
+              subtitle: _data.commands[slot]?.label ?? 'Add an mpv command',
+              icon: Icons.extension_outlined,
+              onTap: () async {
+                await showVideoCommandEditor(
+                  context,
+                  settings,
+                  slot,
+                  onChanged: onChanged,
+                );
+                if (context.mounted) update(() {});
+              },
+            ),
+          const PreferenceSection(title: 'Advanced configuration'),
+          SettingsActionTile(
+            title: 'Playback configuration',
+            subtitle: 'mpv.conf · Applies when the player reopens',
+            icon: Icons.code_rounded,
+            onTap: () => _configurationPanel(context, input: false),
+          ),
+          SettingsActionTile(
+            title: 'Keyboard bindings',
+            subtitle: 'input.conf · Applies when the player reopens',
+            icon: Icons.keyboard_outlined,
+            onTap: () => _configurationPanel(context, input: true),
+          ),
+        ],
+      );
+    },
+  );
 
   Future<void> _gesturePanel(BuildContext context) async {
     await showAuralisDialog<void>(
@@ -352,7 +287,7 @@ class VideoSettingsOptions extends StatelessWidget {
           final desktop =
               Platform.isWindows || Platform.isLinux || Platform.isMacOS;
           return VideoSettingsDialog(
-            title: 'Gesture customization',
+            title: 'Gesture shortcuts & sensitivity',
             icon: Icons.touch_app_outlined,
             description:
                 'Toggle each input independently. The master Tap and swipe switch '
@@ -610,16 +545,10 @@ class VideoSettingsOptions extends StatelessWidget {
     );
   }
 
-  Future<void> _configurationPanel(BuildContext context) async {
-    final input = await _choose<bool>(context, 'mpv configuration', [
-      (value: false, label: 'mpv.conf', selected: _data.mpvConfig.isNotEmpty),
-      (
-        value: true,
-        label: 'input.conf',
-        selected: _data.inputConfig.isNotEmpty,
-      ),
-    ]);
-    if (input == null || !context.mounted) return;
+  Future<void> _configurationPanel(
+    BuildContext context, {
+    required bool input,
+  }) async {
     final filename = input ? 'input.conf' : 'mpv.conf';
     var text = input ? _data.inputConfig : _data.mpvConfig;
     String? error;
@@ -651,7 +580,6 @@ class VideoSettingsOptions extends StatelessWidget {
                 borderRadius: BorderRadius.circular(16),
               ),
               errorText: error,
-              helperText: 'Changes load when you reopen the player.',
             ),
           ),
           actions: [
