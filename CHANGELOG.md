@@ -1,5 +1,15 @@
 # Auralis changes
 
+## 0.1.405
+
+- Use TMDB for movie and TV metadata, and keep AniList as the first source in automatic anime matching.
+- Find movies and series by title, IMDb ID or link, or TMDB link. Set the TMDB API Read Access Token in Library settings.
+
+## 0.1.404
+
+- Give Library films the same detail layout as series, with a large poster, faded backdrop, metadata and playback controls.
+- Cache catalogue posters and backdrops in the background and keep downloaded artwork available offline after restarting.
+
 ## 0.1.403
 
 - Sort Mixed Media collections by either title direction, date added, release year, rating, video count, or watching progress.
