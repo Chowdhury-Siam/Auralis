@@ -8,6 +8,7 @@ import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/rooms/listen_together.dart';
 import 'package:auralis/rooms/listen_together_view.dart';
+import 'package:auralis/rooms/room_protocol.dart';
 import 'package:auralis/stats_view.dart';
 import 'package:auralis/sync/online_sync.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
@@ -36,7 +37,118 @@ class NavigationTelegram extends TelegramService {
   Future<Uint8List?> cover(Track track) async => null;
 }
 
+class _LibraryRoom extends ListenTogether {
+  _LibraryRoom({
+    required super.sync,
+    required super.player,
+    required super.telegram,
+  }) : super(audio: FakeAudio.new) {
+    connected = true;
+    setPermissions(['queue', 'play', 'skip']);
+  }
+
+  Track? selection;
+
+  void setPermissions(List<String> permissions) {
+    snapshot = RoomSnapshot.fromJson({
+      'revision': 1,
+      'inviteSecret': '',
+      'serverTime': 1000,
+      'expiresAt': 60000,
+      'playback': {
+        'trackId': null,
+        'playing': false,
+        'position': 0,
+        'updatedAt': 1000,
+      },
+      'queue': [],
+      'members': [
+        {
+          'id': 'member',
+          'name': 'Member',
+          'host': false,
+          'connected': true,
+          'permissions': permissions,
+        },
+      ],
+    });
+    notifyListeners();
+  }
+
+  @override
+  bool get active => true;
+
+  @override
+  RoomMember? get self => snapshot?.members.first;
+
+  @override
+  Future<void> playSong(Track track) async => selection = track;
+}
+
 void main() {
+  testWidgets(
+    'the room Library opens and routes a song tap by room permissions',
+    (tester) async {
+      const song = Track(
+        id: '-100:6',
+        title: 'Library song',
+        artist: 'Artist',
+        source: 'Music',
+        fileId: 6,
+      );
+      final settings = MemorySettings()
+        ..reducedMotion = true
+        ..automaticLyrics = false
+        ..selectedChannels = [const MusicChat(-100, 'Music')];
+      final audio = FakeAudio();
+      final player = PlayerController(
+        audio,
+        TelegramStreamProxy((_) async => {}),
+        settings,
+        offlineUri: (_) => Uri.file('/music/test.mp3'),
+      );
+      final telegram = NavigationTelegram([song]);
+      final sync = OnlineSync(settings, MemoryVault());
+      final rooms = _LibraryRoom(
+        sync: sync,
+        player: player,
+        telegram: telegram,
+      );
+      addTearDown(player.shutdown);
+      addTearDown(telegram.shutdown);
+      addTearDown(sync.dispose);
+      addTearDown(rooms.dispose);
+
+      await tester.pumpWidget(
+        AuralisApp(player: player, telegram: telegram, rooms: rooms),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open your Listen Together room'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ready to listen'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Open Library'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ListenTogetherPage), findsNothing);
+      expect(
+        find.text('Tap a Telegram song to play it for everyone.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('track-title--100:6')));
+      await tester.pumpAndSettle();
+      expect(rooms.selection?.id, song.id);
+      expect(player.current, isNull);
+
+      rooms.selection = null;
+      rooms.setPermissions([]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('track-title--100:6')));
+      await tester.pumpAndSettle();
+      expect(rooms.selection, isNull);
+      expect(player.current?.id, song.id);
+    },
+  );
+
   testWidgets('Music Home puts playback shortcuts below the hero', (
     tester,
   ) async {
@@ -304,7 +416,7 @@ void main() {
       expect(tester.getRect(navigation), navBounds);
       await tester.tap(find.byTooltip('Settings').first);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('settings-search')), findsNothing);
+      expect(find.byKey(const ValueKey('settings-search')), findsOneWidget);
       expect(find.byKey(const ValueKey('settings-general')), findsOneWidget);
       await tester.tap(find.byTooltip('Library').first);
       await tester.pumpAndSettle();
