@@ -40,6 +40,9 @@ class ChannelMetadataHeader extends StatefulWidget {
     this.onSelectionChanged,
     this.editions = const [],
     this.edition,
+    this.videoDetails,
+    this.filmActions,
+    this.posterFallback,
     this.onEditionSelected,
   });
   final int channelId;
@@ -50,6 +53,7 @@ class ChannelMetadataHeader extends StatefulWidget {
   final VoidCallback? onSelectionChanged;
   final List<VideoChannelEdition> editions;
   final VideoChannelEdition? edition;
+  final Widget? videoDetails, filmActions, posterFallback;
   final ValueChanged<VideoChannelEdition>? onEditionSelected;
   @override
   State<ChannelMetadataHeader> createState() => _ChannelMetadataHeaderState();
@@ -193,6 +197,10 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
         repository: widget.repository,
         title: title,
         facts: channelTitleFacts(title),
+        featuredFilm: widget.videoDetails != null,
+        videoDetails: widget.videoDetails,
+        navigation: widget.filmActions,
+        posterFallback: widget.posterFallback,
         onPlay: widget.onPlay,
         onChoose: () => _choose(data?.selected),
         chooseLabel: data?.selected == null ? 'Identify title' : 'Change title',
@@ -231,6 +239,9 @@ class ChannelTitleHero extends StatefulWidget {
     required this.title,
     required this.facts,
     this.backdrop,
+    this.featuredFilm = false,
+    this.videoDetails,
+    this.posterFallback,
     this.onPlay,
     this.playLabel = 'Start',
     this.onChoose,
@@ -246,7 +257,8 @@ class ChannelTitleHero extends StatefulWidget {
   final List<String> facts;
   final VoidCallback? onPlay, onChoose;
   final String playLabel, chooseLabel;
-  final Widget? leadingAction, navigation;
+  final bool featuredFilm;
+  final Widget? leadingAction, navigation, videoDetails, posterFallback;
   final String? backdrop, message;
 
   @override
@@ -262,18 +274,23 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
     if (oldWidget.title?.key != widget.title?.key) _expanded = false;
   }
 
-  Widget _art(String? url, {bool poster = false, String? previewTitle}) =>
-      widget.repository == null
-      ? const VideoEpisodePlaceholder()
+  Widget _art(
+    String? url, {
+    bool poster = false,
+    String? previewTitle,
+    Widget? fallback,
+  }) => widget.repository == null
+      ? fallback ?? const VideoEpisodePlaceholder()
       : MetadataArtwork(
           repository: widget.repository!,
           url: url,
           poster: poster,
           previewTitle: previewTitle,
-          fallback: poster
-              ? null
+          fallback: fallback,
+          loadingFallback: poster
+              ? const VideoEpisodePlaceholder()
               : ColoredBox(
-                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                  color: Theme.of(context).colorScheme.surfaceContainerLow,
                 ),
         );
 
@@ -295,16 +312,35 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
               final stacked = box.maxWidth < 328 || largeText;
               final banner = widget.backdrop ?? title?.banner;
               final cover = title?.cover;
-              final hasCover = cover?.trim().isNotEmpty == true;
+              final hasCover =
+                  cover?.trim().isNotEmpty == true ||
+                  widget.posterFallback != null;
+              final featured = widget.featuredFilm;
+              final backdropFallback = ColoredBox(
+                color: featured
+                    ? colors.surfaceContainerLow
+                    : colors.surfaceContainerHigh,
+              );
+              final backdrop = _art(
+                banner,
+                fallback: banner == cover || cover == null
+                    ? backdropFallback
+                    : _art(cover, fallback: backdropFallback),
+              );
               final (posterWidth, posterHeight) = switch ((
+                featured,
                 hasCover,
                 desktop,
                 stacked,
               )) {
-                (false, true, _) => (76.0, 114.0),
-                (false, _, _) => (64.0, 96.0),
-                (true, true, _) => (126.0, 184.0),
-                (true, _, true) => (100.0, 145.0),
+                (true, true, true, _) => (194.0, 285.0),
+                (true, false, true, _) => (145.0, 212.0),
+                (true, true, _, _) => (118.0, 172.0),
+                (true, false, _, _) => (82.0, 120.0),
+                (_, false, true, _) => (76.0, 114.0),
+                (_, false, _, _) => (64.0, 96.0),
+                (_, true, true, _) => (126.0, 184.0),
+                (_, true, _, true) => (100.0, 145.0),
                 _ => (105.0, 155.0),
               };
               final poster = SizedBox(
@@ -315,6 +351,7 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                   cover,
                   poster: true,
                   previewTitle: title == null ? null : widget.name,
+                  fallback: widget.posterFallback,
                 ),
               );
               final heading = Column(
@@ -324,7 +361,13 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                     widget.name,
                     key: const ValueKey('channel-metadata-title'),
                     style:
-                        (desktop ? theme.headlineMedium : theme.headlineSmall)
+                        (featured
+                                ? (desktop
+                                      ? theme.displaySmall
+                                      : theme.headlineMedium)
+                                : (desktop
+                                      ? theme.headlineMedium
+                                      : theme.headlineSmall))
                             ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   if (title?.studio?.isNotEmpty == true) ...[
@@ -370,6 +413,11 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                           ),
                       ],
                     ),
+                  if (widget.videoDetails case final details?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: details,
+                    ),
                   if (widget.message case final message?)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
@@ -383,7 +431,13 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                         child: Text(
                           title.description,
                           key: const ValueKey('channel-metadata-description'),
-                          maxLines: _expanded ? null : (desktop ? 3 : 4),
+                          maxLines: _expanded
+                              ? null
+                              : (featured
+                                    ? 5
+                                    : desktop
+                                    ? 3
+                                    : 4),
                           overflow: _expanded
                               ? TextOverflow.visible
                               : TextOverflow.ellipsis,
@@ -405,14 +459,15 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                       const SizedBox(height: 4),
                       Text(title.nativeTitle!, style: theme.bodySmall),
                     ],
-                    if (title.episodes != null || title.minutes != null) ...[
+                    if (!featured &&
+                        (title.episodes != null || title.minutes != null)) ...[
                       const SizedBox(height: 8),
                       Text(
                         [
                           if (title.episodes != null)
                             '${title.episodes} catalogue episodes',
                           if (title.minutes != null)
-                            '${title.minutes} min${title.format == 'Film' || title.format == 'MOVIE' ? '' : ' / episode'}',
+                            '${title.minutes} min${title.isMovie ? '' : ' / episode'}',
                         ].join(' · '),
                       ),
                     ],
@@ -443,8 +498,8 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                         end: 0,
                         top: 0,
                         bottom: 0,
-                        width: box.maxWidth * .43,
-                        child: _art(banner),
+                        width: box.maxWidth * (featured ? .51 : .43),
+                        child: backdrop,
                       ),
                       // Paint across the whole card so the opaque part
                       // covers the artwork edge at fractional scaling.
@@ -470,17 +525,18 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                       alignment: AlignmentDirectional.topStart,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
+                          minHeight: featured ? 450 : 0,
                           maxWidth: banner != null
-                              ? box.maxWidth * .64
+                              ? box.maxWidth * (featured ? .66 : .64)
                               : widget.navigation != null
                               ? box.maxWidth - 152
                               : 860,
                         ),
                         child: Padding(
-                          padding: const EdgeInsets.all(22),
+                          padding: EdgeInsets.all(featured ? 30 : 22),
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: 20,
+                            spacing: featured ? 26 : 20,
                             children: [
                               poster,
                               Expanded(
@@ -499,7 +555,11 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                       ),
                     ),
                     if (widget.navigation case final navigation?)
-                      PositionedDirectional(end: 8, top: 8, child: navigation),
+                      PositionedDirectional(
+                        end: featured ? 12 : 8,
+                        top: featured ? 12 : 8,
+                        child: navigation,
+                      ),
                   ],
                 );
               }
@@ -509,11 +569,11 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                 children: [
                   if (banner != null)
                     SizedBox(
-                      height: 150,
+                      height: featured ? 194 : 150,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          _art(banner),
+                          backdrop,
                           DecoratedBox(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
@@ -526,10 +586,17 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                               ),
                             ),
                           ),
+                          if (featured && widget.navigation != null)
+                            PositionedDirectional(
+                              end: 8,
+                              top: 8,
+                              child: widget.navigation!,
+                            ),
                         ],
                       ),
                     ),
-                  if (widget.navigation case final navigation?)
+                  if ((!featured || banner == null) &&
+                      widget.navigation != null)
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
                       child: Padding(
@@ -537,7 +604,7 @@ class _ChannelTitleHeroState extends State<ChannelTitleHero> {
                           top: 8,
                           end: 8,
                         ),
-                        child: navigation,
+                        child: widget.navigation,
                       ),
                     ),
                   Padding(
@@ -582,6 +649,7 @@ class MetadataArtwork extends StatefulWidget {
     this.decodeSize,
     this.fit = BoxFit.cover,
     this.fallback,
+    this.loadingFallback,
     this.previewTitle,
   });
   final ChannelMetadataRepository repository;
@@ -589,7 +657,7 @@ class MetadataArtwork extends StatefulWidget {
   final bool poster;
   final int? decodeSize;
   final BoxFit fit;
-  final Widget? fallback;
+  final Widget? fallback, loadingFallback;
   final String? previewTitle;
   @override
   State<MetadataArtwork> createState() => _MetadataArtworkState();
@@ -662,10 +730,10 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
                 // A FutureBuilder can keep the previous result while a new
                 // URL loads. Display artwork only for the current request.
                 final image = snapshot.data;
-                if (snapshot.connectionState != ConnectionState.done ||
-                    image == null) {
-                  return fallback;
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return widget.loadingFallback ?? fallback;
                 }
+                if (image == null) return fallback;
                 return Image(
                   image: ResizeImage(
                     FileImage(image),
