@@ -176,6 +176,7 @@ Widget view(
   PlayerController player,
   LyricsRepository repository, {
   Future<Lyrics?> Function(Track)? embedded,
+  Listenable? updateSource,
   DataFiles files = const DataFiles(),
   Future<void> Function(String) openLink = openExternalLink,
   Future<void> Function(Track, Lyrics, {required bool publish})? saveSong,
@@ -185,7 +186,7 @@ Widget view(
   ),
   home: Scaffold(
     body: ListenableBuilder(
-      listenable: player,
+      listenable: updateSource ?? player,
       builder: (_, _) => LyricsView(
         player: player,
         repository: repository,
@@ -224,55 +225,74 @@ void main() {
     expect(find.byKey(const ValueKey('syllable-highlight')), findsOneWidget);
   });
 
-  testWidgets('syllable fill follows progress and clears after a backwards seek', (tester) async {
-    final player = controller();
-    final repository = LyricsRepository();
-    addTearDown(repository.close);
-    await repository.save(song, Lyrics.parse(
-      '[00:00.000]<00:00.200>Mor<00:00.800>ning<00:01.400>',
-      imported: true,
-    ));
-    final boundary = GlobalKey();
-    await tester.pumpWidget(RepaintBoundary(key: boundary, child: view(player, repository)));
-    await tester.pumpAndSettle();
-    final fill = find.byKey(const ValueKey('syllable-highlight'));
-    expect(fill, findsOneWidget);
+    testWidgets(
+      'syllable fill follows progress and clears after a backwards seek',
+      (tester) async {
+        final player = controller();
+        final repository = LyricsRepository();
+        addTearDown(repository.close);
+        await repository.save(
+          song,
+          Lyrics.parse(
+            '[00:00.000]<00:00.200>Mor<00:00.800>ning<00:01.400>',
+            imported: true,
+          ),
+        );
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: view(player, repository, updateSource: player.viewChanges),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final fill = find.byKey(const ValueKey('syllable-highlight'));
+        expect(fill, findsOneWidget);
+        final syncedList = find.byKey(const ValueKey('synced-lyrics'));
 
-    Future<int> primaryPixels() async => (await tester.runAsync(() async {
-      final repaint = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final image = await repaint.toImage();
-      try {
-        final pixels = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-        final rect = tester.getRect(fill);
-        final color = Theme.of(tester.element(fill)).colorScheme.primary.toARGB32();
-        var count = 0;
-        for (var y = rect.top.ceil(); y < rect.bottom.floor(); y++) {
-          for (var x = rect.left.ceil(); x < rect.right.floor(); x++) {
-            if (pixels.getUint32((y * image.width + x) * 4) ==
-                (((color << 8) | (color >>> 24)) & 0xffffffff)) {
-              count++;
+        Future<int> primaryPixels() async => (await tester.runAsync(() async {
+          final repaint =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await repaint.toImage();
+          try {
+            final pixels = (await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!;
+            final rect = tester.getRect(fill);
+            final color = Theme.of(tester.element(fill)).colorScheme.primary
+                .toARGB32();
+            var count = 0;
+            for (var y = rect.top.ceil(); y < rect.bottom.floor(); y++) {
+              for (var x = rect.left.ceil(); x < rect.right.floor(); x++) {
+                if (pixels.getUint32((y * image.width + x) * 4) ==
+                    (((color << 8) | (color >>> 24)) & 0xffffffff)) {
+                  count++;
+                }
+              }
             }
+            return count;
+          } finally {
+            image.dispose();
           }
-        }
-        return count;
-      } finally {
-        image.dispose();
-      }
-    }))!;
+        }))!;
 
-    final before = await primaryPixels();
-    await player.seek(const Duration(milliseconds: 500));
-    await tester.pump();
-    final half = await primaryPixels();
-    await player.seek(const Duration(milliseconds: 790));
-    await tester.pump();
-    final whole = await primaryPixels();
-    expect(half, greaterThan(before));
-    expect(whole, greaterThan(half));
-    await player.seek(Duration.zero);
-    await tester.pump();
-    expect(await primaryPixels(), before);
-  });
+        final before = await primaryPixels();
+        await player.seek(const Duration(milliseconds: 500));
+        await tester.pump();
+        final half = await primaryPixels();
+        final viewport = tester.widget(syncedList);
+        await player.audio.seek(const Duration(milliseconds: 790));
+        await tester.pump();
+        expect(tester.widget(syncedList), same(viewport));
+        final whole = await primaryPixels();
+        expect(half, greaterThan(before));
+        expect(whole, greaterThan(half));
+        await player.seek(Duration.zero);
+        await tester.pump();
+        expect(await primaryPixels(), before);
+      },
+    );
 
   testWidgets(
       'DeepL adds bilingual lyrics and explicitly exports both at $size',
