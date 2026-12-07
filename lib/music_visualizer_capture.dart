@@ -3,6 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+typedef MusicVisualizerFrame = ({
+  Uint8List samples,
+  int rate,
+  String format,
+  double? gain,
+  int? deviceVolume,
+});
+
 /// Foreground-only output analysis, separate from Auralis's playback backend.
 /// Serializes permission/start/stop and never queues overlapping sample reads.
 class MusicVisualizerCapture {
@@ -15,7 +23,7 @@ class MusicVisualizerCapture {
   }) : _channel = channel ?? const MethodChannel('app.auralis/visualizer');
 
   final MethodChannel _channel;
-  final void Function(Uint8List samples, int sampleRate, String format) onFrame;
+  final ValueChanged<MusicVisualizerFrame> onFrame;
   final void Function(String message) onError;
   final bool Function()? canRead;
   final Future<int?> Function()? sessionId;
@@ -100,7 +108,18 @@ class MusicVisualizerCapture {
           rate is int &&
           rate >= 8000 &&
           rate <= 192000) {
-        onFrame(samples, rate, format);
+        final gain = frame['gain'], deviceVolume = frame['deviceVolume'];
+        onFrame((
+          samples: samples,
+          rate: rate,
+          format: format as String,
+          gain: gain is num && gain.isFinite && gain >= 0 && gain <= 1
+              ? gain.toDouble()
+              : null,
+          deviceVolume: deviceVolume is int && deviceVolume >= 0
+              ? deviceVolume
+              : null,
+        ));
       }
     } catch (_) {
       if (!_disposed && generation == _generation) {
