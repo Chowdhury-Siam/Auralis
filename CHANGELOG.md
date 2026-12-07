@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.403
+
+- Sort Mixed Media collections by either title direction, date added, release year, rating, video count, or watching progress.
+- Use TMDB for movie metadata with a saved API Read Access Token. Movie-only searches skip the TV catalogue.
+
 ## 0.1.402
 
 - Organize Telegram video channels automatically or choose Single Series or Mixed Media in the Library.
