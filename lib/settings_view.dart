@@ -20,8 +20,8 @@ enum SettingsSection {
   library(
     'Library',
     Icons.sort_rounded,
-    'Music and video sort orders',
-    'alphabetical newest episodes most played sorting',
+    'Sort orders and movie metadata',
+    'alphabetical newest episodes most played sorting tmdb movie api token',
   ),
   media(
     'Lyrics & translation',
