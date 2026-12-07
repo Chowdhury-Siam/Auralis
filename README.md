@@ -143,7 +143,7 @@ Open **Now Playing** from the mini-player. Swipe between tracks on the artwork, 
 | Read lyrics or seek to a line | **Now Playing → Lyrics → Synced**. Use **Static** for selectable text. |
 | Supply your own lyrics | Use **Import .lrc file** or **Paste lyrics** in the Lyrics options. |
 | Find a better match | Open **Find lyrics online**. Hold or right-click it to search by an edited song name or artist. |
-| Choose translation languages | Open **Settings → Lyrics management → Lyrics & translation → Direction**. The searchable dialog has source and target selectors, automatic source detection, and 119 languages. |
+| Choose translation languages | Open **Settings → Lyrics & translation → Direction**. The searchable dialog has source and target selectors, automatic source detection, and 119 languages. |
 | Choose a translator | Set a primary provider and optional fallback. Auralis supports Google Translate, MyMemory and DeepL API Free, and can copy lyrics to the DeepL website. |
 | Keep a translated copy | Use **Add translation**, **Save song with lyrics**, or **Update Telegram song** for eligible posts. The Telegram update can also change the title or artist. |
 
@@ -165,7 +165,7 @@ Analysis uses local output audio. Android needs the permission labeled **Microph
 
 - **Browse, Library, and History.** Browse Telegram channels and view their episodes and films. History shows progress and watched status.
 - **Seasons and editions.** Catalogue matching uses AniList for anime. Use **Change title** to refine the match and click the poster to preview it. Auralis uses matched season artwork where available and short labels for editions such as **Movie** and **Special**.
-- **Resume and autoplay.** Video resumes from the last saved position, including titles marked watched after 85%. For eligible next Telegram episodes, Auralis starts preloading about ten seconds once the current episode reaches 80%.
+- **Resume and autoplay.** Video resumes from the last saved position, including titles marked watched after 85%. Once the current player is ready, Auralis starts preloading about ten seconds of the next queued Telegram video, using its average bitrate and a 16 MiB cap. The video cache keeps recent playback ranges and preloaded bytes across app restarts.
 - **Playback controls.** Choose a speed, adjust subtitle and audio tracks, use chapters and bookmarks, set a sleep timer, and save snapshots to Downloads. Android supports picture-in-picture and configurable touch gestures. Windows offers keyboard shortcuts and player diagnostics.
 - **Offline viewing.** Save a video for later playback and check its download status. Media availability depends on the source and your device storage.
 
@@ -177,7 +177,7 @@ See [video playback](docs/GUIDE.md#telegram-video), [video skip controls](docs/V
 
 ## 🪄 Playlist Photos and Motion
 
-Choose a device image for a Music playlist. Photos are stored on the device. Phone navigation, artwork colors, centered dialogs and card-based menus adapt to window size and the selected theme. The system's reduced motion setting applies to Auralis animations.
+Choose a device image for a Music playlist. Photos are stored on the device. Phone navigation, artwork colors, centered dialogs and card-based menus adapt to window size and the selected theme. Auralis honors the system’s motion preference. You can also reduce animations in **Settings → Appearance & startup**.
 
 ---
 
@@ -187,9 +187,9 @@ Choose a device image for a Music playlist. Photos are stored on the device. Pho
 
 | Feature | Where to find it |
 | --- | --- |
-| **Listening stats** | Music Home or **Settings → Data & sync**. Review listening time, play counts, and track and artist rankings. |
-| **Watching stats** | Video Home or **Settings → Data & sync**. Review watch time and activity. |
-| **Backup & Restore** | **Settings → Data & sync**. Select sections to export, inspect a restore preview, or recover the previous snapshot. |
+| **Listening stats** | Music Home or **Settings → Storage & backup**. Review listening time, play counts, and track and artist rankings. |
+| **Watching stats** | Video Home or **Settings → Storage & backup**. Review watch time and activity. |
+| **Backup & Restore** | **Settings → Storage & backup**. Select sections to export, inspect a restore preview, or recover the previous snapshot. |
 
 A password-protected backup can include your Telegram connection. See the [backup and recovery guide](docs/GUIDE.md#listening-stats-export-and-backups).
 
@@ -199,7 +199,7 @@ A password-protected backup can include your Telegram connection. See the [backu
 
 ## ⚙️ Settings and Privacy
 
-Settings groups appearance, library order, cache management, lyrics, updates and account tools. Video adds player behavior, gestures and diagnostics. Music and Video have separate cache controls. Check **What’s new** to see the installed version’s changes.
+Search **Settings** from either interface. Music and Video have separate playback and library preferences. **Storage & backup** includes both caches, activity, and backups. **Accounts & sync** contains Telegram and cloud sync. Find installed-version information and release notes under **About & updates**. During video playback, open **More → Video settings** for live diagnostics.
 
 Telegram credentials and the database key use Android Keystore or Windows DPAPI. Online lyric lookup sends the song metadata needed for the query, and translation sends the lyric text needed by the selected provider. Catalogue lookup uses the cleaned title. Review the [storage and architecture guide](docs/GUIDE.md#storage-and-architecture) and [Telegram build setup](docs/TELEGRAM_BUILD.md) for details.
 
