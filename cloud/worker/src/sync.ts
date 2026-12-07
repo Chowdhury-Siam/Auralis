@@ -75,20 +75,28 @@ export async function push(db: Client, claims: Claims, body: Record<string, unkn
     await checkSession(tx, claims);
     const accepted: {operationId: string; sequence: number; version: number}[] = [];
     const conflicts: {operationId: string; entityType: string; entityId: string; serverVersion: number}[] = [];
-    const entityIds = [...new Set(operations.map((item) => item.entityId))];
-    const result = await tx.batch([
+    const entityIdsByType = new Map<string, Set<string>>();
+    for (const {entityType, entityId} of operations) {
+      const entityIds = entityIdsByType.get(entityType) ?? new Set<string>();
+      entityIds.add(entityId);
+      entityIdsByType.set(entityType, entityIds);
+    }
+    const [receiptRows, ...entityRows] = await tx.batch([
       {
         sql: `SELECT operation_id, fingerprint, sequence, version FROM processed_operations
           WHERE user_id=? AND operation_id IN (${operations.map(() => '?').join(',')})`,
         args: [claims.sub, ...ids],
       },
-      {
-        sql: `SELECT entity_type, entity_id, version, payload_json FROM sync_entities WHERE user_id=? AND entity_id IN (${entityIds.map(() => '?').join(',')})`,
-        args: [claims.sub, ...entityIds],
-      },
+      // The composite primary key starts with user_id and entity_type.
+      // Including both lets libSQL seek directly to each requested ID.
+      ...[...entityIdsByType].map(([entityType, entityIds]) => ({
+        sql: `SELECT entity_type, entity_id, version, payload_json FROM sync_entities
+          WHERE user_id=? AND entity_type=? AND entity_id IN (${Array(entityIds.size).fill('?').join(',')})`,
+        args: [claims.sub, entityType, ...entityIds],
+      })),
     ]);
-    const receipts = new Map(result[0].rows.map((row) => [row.operation_id, row]));
-    const records = new Map(result[1].rows.map((row) => [`${row.entity_type}:${row.entity_id}`, {version: Number(row.version), payload: row.payload_json == null ? null : JSON.parse(String(row.payload_json))}]));
+    const receipts = new Map(receiptRows.rows.map((row) => [row.operation_id, row]));
+    const records = new Map(entityRows.flatMap((result) => result.rows).map((row) => [`${row.entity_type}:${row.entity_id}`, {version: Number(row.version), payload: row.payload_json == null ? null : JSON.parse(String(row.payload_json))}]));
     const updates: InStatement[] = [];
     const pending: {operationId: string; version: number; resultIndex: number}[] = [];
     const now = Date.now();
