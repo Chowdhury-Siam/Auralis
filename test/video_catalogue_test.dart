@@ -133,7 +133,7 @@ void main() {
         series,
         const ChannelTitle(
           id: 'tt3230854',
-          provider: 'Cinemeta',
+          provider: 'TMDB',
           title: 'The Expanse',
         ),
       );
