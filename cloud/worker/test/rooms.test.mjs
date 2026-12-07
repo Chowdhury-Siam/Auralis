@@ -134,6 +134,49 @@ test('permissions, room playback, reconnect and kick are enforced by the Durable
   assert.equal((await call('GET', 'member', {token: registered.roomToken})).status, 404);
 });
 
+test('a Library selection starts or restarts a song without losing the upcoming queue', async t => {
+  const {host, join, command, socket, song} = await fixture(t);
+  const token = host.roomToken;
+  const listener = await join('Listener');
+  const connection = await socket(listener.roomToken);
+  await connection.next();
+  const play = (roomToken, message, title) => command(roomToken, {
+    action: 'playTelegram', telegram: {chat: -1001234567890, message}, title,
+    artist: 'Auralis', duration: 90000,
+  });
+  const grant = permissions => command(token, {
+    action: 'permissions', memberId: listener.memberId, permissions,
+  });
+  assert.equal((await play(listener.roomToken, 10, 'First')).status, 403);
+  assert.equal((await play(token, 10, 'First')).status, 200);
+  const start = await connection.next(state => state.playback.playing);
+  const first = start.playback.trackId;
+  assert.equal(start.queue[0].id, first);
+  assert.equal(start.playback.position, 0);
+
+  assert.equal((await song(token, {title: 'Queued next', message: 20})).status, 200);
+  await grant(['queue', 'play']);
+  assert.equal((await play(listener.roomToken, 30, 'Library choice')).status, 403);
+  await grant(['queue', 'play', 'skip']);
+  assert.equal((await play(listener.roomToken, 30, 'Library choice')).status, 200);
+  const choice = await connection.next(state => state.queue.length === 3);
+  assert.deepEqual(choice.queue.map(item => item.title), ['First', 'Library choice', 'Queued next']);
+  assert.equal(choice.playback.trackId, choice.queue[1].id);
+  assert.equal(choice.playback.playing, true);
+
+  assert.equal((await command(token, {
+    action: 'seek', trackId: choice.playback.trackId, position: 25000,
+  })).status, 200);
+  const sought = await connection.next(state => state.playback.position === 25000);
+  assert.equal((await play(listener.roomToken, 30, 'Library choice')).status, 200);
+  const restarted = await connection.next(state => state.revision > sought.revision);
+  assert.equal(restarted.queue.length, 3);
+  assert.equal(restarted.playback.trackId, choice.playback.trackId);
+  assert.equal(restarted.playback.position, 0);
+  assert.equal(restarted.playback.playing, true);
+  connection.ws.close();
+});
+
 test('playback advances on a Worker alarm without a host playback command', async t => {
   const {host, send, socket, song} = await fixture(t);
   const token = host.roomToken;
