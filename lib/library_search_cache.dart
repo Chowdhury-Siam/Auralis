@@ -28,7 +28,12 @@ class LibrarySearchCache<T extends Object> {
     }
     if (query != _query) {
       final ordered = _ordered;
-      final filtered = filter(ordered ?? items, query).toList();
+      final previous = _query;
+      final candidates =
+          ordered != null && previous != null && query.startsWith(previous)
+          ? _result
+          : ordered ?? items;
+      final filtered = filter(candidates, query).toList();
       if (ordered == null) filtered.sort(compare);
       _result = UnmodifiableListView(filtered);
       _query = query;
