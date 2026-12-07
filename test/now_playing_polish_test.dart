@@ -535,13 +535,13 @@ void main() {
         );
         final originElement = tester.element(origin),
             homeElement = tester.element(home);
-        final snapshotFinder = find.byKey(
-          const ValueKey('player-cached-blur'),
-          skipOffstage: false,
+        final cached = find.descendant(
+          of: origin,
+          matching: find.byKey(const ValueKey('player-origin-blurred-image')),
         );
         final capturesOrigin =
             Theme.of(tester.element(origin)).platform != TargetPlatform.android;
-        expect(tester.widget<ImageFiltered>(snapshotFinder).enabled, isFalse);
+        expect(cached, findsNothing);
         for (var attempt = 0; attempt < 3; attempt++) {
           await tester.tap(find.byKey(const ValueKey('open-current-track')));
           await tester.pump();
@@ -561,20 +561,24 @@ void main() {
             findsNothing,
           );
           await tester.pump(const Duration(milliseconds: 120));
-          final cached = find.descendant(
-            of: origin,
-            matching: find.byKey(const ValueKey('player-origin-blurred-image')),
-          );
-          expect(
-            tester.widget<ImageFiltered>(snapshotFinder).enabled ||
-                cached.evaluate().isNotEmpty,
-            capturesOrigin,
-          );
+          if (capturesOrigin) {
+            for (
+              var frame = 0;
+              frame < 50 && cached.evaluate().isEmpty;
+              frame++
+            ) {
+              await tester.runAsync(
+                () => Future<void>.delayed(const Duration(milliseconds: 10)),
+              );
+              await tester.pump();
+            }
+          }
+          expect(cached, capturesOrigin ? findsOneWidget : findsNothing);
           expect(home, findsOneWidget);
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('close-now-playing')));
           await tester.pumpAndSettle();
-          expect(tester.widget<ImageFiltered>(snapshotFinder).enabled, isFalse);
+          expect(cached, findsNothing);
           expect(identical(tester.element(home), homeElement), isTrue);
         }
         expect(player.current?.id, 'first');
@@ -636,7 +640,7 @@ void main() {
         expect(middle.height, greaterThan(start.height));
         expect(middle.top, lessThan(start.top));
         expect(
-          find.byKey(const ValueKey('player-cached-blur')),
+          find.byKey(const ValueKey('player-origin-live')),
           findsOneWidget,
         );
         expect(
@@ -782,11 +786,8 @@ void main() {
       await gesture.moveBy(const Offset(0, -30));
       await tester.pump();
       final start = tester.getRect(surface);
-      final cachedBlur = find.byKey(const ValueKey('player-cached-blur'));
-      final filter = tester.widget<ImageFiltered>(cachedBlur);
-      final retained = filter.child;
-      final filterElement = tester.element(cachedBlur);
-      expect(filter.enabled, isFalse);
+      final live = find.byKey(const ValueKey('player-origin-live'));
+      final retained = tester.element(live);
       await gesture.moveBy(const Offset(0, -210));
       await tester.pump();
       expect(tester.getRect(surface).height, greaterThan(start.height));
@@ -795,11 +796,7 @@ void main() {
         closeTo(start.top - 210, .5),
         reason: 'The card follows the finger pixel for pixel without a second easing curve',
       );
-      expect(
-        identical(tester.widget<ImageFiltered>(cachedBlur).child, retained),
-        isTrue,
-      );
-      expect(identical(tester.element(cachedBlur), filterElement), isTrue);
+      expect(tester.element(live), same(retained));
       final body = find.byKey(const ValueKey('now-playing-content-opacity'));
       await gesture.moveBy(Offset(0, -tester.getTopLeft(surface).dy * .45));
       await tester.pump();
@@ -1006,12 +1003,8 @@ void main() {
           reason: 'The same origin page resumes without a rebuilt copy.',
         );
         expect(
-          tester
-              .widget<ImageFiltered>(
-                find.byKey(const ValueKey('player-cached-blur')),
-              )
-              .enabled,
-          isFalse,
+          find.byKey(const ValueKey('player-origin-blurred-image')),
+          findsNothing,
         );
         expect(find.byKey(const ValueKey('player-bar')), findsOneWidget);
         expect(find.text('Your Mix'), findsOneWidget);
