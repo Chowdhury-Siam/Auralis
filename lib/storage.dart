@@ -175,6 +175,7 @@ class AppSettings {
 
   MusicVisualizerSettings musicVisualizer = MusicVisualizerSettings();
   bool reducedMotion = false;
+  bool preloadNextVideo = true;
   bool automaticUpdates = true;
   double volume = 70;
   bool automaticLyrics = true, automaticTranslation = true;
@@ -225,6 +226,8 @@ class AppSettings {
     videoPlayback = VideoPlaybackData.fromJson(json['_videoPlayback']);
     playlistPhotos.load(json['_playlistPhotos']);
     applyJson(json);
+    reducedMotion = json['_reduceAnimations'] == true;
+    preloadNextVideo = json['_preloadNextVideo'] != false;
     final hiddenMusicChannels = json['_hiddenMusicChannelIds'];
     hiddenMusicChannelIds.clear();
     if (hiddenMusicChannels is List) {
@@ -269,6 +272,8 @@ class AppSettings {
     '_playlistPhotos': playlistPhotos.toJson(),
     '_lastSeenRelease': lastSeenRelease,
     '_setupComplete': setupComplete,
+    '_reduceAnimations': reducedMotion,
+    '_preloadNextVideo': preloadNextVideo,
   };
 
   void applyJson(Map<String, dynamic> json, {Set<String>? syncFields}) {
@@ -281,9 +286,6 @@ class AppSettings {
     if (apply('listening')) {
       listening = ListeningStats.fromJson(json['listening']);
     }
-    // Retire the app-specific toggle, including settings restored from old backups.
-    // The platform accessibility preference is still respected by the UI.
-    reducedMotion = false;
     automaticUpdates = json['automaticUpdates'] != false;
     volume = (json['volume'] as num? ?? 70).toDouble().clamp(0, 100);
     automaticLyrics = json['automaticLyrics'] != false;
@@ -387,7 +389,7 @@ class AppSettings {
   }
 
   Map<String, dynamic> toJson() => {
-    // Preserve the version-1 backup schema without persisting the retired toggle.
+    // Keep the legacy backup field. Animation settings are device-specific.
     'reducedMotion': false,
     'automaticUpdates': automaticUpdates,
     'volume': volume,
