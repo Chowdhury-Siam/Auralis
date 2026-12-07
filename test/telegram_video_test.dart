@@ -599,8 +599,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('settings-media')), findsNothing);
-      expect(find.byKey(const ValueKey('settings-search')), findsNothing);
+      expect(find.byKey(const ValueKey('settings-media')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-search')), findsOneWidget);
       final source = VideoSource.telegram(
         Track.fromVideoMessage(post(30, 'Feature.mp4'), channel.title)!,
       );
@@ -609,12 +609,13 @@ void main() {
         ..recordWatching(source, const Duration(seconds: 75), newPlay: true)
         ..recordWatching(localVideo, const Duration(seconds: 15), newPlay: true)
         ..setWatched(source, true);
-      final dataSync = find.text('Data & sync');
+      final dataSync = find.text('Storage & backup');
       await tester.ensureVisible(dataSync);
       await tester.tap(dataSync);
       await tester.pumpAndSettle();
-      expect(find.text('Listening stats'), findsNothing);
+      expect(find.text('Listening stats'), findsOneWidget);
       expect(find.text('Backup & Restore'), findsOneWidget);
+      await tester.ensureVisible(find.text('Watching stats'));
       await tester.tap(find.text('Watching stats'));
       await tester.pumpAndSettle();
       expect(find.byType(StatsMetricCard), findsNWidgets(3));
@@ -627,25 +628,26 @@ void main() {
       await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('settings-video')));
       await tester.tap(find.byKey(const ValueKey('settings-video')));
       await tester.pumpAndSettle();
       final decoder = find.widgetWithText(ListTile, 'Video decoder');
       expect(decoder, findsNothing);
       expect(
         find.byKey(const ValueKey('video-diagnostics-idle')),
-        findsOneWidget,
+        findsNothing,
       );
-      await tester.tap(find.text('Player settings'));
-      await tester.pumpAndSettle();
       final gestures = find.widgetWithText(
         SwitchListTile,
-        'Tap and swipe gestures',
+        'Enable touch gestures',
       );
       final gesturesEnabled = player.settings.videoPlayback.gestures;
+      await tester.ensureVisible(gestures);
       await tester.tap(gestures);
       await tester.pumpAndSettle();
       expect(player.settings.videoPlayback.gestures, !gesturesEnabled);
-      await tester.tap(find.text('Customize each gesture'));
+      await tester.ensureVisible(find.text('Gesture shortcuts & sensitivity'));
+      await tester.tap(find.text('Gesture shortcuts & sensitivity'));
       await tester.pumpAndSettle();
       final musicVolume = player.settings.volume;
       final toggles = find.byWidgetPredicate(
@@ -684,15 +686,14 @@ void main() {
       expect(player.settings.volume, musicVolume);
       await tester.tap(find.text('Done').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Done'));
-      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back to Settings'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('settings-media')), findsNothing);
-      await tester.tap(find.text('General'));
+      expect(find.byKey(const ValueKey('settings-media')), findsOneWidget);
+      await tester.ensureVisible(find.text('Appearance & startup'));
+      await tester.tap(find.text('Appearance & startup'));
       await tester.pumpAndSettle();
       expect(find.text('Open on startup'), findsOneWidget);
-      await tester.tap(find.text('Switch to Music'));
+      await tester.tap(find.text('Switch to Music now'));
       await tester.pumpAndSettle();
       expect(find.text('Your Mix'), findsOneWidget);
     },
