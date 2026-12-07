@@ -328,12 +328,28 @@ void main() {
         'Automatic · AniList first',
       );
       expect(tester.widget<AuralisMenuRow>(automatic).selected, isTrue);
-      final films = find.widgetWithText(AuralisMenuRow, 'Films · Wikipedia');
-      await tester.ensureVisible(films);
-      await tester.tap(films);
+      const film = ChannelTitle(
+        id: 'tt0816692',
+        provider: 'Cinemeta',
+        title: 'Interstellar',
+        url: 'https://www.imdb.com/title/tt0816692/',
+      );
+      repository.results = [film];
+      final catalogue = find.widgetWithText(
+        AuralisMenuRow,
+        'TV & films · Cinemeta',
+      );
+      await tester.ensureVisible(catalogue);
+      await tester.tap(catalogue);
       await tester.pumpAndSettle();
-      expect(repository.searchedKinds, [MetadataKind.any, MetadataKind.film]);
-      expect(find.byTooltip('Search in: Films · Wikipedia'), findsOneWidget);
+      expect(repository.searchedKinds, [
+        MetadataKind.any,
+        MetadataKind.tvAndFilm,
+      ]);
+      expect(
+        find.byTooltip('Search in: TV & films · Cinemeta'),
+        findsOneWidget,
+      );
       if (scale == 1) {
         await tester.tap(find.byTooltip('Metadata source'));
         await tester.pumpAndSettle();
@@ -352,16 +368,16 @@ void main() {
         await tester.testTextInput.receiveAction(TextInputAction.search);
         tester.view.resetViewInsets();
         await tester.pumpAndSettle();
-        expect(repository.searchedKinds.last, MetadataKind.film);
+        expect(repository.searchedKinds.last, MetadataKind.tvAndFilm);
         expect(repository.searchedKinds.length, 3);
       }
       final candidate = find.byKey(
-        const ValueKey(('metadata-candidate', 'AniList:12')),
+        const ValueKey(('metadata-candidate', 'Cinemeta:tt0816692')),
       );
       await tester.ensureVisible(candidate);
       await tester.tap(candidate);
       await tester.pumpAndSettle();
-      expect(repository.selected, title);
+      expect(repository.selected, film);
       expect(find.text('Find a title'), findsNothing);
       expect(tester.takeException(), isNull);
     });
