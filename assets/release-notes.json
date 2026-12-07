@@ -1,6 +1,20 @@
 {
-  "current": "0.1.403",
+  "current": "0.1.405",
   "releases": [
+    {
+      "version": "0.1.405",
+      "changes": [
+        "Use TMDB for movie and TV metadata, and keep AniList as the first source in automatic anime matching.",
+        "Find movies and series by title, IMDb ID or link, or TMDB link. Set the TMDB API Read Access Token in Library settings."
+      ]
+    },
+    {
+      "version": "0.1.404",
+      "changes": [
+        "Give Library films the same detail layout as series, with a large poster, faded backdrop, metadata and playback controls.",
+        "Cache catalogue posters and backdrops in the background and keep downloaded artwork available offline after restarting."
+      ]
+    },
     {
       "version": "0.1.403",
       "changes": [
