@@ -13,19 +13,24 @@ class _SyllableLyricsTextState extends State<_SyllableLyricsText>
     with SingleTickerProviderStateMixin {
   final _position = ValueNotifier<double>(0);
   final _clock = Stopwatch()..start();
-  late final _ticker = createTicker((_) {
+  late final _ticker = createTicker(_interpolate);
+
+  void _interpolate(Duration elapsedFrame) {
     // Native samples own the timeline. Only fill small gaps between them.
-    final elapsed = (_clock.elapsedMilliseconds - _sampleAt).clamp(0, 230);
-    _position.value = (_sample + elapsed).toDouble();
-  });
+    final elapsed = _clock.elapsedMilliseconds - _sampleAt;
+    _position.value = (_sample + elapsed.clamp(0, 230)).toDouble();
+    if (elapsed >= 230) _ticker.stop();
+  }
+
   int _sample = 0, _sampleAt = 0;
-  bool _canAnimate = false;
+  bool _canAnimate = false, _moving = false;
   _SyllablePainter? _painter;
 
   @override
   void initState() {
     super.initState();
     widget.player.addListener(_sampleAudio);
+    widget.player.visualizerSeekChanges.addListener(_sampleAudio);
     _sampleAudio();
   }
 
@@ -43,8 +48,11 @@ class _SyllableLyricsTextState extends State<_SyllableLyricsText>
     super.didUpdateWidget(oldWidget);
     if (widget.player != oldWidget.player) {
       oldWidget.player.removeListener(_sampleAudio);
+      oldWidget.player.visualizerSeekChanges.removeListener(_sampleAudio);
       widget.player.addListener(_sampleAudio);
-      _sampleAt = _clock.elapsedMilliseconds;
+      widget.player.visualizerSeekChanges.addListener(_sampleAudio);
+      _ticker.stop();
+      _moving = false;
     }
     _sampleAudio();
   }
@@ -64,21 +72,20 @@ class _SyllableLyricsTextState extends State<_SyllableLyricsText>
         !player.loading &&
         !player.seekingForVisualizer &&
         !player.videoOwnsAudio;
-    if (position != _sample || !moving || !_ticker.isActive) {
+    if (position != _sample || moving != _moving) {
       _sample = position;
       _sampleAt = _clock.elapsedMilliseconds;
       _position.value = position.toDouble();
+      if (moving && !_ticker.isActive) _ticker.start();
     }
-    if (moving && !_ticker.isActive) {
-      _ticker.start();
-    } else if (!moving && _ticker.isActive) {
-      _ticker.stop();
-    }
+    _moving = moving;
+    if (!moving && _ticker.isActive) _ticker.stop();
   }
 
   @override
   void dispose() {
     widget.player.removeListener(_sampleAudio);
+    widget.player.visualizerSeekChanges.removeListener(_sampleAudio);
     _ticker.dispose();
     _position.dispose();
     _painter?.dispose();
