@@ -1,5 +1,20 @@
 # Auralis changes
 
+## 0.1.393
+
+- Choose separate music and video history, statistics, library, visualizer and video settings sections when exporting a backup.
+- Keep same-line lyric progress and artwork updates local to the components that need them.
+- Reuse unchanged sync records, narrow matching Library searches and reduce Spectrum processing work.
+
+## 0.1.392
+
+- Start songs from the beginning when selected or reached in the queue. Resume the last played song from its saved position.
+
+## 0.1.391
+
+- Require both Listen Together delivery permissions before joining or creating a room, and a verified Telegram bot before creating one.
+- Start a private Telegram bot chat as needed for song delivery, without adding the bot to the music channel.
+
 ## 0.1.390
 
 - Open Resume and Listen Together from the shortcut cards below Your Mix on Music Home.
