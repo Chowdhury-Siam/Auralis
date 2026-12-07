@@ -101,6 +101,7 @@ Future<String?> showVideoItemSheet({
   Widget? artwork,
   String? removeLabel,
   bool playNext = false,
+  bool moveToCollection = false,
   VideoDurationLookup? lookupDuration,
   TelegramService? telegram,
 }) async {
@@ -117,9 +118,10 @@ Future<String?> showVideoItemSheet({
     subtitle: source.telegram?.source ?? 'On your device',
     artwork: artwork ?? const VideoEpisodePlaceholder(),
     details: [
-      if (source.telegram case final Track track)
-        ...mediaItemDetails(track, video: true, videoDuration: duration)
-      else ...[
+      if (source.telegram case final Track track) ...[
+        ...mediaItemDetails(track, video: true, videoDuration: duration),
+        if (track.originalFilename case final filename?) ('Filename', filename),
+      ] else ...[
         ('Mode', 'Video'),
         ('Source', 'On your device'),
         ('Duration', videoDurationText(duration)),
@@ -145,6 +147,12 @@ Future<String?> showVideoItemSheet({
         ),
       if (playNext && source.canPlay)
         const MediaItemAction('next', 'Play next', Icons.playlist_play_rounded),
+      if (moveToCollection)
+        const MediaItemAction(
+          'move',
+          'Move to collection',
+          Icons.drive_file_move_outline,
+        ),
       MediaItemAction(
         'watched',
         watched ? 'Mark as unwatched' : 'Mark as watched',
