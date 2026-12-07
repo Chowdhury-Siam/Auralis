@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:auralis/channel_metadata.dart';
 import 'package:crypto/crypto.dart';
@@ -591,6 +592,55 @@ void main() {
     expect(rows.single.cover, title.cover);
     expect(requests, 0);
   });
+
+  test('retries transient artwork responses and caches the image', () async {
+    final bytes = await File('assets/branding/video-thumbnail-placeholder.webp')
+        .readAsBytes();
+    final client = Client([
+      Response([], statusCode: 503),
+      _ImageResponse(bytes),
+    ]);
+    await HttpOverrides.runZoned(() async {
+      final repository = ChannelMetadataRepository(root);
+      try {
+        const url = 'https://example.com/poster.webp';
+        expect(await (await repository.image(url))?.readAsBytes(), bytes);
+        expect(await repository.image(url), isNotNull);
+        expect(client.requests, hasLength(2));
+      } finally {
+        repository.close();
+      }
+    }, createHttpClient: (_) => client);
+  });
+
+  test(
+    'a Telegram fallback thumbnail is available offline after restart',
+    () async {
+      final bytes = await File(
+        'assets/branding/video-thumbnail-placeholder.webp',
+      ).readAsBytes();
+      final repository = ChannelMetadataRepository(root);
+      var requests = 0;
+      Future<Uint8List?> download() async {
+        requests++;
+        return bytes;
+      }
+
+      final images = await Future.wait([
+        repository.videoThumbnailArtwork('-123:1', download),
+        repository.videoThumbnailArtwork('-123:1', download),
+      ]);
+      expect(images, [bytes, bytes]);
+      expect(requests, 1);
+      repository.close();
+      final restarted = ChannelMetadataRepository(root);
+      addTearDown(restarted.close);
+      expect(
+        await restarted.videoThumbnailArtwork('-123:1', () async => null),
+        bytes,
+      );
+    },
+  );
 
   test('a large artwork cache stays available after restart', () async {
     final urls = List.generate(
