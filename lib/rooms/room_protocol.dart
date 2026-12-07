@@ -1,5 +1,9 @@
 import '../sync/worker_deployment.dart';
 
+typedef RoomDeliveryConsent = ({bool channels, bool bot});
+
+const noRoomDeliveryConsent = (channels: false, bot: false);
+
 enum RoomPermission {
   play('Play'),
   pause('Pause'),
