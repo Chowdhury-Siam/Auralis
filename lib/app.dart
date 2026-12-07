@@ -51,6 +51,7 @@ import 'player_origin_snapshot.dart';
 import 'data_files.dart';
 import 'deepl_api.dart';
 import 'deepl_settings_view.dart';
+import 'tmdb_settings_view.dart';
 import 'translation_direction_picker.dart';
 import 'translation_usage.dart';
 import 'stats_view.dart';
@@ -4208,6 +4209,11 @@ class _PlayerShellState extends State<PlayerShell>
             }
           }),
         ),
+      if (widget.channelMetadata case final repository?
+          when repository.canConfigureTmdb) ...[
+        const PreferenceSection(title: 'Movie metadata'),
+        TmdbSettingsTile(repository: repository),
+      ],
     ],
     SettingsSection.appearance => [
       const PreferenceSection(title: 'Startup & interface'),
@@ -4321,6 +4327,8 @@ class _PlayerShellState extends State<PlayerShell>
           ),
         ),
       ),
+      const PreferenceSection(title: 'Metadata credits'),
+      const TmdbAttribution(),
     ],
   };
 
