@@ -5,8 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-/// The origin stays mounted, with a small blurred image used only while the
-/// player moves over it. Capture never blocks input or the spring animation.
+/// The origin stays mounted. Only a small, pre-blurred image is composited
+/// over it while the player moves.
 class PlayerOriginSnapshot extends StatefulWidget {
   const PlayerOriginSnapshot({
     super.key,
@@ -31,11 +31,6 @@ class _PlayerOriginSnapshotState extends State<PlayerOriginSnapshot> {
   bool _capturing = false;
   int _generation = 0;
 
-  bool get _active =>
-      widget.enabled &&
-      widget.dismissal.value > 0 &&
-      widget.dismissal.value < 1;
-
   void _reset(Size size) {
     _generation++;
     _requested = false;
@@ -45,24 +40,48 @@ class _PlayerOriginSnapshotState extends State<PlayerOriginSnapshot> {
   }
 
   Future<void> _prepareBlur(int generation, Size size) async {
-    if (!mounted || generation != _generation || !_active) return;
+    if (!mounted || generation != _generation || !widget.enabled) return;
     final boundary = _boundary.currentContext?.findRenderObject();
     if (boundary is! RenderRepaintBoundary || !boundary.hasSize) return;
-    // Capture the already-filtered layer. The smaller raster preserves the
-    // logical 8 dp blur and avoids a full-window filter on subsequent frames.
     final scale = math.min(.5, 640 / size.longestSide);
     _capturing = true;
     try {
-      final image = await boundary.toImage(pixelRatio: scale);
-      if (!mounted || generation != _generation || !_active) {
-        image.dispose();
-        return;
+      final sharp = await boundary.toImage(pixelRatio: scale);
+      try {
+        if (!mounted || generation != _generation) return;
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder);
+        canvas.drawImage(
+          sharp,
+          Offset.zero,
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(
+              sigmaX: 8 * scale,
+              sigmaY: 8 * scale,
+              tileMode: ui.TileMode.clamp,
+            ),
+        );
+        final picture = recorder.endRecording();
+        try {
+          final blurred = await picture.toImage(sharp.width, sharp.height);
+          if (!mounted || generation != _generation) {
+            blurred.dispose();
+            return;
+          }
+          setState(() => _blurred = blurred);
+        } finally {
+          picture.dispose();
+        }
+      } finally {
+        sharp.dispose();
       }
-      setState(() => _blurred = image);
     } catch (_) {
-      // Keep the live filter if this renderer cannot capture an image.
+      // Keep the retained live page visible if capture is unavailable.
     } finally {
       _capturing = false;
+      if (mounted && generation != _generation && widget.enabled) {
+        setState(() {});
+      }
     }
   }
 
@@ -76,18 +95,21 @@ class _PlayerOriginSnapshotState extends State<PlayerOriginSnapshot> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) => AnimatedBuilder(
       animation: widget.dismissal,
-      child: RepaintBoundary(child: widget.child),
+      child: RepaintBoundary(
+        key: _boundary,
+        child: KeyedSubtree(
+          key: const ValueKey('player-origin-live'),
+          child: widget.child,
+        ),
+      ),
       builder: (context, child) {
         final size = constraints.biggest;
-        if (_size != size || (!_active && _requested)) _reset(size);
-        final amount = _active
-            ? const Interval(
-                .025,
-                .24,
-                curve: Curves.easeOut,
-              ).transform(1 - widget.dismissal.value)
-            : 0.0;
-        if (amount == 1 &&
+        if (_size != size || (!widget.enabled && _requested)) _reset(size);
+        final dismissal = widget.dismissal.value;
+        // Capture as soon as the live origin is painted on entry. Keep the
+        // result until Now Playing closes so the return starts with it ready.
+        if (widget.enabled &&
+            dismissal > 0 &&
             !_requested &&
             !_capturing &&
             size.isFinite &&
@@ -98,35 +120,28 @@ class _PlayerOriginSnapshotState extends State<PlayerOriginSnapshot> {
             unawaited(_prepareBlur(generation, size));
           });
         }
-        // Only substitute the cached image at full blur. The short ramp near
-        // the dock keeps the exact live blur radius and transparent edges.
-        final blurred = amount == 1 ? _blurred : null;
+        final blurred = widget.enabled && dismissal > 0 && dismissal < 1
+            ? _blurred
+            : null;
+        final amount = blurred == null
+            ? 0.0
+            : const Interval(
+                .025,
+                .24,
+                curve: Curves.easeOut,
+              ).transform(1 - dismissal);
         return Stack(
           fit: StackFit.passthrough,
           children: [
-            Opacity(
-              opacity: blurred == null ? 1 : 0,
-              child: RepaintBoundary(
-                key: _boundary,
-                child: ImageFiltered(
-                  key: const ValueKey('player-cached-blur'),
-                  enabled: blurred == null && amount > 0,
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: 8 * amount,
-                    sigmaY: 8 * amount,
-                    tileMode: ui.TileMode.clamp,
-                  ),
-                  child: child,
-                ),
-              ),
-            ),
-            if (blurred != null)
+            Opacity(opacity: amount == 1 ? 0 : 1, child: child),
+            if (blurred != null && amount > 0)
               Positioned.fill(
                 child: IgnorePointer(
                   child: RawImage(
                     key: const ValueKey('player-origin-blurred-image'),
                     image: blurred,
                     fit: BoxFit.fill,
+                    opacity: AlwaysStoppedAnimation(amount),
                   ),
                 ),
               ),
