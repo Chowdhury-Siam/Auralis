@@ -205,13 +205,13 @@ void main() {
     expect(restored.toJson().containsKey('keepArtwork'), isFalse);
     final defaults = AppSettings(File('unused-defaults'));
     expect(defaults.automaticLyrics && defaults.automaticTranslation, isTrue);
-    expect(restored.reducedMotion, isFalse);
+    expect(restored.reducedMotion, isTrue);
     expect(restored.toJson()['reducedMotion'], isFalse);
-    restored.applyJson({...restored.toJson(), 'reducedMotion': true});
+    restored.applyJson(restored.toJson());
     expect(
       restored.reducedMotion,
-      isFalse,
-      reason: 'Old preferences and backups cannot disable player effects',
+      isTrue,
+      reason: 'Portable preferences preserve this device’s motion setting',
     );
     expect(restored.librarySort, LibrarySort.artist);
     expect(restored.selectedChannels.map((c) => c.id), [-20, -30]);
@@ -221,10 +221,12 @@ void main() {
         'volume': 200,
         'localFiles': ['C:/old.wav'],
         'librarySort': 'invalid',
+        'reducedMotion': true,
       }),
     );
     await restored.load();
     expect(restored.volume, 100);
+    expect(restored.reducedMotion, isFalse);
     expect(restored.selectedChannels, isEmpty);
     expect(restored.librarySort, LibrarySort.title);
     await restored.save();
