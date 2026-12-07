@@ -140,6 +140,14 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     VideoCatalogueGroup group,
   ) => group.pinned ?? results.catalogueTitles[group.id];
 
+  String _catalogueName(
+    _VideoResults results,
+    VideoCatalogueGroup group,
+    ChannelTitle? title,
+  ) => stripVideoListNumber(
+    results.catalogue.edits.label(group.id) ?? title?.title ?? group.name,
+  );
+
   Future<ChannelTitle?> _cataloguePreview(
     _VideoResults results,
     VideoCatalogueGroup group,
@@ -492,7 +500,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       allCatalogueVideos => index.entries,
       _ => group?.entries ?? const <VideoCatalogueEntry>[],
     };
-    final query = results.catalogueQuery.trim().toLowerCase();
+    final query = stripVideoListNumber(results.catalogueQuery).toLowerCase();
     final rows = tracks
         .where((entry) => query.isEmpty || entry.searchable.contains(query))
         .toList();
@@ -513,10 +521,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       allCatalogueVideos => 'All Videos',
       uncategorizedVideos => 'Uncategorized',
       _ =>
-        index.edits.label(page) ??
-            metadata?.title ??
-            group?.name ??
-            'Collection',
+        group == null ? 'Collection' : _catalogueName(results, group, metadata),
     };
     final search = TextFormField(
       key: ValueKey(('video-catalogue-search', results.channel.id, page)),
@@ -633,11 +638,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     final scores = <String, num?>{};
     for (final group in groups) {
       final title = _catalogueTitle(results, group);
-      captions[group.id] =
-          (results.catalogue.edits.label(group.id) ??
-                  title?.title ??
-                  group.name)
-              .toLowerCase();
+      captions[group.id] = _catalogueName(results, group, title).toLowerCase();
       scores[group.id] = switch (sort) {
         _CatalogueSort.title || _CatalogueSort.reverseTitle => null,
         _CatalogueSort.newest => group.entries.fold<int>(
@@ -737,10 +738,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         itemBuilder: (context, index) {
           final group = groups[index];
           final title = _catalogueTitle(results, group);
-          final name =
-              results.catalogue.edits.label(group.id) ??
-              title?.title ??
-              group.name;
+          final name = _catalogueName(results, group, title);
           final progress = _catalogueProgress(group);
           final total = group.entries.length;
           final year = title?.year ?? group.year;
@@ -1478,19 +1476,20 @@ class _SplitVideoCollectionState extends State<_SplitVideoCollection> {
               child: ListView.builder(
                 itemCount: _rows.length,
                 itemBuilder: (context, index) {
-                  final track = _rows[index].track;
+                  final entry = _rows[index];
+                  final id = entry.track.id;
                   return CheckboxListTile(
                     title: Text(
-                      track.title,
+                      entry.displayTitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    value: _selected.contains(track.id),
+                    value: _selected.contains(id),
                     onChanged: (selected) => setState(() {
                       if (selected == true) {
-                        _selected.add(track.id);
+                        _selected.add(id);
                       } else {
-                        _selected.remove(track.id);
+                        _selected.remove(id);
                       }
                     }),
                   );
