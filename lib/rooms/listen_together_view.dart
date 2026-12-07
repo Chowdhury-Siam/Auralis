@@ -15,7 +15,6 @@ import '../account_sync_page.dart';
 import '../app_popups.dart';
 import '../qr_code_painter.dart';
 import '../data_files.dart';
-import '../models.dart';
 import '../preference_widgets.dart';
 import '../settings_view.dart';
 import 'listen_together.dart';
@@ -26,15 +25,13 @@ class ListenTogetherPage extends StatefulWidget {
   const ListenTogetherPage({
     super.key,
     required this.rooms,
-    required this.tracks,
     required this.files,
-    this.initialSong,
+    required this.onOpenLibrary,
     this.onConnectTelegram,
   });
   final ListenTogether rooms;
-  final Iterable<Track> Function() tracks;
   final DataFiles files;
-  final Track? initialSong;
+  final VoidCallback onOpenLibrary;
   final VoidCallback? onConnectTelegram;
 
   @override
@@ -53,14 +50,6 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
   void initState() {
     super.initState();
     _name.text = rooms.sync.username ?? '';
-    final song = widget.initialSong;
-    if (song != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && rooms.allows(RoomPermission.queue)) {
-          unawaited(_share(song));
-        }
-      });
-    }
   }
 
   @override
@@ -275,7 +264,11 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                   ),
                 ),
               ),
-              SelectableText(invite.shareCode, textAlign: TextAlign.center, contextMenuBuilder: auralisTextContextMenu),
+              SelectableText(
+                invite.shareCode,
+                textAlign: TextAlign.center,
+                contextMenuBuilder: auralisTextContextMenu,
+              ),
               const Text(
                 'Share this QR or the full code with people signed in on this Worker.',
                 textAlign: TextAlign.center,
@@ -332,27 +325,54 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
     }
   }
 
-  Future<void> _pick() async {
-    final library = <String, Track>{
-      for (final track in widget.tracks())
-        if (track.localUri == null && track.fileId != null) track.id: track,
-    }.values.toList();
-    final selected = await showAuralisDialog<Track>(
+  Future<void> _showQueue() async {
+    final state = rooms.snapshot;
+    if (state == null) return;
+    final id = await showAuralisDialog<String>(
       context: context,
-      builder: (_) => _SongPicker(library),
+      builder: (context) => AuralisDialog(
+        icon: Icons.queue_music_rounded,
+        title: const Text('Playback queue'),
+        content: Column(
+          children: [
+            for (final song in state.songs)
+              ListTile(
+                selected: song == state.current,
+                leading: Icon(
+                  song == state.current
+                      ? Icons.equalizer_rounded
+                      : Icons.music_note_rounded,
+                ),
+                title: Text(
+                  song.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: song.artist.isEmpty
+                    ? null
+                    : Text(
+                        song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                onTap:
+                    song != state.current && rooms.allows(RoomPermission.skip)
+                    ? () => Navigator.of(context).pop(song.id)
+                    : null,
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
     );
-    if (selected != null && mounted) await _share(selected);
-  }
-
-  Future<void> _share(Track song) async {
-    final approved = await confirmAuralisAction(
-      context,
-      title: 'Share this song?',
-      message:
-          'Auralis will try to play “${song.title}” from Telegram for everyone. If your bot is configured, Auralis may forward the song through it where Telegram permits sharing.',
-      confirmLabel: 'Add to room',
-    );
-    if (approved == true && mounted) await rooms.add(song);
+    if (id != null && mounted && rooms.current?.id == state.current?.id) {
+      await rooms.command('skip', target: id);
+    }
   }
 
   Future<void> _permissions(RoomMember member) async {
@@ -431,11 +451,22 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
       body: rooms.active ? _room(context) : _lobby(context),
       actions: [
         if (rooms.active)
-          IconButton.filledTonal(
-            tooltip: 'Invite friends',
-            onPressed: _showInvite,
-            icon: const Icon(Icons.qr_code_2_rounded),
-          ),
+          if (MediaQuery.sizeOf(context).width >= 700 &&
+              MediaQuery.textScalerOf(context).scale(16) < 22)
+            Tooltip(
+              message: 'Invite friends',
+              child: FilledButton.tonalIcon(
+                onPressed: _showInvite,
+                icon: const Icon(Icons.qr_code_2_rounded),
+                label: const Text('Invite friends'),
+              ),
+            )
+          else
+            IconButton.filledTonal(
+              tooltip: 'Invite friends',
+              onPressed: _showInvite,
+              icon: const Icon(Icons.qr_code_2_rounded),
+            ),
       ],
     ),
   );
@@ -455,21 +486,30 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
       children: [
         _RoomCard(
           color: colors.secondaryContainer,
+          foreground: colors.onSecondaryContainer,
           child: Row(
-            spacing: 14,
+            spacing: 16,
             children: [
-              Icon(
-                Icons.spatial_audio_off_rounded,
-                size: 34,
-                color: colors.onSecondaryContainer,
+              _RoomGlyph(
+                icon: Icons.spatial_audio_off_rounded,
+                background: colors.secondary,
+                foreground: colors.onSecondary,
               ),
               Expanded(
-                child: Text(
-                  'Play music with friends',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: colors.onSecondaryContainer,
-                    fontWeight: FontWeight.w700,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      'Play music with friends',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(
+                            color: colors.onSecondaryContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    const Text('Host a room or join with an invitation.'),
+                  ],
                 ),
               ),
             ],
@@ -481,6 +521,8 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
           runSpacing: 8,
           children: [
             ChoiceChip(
+              avatar: const Icon(Icons.login_rounded),
+              showCheckmark: false,
               label: const Text('Join a room'),
               selected: !_creating,
               onSelected: busy
@@ -491,6 +533,8 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                     }),
             ),
             ChoiceChip(
+              avatar: const Icon(Icons.add_rounded),
+              showCheckmark: false,
               label: const Text('Create a room'),
               selected: _creating,
               onSelected: busy
@@ -623,65 +667,103 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
   }
 
   Widget _room(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final state = rooms.snapshot!;
     final songs = state.songs;
     final current = state.current;
     final host = rooms.isHost;
     final ready = rooms.connected && !rooms.commandPending;
-    final status = rooms.connected
-        ? '${state.members.where((member) => member.connected).length} connected'
-        : 'Reconnecting…';
+    final playing = state.playback.playing;
+    final connectedCount = state.members
+        .where((member) => member.connected)
+        .length;
     final transport = _RoomCard(
       color: colors.primaryContainer,
       foreground: colors.onPrimaryContainer,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 10,
+        spacing: 14,
         children: [
           Row(
-            spacing: 8,
+            spacing: 10,
             children: [
-              Icon(
-                rooms.connected
-                    ? Icons.graphic_eq_rounded
-                    : Icons.cloud_off_rounded,
-              ),
               Expanded(
                 child: Text(
-                  status,
-                  style: Theme.of(context).textTheme.labelLarge
-                      ?.copyWith(color: colors.onPrimaryContainer),
+                  current == null
+                      ? 'Room playback'
+                      : (playing ? 'Now playing' : 'Paused'),
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: colors.onPrimaryContainer,
+                  ),
                 ),
               ),
-              if (!rooms.connected)
-                TextButton(
+              if (rooms.connected)
+                Icon(
+                  Icons.graphic_eq_rounded,
+                  color: colors.onPrimaryContainer,
+                  size: 19,
+                )
+              else
+                FilledButton.tonalIcon(
                   onPressed: rooms.reconnect,
-                  child: const Text('Retry'),
+                  icon: const Icon(Icons.cloud_off_rounded, size: 17),
+                  label: const Text('Reconnect'),
                 ),
             ],
           ),
-          Text(
-            current?.title ?? 'The queue is empty',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              color: colors.onPrimaryContainer,
-              fontWeight: FontWeight.w800,
-            ),
+          Row(
+            spacing: 14,
+            children: [
+              _RoomGlyph(
+                icon: current == null
+                    ? Icons.library_music_rounded
+                    : Icons.music_note_rounded,
+                background: colors.primary,
+                foreground: colors.onPrimary,
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      current?.title ?? 'Ready to listen',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        color: colors.onPrimaryContainer,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (current == null)
+                      Text(
+                        rooms.mayChooseLibrarySong
+                            ? (rooms.locallyPaused
+                                  ? 'Unmute here to play songs for the room from your Library.'
+                                  : 'Play a Telegram song from your Library to get started.')
+                            : 'Waiting for someone to play a song.',
+                      )
+                    else if (current.artist.isNotEmpty)
+                      Text(
+                        current.artist,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          if (current != null && current.artist.isNotEmpty)
-            Text(current.artist),
           if (rooms.botNotice case final botNotice?)
             Semantics(liveRegion: true, child: Text(botNotice)),
-          if (current == null)
-            Text(
-              rooms.allows(RoomPermission.queue)
-                  ? 'Add a song to start listening.'
-                  : 'Waiting for someone to add a song.',
-            ),
+          if (rooms.addingSong) ...[
+            const Text('Preparing the Telegram source…'),
+            const LinearProgressIndicator(),
+          ],
           if (current != null) ...[
             _Timeline(
+              key: ValueKey(current.id),
               rooms: rooms,
               canSeek: ready && rooms.allows(RoomPermission.seek),
             ),
@@ -691,22 +773,18 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 IconButton.filled(
-                  tooltip: state.playback.playing ? 'Pause room' : 'Play room',
+                  tooltip: playing ? 'Pause room' : 'Play room',
                   onPressed:
                       ready &&
                           rooms.allows(
-                            state.playback.playing
+                            playing
                                 ? RoomPermission.pause
                                 : RoomPermission.play,
                           )
-                      ? () => rooms.command(
-                          state.playback.playing ? 'pause' : 'play',
-                        )
+                      ? () => rooms.command(playing ? 'pause' : 'play')
                       : null,
                   icon: Icon(
-                    state.playback.playing
-                        ? Icons.pause_rounded
-                        : Icons.play_arrow_rounded,
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                   ),
                 ),
                 IconButton.filledTonal(
@@ -719,7 +797,16 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                       : null,
                   icon: const Icon(Icons.skip_next_rounded),
                 ),
+                if (songs.length > 1)
+                  IconButton.filledTonal(
+                    tooltip: 'Playback queue',
+                    onPressed: _showQueue,
+                    icon: const Icon(Icons.queue_music_rounded),
+                  ),
                 TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.onPrimaryContainer,
+                  ),
                   onPressed: rooms.locallyPaused
                       ? rooms.resumeHere
                       : rooms.pauseHere,
@@ -729,21 +816,57 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                         : Icons.volume_off_rounded,
                   ),
                   label: Text(
-                    rooms.locallyPaused ? 'Resume here' : 'Mute here',
+                    rooms.locallyPaused ? 'Unmute here' : 'Mute here',
                   ),
                 ),
               ],
             ),
           ],
+          if (current == null && rooms.locallyPaused)
+            TextButton.icon(
+              onPressed: rooms.resumeHere,
+              icon: const Icon(Icons.volume_up_rounded),
+              label: const Text('Unmute here'),
+            ),
+          if (rooms.mayChooseLibrarySong ||
+              rooms.self?.permissions.contains(RoomPermission.queue) == true)
+            FilledButton.icon(
+              onPressed: widget.onOpenLibrary,
+              icon: const Icon(Icons.library_music_outlined),
+              label: const Text('Open Library'),
+            ),
         ],
       ),
     );
+
     final people = _RoomCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 6,
         children: [
-          const _RoomHeading(title: 'Participants'),
+          Row(
+            spacing: 8,
+            children: [
+              Icon(Icons.group_outlined, color: colors.primary),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Participants',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              Text(
+                '$connectedCount online',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
           for (final member in state.members)
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 2),
@@ -761,22 +884,18 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              subtitle: Wrap(
-                spacing: 5,
-                runSpacing: 2,
-                children: [
-                  if (member.host) const Text('Host'),
-                  if (member.id == rooms.self?.id) const Text('You'),
-                  Text(member.connected ? 'Connected' : 'Offline'),
+              subtitle: Text(
+                [
+                  if (member.host) 'Host',
+                  if (member.id == rooms.self?.id) 'You',
+                  if (!member.connected) 'Offline',
                   if (!member.host)
-                    Text(
-                      member.permissions.isEmpty
-                          ? 'Listen only'
-                          : member.permissions
-                                .map((permission) => permission.label)
-                                .join(' · '),
-                    ),
-                ],
+                    member.permissions.isEmpty
+                        ? 'Listen only'
+                        : member.permissions
+                              .map((permission) => permission.label)
+                              .join(' · '),
+                ].join(' · '),
               ),
               trailing: host && !member.host
                   ? IconButton(
@@ -789,63 +908,25 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
         ],
       ),
     );
-    final queue = _RoomCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 6,
-        children: [
-          _RoomHeading(
-            title: 'Room queue',
-            action:
-                rooms.self?.permissions.contains(RoomPermission.queue) == true
-                ? IconButton.filledTonal(
-                    tooltip: 'Add song',
-                    icon: const Icon(Icons.add_rounded),
-                    onPressed: rooms.connected && !rooms.addingSong
-                        ? _pick
-                        : null,
-                  )
-                : null,
-          ),
-          if (rooms.addingSong) ...[
-            const Text('Preparing the Telegram source…'),
-            const LinearProgressIndicator(),
-          ],
-          if (songs.isEmpty) const Text('Shared songs will appear here.'),
-          for (final song in songs)
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-              selected: song == current,
-              leading: Icon(
-                song == current
-                    ? Icons.equalizer_rounded
-                    : Icons.music_note_rounded,
-              ),
-              title: Text(
-                song.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: song.artist.isEmpty
-                  ? null
-                  : Text(
-                      song.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-              onTap:
-                  ready && song != current && rooms.allows(RoomPermission.skip)
-                  ? () => rooms.command('skip', target: song.id)
-                  : null,
-            ),
-        ],
-      ),
-    );
 
     return LayoutBuilder(
       builder: (context, constraints) => ListView(
         children: [
-          transport,
+          if (constraints.maxWidth >= 700 &&
+              MediaQuery.textScalerOf(context).scale(16) < 22)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 12,
+              children: [
+                Expanded(flex: 3, child: transport),
+                Expanded(flex: 2, child: people),
+              ],
+            )
+          else ...[
+            transport,
+            const SizedBox(height: 12),
+            people,
+          ],
           if (rooms.notice case final String message)
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -854,22 +935,6 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                 child: Text(message, style: TextStyle(color: colors.error)),
               ),
             ),
-          const SizedBox(height: 12),
-          if (constraints.maxWidth >= 650 &&
-              MediaQuery.textScalerOf(context).scale(16) < 22)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 12,
-              children: [
-                Expanded(child: queue),
-                Expanded(child: people),
-              ],
-            )
-          else ...[
-            queue,
-            const SizedBox(height: 12),
-            people,
-          ],
           const SizedBox(height: 12),
           Align(
             alignment: AlignmentDirectional.centerStart,
@@ -886,26 +951,25 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
   }
 }
 
-class _RoomHeading extends StatelessWidget {
-  const _RoomHeading({required this.title, this.action});
-  final String title;
-  final Widget? action;
+class _RoomGlyph extends StatelessWidget {
+  const _RoomGlyph({
+    required this.icon,
+    required this.background,
+    required this.foreground,
+  });
+  final IconData icon;
+  final Color background;
+  final Color foreground;
+
   @override
-  Widget build(BuildContext context) => Row(
-    spacing: 8,
-    children: [
-      Expanded(
-        child: Semantics(
-          header: true,
-          child: Text(
-            title,
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w700),
-          ),
-        ),
-      ),
-      ?action,
-    ],
+  Widget build(BuildContext context) => Container(
+    width: 52,
+    height: 52,
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(18),
+    ),
+    child: Icon(icon, color: foreground, size: 26),
   );
 }
 
@@ -934,7 +998,7 @@ class _RoomCard extends StatelessWidget {
 }
 
 class _Timeline extends StatefulWidget {
-  const _Timeline({required this.rooms, required this.canSeek});
+  const _Timeline({super.key, required this.rooms, required this.canSeek});
   final ListenTogether rooms;
   final bool canSeek;
   @override
@@ -1009,85 +1073,6 @@ class _TimelineState extends State<_Timeline> {
       );
     },
   );
-}
-
-class _SongPicker extends StatefulWidget {
-  const _SongPicker(this.tracks);
-  final List<Track> tracks;
-  @override
-  State<_SongPicker> createState() => _SongPickerState();
-}
-
-class _SongPickerState extends State<_SongPicker> {
-  String _query = '';
-  @override
-  Widget build(BuildContext context) {
-    final results = widget.tracks
-        .where(
-          (track) =>
-              '${track.title} ${track.artist}'.toLowerCase().contains(_query),
-        )
-        .toList();
-    return AuralisDialog(
-      icon: Icons.playlist_add_rounded,
-      title: const Text('Add a song'),
-      scrollable: false,
-      content: Column(
-        spacing: 8,
-        children: [
-          TextField(
-            contextMenuBuilder: auralisTextContextMenu,
-            autofocus: true,
-            onChanged: (query) =>
-                setState(() => _query = query.trim().toLowerCase()),
-            decoration: const InputDecoration(
-              labelText: 'Search your Telegram Library',
-            ),
-          ),
-          Flexible(
-            child: results.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Text(
-                      widget.tracks.isEmpty
-                          ? 'Connect Telegram and load a music channel to share songs.'
-                          : 'No matching songs.',
-                    ),
-                  )
-                : ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: results.length,
-                    itemBuilder: (context, index) {
-                      final track = results[index];
-                      return ListTile(
-                        leading: const Icon(Icons.music_note_rounded),
-                        title: Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: track.artist.isEmpty
-                            ? null
-                            : Text(
-                                track.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                        onTap: () => Navigator.pop(context, track),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-      ],
-    );
-  }
 }
 
 String _decodeQr(({int width, int height, Int32List pixels}) image) {
