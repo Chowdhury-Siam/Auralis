@@ -15,10 +15,16 @@ class AccountSyncPage extends StatefulWidget {
     this.onlineSync,
     this.initialWorker,
     this.onConnectTelegram,
+    this.embedded = false,
+    this.leadingContent = const [],
+    this.bottomPadding = 16,
   });
   final OnlineSync? onlineSync;
   final Uri? initialWorker;
   final VoidCallback? onConnectTelegram;
+  final bool embedded;
+  final List<Widget> leadingContent;
+  final double bottomPadding;
 
   @override
   State<AccountSyncPage> createState() => _AccountSyncPageState();
@@ -43,7 +49,8 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
     super.initState();
     widget.onlineSync?.addListener(_refreshSync);
     widget.onlineSync?.workerUpdates?.addListener(_refreshSync);
-    _url.text = (widget.initialWorker ?? widget.onlineSync?.url)?.toString() ?? '';
+    _url.text =
+        (widget.initialWorker ?? widget.onlineSync?.url)?.toString() ?? '';
   }
 
   void _refreshSync() {
@@ -201,13 +208,16 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
   }
 
   @override
-  Widget build(BuildContext context) => SettingsScaffold(
-    title: 'Account & sync',
-    parent: 'Data & sync',
-    body: ListView(
+  Widget build(BuildContext context) {
+    final body = ListView(
+      key: const PageStorageKey('account-sync-settings'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.only(bottom: widget.bottomPadding),
       children: [
+        ...widget.leadingContent,
         if (widget.onlineSync case final OnlineSync sync
             when sync.username != null) ...[
+          const PreferenceSection(title: 'Cloud sync'),
           PreferenceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -225,7 +235,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                     ),
                     TextButton(
                       onPressed: sync.busy ? null : _signOut,
-                      child: const Text('Sign out'),
+                      child: const Text('Sign out of cloud sync'),
                     ),
                   ],
                 ),
@@ -238,7 +248,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 8,
                 children: [
-                  const Text('Telegram account'),
+                  const Text('Sync Telegram sign-in'),
                   Text(
                     sync.telegramProfileAvailable
                         ? 'Encrypted sign-in details are available on this account.'
@@ -251,7 +261,8 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                     ),
                   if (sync.telegramProfileStatus case final status?)
                     Text(status),
-                  if (!sync.telegramConnected && widget.onConnectTelegram != null)
+                  if (!sync.telegramConnected &&
+                      widget.onConnectTelegram != null)
                     FilledButton.tonal(
                       onPressed: widget.onConnectTelegram,
                       child: const Text('Connect Telegram'),
@@ -269,7 +280,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
           ],
         ] else ...[
           const PreferenceSection(
-            title: 'Online sync setup',
+            title: 'Cloud sync setup',
             description: 'Merge settings, Telegram setup, and library changes through your own Worker.',
           ),
           PreferenceCard(
@@ -306,7 +317,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                       ),
                       OutlinedButton(
                         onPressed: _busy ? null : _openDeployment,
-                        child: const Text('Deploy Database'),
+                        child: const Text('Set up sync server'),
                       ),
                     ],
                   ),
@@ -460,8 +471,11 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
             ),
           ),
       ],
-    ),
-  );
+    );
+    return widget.embedded
+        ? body
+        : SettingsScaffold(title: 'Accounts & sync', body: body);
+  }
 }
 
 class _LinkWorkerDialog extends StatefulWidget {
@@ -512,7 +526,10 @@ class _LinkWorkerDialogState extends State<_LinkWorkerDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
       children: [
-        SelectableText(widget.backend.origin, contextMenuBuilder: auralisTextContextMenu),
+        SelectableText(
+          widget.backend.origin,
+          contextMenuBuilder: auralisTextContextMenu,
+        ),
         TextField(
           contextMenuBuilder: auralisTextContextMenu,
           controller: _name,
@@ -648,8 +665,8 @@ class _DeployDatabasePageState extends State<_DeployDatabasePage> {
     return PopScope(
       canPop: !_busy,
       child: SettingsScaffold(
-        title: 'Deploy Database',
-        parent: 'Account & sync',
+        title: 'Set up sync server',
+        parent: 'Accounts & sync',
         body: ListView(
           children: [
             _ProgressStatus(message: _status, busy: _busy, error: _error),
@@ -716,7 +733,10 @@ class _DeployDatabasePageState extends State<_DeployDatabasePage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 12,
                     children: [
-                      SelectableText(url.toString(), contextMenuBuilder: auralisTextContextMenu),
+                      SelectableText(
+                        url.toString(),
+                        contextMenuBuilder: auralisTextContextMenu,
+                      ),
                       const Text('Continue to create the first owner account.'),
                       Wrap(
                         spacing: 8,
