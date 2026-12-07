@@ -571,11 +571,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Reduce motion'), findsNothing);
         expect(find.text('Use instant page transitions'), findsNothing);
-        expect(find.text('Data & sync'), findsOneWidget);
-        expect(find.text('Lyrics management'), findsOneWidget);
+        expect(find.text('Storage & backup'), findsOneWidget);
+        expect(find.text('Lyrics & translation'), findsOneWidget);
         expect(find.text('Check automatically'), findsNothing);
         await tester.scrollUntilVisible(
-          find.text('App updates'),
+          find.text('About & updates'),
           200,
           scrollable: find
               .descendant(
@@ -585,11 +585,11 @@ void main() {
               .first,
         );
         await Scrollable.ensureVisible(
-          tester.element(find.text('App updates')),
+          tester.element(find.text('About & updates')),
           alignment: .1,
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('App updates'));
+        await tester.tap(find.text('About & updates'));
         await tester.pumpAndSettle();
         expect(find.text('Check automatically'), findsOneWidget);
         expect(tester.takeException(), isNull);
