@@ -1,6 +1,12 @@
 {
-  "current": "0.1.407",
+  "current": "0.1.408",
   "releases": [
+    {
+      "version": "0.1.408",
+      "changes": [
+        "Ignore leading list numbers in video titles, catalogue grouping and metadata searches."
+      ]
+    },
     {
       "version": "0.1.407",
       "changes": [
