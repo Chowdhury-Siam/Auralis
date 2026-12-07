@@ -126,7 +126,8 @@ class _AuralisAppState extends State<AuralisApp> {
     _settingUp = widget.showSetup;
     unawaited(widget.telegram.offline.load());
     widget.player.viewChanges.addListener(_artworkChanged);
-    widget.telegram.addListener(_artworkChanged);
+    widget.telegram.structureChanges.addListener(_artworkChanged);
+    widget.telegram.coverChanges.addListener(_currentCoverChanged);
     _artworkChanged();
   }
 
@@ -136,11 +137,20 @@ class _AuralisAppState extends State<AuralisApp> {
     if (oldWidget.player != widget.player ||
         oldWidget.telegram != widget.telegram) {
       oldWidget.player.viewChanges.removeListener(_artworkChanged);
-      oldWidget.telegram.removeListener(_artworkChanged);
+      oldWidget.telegram.structureChanges.removeListener(_artworkChanged);
+      oldWidget.telegram.coverChanges.removeListener(_currentCoverChanged);
       widget.player.viewChanges.addListener(_artworkChanged);
-      widget.telegram.addListener(_artworkChanged);
+      widget.telegram.structureChanges.addListener(_artworkChanged);
+      widget.telegram.coverChanges.addListener(_currentCoverChanged);
       unawaited(widget.telegram.offline.load());
       _artworkIdentity = null;
+      _artworkChanged();
+    }
+  }
+
+  void _currentCoverChanged() {
+    if (widget.telegram.coverChanges.value?.id ==
+        widget.player.current?.fileId) {
       _artworkChanged();
     }
   }
@@ -215,7 +225,8 @@ class _AuralisAppState extends State<AuralisApp> {
   void dispose() {
     ++_generation;
     widget.player.viewChanges.removeListener(_artworkChanged);
-    widget.telegram.removeListener(_artworkChanged);
+    widget.telegram.structureChanges.removeListener(_artworkChanged);
+    widget.telegram.coverChanges.removeListener(_currentCoverChanged);
     super.dispose();
   }
 
@@ -451,9 +462,13 @@ class _PlayerShellState extends State<PlayerShell>
       usage: widget.translationUsage,
     );
     library = ChannelLibrary(telegram, player.settings);
-    _shellUpdates = Listenable.merge([player.viewChanges, telegram, library]);
+    _shellUpdates = Listenable.merge([
+      player.viewChanges,
+      telegram.structureChanges,
+      library,
+    ]);
     player.viewChanges.addListener(_prepareMedia);
-    telegram.addListener(_prepareMedia);
+    telegram.structureChanges.addListener(_prepareMedia);
     library.addListener(_prepareMedia);
     HardwareKeyboard.instance.addHandler(_volumeKey);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -763,7 +778,7 @@ class _PlayerShellState extends State<PlayerShell>
     _librarySearchTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_volumeKey);
     player.viewChanges.removeListener(_prepareMedia);
-    telegram.removeListener(_prepareMedia);
+    telegram.structureChanges.removeListener(_prepareMedia);
     library.removeListener(_prepareMedia);
     _dismissPlayer.dispose();
     lyrics.close();
@@ -1073,24 +1088,30 @@ class _PlayerShellState extends State<PlayerShell>
                     _fadePlayerBody(
                       ColoredBox(
                         color: _colors.surfaceContainerLow,
-                        child: NowPlayingBackdrop(
-                          key: const ValueKey('now-playing-backdrop'),
-                          identity: (
-                            track?.id,
-                            track?.fileId,
-                            track?.coverFileId,
-                            track?.coverPreview,
-                            track?.title,
-                            track?.size,
-                            track == null ? null : telegram.cachedCover(track),
-                          ),
-                          reducedMotion: player.settings.reducedMotion,
-                          lyrics: showLyrics,
-                          artwork: Artwork(
-                            seed: track?.title ?? 'Auralis',
-                            telegram: telegram,
-                            track: track,
-                            small: true,
+                        child: _TrackCoverUpdates(
+                          telegram: telegram,
+                          fileId: track?.fileId,
+                          builder: (_) => NowPlayingBackdrop(
+                            key: const ValueKey('now-playing-backdrop'),
+                            identity: (
+                              track?.id,
+                              track?.fileId,
+                              track?.coverFileId,
+                              track?.coverPreview,
+                              track?.title,
+                              track?.size,
+                              track == null
+                                  ? null
+                                  : telegram.cachedCover(track),
+                            ),
+                            reducedMotion: player.settings.reducedMotion,
+                            lyrics: showLyrics,
+                            artwork: Artwork(
+                              seed: track?.title ?? 'Auralis',
+                              telegram: telegram,
+                              track: track,
+                              small: true,
+                            ),
                           ),
                         ),
                       ),
@@ -4090,7 +4111,7 @@ class _PlayerShellState extends State<PlayerShell>
     ],
     SettingsSection.listenTogether => [
       if (widget.rooms?.botSettings case final settings?)
-        RoomBotSettingsPanel(settings: settings, telegram: telegram),
+        ListenTogetherSettingsPanel(settings: settings, telegram: telegram),
     ],
     SettingsSection.privacy => [
       const PreferenceSection(title: 'Telegram account'),
@@ -4625,14 +4646,20 @@ class Artwork extends StatelessWidget {
         : image(MemoryImage(mini), placeholder);
     Widget child = fallback;
     if (telegram != null && track != null) {
-      child = FutureBuilder<Uint8List?>(
-        key: ValueKey((track!.id, track!.fileId, track!.coverFileId)),
-        future: telegram!.cover(track!),
-        initialData: telegram!.cachedCover(track!),
-        builder: (context, snapshot) {
-          final bytes = snapshot.data ?? telegram!.cachedCover(track!);
-          return bytes == null ? fallback : image(MemoryImage(bytes), fallback);
-        },
+      child = _TrackCoverUpdates(
+        telegram: telegram!,
+        fileId: track!.fileId,
+        builder: (_) => FutureBuilder<Uint8List?>(
+          key: ValueKey((track!.id, track!.fileId, track!.coverFileId)),
+          future: telegram!.cover(track!),
+          initialData: telegram!.cachedCover(track!),
+          builder: (context, snapshot) {
+            final bytes = snapshot.data ?? telegram!.cachedCover(track!);
+            return bytes == null
+                ? fallback
+                : image(MemoryImage(bytes), fallback);
+          },
+        ),
       );
     } else if (telegram != null && fileId != null) {
       child = FutureBuilder<Uint8List?>(
@@ -4650,6 +4677,53 @@ class Artwork extends StatelessWidget {
       child: child,
     );
   }
+}
+
+class _TrackCoverUpdates extends StatefulWidget {
+  const _TrackCoverUpdates({
+    required this.telegram,
+    required this.fileId,
+    required this.builder,
+  });
+
+  final TelegramService telegram;
+  final int? fileId;
+  final WidgetBuilder builder;
+
+  @override
+  State<_TrackCoverUpdates> createState() => _TrackCoverUpdatesState();
+}
+
+class _TrackCoverUpdatesState extends State<_TrackCoverUpdates> {
+  @override
+  void initState() {
+    super.initState();
+    widget.telegram.coverChanges.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TrackCoverUpdates oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.telegram != widget.telegram) {
+      oldWidget.telegram.coverChanges.removeListener(_changed);
+      widget.telegram.coverChanges.addListener(_changed);
+    }
+  }
+
+  void _changed() {
+    if (widget.telegram.coverChanges.value?.id == widget.fileId) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.telegram.coverChanges.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
 }
 
 class _RecordPainter extends CustomPainter {
