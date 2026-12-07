@@ -265,18 +265,22 @@ void main() {
   );
 
   testWidgets(
-    'the host sees the queue, permissions and a QR invite on Windows and mobile layouts',
+    'the host opens the Library and manages the room on wide and narrow layouts',
     (tester) async {
       final rooms = _TestRooms(host: true);
       addTearDown(rooms.cleanUp);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      var libraryOpens = 0;
       for (final size in [const Size(1200, 800), const Size(360, 740)]) {
         tester.view.physicalSize = size;
-        await tester.pumpWidget(_app(rooms));
+        await tester.pumpWidget(_app(rooms, onOpenLibrary: () => libraryOpens++));
         await tester.pumpAndSettle();
-        expect(find.text('Shared song'), findsWidgets);
+        expect(find.text('Shared song'), findsOneWidget);
+        expect(find.text('Room queue'), findsNothing);
+        expect(find.byTooltip('Add song'), findsNothing);
+        await tester.tap(find.widgetWithText(FilledButton, 'Open Library'));
         final manage = find.byTooltip('Manage Listener');
         await tester.ensureVisible(manage);
         await tester.tap(manage);
@@ -298,15 +302,16 @@ void main() {
         await tester.tapAt(const Offset(6, 6));
         await tester.pumpAndSettle();
       }
+      expect(libraryOpens, 2);
     },
   );
 }
 
-Widget _app(_TestRooms rooms) => MaterialApp(
+Widget _app(_TestRooms rooms, {VoidCallback? onOpenLibrary}) => MaterialApp(
   home: ListenTogetherPage(
     rooms: rooms,
     files: const DataFiles(),
-    tracks: () => [],
+    onOpenLibrary: onOpenLibrary ?? () {},
   ),
 );
 
