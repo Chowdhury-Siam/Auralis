@@ -40,9 +40,11 @@ class _Telegram extends TelegramService {
 
 class _Worker extends WorkerDeploymentService {
   final pages = <Json>[];
+  final requests = <String>[];
   final _versions = <String, int>{};
   final _receipts = <String, Json>{};
   bool offline = false, loseReply = false, corrupt = false, stale = false;
+  Future<void> Function()? duringPush;
 
   @override
   Future<(int, Json)> requestJson(
@@ -53,6 +55,7 @@ class _Worker extends WorkerDeploymentService {
     String contentType = 'application/json',
     Duration timeout = const Duration(seconds: 15),
   }) async {
+    requests.add(url.path);
     if (offline) return (503, <String, dynamic>{});
     final input =
         (payload == null ? <String, dynamic>{} : jsonDecode(payload)) as Json;
@@ -123,6 +126,7 @@ class _Worker extends WorkerDeploymentService {
           _receipts[operationId] = receipt;
           accepted.add(receipt);
         }
+        await duringPush?.call();
         if (loseReply) {
           loseReply = false;
           return (503, <String, dynamic>{});
@@ -194,6 +198,38 @@ void main() {
     OnlineSync sync, [
     String passphrase = 'independent passphrase',
   ]) => sync.signIn(url, 'member', 'test-password', passphrase);
+
+  test('idle sync skips empty pulls and batches ongoing playback totals', () async {
+    final (settings, sync) = device('playback');
+    await login(sync);
+    worker.requests.clear();
+    await sync.sync();
+    expect(worker.requests, ['/v1/sync/status']);
+
+    final now = DateTime(2026, 12, 7, 12);
+    settings.listening.record(track, 5000, 1, now);
+    worker.duringPush = () async {
+      settings.listening.record(track, 5000, 0, now);
+      await settings.save();
+    };
+    worker.requests.clear();
+    await sync.sync();
+    expect(worker.requests, ['/v1/sync/status', '/v1/sync/push', '/v1/sync/pull']);
+    expect(sync.queued, 2);
+    expect(settings.listening.milliseconds, 10000);
+
+    worker.duringPush = null;
+    worker.requests.clear();
+    await sync.sync();
+    expect(worker.requests, ['/v1/sync/status', '/v1/sync/push', '/v1/sync/pull']);
+    expect(sync.queued, 0);
+    expect(
+      worker.pages
+          .where((change) => (change['payload']?['path'] as List?)?.first == 'listenTrack')
+          .map((change) => change['payload']['value']['milliseconds']),
+      [5000, 10000],
+    );
+  });
 
   test('a synced queue removal lets the active song finish without restoring its entry', () async {
     const playing = Track(
