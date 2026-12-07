@@ -107,6 +107,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
     _lifecycle = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
     widget.player.viewChanges.addListener(_playback);
+    widget.player.visualizerSeekChanges.addListener(_playback);
     _watchReady();
   }
 
@@ -133,7 +134,9 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.player != widget.player) {
       oldWidget.player.viewChanges.removeListener(_playback);
+      oldWidget.player.visualizerSeekChanges.removeListener(_playback);
       widget.player.viewChanges.addListener(_playback);
+      widget.player.visualizerSeekChanges.addListener(_playback);
     }
     if (oldWidget.rendererBuilder != widget.rendererBuilder) _renderer = null;
     if (oldWidget.mode != widget.mode) _sync(force: true);
@@ -557,6 +560,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.player.viewChanges.removeListener(_playback);
+    widget.player.visualizerSeekChanges.removeListener(_playback);
     _readyTimeout?.cancel();
     unawaited(_capture.dispose());
     super.dispose();
