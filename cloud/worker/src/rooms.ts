@@ -260,9 +260,14 @@ export class ListenRoom {
     const action = input.action;
     const current = room.queue.find(item => item.id === room.playback.trackId);
     const now = Date.now();
-    if (action === 'queueTelegram') {
+    if (action === 'queueTelegram' || action === 'playTelegram') {
       this.allow(member, 'queue');
-      this.queueTelegram(room, member, input);
+      const playNow = action === 'playTelegram';
+      if (playNow) {
+        this.allow(member, 'play');
+        if (current) this.allow(member, 'skip');
+      }
+      this.queueTelegram(room, member, input, playNow, current);
     } else if (action === 'requestBot') {
       if (!Array.isArray(input.requests) || input.requests.length > 2) {
         throw new ApiError(400, 'INVALID_DELIVERY');
@@ -325,10 +330,9 @@ export class ListenRoom {
     }
   }
 
-  private queueTelegram(room: Room, member: Member, input: Record<string, unknown>) {
-    if (room.queue.length >= 40) {
-      throw new ApiError(409, 'ROOM_QUEUE_LIMIT');
-    }
+  private queueTelegram(
+    room: Room, member: Member, input: Record<string, unknown>, playNow: boolean, current?: Track,
+  ) {
     const source = input.telegram as Record<string, unknown> | undefined;
     if (!source || typeof source !== 'object' || Array.isArray(source)) {
       throw new ApiError(400, 'INVALID_DELIVERY');
@@ -357,8 +361,27 @@ export class ListenRoom {
       id: crypto.randomUUID(), title: label(input.title, 160), artist: label(input.artist, 120, true),
       duration: integer(input.duration, 0, maxPosition), telegram,
     };
-    room.queue.push(track);
-    if (!room.playback.trackId) this.select(room, track, false);
+    if (playNow) {
+      const existing = room.queue.find(item => item.telegram.owner === member.id &&
+        item.telegram.chat === telegram.chat && item.telegram.message === telegram.message);
+      if (existing && existing === current) {
+        this.select(room, existing, true);
+        return;
+      }
+      if (existing) {
+        room.queue.splice(room.queue.indexOf(existing), 1);
+      } else if (room.queue.length >= 40) {
+        if (!current || room.queue[0] === current) throw new ApiError(409, 'ROOM_QUEUE_LIMIT');
+        room.queue.shift();
+      }
+      const next = existing ?? track;
+      room.queue.splice(current ? room.queue.indexOf(current) + 1 : 0, 0, next);
+      this.select(room, next, true);
+    } else {
+      if (room.queue.length >= 40) throw new ApiError(409, 'ROOM_QUEUE_LIMIT');
+      room.queue.push(track);
+      if (!current) this.select(room, track, false);
+    }
   }
 
   private advance(room: Room, track: Track) {
