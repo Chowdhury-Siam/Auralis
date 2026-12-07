@@ -6,15 +6,18 @@ import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
 import 'json_processing.dart';
+import 'storage.dart';
 
 import 'package:crypto/crypto.dart';
+
+part 'tmdb_movies.dart';
 
 typedef MetadataFetch = Future<Object?> Function(
   Uri uri,
   Map<String, Object?>? body,
 );
 
-enum MetadataKind { any, anime, tvAndFilm }
+enum MetadataKind { any, anime, tvAndFilm, movie }
 
 const _cinemetaHost = 'v3-cinemeta.strem.io';
 const _cinemetaProvider = 'Cinemeta';
@@ -298,28 +301,56 @@ class ChannelMetadataRepository {
     this.directory, {
     MetadataFetch? fetch,
     this.portable,
+    this._tmdbVault,
     DateTime Function()? now,
   }) : _customFetch = fetch,
        _now = now ?? DateTime.now;
   final Directory directory;
   final MetadataFetch? _customFetch;
   final PortableContent? portable;
+  final SecretVault? _tmdbVault;
+  String? _tmdbToken;
+  DateTime? _tmdbCredentialsChanged;
+  int _tmdbRevision = 0;
+  bool get tmdbConfigured => _tmdbToken != null;
+  bool get canConfigureTmdb => _tmdbVault != null;
 
   final DateTime Function() _now;
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   final _identifying = <(int, String), Future<MetadataMatch>>{};
   final _searching = <String, Future<List<ChannelTitle>>>{};
   final _images = <String, Future<File?>>{};
-  File? _pendingImageTrim;
-  bool _trimmingImages = false;
   final _animeEditions = <int, Future<AnimeEditions?>>{};
   final _revisions = <int, int>{};
   final _blocked = <String, DateTime>{};
-  Future<void> _requests = Future.value(), _writes = Future.value();
-  DateTime? _lastRequest;
+  final _requests = <String, Future<void>>{};
+  final _lastRequest = <String, DateTime>{};
+  Future<void> _writes = Future.value();
   bool _closed = false;
   String _hash(String s) => sha256.convert(utf8.encode(s)).toString();
   File _file(String key) => File('${directory.path}/$key.json');
+
+  Future<void> loadTmdbToken() async {
+    final value = (await _tmdbVault?.read())?['token'];
+    if (value is String && isTmdbToken(value)) _tmdbToken = value;
+  }
+
+  Future<void> saveTmdbToken(String value) async {
+    final vault = _tmdbVault;
+    if (vault == null) throw StateError('TMDB credentials are unavailable.');
+    final token = value.trim().replaceFirst(
+      RegExp(r'^Bearer\s+', caseSensitive: false),
+      '',
+    );
+    if (token.isNotEmpty && !isTmdbToken(token)) {
+      throw const FormatException('Enter a TMDB API Read Access Token.');
+    }
+    await vault.write({if (token.isNotEmpty) 'token': token});
+    _tmdbToken = token.isEmpty ? null : token;
+    _tmdbCredentialsChanged = _now();
+    _tmdbRevision++;
+    _blocked.remove(_tmdbHost);
+  }
 
   Future<Map<String, dynamic>?> _read(String key) async {
     try {
@@ -354,21 +385,30 @@ class ChannelMetadataRepository {
   Future<Object?> _request(Uri uri, [Map<String, Object?>? body]) async {
     if (_closed) throw StateError('Metadata closed');
     if (_customFetch != null) return _customFetch(uri, body);
+    final host = uri.host;
+    final needsToken = host == _tmdbHost;
     final completer = Completer<Object?>();
-    _requests = _requests.then((_) async {
+    _requests[host] = (_requests[host] ?? Future.value()).then((_) async {
       try {
         if (_closed) throw StateError('Metadata closed');
-        if (_blocked[uri.host]?.isAfter(_now()) == true) {
+        if (_blocked[host]?.isAfter(_now()) == true) {
           throw const HttpException('Catalogue rate limited');
         }
-        final last = _lastRequest;
+        final last = _lastRequest[host];
         if (last != null) {
           final delay =
-              const Duration(milliseconds: 2100) - _now().difference(last);
+              Duration(
+                milliseconds: host == 'graphql.anilist.co' ? 2100 : 300,
+              ) -
+              _now().difference(last);
           if (delay > Duration.zero) await Future<void>.delayed(delay);
         }
         if (_closed) throw StateError('Metadata closed');
-        _lastRequest = _now();
+        final token = needsToken ? _tmdbToken : null;
+        if (needsToken && token == null) {
+          throw const HttpException('TMDB needs an API Read Access Token.');
+        }
+        _lastRequest[host] = _now();
         final request = await _client.openUrl(
           body == null ? 'GET' : 'POST',
           uri,
@@ -377,6 +417,10 @@ class ChannelMetadataRepository {
           HttpHeaders.userAgentHeader,
           'Auralis/1.0 (https://github.com/Chowdhury-Siam/Auralis)',
         );
+        if (token != null) {
+          request.followRedirects = false;
+          request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+        }
         if (body != null) {
           request.headers.contentType = ContentType.json;
           request.write(jsonEncode(body));
@@ -387,9 +431,13 @@ class ChannelMetadataRepository {
         if (response.statusCode == 429) {
           final seconds =
               int.tryParse(response.headers.value('retry-after') ?? '') ?? 60;
-          _blocked[uri.host] = _now().add(
+          _blocked[host] = _now().add(
             Duration(seconds: seconds.clamp(30, 3600).toInt()),
           );
+        } else if (needsToken &&
+            token == _tmdbToken &&
+            (response.statusCode == 401 || response.statusCode == 403)) {
+          _blocked[host] = _now().add(const Duration(minutes: 5));
         }
         if (response.statusCode != 200) {
           await response.drain<void>();
@@ -412,67 +460,119 @@ class ChannelMetadataRepository {
     return completer.future;
   }
 
+  String _searchQuery(String query, MetadataKind kind) =>
+      (kind == MetadataKind.anime
+          ? null
+          : _tmdbMovieQuery(query) ?? _imdbTitleId(query)) ??
+      cleanChannelTitle(query);
+
+  String _searchFileKey(String query, MetadataKind kind, bool useTmdb) {
+    final catalogue = kind == MetadataKind.anime
+        ? 'anime'
+        : '${kind.name}-${useTmdb ? 'tmdb' : 'cinemeta'}';
+    return 'search-${_hash('$catalogue:$query')}';
+  }
+
+  List<ChannelTitle> _searchRows(Map<String, dynamic> value) =>
+      (value['rows'] as List)
+          .map((row) => ChannelTitle.fromJson(row as Map<String, dynamic>))
+          .toList();
+
+  // A confident saved match keeps its artwork accessible after the search TTL.
+  Future<List<ChannelTitle>> catalogueSearch(
+    String query, {
+    required MetadataKind kind,
+  }) => _searchTitles(query, kind, preferSaved: true);
+
   Future<List<ChannelTitle>> search(
     String query, {
     MetadataKind kind = MetadataKind.any,
+  }) => _searchTitles(query, kind);
+
+  Future<List<ChannelTitle>> _searchTitles(
+    String query,
+    MetadataKind kind, {
+    bool preferSaved = false,
   }) {
-    query =
-        (kind == MetadataKind.anime ? null : _imdbTitleId(query)) ??
-        cleanChannelTitle(query);
+    query = _searchQuery(query, kind);
     if (query.isEmpty) return Future.value([]);
-    final key = '${kind.name}:$query';
+    final key = '${kind.name}:$_tmdbRevision:$preferSaved:$query';
     return _searching.putIfAbsent(
       key,
-      () => _search(query, kind).whenComplete(() {
+      () => _search(query, kind, preferSaved).whenComplete(() {
         _searching.remove(key);
       }),
     );
   }
 
-  Future<List<ChannelTitle>> _search(String query, MetadataKind kind) async {
-    final catalogue = kind == MetadataKind.anime
-        ? 'anime'
-        : '${kind.name}-cinemeta';
-    final key = 'search-${_hash('$catalogue:$query')}';
+  Future<List<ChannelTitle>> _search(
+    String query,
+    MetadataKind kind,
+    bool preferSaved,
+  ) async {
+    final useTmdb = kind != MetadataKind.anime && tmdbConfigured;
+    final revision = _tmdbRevision;
+    final key = _searchFileKey(query, kind, useTmdb);
     final cached = await _read(key);
     final stamp = DateTime.tryParse(cached?['at'] as String? ?? '');
-    List<ChannelTitle> rows(Map<String, dynamic> value) =>
-        (value['rows'] as List)
-            .map((j) => ChannelTitle.fromJson(j as Map<String, dynamic>))
-            .toList();
+    final fallback = cached?['tmdbFailed'] == true;
     if (cached != null &&
         stamp != null &&
-        _now().difference(stamp) <
-            ((cached['rows'] as List?)?.isEmpty == true
-                ? const Duration(hours: 6)
-                : const Duration(days: 7))) {
+        !(fallback && _tmdbCredentialsChanged?.isBefore(stamp) == false)) {
       try {
-        return rows(cached);
+        final rows = _searchRows(cached);
+        final ttl = fallback
+            ? const Duration(minutes: 15)
+            : rows.isEmpty
+            ? const Duration(hours: 6)
+            : const Duration(days: 7);
+        if (_now().difference(stamp) < ttl ||
+            (preferSaved &&
+                !fallback &&
+                ChannelTitleMatcher.confident(query, rows) != null)) {
+          return rows;
+        }
       } catch (_) {
-        /* Ignore invalid caches. */
+        // Ignore invalid caches.
       }
     }
     final items = <ChannelTitle>[];
     var successes = 0;
+    var tmdbFailed = false;
     List<ChannelTitle>? confidentRanking;
-    for (final provider in [
+    final explicitTmdb = query.startsWith('tmdb:');
+    final imdb = _imdbTitleIdPattern.hasMatch(query);
+    final movieLookup = _tmdbMovies;
+    for (final (lookup, preferred) in [
       if (kind == MetadataKind.anime ||
-          (kind == MetadataKind.any && !_imdbTitleIdPattern.hasMatch(query)))
-        _anime,
-      if (kind != MetadataKind.anime) _cinemeta,
+          (kind == MetadataKind.any && !imdb && !explicitTmdb))
+        (_anime, true),
+      if (useTmdb) (movieLookup, kind != MetadataKind.tvAndFilm),
+      if (kind != MetadataKind.anime && !explicitTmdb)
+        (
+          (String term) => _cinemeta(
+            term,
+            movieOnly: kind == MetadataKind.movie,
+            seriesOnly:
+                kind == MetadataKind.tvAndFilm &&
+                items.any((title) => title.provider == _tmdbProvider),
+          ),
+          false,
+        ),
     ]) {
       try {
-        items.addAll(await provider(query));
+        items.addAll(await lookup(query));
         successes++;
       } catch (_) {
         /* Try the next catalogue. */
+        if (lookup == movieLookup) tmdbFailed = true;
       }
-      // AniList is authoritative for a confident anime match.
-      if (kind == MetadataKind.any &&
-          items.isNotEmpty &&
-          items.first.provider == 'AniList') {
+      if (preferred && items.isNotEmpty) {
         final ranked = ChannelTitleMatcher.ranked(query, items);
-        if (ChannelTitleMatcher.confident(query, ranked) != null) {
+        if (kind == MetadataKind.movie ||
+            imdb ||
+            explicitTmdb ||
+            ChannelTitleMatcher.confident(query, ranked) != null) {
           confidentRanking = ranked;
           break;
         }
@@ -481,7 +581,7 @@ class ChannelMetadataRepository {
     if (successes == 0) {
       if (cached != null) {
         try {
-          return rows(cached);
+          return _searchRows(cached);
         } catch (_) {}
       }
       throw const HttpException(
@@ -489,10 +589,13 @@ class ChannelMetadataRepository {
       );
     }
     final ranked = confidentRanking ?? ChannelTitleMatcher.ranked(query, items);
-    await _write(key, {
-      'at': _now().toIso8601String(),
-      'rows': [for (final row in ranked) row.toJson()],
-    });
+    if (!useTmdb || revision == _tmdbRevision) {
+      await _write(key, {
+        'at': _now().toIso8601String(),
+        'rows': [for (final row in ranked) row.toJson()],
+        if (tmdbFailed) 'tmdbFailed': true,
+      });
+    }
     return ranked;
   }
 
@@ -535,8 +638,8 @@ class ChannelMetadataRepository {
     }
     try {
       final candidates = await search(name);
-      final imdbId = _imdbTitleId(name);
-      var title = imdbId != null && candidates.length == 1
+      final exactId = _imdbTitleId(name) ?? _tmdbMovieQuery(name);
+      var title = exactId != null && candidates.length == 1
           ? candidates.single
           : ChannelTitleMatcher.confident(name, candidates);
       if (title != null) title = await _enrich(title);
@@ -729,11 +832,18 @@ class ChannelMetadataRepository {
     }
   }
 
-  Future<List<ChannelTitle>> _cinemeta(String query) async {
+  Future<List<ChannelTitle>> _cinemeta(
+    String query, {
+    bool movieOnly = false,
+    bool seriesOnly = false,
+  }) async {
     final id = _imdbTitleId(query);
     final results = <ChannelTitle>[];
     var receivedCatalogue = false;
     for (final type in _cinemetaFormats.keys) {
+      if ((movieOnly && type != 'movie') || (seriesOnly && type != 'series')) {
+        continue;
+      }
       // A series catalogue lists shows rather than individual seasons.
       final term = type == 'series'
           ? query.replaceAll(RegExp(r'\s*\bseason \d+\b'), '').trim()
@@ -823,43 +933,62 @@ class ChannelMetadataRepository {
   }
 
   Future<ChannelTitle> _enrich(ChannelTitle title) async {
-    if (title.provider != _cinemetaProvider) return title;
+    final isTmdb = title.provider == _tmdbProvider;
+    if (!isTmdb && title.provider != _cinemetaProvider) return title;
     final key = 'details-${_hash(title.key)}';
     final cached = await _read(key);
-    final stamp = DateTime.tryParse(cached?['at'] as String? ?? '');
-    if (cached != null &&
-        stamp != null &&
-        _now().difference(stamp) < const Duration(days: 7)) {
+    ChannelTitle? saved;
+    if (cached != null) {
       try {
-        return ChannelTitle.fromJson(cached['title'] as Map<String, dynamic>);
+        saved = ChannelTitle.fromJson(cached['title'] as Map<String, dynamic>);
+        final stamp = DateTime.tryParse(cached['at'] as String? ?? '');
+        if (stamp != null &&
+            _now().difference(stamp) < const Duration(days: 7)) {
+          return saved;
+        }
       } catch (_) {}
     }
     final type = title.format == _cinemetaFormats['series']
         ? 'series'
         : 'movie';
     try {
-      final response = await _request(
-        Uri.https(_cinemetaHost, '/meta/$type/${title.id}.json'),
-      );
-      if (response case {'meta': final Map<String, dynamic> row}) {
-        final details = _cinemetaTitle(row, type, preview: title);
-        if (details != null) {
-          await _write(key, {
-            'at': _now().toIso8601String(),
-            'title': details.toJson(),
-          });
-          return details;
-        }
+      final details = isTmdb
+          ? await _tmdbMovieDetails(title)
+          : switch (await _request(
+              Uri.https(_cinemetaHost, '/meta/$type/${title.id}.json'),
+            )) {
+              {'meta': final Map<String, dynamic> row} => _cinemetaTitle(
+                row,
+                type,
+                preview: title,
+              ),
+              _ => null,
+            };
+      if (details != null) {
+        await _write(key, {
+          'at': _now().toIso8601String(),
+          'title': details.toJson(),
+        });
+        return details;
       }
     } catch (_) {
       // Catalogue previews are still usable when details cannot load.
     }
-    return title;
+    return saved ?? title;
   }
 
   Future<ChannelTitle> titleDetails(ChannelTitle title) => _enrich(title);
 
+  Future<void> cacheTitleArtwork(ChannelTitle title) async {
+    final urls = {title.cover?.trim(), title.banner?.trim()};
+    await Future.wait([
+      for (final url in urls)
+        if (url != null && url.isNotEmpty) image(url),
+    ]);
+  }
+
   Future<File?> image(String url) {
+    url = url.trim();
     final existing = _images[url];
     if (existing != null) return existing;
     final job = _image(url).whenComplete(() {
@@ -895,51 +1024,15 @@ class ChannelMetadataRepository {
       if (bytes.isEmpty || _closed) return null;
       await file.parent.create(recursive: true);
       final temp = File('${file.path}.tmp');
-      await temp.writeAsBytes(bytes.takeBytes());
-      await temp.rename(file.path);
-      _pendingImageTrim = file;
-      if (!_trimmingImages) unawaited(_trimDownloadedImages());
-      return file;
+      try {
+        await temp.writeAsBytes(bytes.takeBytes(), flush: true);
+        return await temp.rename(file.path);
+      } finally {
+        if (await temp.exists()) await temp.delete();
+      }
     } catch (_) {
       return null;
     }
-  }
-
-  Future<void> _trimDownloadedImages() async {
-    _trimmingImages = true;
-    try {
-      while (true) {
-        final keep = _pendingImageTrim;
-        if (keep == null) break;
-        _pendingImageTrim = null;
-        await _trimImages(keep);
-      }
-    } finally {
-      _trimmingImages = false;
-    }
-  }
-
-  Future<void> _trimImages(File keep) async {
-    try {
-      final files = await keep.parent
-          .list()
-          .where((f) => f is File && f.path.endsWith('.img'))
-          .cast<File>()
-          .toList();
-      final stats = {for (final file in files) file: await file.stat()};
-      files.sort((a, b) => stats[a]!.modified.compareTo(stats[b]!.modified));
-      var bytes = stats.values.fold<int>(0, (sum, s) => sum + s.size);
-      var count = files.length;
-      for (final file in files) {
-        if (bytes <= 100 * 1024 * 1024 && count <= 120) break;
-        if (file.path == keep.path || file.path == _pendingImageTrim?.path) {
-          continue;
-        }
-        await file.delete();
-        bytes -= stats[file]!.size;
-        count--;
-      }
-    } catch (_) {}
   }
 
   void close() {
