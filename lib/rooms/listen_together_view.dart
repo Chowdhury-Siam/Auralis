@@ -19,7 +19,7 @@ import '../models.dart';
 import '../preference_widgets.dart';
 import '../settings_view.dart';
 import 'listen_together.dart';
-import 'room_delivery.dart';
+import 'room_bot_settings_view.dart';
 import 'room_protocol.dart';
 
 class ListenTogetherPage extends StatefulWidget {
@@ -46,7 +46,6 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
   final _name = TextEditingController();
   static const _platform = MethodChannel('app.auralis/platform');
   bool _creating = false, _readingQr = false;
-  bool _temporaryChannels = false, _botDelivery = false;
   String? _error;
   ListenTogether get rooms => widget.rooms;
 
@@ -76,21 +75,34 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
     setState(() => _error = null);
     try {
       if (_creating) {
-        await rooms.create(_name.text, consent: _consent);
+        await rooms.create(_name.text);
       } else {
-        await rooms.join(
-          _parseInvite(_invite.text),
-          _name.text,
-          consent: _consent,
-        );
+        await rooms.join(_parseInvite(_invite.text), _name.text);
       }
     } catch (error) {
       if (mounted) setState(() => _error = ListenTogether.describe(error));
     }
   }
 
-  RoomDeliveryConsent get _consent =>
-      (channels: _temporaryChannels, bot: _botDelivery);
+  Future<void> _openDeliverySettings() async {
+    final settings = rooms.botSettings;
+    if (settings == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SettingsScaffold(
+          title: 'Listen Together',
+          body: ListView(
+            children: [
+              ListenTogetherSettingsPanel(
+                settings: settings,
+                telegram: rooms.telegram,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   void _clearError(String _) {
     if (_error != null) setState(() => _error = null);
@@ -436,6 +448,9 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
         accountWorker != null && (worker == null || worker == accountWorker);
     final busy = rooms.busy || _readingQr;
     final telegramReady = rooms.telegram.ready;
+    final setupRequirement = signedIn && telegramReady
+        ? rooms.roomSetupRequirement(hosting: _creating)
+        : null;
     return ListView(
       children: [
         _RoomCard(
@@ -538,7 +553,9 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                   maxLength: 40,
                   textCapitalization: TextCapitalization.words,
                   textInputAction: TextInputAction.done,
-                  onSubmitted: busy ? null : (_) => _submit(),
+                  onSubmitted: busy || setupRequirement != null
+                      ? null
+                      : (_) => _submit(),
                   decoration: const InputDecoration(
                     labelText: 'Display name',
                     counterText: '',
@@ -554,29 +571,17 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                 const Text(
                   'Connect your Telegram account to use Listen Together.',
                 ),
-              if (signedIn && telegramReady) ...[
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Join music channels temporarily'),
-                  subtitle: const Text(
-                    'Auralis will leave channels it joins for this room.',
+              if (setupRequirement != null) ...[
+                Text(setupRequirement),
+                if (rooms.botSettings != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FilledButton.tonalIcon(
+                      onPressed: busy ? null : _openDeliverySettings,
+                      icon: const Icon(Icons.settings_outlined),
+                      label: const Text('Open Listen Together settings'),
+                    ),
                   ),
-                  value: _temporaryChannels,
-                  onChanged: busy
-                      ? null
-                      : (value) => setState(() => _temporaryChannels = value),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Allow delivery through Telegram bots'),
-                  subtitle: const Text(
-                    'Auralis can start a room bot with your Telegram account when needed.',
-                  ),
-                  value: _botDelivery,
-                  onChanged: busy
-                      ? null
-                      : (value) => setState(() => _botDelivery = value),
-                ),
               ],
               if (_error ?? rooms.notice case final String message)
                 Semantics(
@@ -587,7 +592,7 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: FilledButton.icon(
-                  onPressed: busy
+                  onPressed: busy || setupRequirement != null
                       ? null
                       : (!signedIn
                             ? () => _account(worker)
@@ -601,7 +606,9 @@ class _ListenTogetherPageState extends State<ListenTogetherPage> {
                   ),
                   label: Text(
                     signedIn
-                        ? (_creating ? 'Create room' : 'Join room')
+                        ? (!telegramReady
+                              ? 'Connect Telegram'
+                              : (_creating ? 'Create room' : 'Join room'))
                         : (accountWorker == null
                               ? 'Sign in'
                               : 'Account & sync'),
