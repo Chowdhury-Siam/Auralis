@@ -90,10 +90,8 @@ void main() {
         expect(await redAt(77), 0);
         update(() => enabled = true);
         await tester.pump();
-        final filter = find.byKey(const ValueKey('player-cached-blur'));
-        final retained = tester.element(
-          find.byWidget(tester.widget<ImageFiltered>(filter).child!),
-        );
+        final live = find.byKey(const ValueKey('player-origin-live'));
+        final retained = tester.element(live);
         final frozenPaints = paints, frozenBuilds = builds;
         for (var frame = 1; frame < 20; frame++) {
           dismissal.value = 1 - frame / 20;
@@ -107,6 +105,11 @@ void main() {
             builds,
             frozenBuilds,
             reason: 'No rebuilds during the blur animation',
+          );
+          expect(
+            find.byType(ImageFiltered),
+            findsNothing,
+            reason: 'A pending capture must not fall back to a live blur',
           );
         }
         final cached = find.byKey(
@@ -126,14 +129,9 @@ void main() {
         final image = tester.widget<RawImage>(cached).image!;
         expect(image.width, 80);
         expect(image.height, 50);
-        expect(
-          tester
-              .widget<ImageFiltered>(
-                find.byKey(const ValueKey('player-cached-blur')),
-              )
-              .enabled,
-          isFalse,
-        );
+        dismissal.value = 0;
+        await tester.pump();
+        expect(cached, findsNothing);
         dismissal.value = .2;
         await tester.pump();
         expect(identical(tester.widget<RawImage>(cached).image, image), isTrue);
@@ -142,12 +140,7 @@ void main() {
           inExclusiveRange(0, 255),
           reason: 'The sharp black/white edge retains the visible blur effect',
         );
-        expect(
-          tester.element(
-            find.byWidget(tester.widget<ImageFiltered>(filter).child!),
-          ),
-          same(retained),
-        );
+        expect(tester.element(live), same(retained));
 
         // Geometry changes relayout the actual page, never a stale bitmap.
         update(() => width = 200);
@@ -165,16 +158,7 @@ void main() {
 
         dismissal.value = 0;
         await tester.pump();
-        expect(
-          tester
-              .widget<ImageFiltered>(
-                find.byKey(const ValueKey('player-cached-blur')),
-              )
-              .enabled,
-          isFalse,
-          reason:
-              'Do not run the origin filter while the full player is settled',
-        );
+        expect(cached, findsNothing);
 
         // Returning to the origin paints fresh state without retaining pixels.
         update(() {
@@ -183,14 +167,7 @@ void main() {
         });
         await tester.pump();
         expect(await redAt(10), 255);
-        expect(
-          tester
-              .widget<ImageFiltered>(
-                find.byKey(const ValueKey('player-cached-blur')),
-              )
-              .enabled,
-          isFalse,
-        );
+        expect(cached, findsNothing);
         update(() => enabled = true);
         dismissal.value = 1;
         await tester.pump();
