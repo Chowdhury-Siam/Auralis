@@ -1,0 +1,182 @@
+import 'package:auralis/channel_metadata.dart';
+import 'package:auralis/library_content.dart';
+import 'package:auralis/models.dart';
+import 'package:auralis/sync/merge_projection.dart';
+import 'package:auralis/sync/merge_replica.dart';
+import 'package:auralis/video_catalogue.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fakes.dart';
+
+const _channel = -100123;
+
+Track _track(int id, String filename, {String? caption, int minutes = 0}) =>
+    Track(
+      id: '$_channel:$id',
+      title: filename.replaceFirst(RegExp(r'\.mkv$'), ''),
+      originalFilename: filename,
+      videoCaption: caption,
+      artist: '',
+      source: 'Cinema archive',
+      duration: Duration(minutes: minutes),
+    );
+
+void main() {
+  test('a named cut with a release year joins its original film', () {
+    final original = catalogueVideo(_track(20, 'Blade Runner (1982).mkv'));
+    final cut = catalogueVideo(
+      _track(21, "Blade Runner (1982) - Director's cut.mkv"),
+    );
+    final remake = catalogueVideo(_track(22, 'Blade Runner (2026).mkv'));
+    expect(cut.autoKey, original.autoKey);
+    expect(cut.section, 'Director’s cut');
+    expect(remake.autoKey, isNot(original.autoKey));
+  });
+
+  test('one series keeps the single-series experience until independent titles arrive', () {
+    final edits = VideoCatalogueEdits(
+      PortableContent(MemorySettings()),
+      _channel,
+    );
+    final index = VideoCatalogueIndex(edits);
+    final first = _track(1, 'The Expanse.S01E02.1080p.mkv');
+    final second = _track(2, 'The Expanse.S02E01.mkv');
+    final film = _track(3, 'Dune (2021).mkv');
+    final duplicate = _track(4, 'Dune (1984).mkv');
+    final special = _track(6, 'The Expanse - Special - The Making Of.mkv');
+    index
+      ..add(first)
+      ..add(second)
+      ..add(first)
+      ..add(special);
+    expect(index.mixed, isFalse);
+    final series = index.groups.single;
+    expect(series.entries.map((entry) => entry.section), [
+      'Season 1',
+      'Season 2',
+      'Specials',
+    ]);
+    expect(series.entries.first.track, same(first));
+    expect(
+      series.entries.first.track.originalFilename,
+      'The Expanse.S01E02.1080p.mkv',
+    );
+
+    index
+      ..add(film)
+      ..add(duplicate);
+    expect(index.mixed, isTrue);
+    expect(index.groups.map((group) => group.year).whereType<int>(), [
+      2021,
+      1984,
+    ]);
+    expect(index.group(series.id), same(series));
+    edits.setMode(VideoChannelMode.singleSeries);
+    expect(index.refreshEdits(), isTrue);
+    expect(index.mixed, isFalse);
+    edits.setMode(VideoChannelMode.mixedMedia);
+    index.refreshEdits();
+    expect(index.mixed, isTrue);
+  });
+
+  test(
+    'caption metadata can classify a generic filename without replacing it',
+    () {
+      final documentary = _track(
+        9,
+        'VID_20260101.mkv',
+        caption: 'Documentary: Planet Earth\nSeason 2 Episode 3',
+      );
+      final entry = catalogueVideo(documentary);
+      expect(entry.name, 'Planet Earth');
+      expect(entry.type, CatalogueType.documentary);
+      expect(entry.section, 'Season 2');
+      expect(entry.episode, 3);
+      expect(entry.track, same(documentary));
+      expect(
+        catalogueVideo(_track(10, 'VID_20260101.mkv')).autoKey,
+        uncategorizedVideos,
+      );
+      expect(
+        catalogueVideo(_track(11, 'The Lego Movie (2014).mkv')).name,
+        'The Lego Movie',
+      );
+    },
+  );
+
+  test(
+    'collection edits merge independently and redirects include new videos',
+    () {
+      final local = MemorySettings();
+      final remote = MemorySettings();
+      final localEdits = VideoCatalogueEdits(PortableContent(local), _channel);
+      final remoteEdits = VideoCatalogueEdits(
+        PortableContent(remote),
+        _channel,
+      );
+      final index = VideoCatalogueIndex(localEdits);
+      final lookup = VideoCatalogueIndex(remoteEdits);
+      final first = _track(1, 'The Expanse S01E01.mkv');
+      final extra = _track(2, 'The Expanse Bonus S01E01.mkv');
+      final incoming = _track(3, 'The Expanse Bonus S01E02.mkv');
+      for (final target in [index, lookup]) {
+        target
+          ..add(first)
+          ..add(extra);
+      }
+      final series = index.groupId(first.id)!;
+      final incorrect = index.groupId(extra.id)!;
+      final newCollection = VideoCatalogueEdits.newCollectionId();
+      localEdits.setMode(VideoChannelMode.mixedMedia);
+      localEdits.merge(incorrect, series);
+      localEdits.setTitle(
+        series,
+        const ChannelTitle(
+          id: 'tt3230854',
+          provider: 'Cinemeta',
+          title: 'The Expanse',
+        ),
+      );
+      remoteEdits.rename(newCollection, 'Bonus footage');
+      remoteEdits.assign(extra.id, newCollection);
+      // Feed the same independent portable records through the production merge
+      // projection used by both devices.
+      final base = MergeReplica(account: 'account', device: 'left');
+      final next = base.copy();
+      next.records.addAll(MergeProjection(local).read(base, local.toJson()));
+      next.records.addAll(MergeProjection(remote).read(base, remote.toJson()));
+      MergeProjection(local).apply(next, base, next.records.keys.toSet());
+      MergeProjection(remote).apply(next, base, next.records.keys.toSet());
+      for (final target in [index, lookup]) {
+        target
+          ..refreshEdits()
+          ..add(incoming);
+        expect(target.mode, VideoChannelMode.mixedMedia);
+        expect(target.groupId(extra.id), newCollection);
+        expect(target.group(newCollection)?.name, 'Bonus footage');
+        expect(target.groupId(incoming.id), series);
+        expect(target.group(series)?.pinned?.id, 'tt3230854');
+      }
+    },
+  );
+
+  test('concurrent redirects resolve to one collection without looping', () {
+    final edits = VideoCatalogueEdits(
+      PortableContent(MemorySettings()),
+      _channel,
+    );
+    final index = VideoCatalogueIndex(edits);
+    final first = _track(1, 'Alpha S01E01.mkv');
+    final second = _track(2, 'Bravo S01E01.mkv');
+    index
+      ..add(first)
+      ..add(second);
+    final left = index.groupId(first.id)!;
+    final right = index.groupId(second.id)!;
+    edits.merge(left, right);
+    edits.merge(right, left);
+    index.refreshEdits();
+    expect(index.groups.single.entries.length, 2);
+    expect(index.groupId(first.id), index.groupId(second.id));
+  });
+}
