@@ -44,6 +44,20 @@ Object animeResponse(List<Object?> rows) => {
   },
 };
 
+const show = {
+  'id': 'tt0903747',
+  'type': 'series',
+  'name': 'Breaking Bad',
+  'releaseInfo': '2008–2013',
+  'poster': 'https://example.test/poster.jpg',
+};
+const film = {
+  'imdb_id': 'tt0816692',
+  'type': 'movie',
+  'name': 'Interstellar',
+  'releaseInfo': '2014',
+};
+
 void main() {
   test(
     'release tags, abbreviations, seasons and non-Latin names stay meaningful',
@@ -104,13 +118,13 @@ void main() {
     () {
       const original = ChannelTitle(
         id: '1',
-        provider: 'Wikipedia',
+        provider: 'Cinemeta',
         title: 'Dune',
         year: 1984,
       );
       const remake = ChannelTitle(
         id: '2',
-        provider: 'Wikipedia',
+        provider: 'Cinemeta',
         title: 'Dune',
         year: 2021,
       );
@@ -177,66 +191,160 @@ void main() {
     expect(calls, 1);
   });
 
-  test('TV series and films still resolve when AniList fails', () async {
-    final hosts = <String>[];
+  test(
+    'Cinemeta supplies TV and film results with details after selection',
+    () async {
+      final requests = <Uri>[];
+      final repository = ChannelMetadataRepository(
+        root,
+        fetch: (uri, _) async {
+          requests.add(uri);
+          if (uri.host == 'graphql.anilist.co') {
+            throw const HttpException('offline');
+          }
+          if (uri.path == '/meta/series/tt0903747.json') {
+            return {
+              'meta': {
+                ...show,
+                'description': '<p>Series overview</p>',
+                'background': 'https://example.test/banner.jpg',
+                'imdbRating': '9.5',
+                'runtime': '49 min',
+                'genres': ['Drama'],
+                'videos': [
+                  {'season': 0, 'episode': 1},
+                  {'season': 1, 'episode': 1},
+                  {'season': 1, 'episode': 2},
+                  {'season': 1, 'episode': 2},
+                  {'season': 2, 'episode': 1},
+                ],
+              },
+            };
+          }
+          if (uri.path == '/meta/movie/tt0816692.json') {
+            throw const HttpException('details unavailable');
+          }
+          return {
+            'metas': uri.pathSegments[1] == 'series'
+                ? [
+                    show,
+                    {'name': 'Incomplete'},
+                  ]
+                : [film],
+          };
+        },
+      );
+      addTearDown(repository.close);
+
+      final selected = (await repository.identify(-2, 'Breaking Bad')).selected;
+      expect(selected?.provider, 'Cinemeta');
+      expect(selected?.format, 'TV series');
+      expect(selected?.description, 'Series overview');
+      expect(selected?.cover, 'https://example.test/poster.jpg');
+      expect(selected?.banner, 'https://example.test/banner.jpg');
+      expect(selected?.episodes, 3);
+      expect(selected?.minutes, 49);
+      expect(selected?.rating, 9.5);
+      expect(selected?.year, 2008);
+      expect(selected?.url, 'https://www.imdb.com/title/tt0903747/');
+      expect(requests.first.host, 'graphql.anilist.co');
+      expect(requests.skip(1).map((uri) => uri.host).toSet(), {
+        'v3-cinemeta.strem.io',
+      });
+
+      final rows = await repository.search(
+        'Interstellar',
+        kind: MetadataKind.tvAndFilm,
+      );
+      expect(rows.map((row) => row.title), ['Interstellar', 'Breaking Bad']);
+      expect(rows.first.year, 2014);
+      expect(rows.first.format, 'Film');
+      await repository.select(-3, 'Interstellar', rows.first);
+      expect((await repository.identifySaved(-3)).selected?.id, 'tt0816692');
+      expect((await repository.identifySaved(-3)).manual, isTrue);
+    },
+  );
+
+  test('IMDb links and IDs share an exact Cinemeta search', () async {
+    final paths = <String>[];
     final repository = ChannelMetadataRepository(
       root,
       fetch: (uri, _) async {
-        hosts.add(uri.host);
-        if (uri.host == 'graphql.anilist.co') {
-          throw const HttpException('offline');
-        }
-        if (uri.path.endsWith('/images')) {
-          return [
-            {
-              'type': 'background',
-              'resolutions': {
-                'original': {'url': 'https://static.tvmaze.com/banner.jpg'},
-              },
-            },
-          ];
-        }
-        if (uri.path.endsWith('/episodes')) return [{}, {}, {}];
-        if (uri.host == 'api.tvmaze.com') {
-          return [
-            {
-              'show': {
-                'id': 10,
-                'name': 'Example',
-                'summary': '<p>Overview</p>',
-                'premiered': '2020-01-01',
-                'rating': {'average': 8.5},
-                'genres': ['Drama'],
-              },
-            },
-          ];
-        }
+        expect(uri.host, 'v3-cinemeta.strem.io');
+        paths.add(uri.path);
         return {
-          'query': {
-            'pages': [
-              {
-                'pageid': 2,
-                'title': 'Other (2023 film)',
-                'extract': 'Film overview',
-                'terms': {
-                  'description': ['2023 film'],
-                },
-              },
-            ],
-          },
+          'metas': uri.pathSegments[1] == 'series' ? [show] : [film],
         };
       },
     );
     addTearDown(repository.close);
-    final result = await repository.identify(-2, 'Example');
-    expect(result.selected?.provider, 'TVmaze');
-    expect(result.selected?.banner, 'https://static.tvmaze.com/banner.jpg');
-    expect(result.selected?.episodes, 3);
-    expect(hosts.first, 'graphql.anilist.co');
-    final films = await repository.search('Other', kind: MetadataKind.film);
-    expect(films.single.title, 'Other');
-    expect(films.single.year, 2023);
+    final rows = await repository.search(
+      'https://www.imdb.com/title/tt0816692/?ref_=example',
+    );
+    expect(rows.single.id, 'tt0816692');
+    expect(paths, [
+      '/catalog/series/top/search=tt0816692.json',
+      '/catalog/movie/top/search=tt0816692.json',
+    ]);
+    expect((await repository.search('TT0816692')).single.id, rows.single.id);
+    expect(paths, hasLength(2));
+    final match = await repository.identify(-8, 'tt0816692');
+    expect(match.selected?.id, rows.single.id);
+    expect((await repository.identifySaved(-8)).selected?.id, rows.single.id);
   });
+
+  test(
+    'legacy automatic matches refresh while user selections remain saved',
+    () async {
+      const old = ChannelTitle(
+        id: '20',
+        provider: 'TVmaze',
+        title: 'Breaking Bad',
+        year: 2008,
+      );
+      final now = DateTime(2026, 1, 1);
+      final oldQuery = sha256.convert(utf8.encode('any:breaking bad'));
+      await File('${root.path}/search-$oldQuery.json').writeAsString(
+        jsonEncode({
+          'at': now.toIso8601String(),
+          'rows': [old.toJson()],
+        }),
+      );
+      for (final manual in [true, false]) {
+        await File('${root.path}/channel-${manual ? -6 : -7}.json')
+            .writeAsString(
+              jsonEncode({
+                'name': old.title,
+                'at': now.toIso8601String(),
+                'manual': manual,
+                'selected': old.toJson(),
+              }),
+            );
+      }
+      final requests = <Uri>[];
+      final repository = ChannelMetadataRepository(
+        root,
+        now: () => now,
+        fetch: (uri, _) async {
+          requests.add(uri);
+          if (uri.host == 'graphql.anilist.co') return animeResponse([]);
+          if (uri.path.startsWith('/meta/')) return {'meta': show};
+          return {
+            'metas': uri.pathSegments[1] == 'series' ? [show] : [],
+          };
+        },
+      );
+      addTearDown(repository.close);
+      final pinned = await repository.identify(-6, old.title);
+      expect(pinned.selected?.key, old.key);
+      expect(pinned.manual, isTrue);
+      expect(requests, isEmpty);
+      final refreshed = await repository.identify(-7, old.title);
+      expect(refreshed.selected?.key, 'Cinemeta:tt0903747');
+      expect(refreshed.manual, isFalse);
+      expect(requests.any((uri) => uri.host == 'api.tvmaze.com'), isFalse);
+    },
+  );
 
   test(
     'manual selection wins a late automatic response and survives renaming',
