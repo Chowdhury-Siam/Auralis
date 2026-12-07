@@ -6,6 +6,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'telegram_video_test.dart' show channel, post;
 
 void main() {
+  test('ignores list numbers while preserving title and episode numbers', () {
+    const titles = {
+      '01 Kyoukai no Kanta - Mira-Hen.mkv': 'Kyoukai no Kanta - Mira-Hen',
+      '02. Chasing! Titan Junior High School.mkv':
+          'Chasing! Titan Junior High School',
+      '1. Nekomonogatari Shiro.mkv': 'Nekomonogatari Shiro',
+      '10.Recommendation! Titan Junior High School.mkv':
+          'Recommendation! Titan Junior High School',
+      '[SubsPlease] 02_Frieren S02E03 1080p.mkv': 'Frieren - S02E03',
+      '03. 1917.mkv': '1917',
+      '3 Idiots.mkv': '3 Idiots',
+      '07-Ghost.mkv': '07-Ghost',
+      '2001 A Space Odyssey.mkv': '2001 A Space Odyssey',
+      '0.0MHz.mkv': '0.0MHz',
+    };
+    for (final MapEntry(key: original, value: title) in titles.entries) {
+      expect(formatVideoTitle(original), title, reason: original);
+    }
+    final episode = parseAnimeEpisode('01. Frieren S02E03.mkv');
+    expect(episode?.title.name, 'Frieren');
+    expect(episode?.title.season, 2);
+    expect(episode?.number, 3);
+  });
+
   test('cleans bracketed and dotted release metadata', () {
     const examples = {
       '[DB]Yamada-kun to 7-nin no Majo_-_01_(Dual Audio_10bit_BD1080p_x265).mkv':
@@ -33,18 +57,15 @@ void main() {
       '葬送のフリーレン 第08話 [1920x1080 HEVC].mkv': '葬送のフリーレン - 08',
       'Mahouka Koukou no Rettousei-Tsuioku-hen 1080p Dual Audio BDR':
           'Mahouka Koukou no Rettousei-Tsuioku-hen',
-      '[ToonsHub] Frieren.1080p.Dual.Audio.S02E03.x265.mkv':
-          'Frieren - S02E03',
+      '[ToonsHub] Frieren.1080p.Dual.Audio.S02E03.x265.mkv': 'Frieren - S02E03',
       '[Yameii] Show - 09 [CR WEB-DL 720p AAC 2.0 MULTi SUBS] [DUAL].mkv':
           'Show - 09',
       'Show - S03E04 480p BDR - The Promised Day.mkv':
           'Show - S03E04 - The Promised Day',
       'Show Season 3 Episodes 01-12 360p ENG SUB Batch.mkv':
           'Show Season 3 Episodes 01-12',
-      'Show Movie 2 (2024) 4K BDMV DTS-HD MA 5.1.mkv':
-          'Show Movie 2 (2024)',
-      'Show - 05 ⟦B-Global WEBRip 1080p AV1⟧ 〔Multi-Subs〕.mkv':
-          'Show - 05',
+      'Show Movie 2 (2024) 4K BDMV DTS-HD MA 5.1.mkv': 'Show Movie 2 (2024)',
+      'Show - 05 ⟦B-Global WEBRip 1080p AV1⟧ 〔Multi-Subs〕.mkv': 'Show - 05',
       'Show - 06 Dual Sub.mkv': 'Show - 06',
       'Show - S02E03 720p Audio Sub.mkv': 'Show - S02E03',
     };
