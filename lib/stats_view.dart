@@ -1377,7 +1377,7 @@ class StatsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsScaffold(
     title: title,
-    parent: 'Data & sync',
+    parent: 'Storage & backup',
     leading: close,
     actions: actions,
     maxWidth: 1152,
