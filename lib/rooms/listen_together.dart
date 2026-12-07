@@ -106,6 +106,14 @@ class ListenTogether extends ChangeNotifier {
   bool allows(RoomPermission permission) =>
       connected && self?.permissions.contains(permission) == true;
 
+  bool get mayChooseLibrarySong {
+    final permissions = self?.permissions;
+    return permissions != null &&
+        permissions.contains(RoomPermission.queue) &&
+        permissions.contains(RoomPermission.play) &&
+        (current == null || permissions.contains(RoomPermission.skip));
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -729,14 +737,20 @@ class ListenTogether extends ChangeNotifier {
     }
   }
 
-  Future<void> add(Track track) async {
+  Future<void> add(Track track) => _share(track, playNow: false);
+
+  Future<void> playSong(Track track) => _share(track, playNow: true);
+
+  Future<void> _share(Track track, {required bool playNow}) async {
+    bool allowed() =>
+        allows(RoomPermission.queue) && (!playNow || mayChooseLibrarySong);
     final session = _session;
     final delivery = _delivery;
     final room = snapshot;
     if (session == null ||
         delivery == null ||
         room == null ||
-        !allows(RoomPermission.queue) ||
+        !allowed() ||
         addingSong) {
       return;
     }
@@ -745,13 +759,21 @@ class ListenTogether extends ChangeNotifier {
     _notify();
     try {
       final source = await delivery.shareSource(track, room.expiresAt);
-      if (_session != session || !allows(RoomPermission.queue)) return;
+      if (_session != session) return;
+      if (!allowed()) {
+        throw StateError(
+          connected
+              ? 'Your room permissions changed. Ask the host for access.'
+              : 'The room is reconnecting. Try this song again shortly.',
+        );
+      }
       await _request(
         'POST',
         session.uri('command'),
         token: session.token,
         json: {
-          'action': 'queueTelegram',
+          'action': playNow ? 'playTelegram' : 'queueTelegram',
+          if (playNow) 'trackId': current?.id,
           'telegram': source.toJson(),
           'title': _metadata(track.title, 160, fallback: 'Shared audio'),
           'artist': _metadata(track.artist, 120),
@@ -762,7 +784,12 @@ class ListenTogether extends ChangeNotifier {
         },
       );
     } catch (error) {
-      if (_session == session) notice = describe(error);
+      if (_session == session) {
+        notice =
+            playNow && error is RoomException && error.code == 'INVALID_COMMAND'
+            ? 'Update the room’s Auralis Worker to play songs from the Library.'
+            : describe(error);
+      }
     } finally {
       if (_session == session) {
         addingSong = false;
