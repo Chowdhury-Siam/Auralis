@@ -47,6 +47,7 @@ class VideoSource {
     if (telegram case final Track track) ...{
       'message': track.id,
       'channel': track.source,
+      if (track.originalFilename != null) 'filename': track.originalFilename,
     },
     if (uri case final Uri uri) 'uri': uri.toString(),
   };
@@ -64,6 +65,9 @@ class VideoSource {
           source: raw['channel'] is String
               ? raw['channel'] as String
               : 'Telegram',
+          originalFilename: raw['filename'] is String
+              ? raw['filename'] as String
+              : null,
         ),
       );
     }
