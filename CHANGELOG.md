@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.400
+
+- Smooth the Windows transition between the mini-player and Now Playing by reusing a small blurred image and pausing updates to the hidden dock.
+
 ## 0.1.399
 
 - Fix a static analysis lint in Telegram video preloading.
