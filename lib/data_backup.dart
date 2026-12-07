@@ -1,9 +1,11 @@
 import 'dart:convert';
 
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 
 import 'listening.dart';
 import 'models.dart';
+import 'music_visualizer_data.dart';
 import 'storage.dart';
 import 'video_playback_data.dart';
 
@@ -12,18 +14,26 @@ enum BackupSection {
     'playlists',
   }),
   preferences(
-    'App preferences',
-    'Playback, navigation, lyrics and other app settings.',
+    'App & navigation',
+    'Startup mode, navigation style and app updates.',
     {
       'defaultInterface',
-      'videoChannelId',
       'navigationStyle',
       'navigationRadius',
       'reducedMotion',
       'automaticUpdates',
-      'volume',
+    },
+  ),
+  musicPlayback(
+    'Music playback & library',
+    'Volume, Auto Mix, repeat and library sorting.',
+    {'volume', 'autoMix', 'librarySort', 'repeatMode'},
+  ),
+  lyrics(
+    'Lyrics & translation',
+    'Lyrics sources, translation language and provider preferences.',
+    {
       'automaticLyrics',
-      'autoMix',
       'automaticTranslation',
       'keepArtwork',
       'artworkPreload',
@@ -32,29 +42,105 @@ enum BackupSection {
       'translationFirst',
       'translationFallback',
       'translationDirection',
-      'librarySort',
-      'repeatMode',
     },
   ),
   favorites('Favorites', 'Tracks you marked as favorites.', {'favoriteIds'}),
-  recent('Recently played', 'Recent music and Telegram video activity.', {
-    'recentIds',
-    TelegramVideoActivity.key,
-    VideoWatchingStats.key,
-  }),
+  recent('Music history', 'Your recently played songs.', {'recentIds'}),
   listening('Listening stats', 'Listening time, play counts and rankings.', {
     'listening',
   }),
-  channels('Telegram channels', 'The channels selected for your library.', {
-    'selectedChannels',
-  });
+  channels(
+    'Telegram channels',
+    'Selected music channels and your last open video channel.',
+    {'selectedChannels', 'videoChannelId'},
+  ),
+  hiddenChannels(
+    'Hidden Telegram channels',
+    'Channels hidden from your music and video libraries.',
+    {
+      AppSettings.backupHiddenMusicChannels,
+      AppSettings.backupHiddenVideoChannels,
+    },
+  ),
+  videoHistory(
+    'Telegram video history',
+    'Recent videos, resume positions and watched markers.',
+    {TelegramVideoActivity.key},
+  ),
+  watching(
+    'Watching stats',
+    'Watch time, play counts and daily activity.',
+    {VideoWatchingStats.key},
+    {'watchingDays'},
+  ),
+  videoBookmarks(
+    'Video bookmarks & skip segments',
+    'Saved timestamps and custom skip ranges.',
+    {},
+    {'bookmarks', 'skipSegments'},
+  ),
+  visualizer(
+    'Visualizer & spectrum',
+    'Visualizer presets, spectrum style, palette and frame rate.',
+    {AppSettings.backupVisualizer},
+  ),
+  videoPlayback(
+    'Video playback & display',
+    'Speed, autoplay, picture-in-picture, HDR and video sorting.',
+    {},
+    {
+      'librarySort',
+      'autoAdvance',
+      'background',
+      'autoPip',
+      'volumeBoost',
+      'autoplay',
+      'audioPitchCorrection',
+      'defaultVideoSpeed',
+      'autoSkip',
+      'gpuNext',
+      'matchRefreshRate',
+      'hdrProfile',
+      'ambientMode',
+    },
+  ),
+  videoControls(
+    'Video controls & gestures',
+    'Control layouts, gestures, seek steps and orientation preferences.',
+    {},
+    {
+      'seekSeconds',
+      'gestures',
+      'gestureOptions',
+      'strictDoubleTap',
+      'transparentControls',
+      'animation',
+      'controlLayouts',
+      'orientations',
+    },
+  ),
+  videoSubtitles(
+    'Video subtitles & channel settings',
+    'Subtitle styling, saved audio tracks and channel-specific adjustments.',
+    {},
+    {'subtitleStyle', 'snapshotSubtitles', 'channelSettings'},
+  );
 
-  const BackupSection(this.label, this.description, this.keys);
+  const BackupSection(
+    this.label,
+    this.description,
+    this.keys, [
+    this.videoKeys = const {},
+  ]);
 
   final String label, description;
-  final Set<String> keys;
+  final Set<String> keys, videoKeys;
 
-  bool isIn(Map<String, dynamic> data) => keys.any(data.containsKey);
+  bool isIn(Map<String, dynamic> data) {
+    final video = data[AppSettings.backupVideo];
+    return keys.any(data.containsKey) ||
+        video is Map && videoKeys.any(video.containsKey);
+  }
 }
 
 class DataBackup {
@@ -62,7 +148,7 @@ class DataBackup {
   final Map<String, dynamic> snapshot;
   final DateTime createdAt;
   final int _version;
-  bool get isPartial => _version == 2;
+  bool get isPartial => _version != 1;
   Iterable<BackupSection> get sections =>
       BackupSection.values.where((section) => section.isIn(snapshot));
   static const maxBytes = 64 * 1024 * 1024;
@@ -73,19 +159,36 @@ class DataBackup {
     Set<BackupSection>? sections,
   }) {
     final data = settings.toJson();
-    final partial =
-        sections != null && sections.length != BackupSection.values.length;
-    final snapshot = partial
-        ? {
-            for (final section in sections)
-              for (final key in section.keys)
-                if (data.containsKey(key)) key: data[key],
-          }
-        : data;
+    Map<String, dynamic> snapshot = data;
+    if (sections != null) {
+      final videoKeys = {for (final section in sections) ...section.videoKeys};
+      final video = videoKeys.isEmpty
+          ? const {}
+          : settings.videoPlayback.toJson();
+      data.addAll({
+        if (sections.contains(BackupSection.visualizer))
+          AppSettings.backupVisualizer: settings.musicVisualizer.toJson(),
+        if (sections.contains(BackupSection.hiddenChannels)) ...{
+          AppSettings.backupHiddenMusicChannels: settings.hiddenMusicChannelIds
+              .toList(),
+          AppSettings.backupHiddenVideoChannels: settings.hiddenVideoChannelIds
+              .toList(),
+        },
+      });
+      snapshot = {
+        for (final section in sections)
+          for (final key in section.keys)
+            if (data.containsKey(key)) key: data[key],
+        if (videoKeys.isNotEmpty)
+          AppSettings.backupVideo: {
+            for (final key in videoKeys) key: video[key],
+          },
+      };
+    }
     return DataBackup._(
       jsonDecode(jsonEncode(snapshot)) as Map<String, dynamic>,
       now.toUtc(),
-      partial ? 2 : 1,
+      sections == null ? 1 : 3,
     );
   }
 
@@ -108,7 +211,7 @@ class DataBackup {
     if (json is! Map<String, dynamic> ||
         json['format'] != 'auralis-backup' ||
         json['version'] is! int ||
-        (json['version'] != 1 && json['version'] != 2)) {
+        !const {1, 2, 3}.contains(json['version'])) {
       throw const FormatException('Choose a supported Auralis backup.');
     }
     final version = json['version'] as int;
@@ -127,11 +230,15 @@ class DataBackup {
       );
     }
     snapshot.remove(_retiredLibraryPreference);
-    _validate(snapshot, partial: version == 2);
+    _validate(snapshot, partial: version != 1, expanded: version == 3);
     return DataBackup._(snapshot, created, version);
   }
 
-  static void _validatePreferences(Map<String, dynamic> data) {
+  static void _validatePreferences(
+    Map<String, dynamic> data, {
+    required bool partial,
+  }) {
+    bool check(String key) => !partial || data.containsKey(key);
     if (data.containsKey('defaultInterface') &&
         !AppInterface.values.any(
           (mode) => mode.name == data['defaultInterface'],
@@ -141,15 +248,19 @@ class DataBackup {
     if (data['videoChannelId'] != null && data['videoChannelId'] is! int) {
       throw const FormatException('Invalid video channel.');
     }
-    if (data['reducedMotion'] is! bool || data['automaticUpdates'] is! bool) {
+    if ((check('reducedMotion') && data['reducedMotion'] is! bool) ||
+        (check('automaticUpdates') && data['automaticUpdates'] is! bool)) {
       throw const FormatException('Invalid preferences.');
     }
     final volume = data['volume'];
-    if (volume is! num || !volume.isFinite || volume < 0 || volume > 100) {
+    if (check('volume') &&
+        (volume is! num || !volume.isFinite || volume < 0 || volume > 100)) {
       throw const FormatException('Invalid volume preference.');
     }
-    if (!LibrarySort.values.any((v) => v.name == data['librarySort']) ||
-        !PlaybackRepeat.values.any((v) => v.name == data['repeatMode'])) {
+    if ((check('librarySort') &&
+            !LibrarySort.values.any((v) => v.name == data['librarySort'])) ||
+        (check('repeatMode') &&
+            !PlaybackRepeat.values.any((v) => v.name == data['repeatMode']))) {
       throw const FormatException('Invalid playback preferences.');
     }
     for (final name in [
@@ -205,13 +316,30 @@ class DataBackup {
 
   static final _allowed = {
     for (final section in BackupSection.values) ...section.keys,
+    AppSettings.backupVideo,
     _retiredLibraryPreference,
+  };
+  static const _expandedKeys = {
+    AppSettings.backupVideo,
+    AppSettings.backupVisualizer,
+    AppSettings.backupHiddenMusicChannels,
+    AppSettings.backupHiddenVideoChannels,
+  };
+  static final _videoKeys = {
+    for (final section in BackupSection.values) ...section.videoKeys,
   };
   // Legacy account snapshots can still contain this preference.
   static const _retiredLibraryPreference = 'compactLibrary';
 
-  static void _validate(Map<String, dynamic> data, {bool partial = false}) {
-    if (data.keys.any((key) => !_allowed.contains(key))) {
+  static void _validate(
+    Map<String, dynamic> data, {
+    bool partial = false,
+    bool expanded = false,
+  }) {
+    if (data.keys.any(
+      (key) =>
+          !_allowed.contains(key) || !expanded && _expandedKeys.contains(key),
+    )) {
       throw const FormatException('Backup contains unsupported app data.');
     }
     if (data.containsKey(TelegramVideoActivity.key)) {
@@ -229,8 +357,18 @@ class DataBackup {
         throw const FormatException('Invalid watching statistics.');
       }
     }
-    if (!partial || BackupSection.preferences.isIn(data)) {
-      _validatePreferences(data);
+    if (expanded) {
+      _validateExpanded(data);
+    }
+    if (!partial ||
+        expanded ||
+        [
+          BackupSection.preferences,
+          BackupSection.musicPlayback,
+          BackupSection.lyrics,
+        ].any((section) => section.isIn(data)) ||
+        data.containsKey('videoChannelId')) {
+      _validatePreferences(data, partial: expanded);
     }
 
     void ids(Object? value, int maximum) {
@@ -285,6 +423,45 @@ class DataBackup {
         throw const FormatException('Listening statistics are missing.');
       }
       ListeningStats.fromJson(data['listening']);
+    }
+  }
+
+  static void _validateExpanded(Map<String, dynamic> data) {
+    const equality = DeepCollectionEquality();
+    if (data.containsKey(AppSettings.backupVideo)) {
+      final video = data[AppSettings.backupVideo];
+      if (video is! Map<String, dynamic> ||
+          video.keys.any((key) => !_videoKeys.contains(key))) {
+        throw const FormatException('Invalid video backup settings.');
+      }
+      final normalized = VideoPlaybackData.fromJson(video).toJson();
+      if (video.entries.any(
+        (entry) => !equality.equals(entry.value, normalized[entry.key]),
+      )) {
+        throw const FormatException('Invalid video backup settings.');
+      }
+    }
+    if (data.containsKey(AppSettings.backupVisualizer)) {
+      final visualizer = data[AppSettings.backupVisualizer];
+      if (!equality.equals(
+        visualizer,
+        MusicVisualizerSettings.fromJson(visualizer).toJson(),
+      )) {
+        throw const FormatException('Invalid visualizer backup settings.');
+      }
+    }
+    for (final key in [
+      AppSettings.backupHiddenMusicChannels,
+      AppSettings.backupHiddenVideoChannels,
+    ]) {
+      if (!data.containsKey(key)) continue;
+      final channels = data[key];
+      if (channels is! List ||
+          channels.length > 10000 ||
+          channels.any((id) => id is! int) ||
+          channels.toSet().length != channels.length) {
+        throw const FormatException('Invalid hidden Telegram channels.');
+      }
     }
   }
 
