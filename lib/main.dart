@@ -114,7 +114,13 @@ Future<void> main() async {
     final channelMetadata = ChannelMetadataRepository(
       Directory(p.join(root.path, 'channel-metadata')),
       portable: PortableContent(settings),
+      tmdbVault: Platform.isAndroid
+          ? AndroidSecretVault.tmdb(File(p.join(root.path, 'tmdb.aesgcm')))
+          : SecretVault(File(p.join(root.path, 'tmdb.dpapi'))),
     );
+    await channelMetadata.loadTmdbToken().catchError((Object _) {
+      // Movie lookup can fall back when the token cannot be read.
+    });
     double syncedVolume = settings.volume;
     final workerUpdates = WorkerUpdates(
       vault: Platform.isAndroid
