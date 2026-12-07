@@ -15,18 +15,30 @@ typedef _CacheWrite = ({_Page page, int offset, Uint8List data});
 /// Keeps recently streamed video ranges in a bounded file across app launches.
 class VideoStreamCache {
   VideoStreamCache(this.file, {int pages = 512, this.namespace})
-    : _pages = pages {
+    : _pages = pages,
+      _headerSlots = pages ~/ 8,
+      _prefixCache = VideoStreamCache._prefixFile(File('${file.path}.next')) {
     assert(pages >= 8);
   }
 
+  VideoStreamCache._prefixFile(this.file)
+    : _pages = 2 * maxPreloadBytes ~/ pageSize,
+      _headerSlots = 0,
+      namespace = null,
+      _prefixCache = null;
+
   static const pageSize = 128 * 1024;
+  static const maxPreloadBytes = 16 * 1024 * 1024;
   static final _magic = ascii.encode('AURVRC01');
   static const _headerBytes = 12;
   // Each slot has an identity, file size, offset, length, write order and hashes.
   static const _recordBytes = 124;
   final File file;
   final String Function()? namespace;
-  final int _pages;
+  final int _pages, _headerSlots;
+  // Keep the opening of the video being handed off and the next preload
+  // separately from the rolling resume cache.
+  final VideoStreamCache? _prefixCache;
   final _headers = <_Page, _Slice>{};
   final _video = <_Page, _Slice>{};
   final _freeHeaderSlots = <int>[];
@@ -38,7 +50,6 @@ class VideoStreamCache {
   bool _loaded = false, _hasIndex = false;
   int _writeOrder = 0;
 
-  int get _headerSlots => _pages ~/ 8;
   int get _indexBytes => _headerBytes + _pages * _recordBytes;
   int _dataOffset(int slot) => _indexBytes + slot * pageSize;
   int _indexOffset(int slot) => _headerBytes + slot * _recordBytes;
@@ -60,7 +71,8 @@ class VideoStreamCache {
   // through the rest of the cache.
   bool _isHeader(_Page page) {
     final offset = page.$2 * pageSize;
-    return offset < 1024 * 1024 || page.$1.size - offset <= 512 * 1024;
+    return _headerSlots > 0 &&
+        (offset < 1024 * 1024 || page.$1.size - offset <= 512 * 1024);
   }
 
   Map<_Page, _Slice> _entries(_Page page) =>
@@ -68,7 +80,10 @@ class VideoStreamCache {
   List<int> _freeSlots(_Page page) =>
       _isHeader(page) ? _freeHeaderSlots : _freeVideoSlots;
 
-  Future<int> get bytes async {
+  Future<int> get bytes async =>
+      await _fileBytes() + (await _prefixCache?._fileBytes() ?? 0);
+
+  Future<int> _fileBytes() async {
     try {
       return await file.length();
     } on FileSystemException {
@@ -178,23 +193,60 @@ class VideoStreamCache {
       count <= size - offset &&
       count <= pageSize - offset % pageSize;
 
-  Future<int> contiguousPrefix(VideoCacheKey key, int limit) async {
+  Future<int> contiguousPrefix(VideoCacheKey key, int limit) =>
+      _contiguousPrefix(key, limit, _prefixCache);
+
+  Future<int> preloadedPrefix(VideoCacheKey key, int limit) async {
+    if (_maintenance != null) return 0;
+    return await _prefixCache?._contiguousPrefix(key, limit, null) ?? 0;
+  }
+
+  Future<int> _contiguousPrefix(
+    VideoCacheKey key,
+    int limit,
+    VideoStreamCache? other,
+  ) async {
     if (_maintenance != null) return 0;
     await _ensureLoaded();
+    await other?._ensureLoaded();
     if (_maintenance != null) return 0;
     var offset = 0;
     while (offset < limit) {
-      final page = (key, offset ~/ pageSize);
-      final slice = _entries(page)[page];
-      if (slice == null || slice.offset > offset) break;
-      final end = slice.offset + slice.length;
+      final end = max(
+        _rangeEnd(key, offset),
+        other?._rangeEnd(key, offset) ?? 0,
+      );
       if (end <= offset) break;
       offset = end;
     }
     return min(offset, limit);
   }
 
-  Future<Uint8List?> read(VideoCacheKey key, int offset, int count) async {
+  int _rangeEnd(VideoCacheKey key, int offset) {
+    final page = (key, offset ~/ pageSize);
+    final slice = _entries(page)[page];
+    return slice == null || slice.offset > offset
+        ? 0
+        : slice.offset + slice.length;
+  }
+
+  Future<Uint8List?> read(
+    VideoCacheKey key,
+    int offset,
+    int count, {
+    bool Function()? promotePreload,
+  }) async {
+    final recent = await _read(key, offset, count);
+    if (recent != null || _maintenance != null) return recent;
+    final preloaded = await _prefixCache?._read(key, offset, count);
+    if (_maintenance != null) return null;
+    if (preloaded != null && promotePreload != null) {
+      await storeRange(key, offset, preloaded, active: promotePreload);
+    }
+    return preloaded;
+  }
+
+  Future<Uint8List?> _read(VideoCacheKey key, int offset, int count) async {
     if (_maintenance != null || count <= 0 || offset < 0) return null;
     await _ensureLoaded();
     final page = (key, offset ~/ pageSize);
@@ -246,6 +298,38 @@ class VideoStreamCache {
       return;
     }
     _writing = _drainWrites(write);
+  }
+
+  Future<void> storeRange(
+    VideoCacheKey key,
+    int offset,
+    Uint8List data, {
+    required bool Function() active,
+  }) async {
+    // Give streamed pages a turn on disk instead of dropping intermediate
+    // pages when the decoder reads from TDLib faster than the cache writes.
+    while (_writing != null && active() && _maintenance == null) {
+      await _writing;
+    }
+    if (active()) store(key, offset, data);
+  }
+
+  Future<bool> storePreloaded(
+    VideoCacheKey key,
+    int offset,
+    Uint8List data, {
+    required bool Function() active,
+  }) async {
+    final prefix = _prefixCache;
+    if (prefix == null || _maintenance != null) return false;
+    await prefix.storeRange(
+      key,
+      offset,
+      data,
+      active: () => active() && _maintenance == null,
+    );
+    await prefix._writing;
+    return prefix._rangeEnd(key, offset) >= offset + data.length;
   }
 
   Future<void> _drainWrites(_CacheWrite first) async {
@@ -356,6 +440,7 @@ class VideoStreamCache {
   }
 
   Future<void> _finish({required bool delete}) async {
+    await _prefixCache?._maintain(delete: delete);
     await _loading;
     await _writing;
     final writer = _writer;
