@@ -124,6 +124,16 @@ void main() {
         .1,
       );
       await tester.tap(find.byKey(const ValueKey('open-current-track')));
+      await tester.pump();
+      final previewWave = find.descendant(
+        of: find.byKey(const ValueKey('player-dock-preview')),
+        matching: find.byType(WaveSeekBar),
+      );
+      final frozenPreview = tester.widget<WaveSeekBar>(previewWave);
+      audio.position = const Duration(seconds: 11);
+      audio.notifyListeners();
+      await tester.pump();
+      expect(tester.widget<WaveSeekBar>(previewWave), same(frozenPreview));
       await settleTransition();
       final artwork = find.byKey(const ValueKey('now-playing-artwork'));
       final backdrop = find.byKey(const ValueKey('now-playing-backdrop'));
