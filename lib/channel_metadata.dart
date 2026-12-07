@@ -10,7 +10,7 @@ import 'storage.dart';
 
 import 'package:crypto/crypto.dart';
 
-part 'tmdb_movies.dart';
+part 'tmdb_catalogue.dart';
 
 typedef MetadataFetch = Future<Object?> Function(
   Uri uri,
@@ -19,9 +19,6 @@ typedef MetadataFetch = Future<Object?> Function(
 
 enum MetadataKind { any, anime, tvAndFilm, movie }
 
-const _cinemetaHost = 'v3-cinemeta.strem.io';
-const _cinemetaProvider = 'Cinemeta';
-const _cinemetaFormats = {'series': 'TV series', 'movie': 'Film'};
 final _imdbTitleIdPattern = RegExp(r'^tt\d{7,12}$');
 
 String? _imdbTitleId(String input) {
@@ -66,7 +63,9 @@ class ChannelTitle {
   final String? cover, banner, status, studio, nativeTitle, url, format;
   final int? year, episodes, minutes;
   final double? rating;
-  String get key => '$provider:$id';
+  String get key => provider == _tmdbProvider && format == _TmdbMedia.tv.format
+      ? '$provider:tv:$id'
+      : '$provider:$id';
   Map<String, Object?> toJson() => {
     'id': id,
     'provider': provider,
@@ -195,11 +194,15 @@ class ChannelTitleMatcher {
       _score(cleanChannelTitle(channel), item);
 
   static double _score(String query, ChannelTitle item) {
+    if (item.provider == _tmdbProvider && item.format == _TmdbMedia.tv.format) {
+      query = _tvTitleQuery(query);
+    }
     if (query.isEmpty) return 0;
     var best = 0.0;
     for (final alias in [item.title, ...item.aliases]) {
       final name = cleanChannelTitle(alias);
       if (name.isEmpty) continue;
+      if (name == query) return 1;
       final qNumbers = RegExp(r'\b\d+\b')
           .allMatches(query)
           .map((m) => m[0]!)
@@ -406,7 +409,7 @@ class ChannelMetadataRepository {
         if (_closed) throw StateError('Metadata closed');
         final token = needsToken ? _tmdbToken : null;
         if (needsToken && token == null) {
-          throw const HttpException('TMDB needs an API Read Access Token.');
+          throw const TmdbTokenRequired();
         }
         _lastRequest[host] = _now();
         final request = await _client.openUrl(
@@ -441,6 +444,10 @@ class ChannelMetadataRepository {
         }
         if (response.statusCode != 200) {
           await response.drain<void>();
+          if (needsToken &&
+              (response.statusCode == 401 || response.statusCode == 403)) {
+            throw const TmdbTokenRejected();
+          }
           throw HttpException('Catalogue unavailable (${response.statusCode})');
         }
         final bytes = BytesBuilder(copy: false);
@@ -463,26 +470,91 @@ class ChannelMetadataRepository {
   String _searchQuery(String query, MetadataKind kind) =>
       (kind == MetadataKind.anime
           ? null
-          : _tmdbMovieQuery(query) ?? _imdbTitleId(query)) ??
+          : _tmdbQuery(query) ?? _imdbTitleId(query)) ??
       cleanChannelTitle(query);
 
-  String _searchFileKey(String query, MetadataKind kind, bool useTmdb) {
+  String _searchFileKey(
+    String query,
+    MetadataKind kind, {
+    bool legacy = false,
+  }) {
     final catalogue = kind == MetadataKind.anime
         ? 'anime'
-        : '${kind.name}-${useTmdb ? 'tmdb' : 'cinemeta'}';
+        : '${kind.name}-tmdb${legacy ? '' : '-media'}';
     return 'search-${_hash('$catalogue:$query')}';
   }
 
-  List<ChannelTitle> _searchRows(Map<String, dynamic> value) =>
-      (value['rows'] as List)
-          .map((row) => ChannelTitle.fromJson(row as Map<String, dynamic>))
-          .toList();
+  List<ChannelTitle> _searchRows(
+    Map<String, dynamic>? value, {
+    required bool allowAnime,
+    required bool allowTmdb,
+    required MetadataKind kind,
+  }) {
+    try {
+      return [
+        for (final row in (value?['rows'] as List?) ?? const [])
+          if (ChannelTitle.fromJson(row as Map<String, dynamic>)
+              case final title
+              when (allowAnime && title.provider == 'AniList') ||
+                  (allowTmdb &&
+                      title.provider == _tmdbProvider &&
+                      (kind != MetadataKind.movie ||
+                          title.format == _TmdbMedia.movie.format)))
+            title,
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
 
-  // A confident saved match keeps its artwork accessible after the search TTL.
+  // Keep previously downloaded catalogue artwork accessible when a title
+  // cannot be matched by a current provider.
   Future<List<ChannelTitle>> catalogueSearch(
     String query, {
     required MetadataKind kind,
-  }) => _searchTitles(query, kind, preferSaved: true);
+  }) async {
+    try {
+      final rows = await _searchTitles(query, kind, preferSaved: true);
+      if (ChannelTitleMatcher.confident(query, rows) != null) return rows;
+      final saved = await _archivedCatalogueMatch(query, kind);
+      return saved == null ? rows : [saved];
+    } catch (_) {
+      final saved = await _archivedCatalogueMatch(query, kind);
+      if (saved != null) return [saved];
+      rethrow;
+    }
+  }
+
+  Future<ChannelTitle?> _archivedCatalogueMatch(
+    String query,
+    MetadataKind kind,
+  ) async {
+    if (kind == MetadataKind.anime) return null;
+    final term = _searchQuery(query, kind);
+    // Read snapshots created before TMDB supplied both movies and series.
+    for (final key in [
+      _searchFileKey(term, kind, legacy: true),
+      'search-${_hash('${kind.name}-cinemeta:$term')}',
+    ]) {
+      try {
+        final cached = await _read(key);
+        final rows = (cached?['rows'] as List?)
+            ?.whereType<Map<String, dynamic>>();
+        if (rows == null) continue;
+        final titles = rows
+            .where((row) => row['provider'] == 'Cinemeta')
+            .map(ChannelTitle.fromJson);
+        final match = ChannelTitleMatcher.confident(
+          query,
+          ChannelTitleMatcher.ranked(query, titles),
+        );
+        if (match != null) return match;
+      } catch (_) {
+        // A corrupt snapshot should not prevent matching current titles.
+      }
+    }
+    return null;
+  }
 
   Future<List<ChannelTitle>> search(
     String query, {
@@ -510,93 +582,94 @@ class ChannelMetadataRepository {
     MetadataKind kind,
     bool preferSaved,
   ) async {
-    final useTmdb = kind != MetadataKind.anime && tmdbConfigured;
+    final exact =
+        query.startsWith('tmdb:') || _imdbTitleIdPattern.hasMatch(query);
+    final allowAnime =
+        kind == MetadataKind.anime || (kind == MetadataKind.any && !exact);
+    final allowTmdb = kind != MetadataKind.anime;
     final revision = _tmdbRevision;
-    final key = _searchFileKey(query, kind, useTmdb);
-    final cached = await _read(key);
+    final key = _searchFileKey(query, kind);
+    final cached =
+        await _read(key) ??
+        (allowTmdb
+            ? await _read(_searchFileKey(query, kind, legacy: true))
+            : null);
+    final saved = _searchRows(
+      cached,
+      allowAnime: allowAnime,
+      allowTmdb: allowTmdb,
+      kind: kind,
+    );
     final stamp = DateTime.tryParse(cached?['at'] as String? ?? '');
-    final fallback = cached?['tmdbFailed'] == true;
-    if (cached != null &&
+    final ttl = saved.isEmpty
+        ? const Duration(hours: 6)
+        : const Duration(days: 7);
+    final complete =
+        cached?['complete'] == true ||
+        (cached?['complete'] == null &&
+            (kind == MetadataKind.anime ||
+                (kind == MetadataKind.movie && cached?['tmdbFailed'] != true)));
+    if (complete &&
         stamp != null &&
-        !(fallback && _tmdbCredentialsChanged?.isBefore(stamp) == false)) {
-      try {
-        final rows = _searchRows(cached);
-        final ttl = fallback
-            ? const Duration(minutes: 15)
-            : rows.isEmpty
-            ? const Duration(hours: 6)
-            : const Duration(days: 7);
-        if (_now().difference(stamp) < ttl ||
+        (saved.isNotEmpty ||
+            _tmdbCredentialsChanged?.isBefore(stamp) != false) &&
+        (_now().difference(stamp) < ttl ||
             (preferSaved &&
-                !fallback &&
-                ChannelTitleMatcher.confident(query, rows) != null)) {
-          return rows;
-        }
-      } catch (_) {
-        // Ignore invalid caches.
-      }
+                ChannelTitleMatcher.confident(query, saved) != null))) {
+      return saved;
     }
+
     final items = <ChannelTitle>[];
-    var successes = 0;
-    var tmdbFailed = false;
-    List<ChannelTitle>? confidentRanking;
-    final explicitTmdb = query.startsWith('tmdb:');
-    final imdb = _imdbTitleIdPattern.hasMatch(query);
-    final movieLookup = _tmdbMovies;
-    for (final (lookup, preferred) in [
-      if (kind == MetadataKind.anime ||
-          (kind == MetadataKind.any && !imdb && !explicitTmdb))
-        (_anime, true),
-      if (useTmdb) (movieLookup, kind != MetadataKind.tvAndFilm),
-      if (kind != MetadataKind.anime && !explicitTmdb)
-        (
-          (String term) => _cinemeta(
-            term,
-            movieOnly: kind == MetadataKind.movie,
-            seriesOnly:
-                kind == MetadataKind.tvAndFilm &&
-                items.any((title) => title.provider == _tmdbProvider),
-          ),
-          false,
-        ),
-    ]) {
+    Object? failure;
+    var searched = false;
+    var tmdbComplete = false;
+    if (allowAnime) {
       try {
-        items.addAll(await lookup(query));
-        successes++;
-      } catch (_) {
-        /* Try the next catalogue. */
-        if (lookup == movieLookup) tmdbFailed = true;
-      }
-      if (preferred && items.isNotEmpty) {
-        final ranked = ChannelTitleMatcher.ranked(query, items);
-        if (kind == MetadataKind.movie ||
-            imdb ||
-            explicitTmdb ||
-            ChannelTitleMatcher.confident(query, ranked) != null) {
-          confidentRanking = ranked;
-          break;
-        }
+        items.addAll(await _anime(query));
+        searched = true;
+      } catch (error) {
+        failure = error;
       }
     }
-    if (successes == 0) {
-      if (cached != null) {
-        try {
-          return _searchRows(cached);
-        } catch (_) {}
+    final animeMatch =
+        kind == MetadataKind.any &&
+        ChannelTitleMatcher.confident(
+              query,
+              ChannelTitleMatcher.ranked(query, items),
+            ) !=
+            null;
+    if (allowTmdb && !animeMatch && tmdbConfigured) {
+      try {
+        final result = await _tmdbSearch(query, kind);
+        items.addAll(result.rows);
+        tmdbComplete = result.complete;
+        searched = true;
+      } catch (error) {
+        failure = error;
       }
-      throw const HttpException(
-        'Metadata services are unavailable. Try again later.',
-      );
     }
-    final ranked = confidentRanking ?? ChannelTitleMatcher.ranked(query, items);
-    if (!useTmdb || revision == _tmdbRevision) {
+
+    final fullySearched = kind == MetadataKind.anime
+        ? searched
+        : animeMatch || tmdbComplete;
+    final ranked = ChannelTitleMatcher.ranked(
+      query,
+      fullySearched ? items : [...saved, ...items],
+    );
+    if (fullySearched && revision == _tmdbRevision) {
       await _write(key, {
         'at': _now().toIso8601String(),
         'rows': [for (final row in ranked) row.toJson()],
-        if (tmdbFailed) 'tmdbFailed': true,
+        'complete': true,
       });
     }
-    return ranked;
+    if (ranked.isNotEmpty) return ranked;
+    if (failure is TmdbTokenRejected) throw failure;
+    if (searched) return ranked;
+    if (allowTmdb && !allowAnime && !tmdbConfigured) {
+      throw const TmdbTokenRequired();
+    }
+    throw failure ?? const HttpException('Metadata services are unavailable.');
   }
 
   Future<MetadataMatch> identify(int channelId, String name) =>
@@ -628,7 +701,9 @@ class ChannelMetadataRepository {
     final same = cached?['name'] == name;
     if (same &&
         (previous?.provider == 'AniList' ||
-            cached?['catalogue'] == _cinemetaProvider) &&
+            (cached?['catalogue'] == _tmdbProvider &&
+                (previous != null ||
+                    cached?['tmdbConfigured'] == tmdbConfigured))) &&
         at != null &&
         _now().difference(at) <
             (previous == null
@@ -638,17 +713,21 @@ class ChannelMetadataRepository {
     }
     try {
       final candidates = await search(name);
-      final exactId = _imdbTitleId(name) ?? _tmdbMovieQuery(name);
+      final exactId = _imdbTitleId(name) ?? _tmdbQuery(name);
       var title = exactId != null && candidates.length == 1
           ? candidates.single
           : ChannelTitleMatcher.confident(name, candidates);
       if (title != null) title = await _enrich(title);
       if ((_revisions[id] ?? 0) != revision) return await identifySaved(id);
+      if (title == null && same && previous != null) {
+        return MetadataMatch(selected: previous, candidates: candidates);
+      }
       await _write('channel-$id', {
         'name': name,
         'at': _now().toIso8601String(),
         'manual': false,
-        'catalogue': _cinemetaProvider,
+        'catalogue': _tmdbProvider,
+        'tmdbConfigured': tmdbConfigured,
         'selected': title?.toJson(),
       });
       return MetadataMatch(selected: title, candidates: candidates);
@@ -832,109 +911,8 @@ class ChannelMetadataRepository {
     }
   }
 
-  Future<List<ChannelTitle>> _cinemeta(
-    String query, {
-    bool movieOnly = false,
-    bool seriesOnly = false,
-  }) async {
-    final id = _imdbTitleId(query);
-    final results = <ChannelTitle>[];
-    var receivedCatalogue = false;
-    for (final type in _cinemetaFormats.keys) {
-      if ((movieOnly && type != 'movie') || (seriesOnly && type != 'series')) {
-        continue;
-      }
-      // A series catalogue lists shows rather than individual seasons.
-      final term = type == 'series'
-          ? query.replaceAll(RegExp(r'\s*\bseason \d+\b'), '').trim()
-          : query;
-      if (term.isEmpty) continue;
-      try {
-        final response = await _request(
-          Uri.https(_cinemetaHost, '/catalog/$type/top/search=$term.json'),
-        );
-        if (response is! Map<String, dynamic> || response['metas'] is! List) {
-          throw const FormatException('Invalid Cinemeta catalogue');
-        }
-        receivedCatalogue = true;
-        for (final row
-            in (response['metas'] as List).whereType<Map<String, dynamic>>()) {
-          final title = _cinemetaTitle(row, type);
-          if (title == null) continue;
-          if (id == title.id) return [title];
-          if (id == null) results.add(title);
-        }
-      } catch (_) {
-        // A failed catalogue should not hide the other category.
-      }
-    }
-    if (!receivedCatalogue) {
-      throw const HttpException('Cinemeta is unavailable.');
-    }
-    return results;
-  }
-
-  ChannelTitle? _cinemetaTitle(
-    Map<String, dynamic> row,
-    String type, {
-    ChannelTitle? preview,
-  }) {
-    final id = row['imdb_id'] ?? row['id'];
-    final name = row['name'];
-    if (id is! String ||
-        !_imdbTitleIdPattern.hasMatch(id) ||
-        (preview != null && id != preview.id) ||
-        row['type'] != type ||
-        name is! String ||
-        name.trim().isEmpty) {
-      return null;
-    }
-    final episodes = <(int, int)>{};
-    if (row['videos'] case final List videos when type == 'series') {
-      for (final video in videos.whereType<Map<String, dynamic>>()) {
-        final season = video['season'], episode = video['episode'];
-        if (season is int && season > 0 && episode is int && episode > 0) {
-          episodes.add((season, episode));
-        }
-      }
-    }
-    final year = RegExp(
-      r'\b\d{4}\b',
-    ).firstMatch('${row['releaseInfo'] ?? row['year'] ?? row['released']}')?[0];
-    final minutes = RegExp(
-      r'^\s*(\d+)\s*(?:min)?\s*$',
-      caseSensitive: false,
-    ).firstMatch('${row['runtime']}')?[1];
-    final rating = double.tryParse('${row['imdbRating']}');
-    final description = row['description'];
-    final genres = _strings(row['genres'] ?? row['genre']);
-    String? field(String key) => switch (row[key]) {
-      final String value when value.isNotEmpty => value,
-      _ => null,
-    };
-    return ChannelTitle(
-      id: id,
-      provider: _cinemetaProvider,
-      title: name.trim(),
-      description: description is String
-          ? metadataPlainText(description)
-          : preview?.description ?? '',
-      cover: field('poster') ?? preview?.cover,
-      banner: field('background') ?? preview?.banner,
-      genres: genres.isNotEmpty ? genres : preview?.genres ?? const [],
-      year: int.tryParse(year ?? '') ?? preview?.year,
-      status: field('status'),
-      rating: rating != null && rating > 0 && rating <= 10 ? rating : null,
-      episodes: episodes.isEmpty ? null : episodes.length,
-      minutes: int.tryParse(minutes ?? ''),
-      format: _cinemetaFormats[type],
-      url: 'https://www.imdb.com/title/$id/',
-    );
-  }
-
   Future<ChannelTitle> _enrich(ChannelTitle title) async {
-    final isTmdb = title.provider == _tmdbProvider;
-    if (!isTmdb && title.provider != _cinemetaProvider) return title;
+    if (title.provider != _tmdbProvider) return title;
     final key = 'details-${_hash(title.key)}';
     final cached = await _read(key);
     ChannelTitle? saved;
@@ -948,22 +926,11 @@ class ChannelMetadataRepository {
         }
       } catch (_) {}
     }
-    final type = title.format == _cinemetaFormats['series']
-        ? 'series'
-        : 'movie';
+    final media = title.format == _TmdbMedia.tv.format
+        ? _TmdbMedia.tv
+        : _TmdbMedia.movie;
     try {
-      final details = isTmdb
-          ? await _tmdbMovieDetails(title)
-          : switch (await _request(
-              Uri.https(_cinemetaHost, '/meta/$type/${title.id}.json'),
-            )) {
-              {'meta': final Map<String, dynamic> row} => _cinemetaTitle(
-                row,
-                type,
-                preview: title,
-              ),
-              _ => null,
-            };
+      final details = await _tmdbDetails(media, title.id, preview: title);
       if (details != null) {
         await _write(key, {
           'at': _now().toIso8601String(),
