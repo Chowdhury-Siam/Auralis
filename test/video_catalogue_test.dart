@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/library_content.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/sync/merge_projection.dart';
 import 'package:auralis/sync/merge_replica.dart';
 import 'package:auralis/video_catalogue.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
@@ -22,6 +25,61 @@ Track _track(int id, String filename, {String? caption, int minutes = 0}) =>
     );
 
 void main() {
+  test('isolates list numbering from names, grouping and catalogue search', () {
+    final first = _track(1, '01. The Expanse S01E01.mkv');
+    final second = _track(2, '02 The Expanse S01E02.mkv');
+    final edits = VideoCatalogueEdits(
+      PortableContent(MemorySettings()),
+      _channel,
+    );
+    final index = VideoCatalogueIndex(edits)
+      ..add(first)
+      ..add(second);
+    final group = index.groups.single;
+    expect(group.name, 'The Expanse');
+    expect(group.entries.map((entry) => entry.episode), [1, 2]);
+    expect(group.entries.first.displayTitle, 'The Expanse S01E01');
+    expect(first.originalFilename, '01. The Expanse S01E01.mkv');
+    final captioned = catalogueVideo(
+      _track(3, 'VID_20260101.mkv', caption: 'Series: 01. Tokyo Ghoul'),
+    );
+    expect(captioned.name, 'Tokyo Ghoul');
+    expect(
+      ChannelTitleMatcher.confident('02. Tokyo Ghoul', const [
+        ChannelTitle(id: '1', title: 'Tokyo Ghoul', provider: 'AniList'),
+      ])?.title,
+      'Tokyo Ghoul',
+    );
+  });
+
+  test('saved collection edits and old assignment targets survive removing list numbers', () {
+    final first = _track(1, '01. The Expanse S01E01.mkv');
+    final second = _track(2, '02. The Expanse S01E02.mkv');
+    final extra = _track(3, 'VID_20260101.mkv');
+    final oldFirst = 'auto-${sha256.convert(utf8.encode('01 the expanse'))}';
+    final oldSecond = 'auto-${sha256.convert(utf8.encode('02 the expanse'))}';
+    final edits =
+        VideoCatalogueEdits(PortableContent(MemorySettings()), _channel)
+          ..assign(extra.id, oldFirst)
+          ..rename(oldSecond, '02. Extras')
+          ..setTitle(
+            oldSecond,
+            const ChannelTitle(id: '1', title: 'Bonus film', provider: 'TMDB'),
+          );
+    final index = VideoCatalogueIndex(edits)
+      ..add(extra)
+      ..add(first)
+      ..add(second);
+    expect(index.groupId(extra.id), index.groupId(first.id));
+    expect(index.groupId(first.id), isNot(oldFirst));
+    expect(index.groupId(second.id), oldSecond);
+    expect(index.group(oldSecond)?.name, 'Extras');
+    expect(index.group(oldSecond)?.pinned?.id, '1');
+    edits.merge(oldSecond, oldFirst);
+    expect(index.refreshEdits(), isTrue);
+    expect(index.groups.single.entries, hasLength(3));
+  });
+
   test('a named cut with a release year joins its original film', () {
     final original = catalogueVideo(_track(20, 'Blade Runner (1982).mkv'));
     final cut = catalogueVideo(
