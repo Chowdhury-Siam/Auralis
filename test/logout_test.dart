@@ -276,7 +276,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Privacy & security'));
+      await tester.tap(find.text('Accounts & sync'));
       await tester.pumpAndSettle();
       td.onRequest = (r) async {
         if (r['@type'] == 'logOut') throw TdException(429, 'simulated retry');
@@ -298,7 +298,7 @@ void main() {
       td.onRequest = null;
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Privacy & security'));
+      await tester.tap(find.text('Accounts & sync'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sign out of Telegram'));
       await tester.pumpAndSettle();
