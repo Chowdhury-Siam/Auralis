@@ -24,7 +24,7 @@ class AndroidAudioHandler extends BaseAudioHandler {
   }) {
     player.addListener(_syncPlayback);
     player.viewChanges.addListener(_sync);
-    artworkChanges?.addListener(_sync);
+    artworkChanges?.addListener(_syncArtwork);
     rooms?.addListener(_roomChanged);
     _sync();
   }
@@ -66,7 +66,7 @@ class AndroidAudioHandler extends BaseAudioHandler {
   int _artworkGeneration = 0;
 
   void _syncArtwork() {
-    if (artworkDirectory == null) return;
+    if (_closed || _showingRoom || artworkDirectory == null) return;
     final track = player.current;
     Future<Uint8List?>? cover;
     try {
@@ -109,9 +109,11 @@ class AndroidAudioHandler extends BaseAudioHandler {
         await directory.create(recursive: true);
         if (!active()) return;
         // A content-derived path refreshes Android's image cache on upgrades.
-        final file = File(
-          p.join(directory.path, '${sha256.convert(bytes)}.art'),
-        );
+        final digest = bytes.length >= 128 * 1024
+            ? await compute(_artworkDigest, bytes)
+            : _artworkDigest(bytes);
+        if (!active()) return;
+        final file = File(p.join(directory.path, '$digest.art'));
         if (!await file.exists()) {
           final pending = File('${file.path}.$generation.tmp');
           try {
@@ -428,7 +430,7 @@ class AndroidAudioHandler extends BaseAudioHandler {
     ++_artworkGeneration;
     player.removeListener(_syncPlayback);
     player.viewChanges.removeListener(_sync);
-    artworkChanges?.removeListener(_sync);
+    artworkChanges?.removeListener(_syncArtwork);
     rooms?.removeListener(_roomChanged);
     _roomBackend?.removeListener(_syncPlayback);
     for (final subscription in _subscriptions) {
@@ -439,3 +441,5 @@ class AndroidAudioHandler extends BaseAudioHandler {
     );
   }
 }
+
+String _artworkDigest(Uint8List bytes) => sha256.convert(bytes).toString();
