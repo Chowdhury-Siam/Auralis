@@ -11,10 +11,13 @@ import '../video_playback_data.dart';
 import 'merge_replica.dart';
 import 'sync_coverage.dart';
 
+typedef _FieldPath = (String, String, String?, String?);
+
 class MergeProjection {
   MergeProjection(this.settings) : coverage = SyncCoverage(settings);
   final AppSettings settings;
   final SyncCoverage coverage;
+  Map<_FieldPath, MergeField> _previousFields = {};
 
   static final _defaults = AppSettings(File(''));
   static final _preferences = {
@@ -83,16 +86,32 @@ class MergeProjection {
 
   Map<String, MergeField> read(MergeReplica replica, Json raw) {
     final result = <String, MergeField>{};
+    final fields = <_FieldPath, MergeField>{};
     void put(List<String> path, Object? value) {
-      final record = MergeField(path, value);
-      try {
-        validate(record, false);
-      } on FormatException {
-        return;
+      final key = (
+        path[0],
+        path[1],
+        path.length > 2 ? path[2] : null,
+        path.length > 3 ? path[3] : null,
+      );
+      final previous = _previousFields[key];
+      final MergeField field;
+      if (previous != null && _sameJson(previous.value, value)) {
+        field = previous;
+      } else {
+        final record = MergeField(path, value);
+        try {
+          validate(record, false);
+        } on FormatException {
+          return;
+        }
+        // Keep queued records independent of mutable settings.
+        field = value is List || value is Map
+            ? MergeField(path, _copy(value))
+            : record;
       }
-      // App models expose mutable collections. Own the queued values before a
-      // later playback tick or edit can change a sent operation.
-      result[record.id] = MergeField(path, _copy(value));
+      fields[key] = field;
+      result[field.id] = field;
     }
 
     final video = settings.videoPlayback.toJson();
@@ -164,7 +183,36 @@ class MergeProjection {
         put(['portable', kind, entry.key], entry.value);
       }
     }
+    _previousFields = fields;
     return result;
+  }
+
+  // Match the JSON fingerprint, including map order and integer/decimal types.
+  static bool _sameJson(Object? before, Object? after) {
+    if (identical(before, after)) return true;
+    if (before is double && after is double && before == 0 && after == 0) {
+      return before.isNegative == after.isNegative;
+    }
+    if (before is Map && after is Map) {
+      if (before.length != after.length) return false;
+      final right = after.entries.iterator;
+      for (final entry in before.entries) {
+        right.moveNext();
+        if (entry.key != right.current.key ||
+            !_sameJson(entry.value, right.current.value)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (before is List && after is List) {
+      if (before.length != after.length) return false;
+      for (var index = 0; index < before.length; index++) {
+        if (!_sameJson(before[index], after[index])) return false;
+      }
+      return true;
+    }
+    return before.runtimeType == after.runtimeType && before == after;
   }
 
   void capture(MergeReplica replica, Json raw, {bool initial = false}) {
