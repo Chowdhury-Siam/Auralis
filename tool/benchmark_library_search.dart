@@ -17,7 +17,8 @@ int compareSongs(Song a, Song b) {
   return order == 0 ? a.id.compareTo(b.id) : order;
 }
 
-void main() {
+void main(List<String> arguments) {
+  final cacheOnly = arguments.contains('--cache-only');
   final random = Random(37);
   final songs = [
     for (var i = 0; i < 10000; i++)
@@ -50,11 +51,17 @@ void main() {
 
   var checksum = 0;
   void benchmark(String scenario, List<String> input, int iterations) {
-    final runs = [<double>[], <double>[]];
-    final candidates = [baseline, current];
+    final candidates = [
+      if (!cacheOnly) ('reference', baseline),
+      ('cache', current),
+    ];
+    final runs = [for (final _ in candidates) <double>[]];
+    final order = [
+      for (var index = 0; index < candidates.length; index++) index,
+    ];
     for (var trial = 0; trial < 9; trial++) {
-      for (final index in trial.isEven ? [0, 1] : [1, 0]) {
-        final select = candidates[index];
+      for (final index in trial.isEven ? order : order.reversed) {
+        final select = candidates[index].$2;
         final timer = Stopwatch()..start();
         for (var i = 0; i < iterations; i++) {
           final result = select(input[i % input.length]);
@@ -66,7 +73,7 @@ void main() {
     for (final (index, times) in runs.indexed) {
       times.sort();
       stdout.writeln(
-        '$scenario ${index == 0 ? 'baseline' : 'current'}: '
+        '$scenario ${candidates[index].$1}: '
         'median ${times[4].toStringAsFixed(2)} µs/query, '
         'slowest trial mean ${times.last.toStringAsFixed(2)} µs/query',
       );
@@ -75,5 +82,13 @@ void main() {
 
   benchmark('Warm list, unchanged filter', [''], 200);
   benchmark('Warm list, changing filter', queries, 200);
+  benchmark('Progressive typing', [
+    'artist 1',
+    'artist 12',
+    'artist 127',
+    'artist 2',
+    'artist 24',
+    'artist 249',
+  ], 700);
   stdout.writeln('checksum=$checksum');
 }
