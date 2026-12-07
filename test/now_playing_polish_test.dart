@@ -198,8 +198,6 @@ void main() {
       await tester.tap(find.byTooltip('Settings').first);
       await tester.pumpAndSettle();
       expect(find.byType(PreferenceChoice<LyricsSource?>), findsNothing);
-      await tester.tap(find.text('Lyrics management'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Lyrics & translation'));
       await tester.pumpAndSettle();
       final first = tester.widget<PreferenceChoice<LyricsSource?>>(
@@ -894,7 +892,7 @@ void main() {
     await tester.pump();
     final background = find.byKey(const ValueKey('player-origin-page'));
     expect(
-      find.descendant(of: background, matching: find.text('Data & sync')),
+      find.descendant(of: background, matching: find.text('Storage & backup')),
       findsOneWidget,
     );
     await tester.pumpAndSettle();
@@ -1073,7 +1071,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('settings keep app features without the retired motion toggle', (
+  testWidgets('settings retain activity and expose an accessible motion preference', (
     tester,
   ) async {
     await mount(tester, reduced: true, openPlayer: false);
@@ -1081,9 +1079,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Reduce motion'), findsNothing);
     expect(find.text('Use instant page transitions'), findsNothing);
-    expect(find.text('Data & sync'), findsOneWidget);
-    expect(find.text('Lyrics management'), findsOneWidget);
-    await tester.tap(find.text('Data & sync'));
+    expect(find.text('Storage & backup'), findsOneWidget);
+    expect(find.text('Lyrics & translation'), findsOneWidget);
+    await tester.ensureVisible(find.text('Appearance & startup'));
+    await tester.tap(find.text('Appearance & startup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reduce animations'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back to Settings'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Storage & backup'));
+    await tester.tap(find.text('Storage & backup'));
     await tester.pumpAndSettle();
     expect(find.text('Listening stats'), findsOneWidget);
     expect(find.text('Backup & Restore'), findsOneWidget);
