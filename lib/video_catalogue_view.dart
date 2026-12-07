@@ -16,7 +16,7 @@ enum _CatalogueSort {
   final String label;
 }
 
-enum _CollectionAction { metadata, rename, merge, split, resetMetadata }
+enum _CollectionAction { metadata, rename, merge, split, resetMetadata, video }
 
 extension _MixedVideoLibrary on _TelegramVideoViewState {
   VideoChannelMode _catalogueModeFor(String channel) {
@@ -150,72 +150,91 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       return Future.value(null);
     }
     return results.cataloguePreviews.putIfAbsent(group.id, () async {
-      try {
-        final kind = switch (group.type) {
-          CatalogueType.anime => MetadataKind.anime,
-          CatalogueType.film => MetadataKind.movie,
-          CatalogueType.documentary => MetadataKind.tvAndFilm,
-          CatalogueType.other
-              when group.entries.length == 1 &&
-                  group.entries.first.track.duration >=
-                      const Duration(minutes: 50) =>
-            MetadataKind.movie,
-          _ => MetadataKind.any,
-        };
-        final search = kind == MetadataKind.movie ? group.query : group.name;
-        final rows = await repository.catalogueSearch(search, kind: kind);
-        final ranked = ChannelTitleMatcher.ranked(group.query, rows);
-        var title = ChannelTitleMatcher.confident(group.query, ranked);
-        if (title == null &&
-            search != group.query &&
-            group.year != null &&
-            identical(results, _library)) {
-          final dated = await repository.catalogueSearch(
+      final kind = switch (group.type) {
+        CatalogueType.anime => MetadataKind.anime,
+        CatalogueType.film => MetadataKind.movie,
+        CatalogueType.documentary => MetadataKind.tvAndFilm,
+        CatalogueType.other
+            when group.entries.length == 1 &&
+                group.entries.first.track.duration >=
+                    const Duration(minutes: 50) =>
+          MetadataKind.movie,
+        _ => MetadataKind.any,
+      };
+      bool active() =>
+          mounted &&
+          identical(results, _library) &&
+          widget.channelMetadata == repository;
+      var failed = false;
+      Future<ChannelTitle?> match(
+        String query,
+        MetadataKind source, {
+        bool moviesOnly = false,
+      }) async {
+        try {
+          final rows = await repository.catalogueSearch(query, kind: source);
+          final eligible = moviesOnly ? rows.where((row) => row.isMovie) : rows;
+          return ChannelTitleMatcher.confident(
             group.query,
-            kind: kind,
+            ChannelTitleMatcher.ranked(group.query, eligible),
           );
-          title = ChannelTitleMatcher.confident(group.query, dated);
+        } catch (_) {
+          failed = true;
+          return null;
         }
-        if (title?.provider == 'TMDB' &&
-            title!.genres.contains('Animation') &&
-            RegExp(r'[\u3040-\u30ff\u3400-\u9fff]')
-                .hasMatch(title.nativeTitle ?? '') &&
-            mounted &&
-            identical(results, _library)) {
-          try {
-            final anime = await repository.catalogueSearch(
-              group.name,
-              kind: MetadataKind.anime,
-            );
-            title =
-                ChannelTitleMatcher.confident(
-                  group.query,
-                  ChannelTitleMatcher.ranked(
-                    group.query,
-                    anime.where((entry) => entry.format == 'MOVIE'),
-                  ),
-                ) ??
-                title;
-          } catch (_) {
-            // Keep the movie match if AniList is unavailable.
-          }
-        }
-        final match = title;
-        if (match != null &&
-            mounted &&
-            identical(results, _library) &&
-            widget.channelMetadata == repository &&
-            results.catalogueTitles[group.id] == null) {
-          _updateBrowse(() => results.catalogueTitles[group.id] = match);
-          _episodeChanges.value++;
-        }
-        return title;
-      } catch (_) {
-        if (mounted && widget.channelMetadata == repository) {
-          results.cataloguePreviews.remove(group.id);
-        }
-        return null;
       }
+
+      final search = kind == MetadataKind.movie ? group.query : group.name;
+      var title = await match(search, kind);
+      if (title == null &&
+          search != group.query &&
+          group.year != null &&
+          active()) {
+        title = await match(group.query, kind);
+      }
+      final lacksCover = title?.cover?.trim().isNotEmpty != true;
+      final animeFilm =
+          title?.provider == 'TMDB' &&
+          title!.genres.contains('Animation') &&
+          RegExp(r'[\u3040-\u30ff\u3400-\u9fff]')
+              .hasMatch(title.nativeTitle ?? '');
+      if (active() &&
+          (animeFilm || (kind == MetadataKind.movie && lacksCover))) {
+        final alternative = await match(
+          group.name,
+          MetadataKind.anime,
+          moviesOnly: true,
+        );
+        if (alternative != null &&
+            (lacksCover || alternative.cover?.trim().isNotEmpty == true)) {
+          title = alternative;
+        }
+      } else if (active() &&
+          lacksCover &&
+          (kind == MetadataKind.anime || title?.provider == 'AniList')) {
+        final alternative = await match(
+          group.query,
+          title?.isMovie == true ? MetadataKind.movie : MetadataKind.tvAndFilm,
+        );
+        if (alternative != null &&
+            (title == null || alternative.cover?.trim().isNotEmpty == true)) {
+          title = alternative;
+        }
+      }
+
+      final selected = title;
+      if (active() &&
+          selected != null &&
+          results.catalogueTitles[group.id] == null) {
+        _updateBrowse(() => results.catalogueTitles[group.id] = selected);
+        _episodeChanges.value++;
+      } else if (selected == null &&
+          failed &&
+          mounted &&
+          widget.channelMetadata == repository) {
+        results.cataloguePreviews.remove(group.id);
+      }
+      return selected;
     });
   }
 
@@ -468,7 +487,6 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       });
     }
     final collection = group != null && page != uncategorizedVideos;
-    final showSearch = !collection || results.catalogueSearchOpen;
     final tracks = switch (page) {
       null => const <VideoCatalogueEntry>[],
       allCatalogueVideos => index.entries,
@@ -482,6 +500,14 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         ? _filteredCatalogue(results, query)
         : const <VideoCatalogueGroup>[];
     final metadata = group == null ? null : _catalogueTitle(results, group);
+    final singleFilm =
+        collection &&
+        group.entries.length == 1 &&
+        (metadata?.format == null
+            ? group.type == CatalogueType.film
+            : metadata!.isMovie);
+    final showSearch =
+        !collection || (!singleFilm && results.catalogueSearchOpen);
     final title = switch (page) {
       null => results.channel.title,
       allCatalogueVideos => 'All Videos',
@@ -544,22 +570,20 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
             ] else ...[
               if (collection)
                 SliverToBoxAdapter(
-                  child: _catalogueHeader(results, group, title, metadata),
+                  child: _catalogueHeader(
+                    results,
+                    group,
+                    title,
+                    metadata,
+                    featuredFilm: singleFilm,
+                  ),
                 ),
-              ..._catalogueRows(
-                results,
-                rows,
-                flat: !collection,
-                singleFilm:
-                    collection &&
-                    group.entries.length == 1 &&
-                    (metadata == null
-                            ? group.type
-                            : CatalogueType.fromTitle(metadata, group.type)) ==
-                        CatalogueType.film,
-              ),
+              if (!singleFilm)
+                ..._catalogueRows(results, rows, flat: !collection),
             ],
-            if ((catalogue ? groups.isEmpty : rows.isEmpty) && !results.loading)
+            if (!singleFilm &&
+                (catalogue ? groups.isEmpty : rows.isEmpty) &&
+                !results.loading)
               SliverToBoxAdapter(
                 child: _emptyState(
                   icon: query.isNotEmpty
@@ -727,7 +751,17 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
             key: ValueKey(group.id),
             onVisible: () => _queueCataloguePreview(results, group),
             onOpen: () => _openCataloguePage(results, group.id),
-            artwork: _episodeCover(title?.cover, decodeSize: 384),
+            artwork: _episodeCover(
+              title?.cover,
+              track: group.entries
+                  .map((entry) => entry.track)
+                  .firstWhere(
+                    (track) =>
+                        track.coverFileId != null || track.coverPreview != null,
+                    orElse: () => group.entries.first.track,
+                  ),
+              decodeSize: 384,
+            ),
             title: name,
             facts: [if (year != null) '$year', type.label].join(' · '),
             watched: progress.watched,
@@ -767,8 +801,9 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     _VideoResults results,
     VideoCatalogueGroup group,
     String name,
-    ChannelTitle? title,
-  ) {
+    ChannelTitle? title, {
+    required bool featuredFilm,
+  }) {
     final ordered = group.entries.toList()..sort(compareCatalogueEpisodes);
     final unfinished = ordered.where((entry) => !_isWatched(entry.track));
     final next =
@@ -786,6 +821,9 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       title: title,
       name: name,
       backdrop: title?.banner ?? title?.cover,
+      featuredFilm: featuredFilm,
+      posterFallback: _videoThumbnailFallback(next.track),
+      videoDetails: featuredFilm ? _singleFilmDetails(next.track) : null,
       facts: channelTitleFacts(
         title,
         fallbackYear: group.year,
@@ -811,24 +849,27 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
               onPressed: () => _openCataloguePage(results, null),
               icon: const Icon(Icons.arrow_back_rounded),
             ),
-            IconButton(
-              tooltip: results.catalogueSearchOpen
-                  ? 'Close video search'
-                  : 'Search videos',
-              onPressed: () {
-                FocusManager.instance.primaryFocus?.unfocus();
-                _updateBrowse(() {
-                  results.catalogueSearchOpen = !results.catalogueSearchOpen;
-                  if (!results.catalogueSearchOpen) results.catalogueQuery = '';
-                });
-              },
-              icon: Icon(
-                results.catalogueSearchOpen
-                    ? Icons.close_rounded
-                    : Icons.search_rounded,
+            if (!featuredFilm)
+              IconButton(
+                tooltip: results.catalogueSearchOpen
+                    ? 'Close video search'
+                    : 'Search videos',
+                onPressed: () {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  _updateBrowse(() {
+                    results.catalogueSearchOpen = !results.catalogueSearchOpen;
+                    if (!results.catalogueSearchOpen) {
+                      results.catalogueQuery = '';
+                    }
+                  });
+                },
+                icon: Icon(
+                  results.catalogueSearchOpen
+                      ? Icons.close_rounded
+                      : Icons.search_rounded,
+                ),
               ),
-            ),
-            _collectionMenu(results, group),
+            _collectionMenu(results, group, film: featuredFilm ? next : null),
           ],
         ),
       ),
@@ -839,8 +880,10 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     _VideoResults results,
     List<VideoCatalogueEntry> entries, {
     required bool flat,
-    required bool singleFilm,
   }) {
+    final canIdentify =
+        results.cataloguePage == uncategorizedVideos &&
+        widget.channelMetadata != null;
     final sections = <String, List<VideoCatalogueEntry>>{};
     if (flat) {
       entries.sort((a, b) => LibrarySort.newest.compare(a.track, b.track));
@@ -856,9 +899,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
               (edition.season == null && !edition.isMovie && !edition.isSpecial)
           ? entry.section
           : edition.label;
-      sections
-          .putIfAbsent(flat || singleFilm ? '' : section, () => [])
-          .add(entry);
+      sections.putIfAbsent(flat ? '' : section, () => []).add(entry);
     }
     return [
       for (final item in sections.entries) ...[
@@ -903,6 +944,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
                   final watched = _isWatched(video);
                   final artwork = _episodeCover(
                     cover,
+                    track: video,
                     decodeSize: videoRowDecodeSize(context),
                   );
                   return VideoLibraryRow(
@@ -938,6 +980,10 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
                       ],
                     ),
                     onTap: () => unawaited(_play(video)),
+                    onLongPress: canIdentify
+                        ? () =>
+                              unawaited(_identifyCatalogueVideo(results, entry))
+                        : null,
                   );
                 },
               ),
@@ -948,41 +994,59 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     ];
   }
 
-  Widget _collectionMenu(_VideoResults results, VideoCatalogueGroup group) =>
-      AuralisPopupMenu<_CollectionAction>(
-        tooltip: 'Collection actions',
-        itemBuilder: (_) => [
-          if (widget.channelMetadata != null)
-            const PopupMenuItem(
-              value: _CollectionAction.metadata,
-              child: AuralisMenuRow(title: 'Change metadata'),
-            ),
-          const PopupMenuItem(
-            value: _CollectionAction.rename,
-            child: AuralisMenuRow(title: 'Rename collection'),
-          ),
-          const PopupMenuItem(
-            value: _CollectionAction.merge,
-            child: AuralisMenuRow(title: 'Merge into another collection'),
-          ),
-          if (group.entries.length > 1)
-            const PopupMenuItem(
-              value: _CollectionAction.split,
-              child: AuralisMenuRow(title: 'Split collection'),
-            ),
-          if (group.pinned != null)
-            const PopupMenuItem(
-              value: _CollectionAction.resetMetadata,
-              child: AuralisMenuRow(title: 'Use automatic metadata'),
-            ),
-        ],
-        onSelected: (action) =>
-            unawaited(_editCollection(results, group, action)),
-        child: const Padding(
-          padding: EdgeInsets.all(12),
-          child: Icon(Icons.more_vert_rounded),
+  Widget _collectionMenu(
+    _VideoResults results,
+    VideoCatalogueGroup group, {
+    VideoCatalogueEntry? film,
+  }) => AuralisPopupMenu<_CollectionAction>(
+    tooltip: 'Collection actions',
+    itemBuilder: (_) => [
+      if (film != null)
+        const PopupMenuItem(
+          value: _CollectionAction.video,
+          child: AuralisMenuRow(title: 'Video actions'),
         ),
-      );
+      if (widget.channelMetadata != null)
+        const PopupMenuItem(
+          value: _CollectionAction.metadata,
+          child: AuralisMenuRow(title: 'Change metadata'),
+        ),
+      const PopupMenuItem(
+        value: _CollectionAction.rename,
+        child: AuralisMenuRow(title: 'Rename collection'),
+      ),
+      const PopupMenuItem(
+        value: _CollectionAction.merge,
+        child: AuralisMenuRow(title: 'Merge into another collection'),
+      ),
+      if (group.entries.length > 1)
+        const PopupMenuItem(
+          value: _CollectionAction.split,
+          child: AuralisMenuRow(title: 'Split collection'),
+        ),
+      if (group.pinned != null)
+        const PopupMenuItem(
+          value: _CollectionAction.resetMetadata,
+          child: AuralisMenuRow(title: 'Use automatic metadata'),
+        ),
+    ],
+    onSelected: (action) {
+      if (action == _CollectionAction.video && film != null) {
+        unawaited(
+          _showVideoActions(
+            film.track,
+            onMove: () => _moveCatalogueVideo(results, film),
+          ),
+        );
+      } else {
+        unawaited(_editCollection(results, group, action));
+      }
+    },
+    child: const Padding(
+      padding: EdgeInsets.all(12),
+      child: Icon(Icons.more_vert_rounded),
+    ),
+  );
 
   Future<void> _editCollection(
     _VideoResults results,
@@ -991,6 +1055,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   ) async {
     final edits = results.catalogue.edits;
     switch (action) {
+      case _CollectionAction.video:
+        return;
       case _CollectionAction.metadata:
         final repository = widget.channelMetadata;
         if (repository == null) return;
@@ -1051,6 +1117,43 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
           unawaited(_loadCatalogueDetails(results, updated));
         }
     }
+  }
+
+  Future<void> _identifyCatalogueVideo(
+    _VideoResults results,
+    VideoCatalogueEntry entry,
+  ) async {
+    final repository = widget.channelMetadata;
+    if (repository == null) return;
+    final choice = await showChannelTitlePicker(
+      context,
+      repository: repository,
+      query: entry.displayTitle,
+      initialKind: entry.type == CatalogueType.film
+          ? MetadataKind.movie
+          : MetadataKind.any,
+    );
+    if (choice == null || !mounted || !identical(results, _library)) return;
+    final title = await repository.titleDetails(choice);
+    if (!mounted ||
+        !identical(results, _library) ||
+        widget.channelMetadata != repository ||
+        results.catalogue.groupId(entry.track.id) != uncategorizedVideos) {
+      return;
+    }
+
+    final matches = results.catalogue.groups
+        .where((group) => _catalogueTitle(results, group)?.key == title.key)
+        .take(2)
+        .toList();
+    final existing = matches.length == 1 ? matches.single : null;
+    final id = existing?.id ?? VideoCatalogueEdits.newCollectionId();
+    await _saveCatalogue(results, () {
+      final edits = results.catalogue.edits;
+      if (existing?.pinned == null) edits.setTitle(id, title);
+      edits.assign(entry.track.id, id);
+    });
+    unawaited(repository.cacheTitleArtwork(title));
   }
 
   Future<void> _moveCatalogueVideo(
