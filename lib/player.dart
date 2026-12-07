@@ -480,6 +480,7 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     _viewChanges.dispose();
     _statsChanges.dispose();
+    _visualizerSeeking.dispose();
     super.dispose();
   }
 
@@ -558,13 +559,13 @@ class PlayerController extends ChangeNotifier {
   }
 
   int _visualizerSeek = 0;
-  bool _seekingForVisualizer = false;
-  bool get seekingForVisualizer => _seekingForVisualizer;
+  final _visualizerSeeking = ValueNotifier(false);
+  Listenable get visualizerSeekChanges => _visualizerSeeking;
+  bool get seekingForVisualizer => _visualizerSeeking.value;
 
   Future<void> seek(Duration position) async {
     final seek = ++_visualizerSeek;
-    _seekingForVisualizer = true;
-    _viewChanges.notifyListeners();
+    _visualizerSeeking.value = true;
     _recordListening();
     _samplePlaying = false;
     try {
@@ -580,8 +581,7 @@ class PlayerController extends ChangeNotifier {
           !audio.buffering &&
           audio.error == null;
       if (seek == _visualizerSeek && !_closed) {
-        _seekingForVisualizer = false;
-        _viewChanges.notifyListeners();
+        _visualizerSeeking.value = false;
       }
       if (_rememberMusicPosition()) await _persist();
     }
@@ -595,9 +595,13 @@ class PlayerController extends ChangeNotifier {
     try {
       await flushListeningStats(failOnError: true);
       await clear();
-      final previous = DataBackup.create(settings, _now());
+      final previous = DataBackup.create(
+        settings,
+        _now(),
+        sections: BackupSection.values.toSet(),
+      );
       final snapshot = checked.isPartial
-          ? {...previous.snapshot, ...checked.snapshot}
+          ? {...settings.toJson(), ...checked.snapshot}
           : checked.snapshot;
       await settings.replaceSnapshot(snapshot, utf8.encode(previous.encode()));
       _savedStatsRevision = _statsRevision;
@@ -642,11 +646,11 @@ class PlayerController extends ChangeNotifier {
         queue.isNotEmpty &&
         !_closed &&
         !restoringData) {
-      final previous =
-          (settings.portableMedia['musicSession']?['queue']
-              as Map?)?['current'];
-      final resume = queue.indexWhere((track) => track.id == previous);
-      await playAt(resume < 0 ? 0 : resume);
+      final saved = queuedResumeTrack;
+      await _playAt(
+        saved == null ? 0 : queue.indexOf(saved),
+        resume: saved != null,
+      );
       return;
     }
     if (_closed || (play && (restoringData || loading || current == null))) {
@@ -869,21 +873,30 @@ class PlayerController extends ChangeNotifier {
 
   Track? get queuedResumeTrack {
     if (current != null || queue.isEmpty) return null;
-    final id =
-        (settings.portableMedia['musicSession']?['queue'] as Map?)?['current'];
-    return queue.where((track) => track.id == id).firstOrNull ?? queue.first;
+    final saved = _savedQueueCurrent;
+    return queue.where((track) => track.id == saved).firstOrNull;
   }
+
+  Object? get _savedQueueCurrent =>
+      (settings.portableMedia['musicSession']?['queue'] as Map?)?['current'];
 
   bool _rememberMusicPosition() {
     final track = _listeningTrack;
     if (track == null || loading || restoringData) return false;
+    return _saveMusicPosition(
+      track,
+      audio.completed ? Duration.zero : audio.position,
+    );
+  }
+
+  bool _saveMusicPosition(Track track, Duration position) {
     final id = _portableTrackId(track);
     if (id == null) return false;
     final positions = settings.portableMedia.putIfAbsent(
       'musicPositions',
       () => {},
     );
-    final ms = audio.position.inMilliseconds.clamp(0, 31536000000);
+    final ms = position.inMilliseconds.clamp(0, 31536000000);
     if (positions[id] == ms || (ms == 0 && !positions.containsKey(id))) {
       return false;
     }
@@ -892,6 +905,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Duration? _musicStart(Track track) {
+    if (track.id != _savedQueueCurrent) return null;
     final id = _portableTrackId(track);
     if (id == null) return null;
     final ms = settings.portableMedia['musicPositions']?[id];
@@ -905,10 +919,10 @@ class PlayerController extends ChangeNotifier {
 
   void _saveQueue() {
     final existing = settings.portableMedia['musicSession']?['queue'] as Map?;
+    final saved = existing?['current'];
     final active = current;
     String? savedCurrent;
     if (active != null && _telegramTrack(active)) {
-      final saved = existing?['current'];
       savedCurrent = identical(active, _retainedPlayingTrack)
           ? (saved is String ? saved : null)
           : active.id;
@@ -919,17 +933,29 @@ class PlayerController extends ChangeNotifier {
               _telegramTrack(track) && !identical(track, _retainedPlayingTrack),
         )
         .take(SyncCoverage.maxQueue)
-        .map(
-          (track) => [
+        .toList();
+    if (active != null &&
+        !identical(active, _retainedPlayingTrack) &&
+        tracks.length == SyncCoverage.maxQueue &&
+        savedCurrent == active.id &&
+        tracks.every((track) => track.id != savedCurrent)) {
+      tracks[tracks.length - 1] = active;
+    }
+    if (tracks.isEmpty && existing == null) return;
+    if (active == null &&
+        saved is String &&
+        tracks.any((track) => track.id == saved)) {
+      savedCurrent = saved;
+    }
+    final value = {
+      'tracks': [
+        for (final track in tracks)
+          [
             track.id,
             String.fromCharCodes(track.title.runes.take(60)),
             String.fromCharCodes(track.source.runes.take(36)),
           ],
-        )
-        .toList();
-    if (tracks.isEmpty && existing == null) return;
-    final value = {
-      'tracks': tracks,
+      ],
       'current': savedCurrent,
       'shuffle': shuffleEnabled,
     };
@@ -1207,7 +1233,9 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> playAt(int target) async {
+  Future<void> playAt(int target) => _playAt(target);
+
+  Future<void> _playAt(int target, {bool resume = false}) async {
     if (_clearing case final pending?) await pending;
     if (_closed || restoringData) return;
     if (target < 0 || target >= queue.length || queue[target].localUri != null) return;
@@ -1215,7 +1243,7 @@ class PlayerController extends ChangeNotifier {
     _videoInterrupted = false;
     _resumeAfterInterruption = _focusInterrupted;
     index = target;
-    await _open(queue[target]);
+    await _open(queue[target], resume: resume);
   }
 
   Future<void> play(Track track, {List<Track>? from}) async {
@@ -1246,6 +1274,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> _open(
     Track track, {
     Duration? start,
+    bool resume = false,
     bool play = true,
     ({int milliseconds, bool qualified}) listening = (
       milliseconds: 0,
@@ -1292,6 +1321,7 @@ class PlayerController extends ChangeNotifier {
       final previous = _openingAudio;
       final opening = Completer<void>();
       _openingAudio = opening.future;
+      final Duration openingPosition;
       try {
         if (previous != null) await previous;
         if (generation != _generation || _closed) return;
@@ -1299,10 +1329,12 @@ class PlayerController extends ChangeNotifier {
           await suspend();
           if (generation != _generation || _closed) return;
         }
+        openingPosition =
+            start ?? (resume ? _musicStart(track) : null) ?? Duration.zero;
         await audio.open(
           uri.toString(),
           play: !_pauseAfterOpen && !_focusInterrupted && !_videoInterrupted,
-          start: start ?? _musicStart(track),
+          start: openingPosition,
         );
       } finally {
         opening.complete();
@@ -1321,6 +1353,7 @@ class PlayerController extends ChangeNotifier {
         _restoreQueue(openingFinished: true);
       }
       _saveQueue();
+      _saveMusicPosition(track, openingPosition);
       settings.recentIds = [
         track.id,
         ...settings.recentIds.where((id) => id != track.id),
