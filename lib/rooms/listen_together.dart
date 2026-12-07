@@ -26,6 +26,10 @@ class ListenTogether extends ChangeNotifier {
   }) : _newAudio = audio {
     sync.addListener(_accountChanged);
     telegram.addListener(_telegramChanged);
+    if (botSettings case final settings?) {
+      settings.addListener(_roomSettingsChanged);
+      unawaited(settings.load());
+    }
     if (telegram.ready) _telegramChanged();
     player.viewChanges.addListener(_personalPlayerChanged);
     player.beforeLocalPlayback = _beforeLocalPlayback;
@@ -115,31 +119,40 @@ class ListenTogether extends ChangeNotifier {
       'Could not reach Listen Together. Check your connection and try again.',
   };
 
-  Future<void> create(
-    String name, {
-    RoomDeliveryConsent consent = noRoomDeliveryConsent,
-  }) async {
+  String? roomSetupRequirement({required bool hosting}) {
+    final allowed = botSettings?.deliveryAllowed == true;
+    final needsBot = hosting && botSettings?.configured != true;
+    if (!allowed && needsBot) {
+      return 'Enable both music delivery permissions and add a Telegram bot to create a room.';
+    }
+    if (!allowed) {
+      return 'Enable both music delivery permissions to use rooms.';
+    }
+    if (needsBot) return 'Add a Telegram bot to create a room.';
+    return null;
+  }
+
+  void _roomSettingsChanged() {
+    if (_delivery != null && botSettings?.deliveryAllowed != true) {
+      unawaited(leave(reason: 'You turned off a room delivery permission.'));
+    }
+    _notify();
+  }
+
+  Future<void> create(String name) async {
     final backend = sync.url;
     if (backend == null) {
       throw const FormatException(
         'Sign in to your Auralis account to create a room.',
       );
     }
-    await _join(backend, null, name, consent);
+    await _join(backend, null, name);
   }
 
-  Future<void> join(
-    RoomInvite invite,
-    String name, {
-    RoomDeliveryConsent consent = noRoomDeliveryConsent,
-  }) => _join(invite.backend, invite.code, name, consent);
+  Future<void> join(RoomInvite invite, String name) =>
+      _join(invite.backend, invite.code, name);
 
-  Future<void> _join(
-    Uri backend,
-    String? code,
-    String name,
-    RoomDeliveryConsent consent,
-  ) async {
+  Future<void> _join(Uri backend, String? code, String name) async {
     if (busy || active || _disposed) return;
     if (!telegram.ready) {
       throw StateError('Connect your Telegram account to use Listen Together.');
@@ -154,7 +167,23 @@ class ListenTogether extends ChangeNotifier {
     notice = null;
     _notify();
     final generation = ++_generation;
+    final hosting = code == null;
     try {
+      final settings = botSettings;
+      await settings?.load();
+      if (roomSetupRequirement(hosting: hosting) case final requirement?) {
+        throw StateError(requirement);
+      }
+      if (hosting && settings?.verified != true) {
+        await settings?.verify();
+        if (settings?.verified != true) {
+          throw StateError(
+            settings?.status ??
+                'Verify your Telegram bot in Listen Together settings.',
+          );
+        }
+      }
+      if (!_isCurrent(generation)) return;
       final accountToken = await sync.roomAccess(backend);
       if (accountToken == null) {
         throw FormatException(
@@ -167,6 +196,9 @@ class ListenTogether extends ChangeNotifier {
           !account.currentSession ||
           sync.url != backend) {
         return;
+      }
+      if (roomSetupRequirement(hosting: hosting) case final requirement?) {
+        throw StateError(requirement);
       }
       final start = _now;
       final data = await _request(
@@ -189,6 +221,10 @@ class ListenTogether extends ChangeNotifier {
         unawaited(_releaseRemote(session));
         return;
       }
+      if (roomSetupRequirement(hosting: hosting) case final requirement?) {
+        unawaited(_releaseRemote(session));
+        throw StateError(requirement);
+      }
       if (data['deliveryProtocol'] != 2) {
         unawaited(_releaseRemote(session));
         throw const FormatException(
@@ -200,9 +236,9 @@ class ListenTogether extends ChangeNotifier {
         account: account,
         telegram: telegram,
         memberships: _memberships,
-        settings: botSettings,
+        settings: settings,
         session: session.id,
-        consent: consent,
+        consent: settings!.consent,
         onChanged: () {
           if (!_isCurrent(generation)) return;
           _applyAudio();
@@ -897,6 +933,7 @@ class ListenTogether extends ChangeNotifier {
     _disposed = true;
     sync.removeListener(_accountChanged);
     telegram.removeListener(_telegramChanged);
+    botSettings?.removeListener(_roomSettingsChanged);
     _cleanupRetry?.cancel();
     player.viewChanges.removeListener(_personalPlayerChanged);
     if (player.beforeLocalPlayback == _beforeLocalPlayback) {
