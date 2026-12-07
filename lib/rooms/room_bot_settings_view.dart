@@ -8,8 +8,8 @@ import '../telegram/telegram_service.dart';
 import 'room_bot.dart';
 import 'room_telegram.dart';
 
-class RoomBotSettingsPanel extends StatefulWidget {
-  const RoomBotSettingsPanel({
+class ListenTogetherSettingsPanel extends StatefulWidget {
+  const ListenTogetherSettingsPanel({
     super.key,
     required this.settings,
     required this.telegram,
@@ -18,16 +18,20 @@ class RoomBotSettingsPanel extends StatefulWidget {
   final TelegramService telegram;
 
   @override
-  State<RoomBotSettingsPanel> createState() => _RoomBotSettingsPanelState();
+  State<ListenTogetherSettingsPanel> createState() =>
+      _ListenTogetherSettingsPanelState();
 }
 
-class _RoomBotSettingsPanelState extends State<RoomBotSettingsPanel> {
+class _ListenTogetherSettingsPanelState
+    extends State<ListenTogetherSettingsPanel> {
   RoomBotSettings get settings => widget.settings;
 
   @override
   void initState() {
     super.initState();
-    unawaited(settings.verify());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !settings.verified) unawaited(settings.verify());
+    });
   }
 
   Future<void> _edit() async {
@@ -94,64 +98,96 @@ class _RoomBotSettingsPanelState extends State<RoomBotSettingsPanel> {
     builder: (context, _) {
       final bot = settings.identity;
       final image = settings.photo;
-      return PreferenceCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: CircleAvatar(
-                backgroundImage: image == null ? null : MemoryImage(image),
-                child: image == null
-                    ? const Icon(Icons.smart_toy_outlined)
-                    : null,
-              ),
-              title: Text(bot == null ? 'Telegram bot' : '@${bot.username}'),
-              subtitle: Text(
-                settings.verified
-                    ? 'Connected'
-                    : settings.configured
-                    ? 'Verification needed'
-                    : 'No bot configured',
-              ),
-            ),
-            const Text(
-              'Use a dedicated BotFather bot to deliver songs that Telegram allows you to forward. Listeners authorize the bot inside the room.',
-            ),
-            if (settings.busy) const LinearProgressIndicator(),
-            if (settings.status case final status?)
-              Semantics(liveRegion: true, child: Text(status)),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          PreferenceCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
               children: [
-                FilledButton.tonal(
-                  onPressed: settings.busy ? null : _edit,
-                  child: Text(
-                    settings.configured ? 'Replace token' : 'Add bot token',
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                    backgroundImage: image == null ? null : MemoryImage(image),
+                    child: image == null
+                        ? const Icon(Icons.smart_toy_outlined)
+                        : null,
+                  ),
+                  title: Text(
+                    bot == null ? 'Telegram bot' : '@${bot.username}',
+                  ),
+                  subtitle: Text(
+                    settings.verified
+                        ? 'Connected'
+                        : settings.configured
+                        ? 'Verification needed'
+                        : 'No bot configured',
                   ),
                 ),
-                if (settings.configured) ...[
-                  OutlinedButton(
-                    onPressed: settings.busy ? null : settings.verify,
-                    child: const Text('Test connection'),
-                  ),
-                  OutlinedButton(
-                    onPressed: settings.busy || !widget.telegram.ready
-                        ? null
-                        : _test,
-                    child: const Text('Test music delivery'),
-                  ),
-                  TextButton(
-                    onPressed: settings.busy ? null : _remove,
-                    child: const Text('Remove bot'),
-                  ),
-                ],
+                const Text(
+                  'Add a dedicated BotFather bot to host rooms. Auralis starts a private chat with it to deliver songs that Telegram allows you to forward.',
+                ),
+                if (settings.busy) const LinearProgressIndicator(),
+                if (settings.status case final status?)
+                  Semantics(liveRegion: true, child: Text(status)),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonal(
+                      onPressed: settings.busy ? null : _edit,
+                      child: Text(
+                        settings.configured ? 'Replace token' : 'Add bot token',
+                      ),
+                    ),
+                    if (settings.configured) ...[
+                      OutlinedButton(
+                        onPressed: settings.busy ? null : settings.verify,
+                        child: const Text('Test connection'),
+                      ),
+                      OutlinedButton(
+                        onPressed: settings.busy || !widget.telegram.ready
+                            ? null
+                            : _test,
+                        child: const Text('Test music delivery'),
+                      ),
+                      TextButton(
+                        onPressed: settings.busy ? null : _remove,
+                        child: const Text('Remove bot'),
+                      ),
+                    ],
+                  ],
+                ),
               ],
             ),
-          ],
-        ),
+          ),
+          const PreferenceSection(
+            title: 'Music delivery',
+            description: 'Both permissions are required to join or host. Turning either off leaves your current room.',
+          ),
+          PreferenceSwitch(
+            title: const Text('Join music channels temporarily'),
+            subtitle: const Text(
+              'Auralis leaves channels it joins for a room.',
+            ),
+            value: settings.consent.channels,
+            onChanged: settings.busy
+                ? null
+                : (value) => unawaited(settings.setConsent(channels: value)),
+          ),
+          PreferenceSwitch(
+            title: const Text('Allow delivery through Telegram bots'),
+            subtitle: const Text(
+              'Auralis can start a private chat with a room bot to receive songs.',
+            ),
+            value: settings.consent.bot,
+            onChanged: settings.busy
+                ? null
+                : (value) => unawaited(settings.setConsent(bot: value)),
+          ),
+        ],
       );
     },
   );
