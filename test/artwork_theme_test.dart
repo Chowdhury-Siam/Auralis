@@ -115,7 +115,7 @@ void main() {
       await tester.tap(find.byTooltip('Settings').first);
       await tester.pumpAndSettle();
       expect(
-        Theme.of(tester.element(find.text('Data & sync'))).colorScheme,
+        Theme.of(tester.element(find.text('Storage & backup'))).colorScheme,
         expected,
       );
       void expectSettingsPalette(ColorScheme colors) {
@@ -131,7 +131,10 @@ void main() {
           ),
         );
         expect(icon.color, colors.primary);
-        expect(find.byKey(const ValueKey('settings-search')), findsNothing);
+        final search = tester.widget<SearchBar>(
+          find.byKey(const ValueKey('settings-search')),
+        );
+        expect(search.backgroundColor!.resolve({}), colors.surfaceContainerHigh);
         final back = tester.widget<IconButton>(
           find
               .ancestor(
