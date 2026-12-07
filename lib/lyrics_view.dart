@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart' show Wakelock;
+import 'package:tiny_segmenter_dart/tiny_segmenter_dart.dart';
 
 import 'app_popups.dart';
 import 'discovery_widgets.dart';
@@ -24,7 +25,7 @@ import 'now_playing_effects.dart';
 import 'music_visualizer.dart';
 import 'music_visualizer_data.dart';
 
-part 'lyrics_syllable_view.dart';
+part 'lyrics_word_view.dart';
 
 class LyricsView extends StatefulWidget {
   const LyricsView({
@@ -381,10 +382,10 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
          widget.repository.addedTranslation(track, original) != null)) {
       return;
     }
-    unawaited(_findSyllableTiming(automatic: true));
+    unawaited(_findDetailedTiming(automatic: true));
   }
 
-  Future<void> _findSyllableTiming({bool automatic = false}) async {
+  Future<void> _findDetailedTiming({bool automatic = false}) async {
     final track = _track;
     if (track == null || _loading || _importing || _timingRequest != null) return;
     final generation = _generation, original = _lyrics;
@@ -403,13 +404,13 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         return;
       }
       if (result == null) {
-        if (!automatic) showAuralisNotice(context, 'Syllable timing is unavailable for this recording.');
+        if (!automatic) showAuralisNotice(context, 'Word timing is unavailable for this recording.');
         return;
       }
       if (result.hasFineTiming) _useLyrics(track, result);
     } catch (_) {
       if (mounted && generation == _generation && !automatic) {
-        showAuralisNotice(context, 'Could not look up syllable timing.');
+        showAuralisNotice(context, 'Could not look up word timing.');
       }
     } finally {
       if (mounted && identical(request, _timingRequest)) {
@@ -1172,7 +1173,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
       } else if (value == 'find-by') {
         unawaited(_searchOnline());
       } else if (value == 'find-timed') {
-        unawaited(_findSyllableTiming());
+        unawaited(_findDetailedTiming());
       } else {
         unawaited(value == 'paste' ? _paste() : _load());
       }
@@ -1209,7 +1210,7 @@ class _LyricsViewState extends State<LyricsView> with WidgetsBindingObserver {
         value: 'find-timed',
         enabled: _track != null && !_loading && _timingRequest == null,
         icon: Icons.graphic_eq_rounded,
-        title: 'Find syllable timing',
+        title: 'Find word timing',
         subtitle: _timingRequest == null
             ? 'Look up word and syllable timing for this recording.'
             : 'Checking for detailed timing…',
@@ -1883,7 +1884,7 @@ class _SyncedLyricsState extends State<_SyncedLyrics>
     if (!current || line.segments.isEmpty) {
       return Text(line.text.isEmpty ? '♪' : line.text, textAlign: TextAlign.center);
     }
-    return _SyllableLyricsText(line: line, player: widget.player);
+    return _WordLyricsText(line: line, player: widget.player);
   }
 
   @override
