@@ -1,6 +1,13 @@
 {
-  "current": "0.1.402",
+  "current": "0.1.403",
   "releases": [
+    {
+      "version": "0.1.403",
+      "changes": [
+        "Sort Mixed Media collections by either title direction, date added, release year, rating, video count, or watching progress.",
+        "Use TMDB for movie metadata with a saved API Read Access Token. Movie-only searches skip the TV catalogue."
+      ]
+    },
     {
       "version": "0.1.402",
       "changes": [
