@@ -140,11 +140,13 @@
     }
     for (let size=4;size<=1024;size*=2) {
       const half=size/2, stride=1024/size;
-      for (let start=0;start<1024;start+=size) for (let j=0;j<half;j++) {
+      for (let j=0;j<half;j++) {
         const twiddle=j*stride, c=cosine[twiddle], s=sine[twiddle];
-        const k=start+j, l=k+half;
-        const r=real[l]*c-imag[l]*s, v=real[l]*s+imag[l]*c;
-        real[l]=real[k]-r;imag[l]=imag[k]-v;real[k]+=r;imag[k]+=v;
+        for (let k=j;k<1024;k+=size) {
+          const l=k+half;
+          const r=real[l]*c-imag[l]*s, v=real[l]*s+imag[l]*c;
+          real[l]=real[k]-r;imag[l]=imag[k]-v;real[k]+=r;imag[k]+=v;
+        }
       }
     }
     if (options.mode==='spectrum') {
