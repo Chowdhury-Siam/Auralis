@@ -1,6 +1,41 @@
 {
-  "current": "0.1.393",
+  "current": "0.1.398",
   "releases": [
+    {
+      "version": "0.1.398",
+      "changes": [
+        "Organize Settings into searchable groups shared by Music and Video, with direct access to player controls, both caches, accounts, and updates.",
+        "Choose whether to preload the next video and reduce animations on this device."
+      ]
+    },
+    {
+      "version": "0.1.397",
+      "changes": [
+        "Keep recent Telegram video ranges on disk for resume after reopening Auralis.",
+        "Preload about ten seconds of the next queued Telegram video as soon as the current player is ready, and retain completed preload bytes across app restarts."
+      ]
+    },
+    {
+      "version": "0.1.396",
+      "changes": [
+        "Use indexed lookups for sync uploads to avoid scanning an account’s entire library for each batch.",
+        "Skip empty sync pulls and merge playback totals once per sync cycle."
+      ]
+    },
+    {
+      "version": "0.1.395",
+      "changes": [
+        "Highlight whole words in timed lyrics with a soft glow and lift, including lyrics that provide syllable timestamps.",
+        "Compensate for Android media volume in Spectrum and Visualizer on supported outputs, and prevent volume adjustments from triggering song-driven preset changes."
+      ]
+    },
+    {
+      "version": "0.1.394",
+      "changes": [
+        "Play Telegram songs for your Listen Together room directly from the Library.",
+        "Redesigned Listen Together with clearer playback, invitations and participant controls."
+      ]
+    },
     {
       "version": "0.1.393",
       "changes": [
