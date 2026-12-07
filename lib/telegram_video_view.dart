@@ -1027,7 +1027,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
             0,
           ),
           child: ListenableBuilder(
-            listenable: Listenable.merge([_telegram, widget.music.viewChanges]),
+            listenable: Listenable.merge([
+              _telegram.structureChanges,
+              widget.music.viewChanges,
+            ]),
             builder: (context, _) => switch (_tab) {
               0 => ListenableBuilder(
                 listenable: _telegram.browseMediaChanges,
