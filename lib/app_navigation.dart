@@ -224,9 +224,11 @@ class AppearancePreferences extends StatelessWidget {
   const AppearancePreferences({
     super.key,
     required this.settings,
+    required this.onPreview,
     required this.onChanged,
   });
   final AppSettings settings;
+  final VoidCallback onPreview;
   final VoidCallback onChanged;
   @override
   Widget build(BuildContext context) => Column(
@@ -255,8 +257,9 @@ class AppearancePreferences extends StatelessWidget {
               label: settings.navigationRadius.round().toString(),
               onChanged: (v) {
                 settings.navigationRadius = v;
-                onChanged();
+                onPreview();
               },
+              onChangeEnd: (_) => onChanged(),
             ),
           ),
         ),
