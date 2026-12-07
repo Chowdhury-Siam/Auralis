@@ -1,6 +1,19 @@
 {
-  "current": "0.1.405",
+  "current": "0.1.407",
   "releases": [
+    {
+      "version": "0.1.407",
+      "changes": [
+        "Give single-video movies larger artwork and playback details in the header, with video actions in the menu.",
+        "Try an alternate catalogue when a confident movie or anime match lacks artwork, retry temporary download failures, and cache Telegram thumbnails for use when catalogue artwork is unavailable."
+      ]
+    },
+    {
+      "version": "0.1.406",
+      "changes": [
+        "Press and hold an Uncategorized video to open Find a title and assign the chosen title to that video."
+      ]
+    },
     {
       "version": "0.1.405",
       "changes": [
