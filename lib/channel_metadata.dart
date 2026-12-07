@@ -7,6 +7,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'json_processing.dart';
 import 'storage.dart';
+import 'video_episode_title.dart' show stripVideoListNumber;
 
 import 'package:crypto/crypto.dart';
 
@@ -136,7 +137,7 @@ String metadataPlainText(String value) => value
     .trim();
 
 /// Remove release tags, retaining title words, non-Latin letters and seasons.
-String cleanChannelTitle(String value) {
+String cleanChannelTitle(String value, {bool ignoreListNumber = true}) {
   var s = value
       .replaceAll(RegExp(r'https?://\S+|@\w+'), ' ')
       .replaceAll(
@@ -152,7 +153,9 @@ String cleanChannelTitle(String value) {
           caseSensitive: false,
         ),
         ' ',
-      )
+      );
+  if (ignoreListNumber) s = stripVideoListNumber(s);
+  s = s
       .replaceAllMapped(
         RegExp(r'\bs(?:eason)?\s*0*(\d+)\b', caseSensitive: false),
         (m) => ' season ${int.parse(m[1]!)} ',
