@@ -316,7 +316,7 @@ void main() {
             child: SizedBox.square(
               dimension: 96,
               child: ListenableBuilder(
-                listenable: service,
+                listenable: service.structureChanges,
                 builder: (_, _) => Artwork(
                   seed: track.title,
                   telegram: service,
@@ -335,15 +335,22 @@ void main() {
         isFalse,
       );
       var updates = 0;
+      var structureUpdates = 0;
       void changed() => updates++;
+      void structureChanged() => structureUpdates++;
       service.addListener(changed);
       addTearDown(() => service.removeListener(changed));
+      service.structureChanges.addListener(structureChanged);
+      addTearDown(
+        () => service.structureChanges.removeListener(structureChanged),
+      );
       await tester.runAsync(() async {
         await service.mediaCache.write(track, 'art', png);
         expect(await service.savedCover(track, active: () => true), png);
       });
       expect(service.cachedCover(track), png);
       expect(updates, greaterThan(0));
+      expect(structureUpdates, 0);
       // Disk/codec futures complete on the real clock, not the widget clock.
       for (var i = 0; i < 50 && find.byType(Image).evaluate().isEmpty; i++) {
         await tester.pump();
