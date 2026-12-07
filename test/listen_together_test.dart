@@ -5,8 +5,8 @@ import 'package:auralis/data_files.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/rooms/listen_together.dart';
 import 'package:auralis/rooms/listen_together_view.dart';
+import 'package:auralis/rooms/room_bot.dart';
 import 'package:auralis/rooms/room_protocol.dart';
-import 'package:auralis/rooms/room_delivery.dart';
 import 'package:auralis/sync/online_sync.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
@@ -127,6 +127,102 @@ void main() {
   );
 
   testWidgets(
+    'room setup gates joining and hosting and opens delivery settings',
+    (tester) async {
+      final rooms = _TestRooms(deliveryAllowed: false);
+      addTearDown(rooms.cleanUp);
+      await tester.pumpWidget(_app(rooms));
+      await tester.pumpAndSettle();
+      final join = find.widgetWithText(FilledButton, 'Join room');
+      final create = find.widgetWithText(FilledButton, 'Create room');
+      final settings = find.text('Open Listen Together settings');
+      bool enabled(Finder button) =>
+          tester.widget<FilledButton>(button).onPressed != null;
+
+      expect(enabled(join), isFalse);
+      expect(find.byType(SwitchListTile), findsNothing);
+      await tester.ensureVisible(settings);
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+
+      Future<void> enablePermission(String label) async {
+        final toggle = find.widgetWithText(SwitchListTile, label);
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      }
+
+      await enablePermission('Join music channels temporarily');
+      expect(rooms.botSettings!.deliveryAllowed, isFalse);
+      await enablePermission('Allow delivery through Telegram bots');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(enabled(join), isTrue);
+
+      await tester.tap(find.text('Create a room'));
+      await tester.pumpAndSettle();
+      expect(enabled(create), isFalse);
+      expect(find.text('Add a Telegram bot to create a room.'), findsOneWidget);
+      await rooms.botSettings!.configure(_botToken);
+      await tester.pumpAndSettle();
+      expect(enabled(create), isTrue);
+    },
+  );
+
+  test('room entry checks the saved permissions and verifies the host bot before accessing the Worker', () async {
+    final settings = MemorySettings();
+    final sync = _TestOnlineSync(settings);
+    final player = PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy((_) async => {}),
+      settings,
+    );
+    final telegram = TelegramService(
+      Directory.systemTemp,
+      MemoryVault(),
+      transport: FakeTd(),
+    )..state = 'authorizationStateReady';
+    final vault = MemoryVault();
+    var reject = false;
+    final bot = RoomBotSettings(
+      vault,
+      connect: (_) => _TestBot(reject: () => reject),
+    );
+    final rooms = ListenTogether(
+      sync: sync,
+      player: player,
+      telegram: telegram,
+      botSettings: bot,
+      audio: FakeAudio.new,
+    );
+    addTearDown(() {
+      rooms.dispose();
+      bot.dispose();
+      sync.dispose();
+      player.dispose();
+    });
+    final invite = RoomInvite(sync.url!, _code);
+
+    await expectLater(rooms.create('Host'), throwsStateError);
+    await bot.setConsent(channels: true);
+    await expectLater(rooms.join(invite, 'Listener'), throwsStateError);
+    await bot.setConsent(bot: true);
+    await expectLater(rooms.create('Host'), throwsStateError);
+    expect(sync.roomAccesses, 0);
+    await expectLater(rooms.join(invite, 'Listener'), throwsFormatException);
+    expect(sync.roomAccesses, 1);
+    await bot.configure(_botToken);
+    bot.invalidate(bot.api!);
+    reject = true;
+    await expectLater(rooms.create('Host'), throwsStateError);
+    expect(sync.roomAccesses, 1);
+    reject = false;
+    await expectLater(rooms.create('Host'), throwsFormatException);
+    expect(sync.roomAccesses, 2);
+  });
+
+  testWidgets(
     'an Android QR scan fills the invite and preserves the sign-in requirement',
     (tester) async {
       final rooms = _TestRooms(signedIn: false);
@@ -214,8 +310,28 @@ Widget _app(_TestRooms rooms) => MaterialApp(
   ),
 );
 
+const _botToken = '123456:abcdefghijklmnopqrstuvwxyz1234567890';
+
+class _TestBot extends RoomBotApi {
+  _TestBot({this.reject}) : super('fake-token');
+  final bool Function()? reject;
+
+  @override
+  Future<RoomBotIdentity> identity() async {
+    if (reject?.call() == true) throw const RoomBotException(401);
+    return (id: 123456, username: 'AuralisTestBot');
+  }
+
+  @override
+  Future<Uint8List?> photo(int id) async => null;
+}
+
 class _TestRooms extends ListenTogether {
-  factory _TestRooms({bool host = false, bool signedIn = true}) {
+  factory _TestRooms({
+    bool host = false,
+    bool signedIn = true,
+    bool deliveryAllowed = true,
+  }) {
     final settings = MemorySettings();
     final player = PlayerController(
       FakeAudio(),
@@ -227,6 +343,13 @@ class _TestRooms extends ListenTogether {
       MemoryVault(),
       transport: FakeTd(),
     )..state = 'authorizationStateReady';
+    final vault = MemoryVault();
+    if (deliveryAllowed) {
+      vault.data.addAll({
+        'allowTemporaryChannels': true,
+        'allowBotDelivery': true,
+      });
+    }
     return _TestRooms._(
       signedIn
           ? _TestOnlineSync(settings)
@@ -234,6 +357,7 @@ class _TestRooms extends ListenTogether {
       player,
       telegram,
       host,
+      RoomBotSettings(vault, connect: (_) => _TestBot()),
     );
   }
 
@@ -242,10 +366,12 @@ class _TestRooms extends ListenTogether {
     PlayerController player,
     TelegramService telegram,
     this.host,
+    RoomBotSettings bot,
   ) : super(
         sync: sync,
         player: player,
         telegram: telegram,
+        botSettings: bot,
         audio: FakeAudio.new,
       ) {
     if (host) {
@@ -265,11 +391,7 @@ class _TestRooms extends ListenTogether {
       host ? RoomInvite(Uri.https('auralis.example.com'), _code) : null;
 
   @override
-  Future<void> join(
-    RoomInvite invite,
-    String name, {
-    RoomDeliveryConsent consent = noRoomDeliveryConsent,
-  }) async {
+  Future<void> join(RoomInvite invite, String name) async {
     if (name.trim().isEmpty) {
       throw const FormatException(
         'Enter a display name of up to 40 characters.',
@@ -286,6 +408,7 @@ class _TestRooms extends ListenTogether {
 
   void cleanUp() {
     dispose();
+    botSettings?.dispose();
     sync.dispose();
     player.dispose();
   }
@@ -296,4 +419,12 @@ class _TestOnlineSync extends OnlineSync {
 
   @override
   Uri? get url => Uri.https('auralis.example.com');
+
+  int roomAccesses = 0;
+
+  @override
+  Future<String?> roomAccess(Uri backend) async {
+    roomAccesses++;
+    return null;
+  }
 }
