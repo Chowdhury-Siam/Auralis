@@ -4211,7 +4211,7 @@ class _PlayerShellState extends State<PlayerShell>
         ),
       if (widget.channelMetadata case final repository?
           when repository.canConfigureTmdb) ...[
-        const PreferenceSection(title: 'Movie metadata'),
+        const PreferenceSection(title: 'Movie and TV metadata'),
         TmdbSettingsTile(repository: repository),
       ],
     ],
