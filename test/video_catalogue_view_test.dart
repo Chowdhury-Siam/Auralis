@@ -17,6 +17,20 @@ import 'video_playback_test.dart'
 class _CatalogueMetadata extends ChannelMetadataRepository {
   _CatalogueMetadata() : super(Directory('unused'));
 
+  final artwork = <String>{};
+
+  @override
+  Future<File?> image(String url) async {
+    artwork.add(url);
+    return null;
+  }
+
+  @override
+  Future<List<ChannelTitle>> catalogueSearch(
+    String query, {
+    required MetadataKind kind,
+  }) => search(query, kind: kind);
+
   @override
   Future<MetadataMatch> identify(int id, String name) async =>
       const MetadataMatch();
@@ -41,6 +55,11 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
         title: 'Dune',
         format: 'Film',
         year: 2021,
+        rating: 8.2,
+        cover: 'https://example.com/dune-poster.jpg',
+        banner: 'https://example.com/dune-backdrop.jpg',
+        minutes: 155,
+        genres: ['Science Fiction'],
       ),
   ];
 
@@ -120,12 +139,59 @@ void main() {
       expect(find.text('All Videos'), findsOneWidget);
       expect(find.text('The Expanse'), findsOneWidget);
       expect(find.text('Dune'), findsOneWidget);
+      await tap(find.byTooltip('Sort collections: Title (A–Z)'));
+      await tap(find.text('Title (Z–A)'));
+      expect(
+        tester.getTopLeft(find.text('The Expanse')).dx,
+        lessThan(tester.getTopLeft(find.text('Dune')).dx),
+      );
+      await tap(find.byTooltip('Sort collections: Title (Z–A)'));
+      await tap(find.text('Highest rated'));
+      expect(
+        tester.getTopLeft(find.text('Dune')).dx,
+        lessThan(tester.getTopLeft(find.text('The Expanse')).dx),
+      );
       final search = find.byType(TextFormField);
       await tester.enterText(search, 'dune');
       await tester.pumpAndSettle();
       expect(find.text('The Expanse'), findsNothing);
       await tester.enterText(search, '');
       await tester.pumpAndSettle();
+      expect(
+        metadata.artwork,
+        containsAll([
+          'https://example.com/dune-poster.jpg',
+          'https://example.com/dune-backdrop.jpg',
+        ]),
+      );
+      await tap(find.text('Dune'));
+      final hero = find.byKey(const ValueKey('channel-metadata-title'));
+      final poster = find.byKey(const ValueKey('channel-metadata-poster'));
+      final film = find.byKey(ValueKey('${channel.id}:1003'));
+      expect(tester.widget<Text>(hero).data, 'Dune');
+      expect(find.text('2021 · Film · 8.2/10'), findsOneWidget);
+      expect(find.text('155 min'), findsOneWidget);
+      expect(find.text('Science Fiction'), findsOneWidget);
+      expect(find.text('Change title'), findsOneWidget);
+      expect(
+        tester.getTopLeft(film).dy,
+        greaterThan(tester.getTopLeft(poster).dy),
+      );
+      if (size.width == 1280) {
+        expect(tester.getSize(poster), const Size(126, 184));
+        expect(
+          find.byKey(const ValueKey('channel-metadata-desktop-banner')),
+          findsOneWidget,
+        );
+      }
+      expect(search, findsNothing);
+      await tap(find.byTooltip('Search videos'));
+      await tester.enterText(search, 'no such video');
+      await tester.pumpAndSettle();
+      expect(film, findsNothing);
+      await tap(find.byTooltip('Close video search'));
+      expect(film, findsOneWidget);
+      await tap(find.byTooltip('Back to catalogue'));
       await tap(find.text('The Expanse'));
       expect(
         find.text('A series about a solar system in conflict.'),
