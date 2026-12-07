@@ -26,7 +26,7 @@ class _TmdbSettingsTileState extends State<TmdbSettingsTile> {
   @override
   Widget build(BuildContext context) => SettingsActionTile(
     icon: Icons.movie_filter_outlined,
-    title: 'TMDB movie metadata',
+    title: 'TMDB movie and TV metadata',
     subtitle: widget.repository.tmdbConfigured
         ? 'API token saved on this device'
         : 'Add an API Read Access Token',
@@ -69,7 +69,7 @@ class _TmdbTokenDialogState extends State<_TmdbTokenDialog> {
   @override
   Widget build(BuildContext context) => AuralisDialog(
     icon: Icons.movie_filter_outlined,
-    title: const Text('TMDB movie metadata'),
+    title: const Text('TMDB movie and TV metadata'),
     description: const Text(
       'Paste the API Read Access Token from your TMDB account.',
     ),
