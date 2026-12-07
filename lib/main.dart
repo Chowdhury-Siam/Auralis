@@ -119,7 +119,7 @@ Future<void> main() async {
           : SecretVault(File(p.join(root.path, 'tmdb.dpapi'))),
     );
     await channelMetadata.loadTmdbToken().catchError((Object _) {
-      // Movie lookup can fall back when the token cannot be read.
+      // Allow the app to open if the device cannot read the saved token.
     });
     double syncedVolume = settings.volume;
     final workerUpdates = WorkerUpdates(
