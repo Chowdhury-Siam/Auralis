@@ -97,7 +97,7 @@ void main() {
             child: MaterialApp(
               theme: theme,
               home: Scaffold(
-                appBar: AppBar(title: const Text('Settings & diagnostics')),
+                appBar: AppBar(title: const Text('Video player settings')),
                 body: SingleChildScrollView(
                   padding: const EdgeInsets.all(20),
                   child: Align(
@@ -123,19 +123,21 @@ void main() {
         expect(find.widgetWithText(ListTile, 'Video decoder'), findsNothing);
         expect(
           find.byKey(const ValueKey('video-diagnostics-idle')),
-          findsOneWidget,
+          findsNothing,
         );
         if (size.width > 1000) {
           await reviewImage(tester, boundary, 'video-settings-refresh-desktop');
         }
-        await tapVisible(tester, find.text('Player settings'));
-        expect(find.byType(VideoSettingsDialog), findsOneWidget);
+        expect(find.byType(VideoSettingsDialog), findsNothing);
         if (size.width > 1000) {
           await reviewImage(tester, boundary, 'video-settings-form-desktop');
         }
+        final preloading = find.widgetWithText(SwitchListTile, 'Preload the next video');
+        await tapVisible(tester, preloading);
+        expect(settings.preloadNextVideo, isFalse);
         final gestures = find.widgetWithText(
           SwitchListTile,
-          'Tap and swipe gestures',
+          'Enable touch gestures',
         );
         await tapVisible(tester, gestures);
         expect(settings.videoPlayback.gestures, isFalse);
@@ -149,7 +151,6 @@ void main() {
         expect(settings.videoPlayback.volumeBoost, isTrue);
         await tapVisible(tester, boost);
         expect(volumeResets, 1);
-        await tapVisible(tester, find.text('Done'));
         await tapVisible(tester, find.text('Player control layout'));
         expect(
           find.widgetWithText(FilterChip, 'Chapters and bookmarks'),
@@ -221,8 +222,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         Future<void> openConfig() async {
-          await tapVisible(tester, find.text('mpv configuration'));
-          await tapVisible(tester, find.text('mpv.conf'));
+          await tapVisible(tester, find.text('Playback configuration'));
         }
 
         await openConfig();
@@ -242,7 +242,6 @@ void main() {
         await tester.enterText(find.byType(TextFormField), 'discard this');
         await tapVisible(tester, find.text('Cancel'));
         expect(settings.videoPlayback.mpvConfig, 'keep-open=yes');
-        await tapVisible(tester, find.text('Custom buttons'));
         await tapVisible(tester, find.text('Custom button 1'));
         final fields = find.byType(TextFormField);
         await tester.enterText(fields.first, 'Ready');
@@ -259,8 +258,7 @@ void main() {
           'show-text',
           'Ready',
         ]);
-        await tapVisible(tester, find.text('Custom buttons'));
-        await tapVisible(tester, find.text('Ready'));
+        await tapVisible(tester, find.text('Custom button 1'));
         await tapVisible(tester, find.text('Remove'));
         expect(settings.videoPlayback.commands, isEmpty);
         expect(tester.takeException(), isNull);
@@ -400,10 +398,9 @@ void main() {
         await tapVisible(tester, find.text(diagnostic.label));
       }
       expect(opened, VideoDiagnostic.values);
-      await tapVisible(tester, find.text('Player settings'));
       await tapVisible(
         tester,
-        find.widgetWithText(SwitchListTile, 'Tap and swipe gestures'),
+        find.widgetWithText(SwitchListTile, 'Enable touch gestures'),
       );
       expect(find.text('Could not save video settings.'), findsOneWidget);
       expect(tester.takeException(), isNull);
