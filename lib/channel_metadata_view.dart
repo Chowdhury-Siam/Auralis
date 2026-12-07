@@ -18,12 +18,14 @@ Future<ChannelTitle?> showChannelTitlePicker(
   required ChannelMetadataRepository repository,
   required String query,
   ChannelTitle? selected,
+  MetadataKind initialKind = MetadataKind.any,
 }) => showAuralisDialog<ChannelTitle>(
   context: context,
   builder: (_) => _TitleSearch(
     repository: repository,
     initialQuery: query,
     selected: selected,
+    initialKind: initialKind,
   ),
 );
 
@@ -55,7 +57,6 @@ class ChannelMetadataHeader extends StatefulWidget {
 
 class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   late Future<MetadataMatch> _match;
-  bool _expanded = false;
   @override
   void initState() {
     super.initState();
@@ -71,12 +72,10 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   @override
   void didUpdateWidget(ChannelMetadataHeader oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.edition?.key != widget.edition?.key) _expanded = false;
     if (oldWidget.channelId != widget.channelId ||
         oldWidget.channelName != widget.channelName ||
         oldWidget.repository != widget.repository ||
         !identical(oldWidget.match, widget.match)) {
-      _expanded = false;
       _load();
     }
   }
@@ -96,24 +95,10 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
       return;
     }
     setState(() {
-      _expanded = false;
       if (widget.match == null) _match = repository.identifySaved(id);
     });
     widget.onSelectionChanged?.call();
   }
-
-  Widget _art(String? url, {bool poster = false, String? previewTitle}) =>
-      MetadataArtwork(
-        repository: widget.repository,
-        url: url,
-        poster: poster,
-        previewTitle: previewTitle,
-        fallback: poster
-            ? null
-            : ColoredBox(
-                color: Theme.of(context).colorScheme.surfaceContainerHigh,
-              ),
-      );
 
   Widget _editionMenu(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -202,80 +187,168 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
       final data = snapshot.data;
       final edition = widget.edition;
       final title = edition == null ? data?.selected : edition.title;
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(22),
-          child: Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final theme = Theme.of(context).textTheme;
-                final colors = Theme.of(context).colorScheme;
-                final largeText =
-                    MediaQuery.textScalerOf(context).scale(16) > 24;
-                final desktop = box.maxWidth >= 780 && !largeText;
-                final stacked = box.maxWidth < 328 || largeText;
-                final banner = title?.banner;
-                final cover = title?.cover;
-                final hasCover = cover?.trim().isNotEmpty == true;
-                final (posterWidth, posterHeight) = switch ((
-                  hasCover,
-                  desktop,
-                  stacked,
-                )) {
-                  (false, true, _) => (76.0, 114.0),
-                  (false, _, _) => (64.0, 96.0),
-                  (true, true, _) => (126.0, 184.0),
-                  (true, _, true) => (100.0, 145.0),
-                  _ => (105.0, 155.0),
-                };
-                final poster = SizedBox(
-                  key: const ValueKey('channel-metadata-poster'),
-                  width: posterWidth,
-                  height: posterHeight,
-                  child: _art(cover, poster: true, previewTitle: title?.title),
-                );
-                final heading = Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title?.title ?? edition?.label ?? widget.channelName,
-                      key: const ValueKey('channel-metadata-title'),
-                      style:
-                          (desktop ? theme.headlineMedium : theme.headlineSmall)
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                    if (title?.studio?.isNotEmpty == true) ...[
-                      const SizedBox(height: 8),
-                      Text(title!.studio!, style: theme.bodyMedium),
-                    ],
-                    if (title != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        [
-                          if (title.year != null) '${title.year}',
-                          if (title.format != null)
-                            title.format!.replaceAll('_', ' '),
-                          if (title.status != null) title.status!,
-                          if (title.rating != null)
-                            '${title.rating!.toStringAsFixed(1)}${title.provider == 'AniList' ? '/100' : '/10'}',
-                        ].join(' · '),
-                        style: theme.bodyMedium?.copyWith(
-                          color: colors.primary,
-                        ),
-                      ),
-                    ],
+      return ChannelTitleHero(
+        key: ValueKey((_match, edition?.key, title?.key)),
+        name: title?.title ?? edition?.label ?? widget.channelName,
+        repository: widget.repository,
+        title: title,
+        facts: channelTitleFacts(title),
+        onPlay: widget.onPlay,
+        onChoose: () => _choose(data?.selected),
+        chooseLabel: data?.selected == null ? 'Identify title' : 'Change title',
+        leadingAction: widget.editions.isEmpty ? null : _editionMenu(context),
+        message: snapshot.connectionState != ConnectionState.done
+            ? 'Finding title information…'
+            : title != null
+            ? null
+            : edition != null
+            ? 'Catalogue details are unavailable for this edition.'
+            : data?.failed == true
+            ? 'Title information is unavailable. Your videos are ready to play. Search again when online.'
+            : 'No confident match. Search and select a title to add its details.',
+      );
+    },
+  );
+}
+
+List<String> channelTitleFacts(
+  ChannelTitle? title, {
+  int? fallbackYear,
+  String? fallbackFormat,
+}) => [
+  if ((title?.year ?? fallbackYear) case final year?) '$year',
+  ?(title?.format?.replaceAll('_', ' ') ?? fallbackFormat),
+  ?title?.status,
+  if (title?.rating case final rating?)
+    '${rating.toStringAsFixed(1)}${title?.provider == 'AniList' ? '/100' : '/10'}',
+];
+
+class ChannelTitleHero extends StatefulWidget {
+  const ChannelTitleHero({
+    super.key,
+    required this.name,
+    required this.repository,
+    required this.title,
+    required this.facts,
+    this.backdrop,
+    this.onPlay,
+    this.playLabel = 'Start',
+    this.onChoose,
+    this.chooseLabel = 'Change title',
+    this.leadingAction,
+    this.navigation,
+    this.message,
+  });
+
+  final String name;
+  final ChannelMetadataRepository? repository;
+  final ChannelTitle? title;
+  final List<String> facts;
+  final VoidCallback? onPlay, onChoose;
+  final String playLabel, chooseLabel;
+  final Widget? leadingAction, navigation;
+  final String? backdrop, message;
+
+  @override
+  State<ChannelTitleHero> createState() => _ChannelTitleHeroState();
+}
+
+class _ChannelTitleHeroState extends State<ChannelTitleHero> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(ChannelTitleHero oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.title?.key != widget.title?.key) _expanded = false;
+  }
+
+  Widget _art(String? url, {bool poster = false, String? previewTitle}) =>
+      widget.repository == null
+      ? const VideoEpisodePlaceholder()
+      : MetadataArtwork(
+          repository: widget.repository!,
+          url: url,
+          poster: poster,
+          previewTitle: previewTitle,
+          fallback: poster
+              ? null
+              : ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                ),
+        );
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.title;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: Material(
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final theme = Theme.of(context).textTheme;
+              final colors = Theme.of(context).colorScheme;
+              final largeText = MediaQuery.textScalerOf(context).scale(16) > 24;
+              final desktop = box.maxWidth >= 780 && !largeText;
+              final stacked = box.maxWidth < 328 || largeText;
+              final banner = widget.backdrop ?? title?.banner;
+              final cover = title?.cover;
+              final hasCover = cover?.trim().isNotEmpty == true;
+              final (posterWidth, posterHeight) = switch ((
+                hasCover,
+                desktop,
+                stacked,
+              )) {
+                (false, true, _) => (76.0, 114.0),
+                (false, _, _) => (64.0, 96.0),
+                (true, true, _) => (126.0, 184.0),
+                (true, _, true) => (100.0, 145.0),
+                _ => (105.0, 155.0),
+              };
+              final poster = SizedBox(
+                key: const ValueKey('channel-metadata-poster'),
+                width: posterWidth,
+                height: posterHeight,
+                child: _art(
+                  cover,
+                  poster: true,
+                  previewTitle: title == null ? null : widget.name,
+                ),
+              );
+              final heading = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.name,
+                    key: const ValueKey('channel-metadata-title'),
+                    style:
+                        (desktop ? theme.headlineMedium : theme.headlineSmall)
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  if (title?.studio?.isNotEmpty == true) ...[
+                    const SizedBox(height: 8),
+                    Text(title!.studio!, style: theme.bodyMedium),
                   ],
-                );
-                final information = Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (widget.editions.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _editionMenu(context),
-                      ),
+                  if (widget.facts.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      widget.facts.join(' · '),
+                      style: theme.bodyMedium?.copyWith(color: colors.primary),
+                    ),
+                  ],
+                ],
+              );
+              final information = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.leadingAction != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: widget.leadingAction,
+                    ),
+                  if (widget.onPlay != null || widget.onChoose != null)
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
@@ -286,218 +359,218 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
                             key: const ValueKey('channel-metadata-play'),
                             onPressed: widget.onPlay,
                             icon: const Icon(Icons.play_arrow_rounded),
-                            label: const Text('Start'),
+                            label: Text(widget.playLabel),
                           ),
-                        TextButton.icon(
-                          key: const ValueKey('channel-metadata-choose'),
-                          onPressed: () => _choose(data?.selected),
-                          icon: const Icon(Icons.manage_search_rounded),
-                          label: Text(
-                            data?.selected == null
-                                ? 'Identify title'
-                                : 'Change title',
+                        if (widget.onChoose != null)
+                          TextButton.icon(
+                            key: const ValueKey('channel-metadata-choose'),
+                            onPressed: widget.onChoose,
+                            icon: const Icon(Icons.manage_search_rounded),
+                            label: Text(widget.chooseLabel),
                           ),
-                        ),
                       ],
                     ),
-                    if (snapshot.connectionState != ConnectionState.done)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 4),
-                        child: Text('Finding title information…'),
-                      )
-                    else if (title == null)
-                      Text(
-                        edition != null
-                            ? 'Catalogue details are unavailable for this edition.'
-                            : data?.failed == true
-                            ? 'Title information is unavailable. Your videos are ready to play. Search again when online.'
-                            : 'No confident match. Search and select a title to add its details.',
-                        style: theme.bodySmall,
+                  if (widget.message case final message?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(message, style: theme.bodySmall),
+                    ),
+                  if (title != null) ...[
+                    if (title.description.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 620),
+                        child: Text(
+                          title.description,
+                          key: const ValueKey('channel-metadata-description'),
+                          maxLines: _expanded ? null : (desktop ? 3 : 4),
+                          overflow: _expanded
+                              ? TextOverflow.visible
+                              : TextOverflow.ellipsis,
+                          style: theme.bodyMedium?.copyWith(height: 1.45),
+                        ),
                       ),
-                    if (title != null) ...[
-                      if (title.description.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 620),
-                          child: Text(
-                            title.description,
-                            key: const ValueKey('channel-metadata-description'),
-                            maxLines: _expanded ? null : (desktop ? 3 : 4),
-                            overflow: _expanded
-                                ? TextOverflow.visible
-                                : TextOverflow.ellipsis,
-                            style: theme.bodyMedium?.copyWith(height: 1.45),
-                          ),
+                      TextButton.icon(
+                        onPressed: () => setState(() => _expanded = !_expanded),
+                        icon: Icon(
+                          _expanded
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
                         ),
-                        TextButton.icon(
-                          onPressed: () =>
-                              setState(() => _expanded = !_expanded),
-                          icon: Icon(
-                            _expanded
-                                ? Icons.expand_less_rounded
-                                : Icons.expand_more_rounded,
-                          ),
-                          label: Text(_expanded ? 'Show less' : 'Read more'),
-                        ),
-                      ],
-                      if (title.nativeTitle != null &&
-                          title.nativeTitle != title.title) ...[
-                        const SizedBox(height: 4),
-                        Text(title.nativeTitle!, style: theme.bodySmall),
-                      ],
-                      if (title.episodes != null || title.minutes != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          [
-                            if (title.episodes != null)
-                              '${title.episodes} catalogue episodes',
-                            if (title.minutes != null)
-                              '${title.minutes} min${title.format == 'Film' || title.format == 'MOVIE' ? '' : ' / episode'}',
-                          ].join(' · '),
-                        ),
-                      ],
-                      if (title.genres.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final genre in title.genres)
-                              Chip(
-                                label: Text(genre),
-                                visualDensity: VisualDensity.compact,
-                              ),
-                          ],
-                        ),
-                      ],
+                        label: Text(_expanded ? 'Show less' : 'Read more'),
+                      ),
+                    ],
+                    if (title.nativeTitle != null &&
+                        title.nativeTitle != title.title) ...[
+                      const SizedBox(height: 4),
+                      Text(title.nativeTitle!, style: theme.bodySmall),
+                    ],
+                    if (title.episodes != null || title.minutes != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        [
+                          if (title.episodes != null)
+                            '${title.episodes} catalogue episodes',
+                          if (title.minutes != null)
+                            '${title.minutes} min${title.format == 'Film' || title.format == 'MOVIE' ? '' : ' / episode'}',
+                        ].join(' · '),
+                      ),
+                    ],
+                    if (title.genres.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final genre in title.genres)
+                            Chip(
+                              label: Text(genre),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                        ],
+                      ),
                     ],
                   ],
-                );
+                ],
+              );
 
-                if (desktop) {
-                  return Stack(
-                    children: [
-                      if (banner != null) ...[
-                        PositionedDirectional(
-                          key: const ValueKey(
-                            'channel-metadata-desktop-banner',
-                          ),
-                          end: 0,
-                          top: 0,
-                          bottom: 0,
-                          width: box.maxWidth * .43,
-                          child: _art(banner),
-                        ),
-                        // Paint across the whole card so the opaque part
-                        // covers the artwork edge at fractional scaling.
-                        Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: AlignmentDirectional.centerStart,
-                                end: AlignmentDirectional.centerEnd,
-                                colors: [
-                                  colors.surfaceContainerLow,
-                                  colors.surfaceContainerLow.withValues(
-                                    alpha: .12,
-                                  ),
-                                ],
-                                stops: const [.59, .88],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      Align(
-                        alignment: AlignmentDirectional.topStart,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: banner == null ? 860 : box.maxWidth * .64,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(22),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 20,
-                              children: [
-                                poster,
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      heading,
-                                      const SizedBox(height: 12),
-                                      information,
-                                    ],
-                                  ),
+              if (desktop) {
+                return Stack(
+                  children: [
+                    if (banner != null) ...[
+                      PositionedDirectional(
+                        key: const ValueKey('channel-metadata-desktop-banner'),
+                        end: 0,
+                        top: 0,
+                        bottom: 0,
+                        width: box.maxWidth * .43,
+                        child: _art(banner),
+                      ),
+                      // Paint across the whole card so the opaque part
+                      // covers the artwork edge at fractional scaling.
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: AlignmentDirectional.centerStart,
+                              end: AlignmentDirectional.centerEnd,
+                              colors: [
+                                colors.surfaceContainerLow,
+                                colors.surfaceContainerLow.withValues(
+                                  alpha: .12,
                                 ),
                               ],
+                              stops: const [.59, .88],
                             ),
                           ),
                         ),
                       ),
                     ],
-                  );
-                }
-
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (banner != null)
-                      SizedBox(
-                        height: 150,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            _art(banner),
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    colors.surfaceContainerLow,
+                    Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: banner != null
+                              ? box.maxWidth * .64
+                              : widget.navigation != null
+                              ? box.maxWidth - 152
+                              : 860,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(22),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 20,
+                            children: [
+                              poster,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    heading,
+                                    const SizedBox(height: 12),
+                                    information,
                                   ],
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    ),
+                    if (widget.navigation case final navigation?)
+                      PositionedDirectional(end: 8, top: 8, child: navigation),
+                  ],
+                );
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (banner != null)
+                    SizedBox(
+                      height: 150,
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          if (stacked && hasCover) ...[
-                            poster,
-                            const SizedBox(height: 12),
-                            heading,
-                          ] else
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 14,
-                              children: [
-                                poster,
-                                Expanded(child: heading),
-                              ],
+                          _art(banner),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.transparent,
+                                  colors.surfaceContainerLow,
+                                ],
+                              ),
                             ),
-                          const SizedBox(height: 12),
-                          information,
+                          ),
                         ],
                       ),
                     ),
-                  ],
-                );
-              },
-            ),
+                  if (widget.navigation case final navigation?)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          top: 8,
+                          end: 8,
+                        ),
+                        child: navigation,
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (stacked && hasCover) ...[
+                          poster,
+                          const SizedBox(height: 12),
+                          heading,
+                        ] else
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 14,
+                            children: [
+                              poster,
+                              Expanded(child: heading),
+                            ],
+                          ),
+                        const SizedBox(height: 12),
+                        information,
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 class MetadataArtwork extends StatefulWidget {
@@ -641,10 +714,12 @@ class _TitleSearch extends StatefulWidget {
     required this.repository,
     required this.initialQuery,
     required this.selected,
+    required this.initialKind,
   });
   final ChannelMetadataRepository repository;
   final String initialQuery;
   final ChannelTitle? selected;
+  final MetadataKind initialKind;
   @override
   State<_TitleSearch> createState() => _TitleSearchState();
 }
@@ -655,6 +730,13 @@ class _TitleSearchState extends State<_TitleSearch> {
     MetadataKind.anime: 'Anime · AniList',
     MetadataKind.tvAndFilm: 'TV & films · Cinemeta',
   };
+  String _sourceLabel(MetadataKind kind) => switch (kind) {
+    MetadataKind.movie =>
+      'Movies · ${widget.repository.tmdbConfigured ? 'TMDB' : 'Cinemeta'}',
+    MetadataKind.tvAndFilm when widget.repository.tmdbConfigured =>
+      'TV & films · Cinemeta + TMDB',
+    _ => _sources[kind]!,
+  };
 
   late final _query = TextEditingController(
     text: cleanChannelTitle(widget.initialQuery),
@@ -662,7 +744,7 @@ class _TitleSearchState extends State<_TitleSearch> {
   final _scroll = ScrollController();
   // Keep the text field's focus when the keyboard changes how the header scrolls.
   final _controlsKey = GlobalKey();
-  MetadataKind _kind = MetadataKind.any;
+  late MetadataKind _kind = widget.initialKind;
   List<ChannelTitle> _rows = [];
   bool _busy = false;
   bool _searched = false;
@@ -716,6 +798,11 @@ class _TitleSearchState extends State<_TitleSearch> {
 
   void _showSource(ChannelTitle title) {
     FocusScope.of(context).unfocus();
+    final sourceSite = switch (title.provider) {
+      'TMDB' => 'TMDB',
+      'Cinemeta' => 'IMDb',
+      _ => null,
+    };
     showAuralisDialog<void>(
       context: context,
       builder: (dialog) => AuralisDialog(
@@ -730,22 +817,24 @@ class _TitleSearchState extends State<_TitleSearch> {
             if (title.provider == 'AniList')
               'Title information and artwork from AniList.',
             if (title.provider == 'Cinemeta') 'Title information and artwork from Cinemeta. The link opens the IMDb title page.',
+            if (title.provider == 'TMDB')
+              'Movie information and artwork from The Movie Database.',
           ].join('\n\n'),
           contextMenuBuilder: auralisTextContextMenu,
         ),
         actions: [
-          if (title.provider == 'Cinemeta' && title.url != null)
+          if (sourceSite != null && title.url != null)
             TextButton(
               onPressed: () async {
                 try {
                   await openExternalLink(title.url!);
                 } catch (_) {
                   if (dialog.mounted) {
-                    showAuralisNotice(dialog, 'Could not open IMDb.');
+                    showAuralisNotice(dialog, 'Could not open $sourceSite.');
                   }
                 }
               },
-              child: const Text('Open on IMDb'),
+              child: Text('Open on $sourceSite'),
             ),
           if (title.url case final url?)
             TextButton(
@@ -821,7 +910,7 @@ class _TitleSearchState extends State<_TitleSearch> {
               title: 'Search in',
               value: _kind,
               values: MetadataKind.values,
-              label: (kind) => _sources[kind]!,
+              label: _sourceLabel,
               onSelected: (kind) {
                 if (kind == _kind) return;
                 _kind = kind;
