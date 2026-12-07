@@ -191,6 +191,17 @@ for (let frame=0;frame<20;frame++) {
 Analyzer.current._analyzer[0].getFloatFrequencyData(bins);
 assert(Math.max(...bins)<minDecibels,`One-count waveform noise must not paint active bars (${Math.max(...bins)} dB)`);
 
+let androidPeak;
+for (const [deviceVolume,gain] of [[12,1],[8,.3],[4,.08],[12,1]]) {
+  for (let i=0;i<20;i++) {
+    advance(25);
+    api.feed(tone(1000,64*gain),44100,{deviceVolume,gain});
+  }
+  Analyzer.current._analyzer[0].getFloatFrequencyData(bins);
+  androidPeak ??= bins[peak];
+  assert(Math.abs(bins[peak]-androidPeak)<1,'Android volume must preserve Spectrum levels');
+}
+
 api.configure({mode:'spectrum',spectrum:'radial',palette:'classic',active:true});
 assert(Analyzer.current.options.radial);
 assert.equal(Analyzer.current.options.gradient,'classic');
@@ -582,6 +593,35 @@ assert(Number(milkStyle.opacity)<.01,'True silence must still release the visual
 api.feed(Buffer.alloc(4097).toString('base64'),44100,{format:'float32le',gain:1});
 api.feed(muted,44100,{format:'unsupported',gain:1});
 api.feed(muted,44100,{format:'float32le',gain:NaN});
+
+const beforeAndroidVolume=cycleSong('Android media volume',30,true);
+function holdAndroid(amplitude,deviceVolume,gain,ms) {
+  const samples=tone(1200,amplitude);
+  for (let elapsed=0;elapsed<ms;elapsed+=34) {
+    api.feed(samples,44100,{deviceVolume,gain});
+    advance(34);
+    assert(scale()<1.001,'A system volume step must not become a beat');
+  }
+}
+for (let i=0;i<300;i++) {
+  api.feed(tone(1200,32),44100,{deviceVolume:12,gain:1});
+  advance(34);
+}
+const androidLevel=lastLevels.instant[1];
+holdAndroid(8,6,.25,4000);
+assert(Math.abs(lastLevels.instant[1]-androidLevel)<.02,
+  'Android volume compensation must preserve Visualizer energy');
+// Some outputs provide the media volume index but no usable gain curve.
+holdAndroid(64,13,undefined,4000);
+holdAndroid(12,5,undefined,4000);
+holdAndroid(0,0,0,2000);
+assert(lastLevels.instant.every(value=>value===0),'Android mute must release the visual response');
+holdAndroid(32,12,1,4000);
+assert.equal(loaded.length,beforeAndroidVolume,'Android volume must not change song sections');
+hold(tone(1200,100),4000);
+assert.equal(loaded.length,beforeAndroidVolume+1,
+  'A sustained musical level change must still switch presets after volume changes');
+
 api.configure({mode:'visualizer',active:true,cycle:false,song:'Japanese song'});
 const firstEquation=lastPreset.frame_eqs_str;
 const nextSet=new Set();
@@ -716,4 +756,4 @@ for (const curve of curves) {
 }
 assert.match(html, /#spectrum canvas\s*\{[^}]*width:\s*100%[^}]*height:\s*100%/,
   'Spectrum canvases must fill the CSS panel at every pixel density');
-console.log('Visualizer bridge checks passed: real Butterchurn audio/equation energy, quiet beat thresholds at every frame limit, float capture and cubic volume compensation, held-note rejection, loud-to-quiet recovery, sustained loud/quiet contrast, independent bands, silence/stale release, unmodified samples, lazy presets, FFT tables, Android and Windows adaptation/recovery, refresh-aware pacing, DPI, section-driven cycling, softened blends, lazy preset loading, persistent rotation and cleanup.');
+console.log('Visualizer bridge checks passed: real Butterchurn audio/equation energy, quiet beat thresholds at every frame limit, Android and Windows volume compensation, held-note rejection, loud-to-quiet recovery, sustained loud/quiet contrast, independent bands, silence/stale release, unmodified samples, lazy presets, FFT tables, Android and Windows adaptation/recovery, refresh-aware pacing, DPI, section-driven cycling, softened blends, lazy preset loading, persistent rotation and cleanup.');
