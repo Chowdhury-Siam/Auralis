@@ -301,63 +301,64 @@ class OnlineSync extends ChangeNotifier {
           'Cloud history is older than the local sync journal.',
         );
       }
+      var needsPull = _replica!.cursor < cursor;
+      final syncedCounters = <String>{};
       for (var iteration = 0; iteration < 18; iteration++) {
-        final page = await _authenticated(
-          generation,
-          'GET',
-          '/v1/sync/pull',
-          query: {'cursor': '${_replica!.cursor}', 'limit': '25'},
-        );
-        if ((page['changes'] as List?)?.isNotEmpty == true) {
-          _capture(settings.toJson());
-          _checkCapture();
-          var previous = _replica!;
-          var next = previous.copy();
-          var affected = next.receive(page, MergeProjection.validate);
-          if (credentials != null) {
-            await credentials.apply(next, previous, affected);
-            _checkGeneration(generation);
-            // Synchronous local saves may have staged more changes while the
-            // secure credential vault was being updated.
+        if (needsPull) {
+          final page = await _authenticated(
+            generation,
+            'GET',
+            '/v1/sync/pull',
+            query: {'cursor': '${_replica!.cursor}', 'limit': '25'},
+          );
+          if ((page['changes'] as List?)?.isNotEmpty == true) {
             _capture(settings.toJson());
             _checkCapture();
-            previous = _replica!;
-            final credentialView = next.observed.entries
-                .where(
-                  (entry) =>
-                      entry.value == 'credential' ||
-                      entry.key == 'credential-initialized',
-                )
-                .toList();
-            next = previous.copy();
-            affected = next.receive(page, MergeProjection.validate);
-            next.observed.removeWhere((id, value) => value == 'credential');
-            next.observed.addEntries(credentialView);
-          } else if (affected.any(
-            (id) => const {
-              'credential',
-              'credentialChoice',
-            }.contains((next.records[id] ?? previous.records[id])?.domain),
-          )) {
-            throw const FormatException(
-              'API key sync passphrase is required for these changes.',
-            );
+            var previous = _replica!;
+            var next = previous.copy();
+            var affected = next.receive(page, MergeProjection.validate);
+            if (credentials != null) {
+              await credentials.apply(next, previous, affected);
+              _checkGeneration(generation);
+              // Synchronous local saves may have staged more changes while the
+              // secure credential vault was being updated.
+              _capture(settings.toJson());
+              _checkCapture();
+              previous = _replica!;
+              final credentialView = next.observed.entries
+                  .where(
+                    (entry) =>
+                        entry.value == 'credential' ||
+                        entry.key == 'credential-initialized',
+                  )
+                  .toList();
+              next = previous.copy();
+              affected = next.receive(page, MergeProjection.validate);
+              next.observed.removeWhere((id, value) => value == 'credential');
+              next.observed.addEntries(credentialView);
+            } else if (affected.any(
+              (id) => const {
+                'credential',
+                'credentialChoice',
+              }.contains((next.records[id] ?? previous.records[id])?.domain),
+            )) {
+              throw const FormatException(
+                'API key sync passphrase is required for these changes.',
+              );
+            }
+            _projection.apply(next, previous, affected);
+            _replica = next;
+            if (artwork != null) {
+              await artwork.apply(next, active);
+              _checkGeneration(generation);
+            }
+            await _save();
+            onApplied?.call();
+          } else {
+            _replica!.copy().receive(page, MergeProjection.validate);
           }
-          _projection.apply(next, previous, affected);
-          _replica = next;
-          if (artwork != null) {
-            await artwork.apply(next, active);
-            _checkGeneration(generation);
-          }
-          await _save();
-          onApplied?.call();
-        } else {
-          _replica!.copy().receive(page, MergeProjection.validate);
-          if (_replica!.cursor < cursor) {
-            throw const FormatException('Cloud change history is incomplete.');
-          }
+          if (page['hasMore'] == true) continue;
         }
-        if (page['hasMore'] == true) continue;
         if (_replica!.cursor < cursor) {
           throw const FormatException('Cloud change history is incomplete.');
         }
@@ -377,19 +378,27 @@ class OnlineSync extends ChangeNotifier {
         }
         _checkGeneration(generation);
         _checkCapture();
-        if (_replica!.pending.isEmpty) {
-          message = 'Settings and library changes merged.';
+        final batch = _batch(_replica!, syncedCounters);
+        if (batch.operations.isEmpty) {
+          message = _replica!.pending.isEmpty
+              ? 'Settings and library changes merged.'
+              : 'Sync will continue in the background.';
           return;
         }
-        final batch = _batch(_replica!);
         await _save();
         final result = await _authenticated(
           generation,
           'POST',
           '/v1/sync/push',
-          body: {'operations': batch},
+          body: {'operations': batch.operations},
         );
-        _validateReceipt(result, batch);
+        final accepted = _validateReceipt(result, batch.operations);
+        for (final id in accepted) {
+          if (batch.counterKeys[id] case final String key) {
+            syncedCounters.add(key);
+          }
+        }
+        needsPull = true;
         // Durable operation IDs are cleared exclusively after pulling our
         // committed change back. A dropped response is safe to retry.
       }
@@ -456,44 +465,58 @@ class OnlineSync extends ChangeNotifier {
     }
   }
 
-  static List<Json> _batch(MergeReplica replica) {
-    final result = <Json>[];
+  static ({List<Json> operations, Map<String, String> counterKeys}) _batch(
+    MergeReplica replica,
+    Set<String> syncedCounters,
+  ) {
+    final operations = <Json>[];
+    final counterKeys = <String, String>{};
     const limit = 58 * 1024;
     var bytes = 20;
     for (final entry in replica.pending.entries) {
-      final operation = entry.value.request(replica.versions[entry.key] ?? 0);
+      final key = entry.key, edit = entry.value;
+      // Playback can advance while a push is in flight. Keep newer totals
+      // durable and let the next cycle send them after this receipt is pulled.
+      final counter = counterDomains.contains(edit.field.domain);
+      if (counter && syncedCounters.contains(key)) continue;
+      final operation = edit.request(replica.versions[key] ?? 0);
       final length = utf8.encode(jsonEncode(operation)).length + 1;
       if (bytes + length > limit) {
-        if (result.isEmpty) {
+        if (operations.isEmpty) {
           throw const FormatException(
             'A local sync record exceeds the Worker size limit.',
           );
         }
         break;
       }
-      result.add(operation);
+      operations.add(operation);
+      if (counter) counterKeys[edit.opId] = key;
       bytes += length;
-      if (result.length == 25) break;
+      if (operations.length == 25) break;
     }
-    return result;
+    return (operations: operations, counterKeys: counterKeys);
   }
 
-  static void _validateReceipt(Json result, List<Json> batch) {
+  static List<String> _validateReceipt(Json result, List<Json> batch) {
     final pending = {for (final item in batch) item['operationId']};
+    final accepted = <String>[];
     for (final key in ['accepted', 'conflicts']) {
       final receipts = result[key];
       if (receipts is! List) {
         throw const FormatException('Invalid Worker receipt.');
       }
       for (final item in receipts) {
-        if (item is! Json || !pending.remove(item['operationId'])) {
+        final id = item is Json ? item['operationId'] : null;
+        if (id is! String || !pending.remove(id)) {
           throw const FormatException('Invalid Worker receipt.');
         }
+        if (key == 'accepted') accepted.add(id);
       }
     }
     if (pending.isNotEmpty) {
       throw const FormatException('Incomplete Worker receipt.');
     }
+    return accepted;
   }
 
   Future<_Session>? _refreshing;
