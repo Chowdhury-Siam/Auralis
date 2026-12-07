@@ -14,7 +14,28 @@ typedef MetadataFetch = Future<Object?> Function(
   Map<String, Object?>? body,
 );
 
-enum MetadataKind { any, anime, series, film }
+enum MetadataKind { any, anime, tvAndFilm }
+
+const _cinemetaHost = 'v3-cinemeta.strem.io';
+const _cinemetaProvider = 'Cinemeta';
+const _cinemetaFormats = {'series': 'TV series', 'movie': 'Film'};
+final _imdbTitleIdPattern = RegExp(r'^tt\d{7,12}$');
+
+String? _imdbTitleId(String input) {
+  final value = input.trim().toLowerCase();
+  if (_imdbTitleIdPattern.hasMatch(value)) return value;
+  final url = Uri.tryParse(value);
+  if (url == null ||
+      !const {'imdb.com', 'www.imdb.com', 'm.imdb.com'}.contains(url.host)) {
+    return null;
+  }
+  final parts = url.pathSegments;
+  return parts.length >= 2 &&
+          parts.first == 'title' &&
+          _imdbTitleIdPattern.hasMatch(parts[1])
+      ? parts[1]
+      : null;
+}
 
 /// Public catalogue information, independent of Telegram sessions and playback.
 class ChannelTitle {
@@ -395,7 +416,9 @@ class ChannelMetadataRepository {
     String query, {
     MetadataKind kind = MetadataKind.any,
   }) {
-    query = cleanChannelTitle(query);
+    query =
+        (kind == MetadataKind.anime ? null : _imdbTitleId(query)) ??
+        cleanChannelTitle(query);
     if (query.isEmpty) return Future.value([]);
     final key = '${kind.name}:$query';
     return _searching.putIfAbsent(
@@ -407,7 +430,10 @@ class ChannelMetadataRepository {
   }
 
   Future<List<ChannelTitle>> _search(String query, MetadataKind kind) async {
-    final key = 'search-${_hash('${kind.name}:$query')}';
+    final catalogue = kind == MetadataKind.anime
+        ? 'anime'
+        : '${kind.name}-cinemeta';
+    final key = 'search-${_hash('$catalogue:$query')}';
     final cached = await _read(key);
     final stamp = DateTime.tryParse(cached?['at'] as String? ?? '');
     List<ChannelTitle> rows(Map<String, dynamic> value) =>
@@ -430,9 +456,10 @@ class ChannelMetadataRepository {
     var successes = 0;
     List<ChannelTitle>? confidentRanking;
     for (final provider in [
-      if (kind == MetadataKind.any || kind == MetadataKind.anime) _anime,
-      if (kind == MetadataKind.any || kind == MetadataKind.series) _series,
-      if (kind == MetadataKind.any || kind == MetadataKind.film) _films,
+      if (kind == MetadataKind.anime ||
+          (kind == MetadataKind.any && !_imdbTitleIdPattern.hasMatch(query)))
+        _anime,
+      if (kind != MetadataKind.anime) _cinemeta,
     ]) {
       try {
         items.addAll(await provider(query));
@@ -497,6 +524,8 @@ class ChannelMetadataRepository {
     final at = DateTime.tryParse(cached?['at'] as String? ?? '');
     final same = cached?['name'] == name;
     if (same &&
+        (previous?.provider == 'AniList' ||
+            cached?['catalogue'] == _cinemetaProvider) &&
         at != null &&
         _now().difference(at) <
             (previous == null
@@ -506,13 +535,17 @@ class ChannelMetadataRepository {
     }
     try {
       final candidates = await search(name);
-      var title = ChannelTitleMatcher.confident(name, candidates);
+      final imdbId = _imdbTitleId(name);
+      var title = imdbId != null && candidates.length == 1
+          ? candidates.single
+          : ChannelTitleMatcher.confident(name, candidates);
       if (title != null) title = await _enrich(title);
       if ((_revisions[id] ?? 0) != revision) return await identifySaved(id);
       await _write('channel-$id', {
         'name': name,
         'at': _now().toIso8601String(),
         'manual': false,
+        'catalogue': _cinemetaProvider,
         'selected': title?.toJson(),
       });
       return MetadataMatch(selected: title, candidates: candidates);
@@ -696,90 +729,101 @@ class ChannelMetadataRepository {
     }
   }
 
-  Future<List<ChannelTitle>> _series(String query) async {
-    // Seasons belong to the TV show, not separate title matches.
-    final term = query.replaceAll(RegExp(r'\bseason \d+\b'), '').trim();
-    final rows = await _request(
-      Uri.https('api.tvmaze.com', '/search/shows', {'q': term}),
-    ) as List;
-    return [
-      for (final row in rows)
-        if (row['show'] case final Map<String, dynamic> m)
-          ChannelTitle(
-            id: '${m['id']}',
-            provider: 'TVmaze',
-            title: m['name'] as String,
-            description: metadataPlainText(m['summary'] as String? ?? ''),
-            cover:
-                (m['image']?['original'] ?? m['image']?['medium']) as String?,
-            genres: _strings(m['genres']),
-            year: int.tryParse('${m['premiered'] ?? ''}'.split('-').first),
-            status: m['status'] as String?,
-            rating: (m['rating']?['average'] as num?)?.toDouble(),
-            minutes: (m['averageRuntime'] ?? m['runtime']) as int?,
-            format: m['type'] as String?,
-            studio:
-                (m['network']?['name'] ?? m['webChannel']?['name']) as String?,
-            url: m['url'] as String?,
-          ),
-    ];
-  }
-
-  Future<List<ChannelTitle>> _films(String query) async {
-    final response = await _request(
-      Uri.https('en.wikipedia.org', '/w/api.php', {
-        'action': 'query',
-        'format': 'json',
-        'formatversion': '2',
-        'generator': 'search',
-        'gsrsearch': '$query film',
-        'gsrnamespace': '0',
-        'gsrlimit': '8',
-        'prop': 'extracts|pageimages|pageterms',
-        'exintro': '1',
-        'explaintext': '1',
-        'exlimit': '8',
-        'piprop': 'original',
-        'pilimit': '8',
-        'wbptterms': 'description|alias',
-      }),
-    ) as Map<String, dynamic>;
-    if (response['error'] != null) {
-      throw const FormatException('Wikipedia unavailable');
-    }
-    final pages = response['query']?['pages'] as List? ?? [];
+  Future<List<ChannelTitle>> _cinemeta(String query) async {
+    final id = _imdbTitleId(query);
     final results = <ChannelTitle>[];
-    for (final p in pages) {
-      final raw = p['title'] as String? ?? '';
-      final descriptions = _strings(p['terms']?['description']);
-      if (!RegExp(
-        r'\bfilm\b',
-        caseSensitive: false,
-      ).hasMatch('$raw ${descriptions.join(' ')}')) {
-        continue;
+    var receivedCatalogue = false;
+    for (final type in _cinemetaFormats.keys) {
+      // A series catalogue lists shows rather than individual seasons.
+      final term = type == 'series'
+          ? query.replaceAll(RegExp(r'\s*\bseason \d+\b'), '').trim()
+          : query;
+      if (term.isEmpty) continue;
+      try {
+        final response = await _request(
+          Uri.https(_cinemetaHost, '/catalog/$type/top/search=$term.json'),
+        );
+        if (response is! Map<String, dynamic> || response['metas'] is! List) {
+          throw const FormatException('Invalid Cinemeta catalogue');
+        }
+        receivedCatalogue = true;
+        for (final row
+            in (response['metas'] as List).whereType<Map<String, dynamic>>()) {
+          final title = _cinemetaTitle(row, type);
+          if (title == null) continue;
+          if (id == title.id) return [title];
+          if (id == null) results.add(title);
+        }
+      } catch (_) {
+        // A failed catalogue should not hide the other category.
       }
-      final year = RegExp(r'\b(?:19|20)\d{2}\b')
-          .firstMatch('$raw ${descriptions.join(' ')}')?[0];
-      results.add(
-        ChannelTitle(
-          id: '${p['pageid']}',
-          provider: 'Wikipedia',
-          title: raw.replaceAll(RegExp(r'\s*\([^)]*film\)'), ''),
-          aliases: _strings(p['terms']?['alias']),
-          description: metadataPlainText(p['extract'] as String? ?? ''),
-          cover: p['original']?['source'] as String?,
-          year: int.tryParse(year ?? ''),
-          format: 'Film',
-          url: 'https://en.wikipedia.org/?curid=${p['pageid']}',
-        ),
-      );
+    }
+    if (!receivedCatalogue) {
+      throw const HttpException('Cinemeta is unavailable.');
     }
     return results;
   }
 
+  ChannelTitle? _cinemetaTitle(
+    Map<String, dynamic> row,
+    String type, {
+    ChannelTitle? preview,
+  }) {
+    final id = row['imdb_id'] ?? row['id'];
+    final name = row['name'];
+    if (id is! String ||
+        !_imdbTitleIdPattern.hasMatch(id) ||
+        (preview != null && id != preview.id) ||
+        row['type'] != type ||
+        name is! String ||
+        name.trim().isEmpty) {
+      return null;
+    }
+    final episodes = <(int, int)>{};
+    if (row['videos'] case final List videos when type == 'series') {
+      for (final video in videos.whereType<Map<String, dynamic>>()) {
+        final season = video['season'], episode = video['episode'];
+        if (season is int && season > 0 && episode is int && episode > 0) {
+          episodes.add((season, episode));
+        }
+      }
+    }
+    final year = RegExp(
+      r'\b\d{4}\b',
+    ).firstMatch('${row['releaseInfo'] ?? row['year'] ?? row['released']}')?[0];
+    final minutes = RegExp(
+      r'^\s*(\d+)\s*(?:min)?\s*$',
+      caseSensitive: false,
+    ).firstMatch('${row['runtime']}')?[1];
+    final rating = double.tryParse('${row['imdbRating']}');
+    final description = row['description'];
+    final genres = _strings(row['genres'] ?? row['genre']);
+    String? field(String key) => switch (row[key]) {
+      final String value when value.isNotEmpty => value,
+      _ => null,
+    };
+    return ChannelTitle(
+      id: id,
+      provider: _cinemetaProvider,
+      title: name.trim(),
+      description: description is String
+          ? metadataPlainText(description)
+          : preview?.description ?? '',
+      cover: field('poster') ?? preview?.cover,
+      banner: field('background') ?? preview?.banner,
+      genres: genres.isNotEmpty ? genres : preview?.genres ?? const [],
+      year: int.tryParse(year ?? '') ?? preview?.year,
+      status: field('status'),
+      rating: rating != null && rating > 0 && rating <= 10 ? rating : null,
+      episodes: episodes.isEmpty ? null : episodes.length,
+      minutes: int.tryParse(minutes ?? ''),
+      format: _cinemetaFormats[type],
+      url: 'https://www.imdb.com/title/$id/',
+    );
+  }
+
   Future<ChannelTitle> _enrich(ChannelTitle title) async {
-    if (title.provider != 'TVmaze') return title;
-    final result = title.toJson();
+    if (title.provider != _cinemetaProvider) return title;
     final key = 'details-${_hash(title.key)}';
     final cached = await _read(key);
     final stamp = DateTime.tryParse(cached?['at'] as String? ?? '');
@@ -790,26 +834,30 @@ class ChannelMetadataRepository {
         return ChannelTitle.fromJson(cached['title'] as Map<String, dynamic>);
       } catch (_) {}
     }
+    final type = title.format == _cinemetaFormats['series']
+        ? 'series'
+        : 'movie';
     try {
-      final images = await _request(
-        Uri.https('api.tvmaze.com', '/shows/${title.id}/images'),
-      ) as List;
-      final banners = images.where(
-        (i) => i['type'] == 'background' || i['type'] == 'banner',
+      final response = await _request(
+        Uri.https(_cinemetaHost, '/meta/$type/${title.id}.json'),
       );
-      if (banners.isNotEmpty) {
-        result['banner'] = banners.first['resolutions']?['original']?['url'];
+      if (response case {'meta': final Map<String, dynamic> row}) {
+        final details = _cinemetaTitle(row, type, preview: title);
+        if (details != null) {
+          await _write(key, {
+            'at': _now().toIso8601String(),
+            'title': details.toJson(),
+          });
+          return details;
+        }
       }
-    } catch (_) {}
-    try {
-      final episodes = await _request(
-        Uri.https('api.tvmaze.com', '/shows/${title.id}/episodes'),
-      ) as List;
-      result['episodes'] = episodes.length;
-    } catch (_) {}
-    await _write(key, {'at': _now().toIso8601String(), 'title': result});
-    return ChannelTitle.fromJson(result);
+    } catch (_) {
+      // Catalogue previews are still usable when details cannot load.
+    }
+    return title;
   }
+
+  Future<ChannelTitle> titleDetails(ChannelTitle title) => _enrich(title);
 
   Future<File?> image(String url) {
     final existing = _images[url];
