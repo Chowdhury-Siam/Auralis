@@ -22,6 +22,7 @@ class MainActivity : AudioServiceActivity() {
     private val vault = VaultCipher()
     private val deepLVault = VaultCipher("auralis.deepl.v1")
     private val roomBotVault = VaultCipher("auralis.room.bot.v1")
+    private val tmdbVault = VaultCipher("auralis.tmdb.v1")
     private val updates by lazy { AndroidUpdateInstaller(this, io) }
     private val setup by lazy { DeviceSetup(this) }
     private var pending: MethodChannel.Result? = null
@@ -62,12 +63,14 @@ class MainActivity : AudioServiceActivity() {
                 "resetCredentialKey" -> work(result) { vault.reset(); null }
                 "resetDeepLCredentialKey" -> work(result) { deepLVault.reset(); null }
                 "resetRoomBotCredentialKey" -> work(result) { roomBotVault.reset(); null }
+                "resetTmdbCredentialKey" -> work(result) { tmdbVault.reset(); null }
                 "encrypt", "decrypt", "encryptDeepL", "decryptDeepL",
-                "encryptRoomBot", "decryptRoomBot" -> work(result) {
+                "encryptRoomBot", "decryptRoomBot", "encryptTmdb", "decryptTmdb" -> work(result) {
                     val bytes = call.arguments as ByteArray
                     val cipher = when {
                         call.method.endsWith("DeepL") -> deepLVault
                         call.method.endsWith("RoomBot") -> roomBotVault
+                        call.method.endsWith("Tmdb") -> tmdbVault
                         else -> vault
                     }
                     try {
