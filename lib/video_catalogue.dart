@@ -197,6 +197,10 @@ final _generic = RegExp(
   r'^(?:(?:telegram\s+)?(?:video|clip|file|document|episode|part|season|untitled|vid|img|dsc|tg)[\s_-]*\d*|(?:s\d+e)?\d+|[0-9a-f]{15,})$',
   caseSensitive: false,
 );
+final _possibleListNumber = RegExp(
+  r'(?:^|[^\p{L}\p{N}])[0-9]{1,3}[.)\s_:\-–—]',
+  unicode: true,
+);
 final _uploader = RegExp(r'^\[[^\[\]\n]{2,32}\]\s*');
 final _animeTag = RegExp(
   r'\b(?:anime|ova|oad|ona|subsplease|erai[- ]raws)\b',
@@ -228,7 +232,7 @@ class VideoCatalogueEntry {
           .toLowerCase();
 
   String get displayTitle {
-    final stem = videoFilenameStem(track.title);
+    final stem = stripVideoListNumber(videoFilenameStem(track.title));
     if (!_generic.hasMatch(stem) || name == null) return stem;
     return episode == null ? name! : 'Episode $episode';
   }
@@ -243,7 +247,13 @@ class VideoCatalogueEntry {
   }
 }
 
-VideoCatalogueEntry catalogueVideo(Track track) {
+VideoCatalogueEntry catalogueVideo(Track track) =>
+    _catalogueVideo(track, ignoreListNumber: true);
+
+VideoCatalogueEntry _catalogueVideo(
+  Track track, {
+  required bool ignoreListNumber,
+}) {
   final raw = track.originalFilename ?? track.title;
   final caption = track.videoCaption ?? '';
   final lines = caption
@@ -256,15 +266,18 @@ VideoCatalogueEntry catalogueVideo(Track track) {
       .whereType<RegExpMatch>()
       .firstOrNull;
   final firstLine = lines.where((line) => line.isNotEmpty).firstOrNull;
-  final cleaned = formatVideoTitle(raw);
+  final cleaned = formatVideoTitle(raw, ignoreListNumber: ignoreListNumber);
   final fileEpisode =
       _numberedEpisode.firstMatch(cleaned) ??
       _seasonXEpisode.firstMatch(cleaned);
-  final fileBare = parseAnimeEpisode(raw);
+  final fileBare = parseAnimeEpisode(raw, ignoreListNumber: ignoreListNumber);
   final stem = fileEpisode == null
       ? fileBare?.title.name ?? cleaned
       : cleaned.substring(0, fileEpisode.start);
-  final looseName = stem.replaceFirst(_uploader, '').replaceAll(_separator, '');
+  final unstamped = stem.replaceFirst(_uploader, '');
+  final looseName =
+      (ignoreListNumber ? stripVideoListNumber(unstamped) : unstamped)
+          .replaceAll(_separator, '');
   final generic = looseName.isEmpty || _generic.hasMatch(looseName);
   final captionTitle =
       namedCaption?[1] ??
@@ -286,7 +299,10 @@ VideoCatalogueEntry catalogueVideo(Track track) {
       : int.tryParse(marker?[2] ?? '') ?? fileBare?.number;
   var name =
       (captionTitle != null
-              ? formatVideoTitle(captionTitle.replaceFirst(_uploader, ''))
+              ? formatVideoTitle(
+                  captionTitle.replaceFirst(_uploader, ''),
+                  ignoreListNumber: ignoreListNumber,
+                )
               : looseName)
           .replaceAll(_separator, '');
   if (captionTitle != null) {
@@ -362,7 +378,10 @@ VideoCatalogueEntry catalogueVideo(Track track) {
       CatalogueType.film,
     _ => CatalogueType.other,
   };
-  final normalized = cleanChannelTitle(name);
+  final normalized = cleanChannelTitle(
+    name,
+    ignoreListNumber: ignoreListNumber,
+  );
   final known =
       normalized.isNotEmpty &&
       !_generic.hasMatch(normalized) &&
@@ -429,6 +448,8 @@ class VideoCatalogueIndex {
   final _members = <String, List<VideoCatalogueEntry>>{};
   final _groupIds = <String, String>{};
   final _groupViews = <String, VideoCatalogueGroup>{};
+  final _previousKeys = <String, String>{};
+  final _renumberedKeys = <String, String>{};
   bool? _automatic;
 
   Iterable<VideoCatalogueEntry> get entries => _entries.values;
@@ -445,16 +466,46 @@ class VideoCatalogueIndex {
     if (_entries.containsKey(track.id)) return;
     final entry = catalogueVideo(track);
     _entries[track.id] = entry;
-    if (!_names.containsKey(entry.autoKey) ||
-        (entry.episode != null && _names[entry.autoKey]?.episode == null)) {
-      _names[entry.autoKey] = entry;
+    _rememberName(entry.autoKey, entry);
+
+    if (_rememberPreviousKey(entry)) {
+      _rebuildGroups();
+      return;
     }
     _place(entry);
     _automatic = null;
   }
 
+  // Keep existing manual edits addressable when numbering changes a key.
+  bool _rememberPreviousKey(VideoCatalogueEntry entry) {
+    final track = entry.track;
+    if (!_possibleListNumber.hasMatch(track.originalFilename ?? track.title) &&
+        !_possibleListNumber.hasMatch(track.videoCaption ?? '')) {
+      return false;
+    }
+    final old = _catalogueVideo(track, ignoreListNumber: false).autoKey;
+    if (old == entry.autoKey || old == uncategorizedVideos) return false;
+    _previousKeys[track.id] = old;
+    _rememberName(old, entry);
+    if (_renumberedKeys[old] == entry.autoKey) return false;
+    _renumberedKeys[old] = entry.autoKey;
+    return _members.containsKey(old);
+  }
+
+  void _rememberName(String key, VideoCatalogueEntry entry) {
+    if (!_names.containsKey(key) ||
+        (entry.episode != null && _names[key]?.episode == null)) {
+      _names[key] = entry;
+    }
+  }
+
   bool refreshEdits() {
     if (!edits.changed()) return false;
+    _rebuildGroups();
+    return true;
+  }
+
+  void _rebuildGroups() {
     _members.clear();
     _groupIds.clear();
     _groupViews.clear();
@@ -462,8 +513,10 @@ class VideoCatalogueIndex {
       _place(entry);
     }
     _automatic = null;
-    return true;
   }
+
+  bool _hasCollectionDetails(String id) =>
+      edits.label(id) != null || edits.title(id) != null;
 
   String destination(String id) {
     final route = <String>[];
@@ -476,13 +529,22 @@ class VideoCatalogueIndex {
         return cycle.first;
       }
       route.add(next);
-      next = edits.redirect(next);
+      final redirect = edits.redirect(next);
+      final currentId = _renumberedKeys[next];
+      next =
+          redirect ??
+          (currentId != null && !_hasCollectionDetails(next)
+              ? currentId
+              : null);
     }
     return route.last;
   }
 
   void _place(VideoCatalogueEntry entry) {
-    final id = destination(edits.assignment(entry.track.id) ?? entry.autoKey);
+    final previous = _previousKeys[entry.track.id];
+    final id = destination(
+      edits.assignment(entry.track.id) ?? previous ?? entry.autoKey,
+    );
     _groupIds[entry.track.id] = id;
     _members.putIfAbsent(id, () => []).add(entry);
     _groupViews.remove(id);
@@ -502,7 +564,9 @@ class VideoCatalogueIndex {
         id,
         id == uncategorizedVideos
             ? 'Uncategorized'
-            : edits.label(id) ?? pinned?.title ?? seed.name ?? 'Collection',
+            : stripVideoListNumber(
+                edits.label(id) ?? pinned?.title ?? seed.name ?? 'Collection',
+              ),
         List.unmodifiable(members),
         pinned == null ? seed.type : CatalogueType.fromTitle(pinned, seed.type),
         pinned?.year ?? seed.year,
