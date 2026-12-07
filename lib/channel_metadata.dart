@@ -3,7 +3,7 @@ import 'library_content.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data' show BytesBuilder;
+import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'json_processing.dart';
 import 'storage.dart';
@@ -63,6 +63,7 @@ class ChannelTitle {
   final String? cover, banner, status, studio, nativeTitle, url, format;
   final int? year, episodes, minutes;
   final double? rating;
+  bool get isMovie => format == 'Film' || format == 'MOVIE';
   String get key => provider == _tmdbProvider && format == _TmdbMedia.tv.format
       ? '$provider:tv:$id'
       : '$provider:$id';
@@ -956,43 +957,66 @@ class ChannelMetadataRepository {
 
   Future<File?> image(String url) {
     url = url.trim();
-    final existing = _images[url];
-    if (existing != null) return existing;
-    final job = _image(url).whenComplete(() {
-      _images.remove(url);
+    return _cachedArtwork(url, () async {
+      final uri = Uri.tryParse(url);
+      if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+      for (var attempt = 0; attempt < 2 && !_closed; attempt++) {
+        try {
+          return await _downloadArtwork(uri);
+        } on TimeoutException {
+          if (attempt == 1) return null;
+        } on SocketException {
+          if (attempt == 1) return null;
+        } on HttpException {
+          if (attempt == 1) return null;
+        }
+      }
+      return null;
     });
-    _images[url] = job;
-    return job;
   }
 
-  Future<File?> _image(String url) async {
+  Future<Uint8List?> videoThumbnailArtwork(
+    String id,
+    Future<Uint8List?> Function() download,
+  ) async {
+    final file = await _cachedArtwork('telegram-thumbnail:$id', download);
     try {
-      final file = File('${directory.path}/images/${_hash(url)}.img');
+      return await file?.readAsBytes();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  Future<File?> _cachedArtwork(
+    String key,
+    Future<Uint8List?> Function() load,
+  ) => _images.putIfAbsent(
+    key,
+    () => _storeArtwork(key, load).whenComplete(() {
+      _images.remove(key);
+    }),
+  );
+
+  Future<File?> _storeArtwork(
+    String key,
+    Future<Uint8List?> Function() load,
+  ) async {
+    try {
+      final file = File('${directory.path}/images/${_hash(key)}.img');
       final info = await file.stat();
       if (info.type == FileSystemEntityType.file && info.size > 0) return file;
-      final uri = Uri.parse(url);
-      if (_closed || uri.scheme != 'https' || uri.host.isEmpty) return null;
-      final request = await _client
-          .getUrl(uri)
-          .timeout(const Duration(seconds: 8));
-      final response = await request.close().timeout(
-        const Duration(seconds: 10),
-      );
-      if (response.statusCode != 200 ||
-          response.headers.contentType?.primaryType != 'image') {
-        await response.drain<void>();
+      if (_closed) return null;
+      final bytes = await load();
+      if (bytes == null ||
+          bytes.isEmpty ||
+          bytes.length > 12 * 1024 * 1024 ||
+          _closed) {
         return null;
       }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(const Duration(seconds: 10))) {
-        bytes.add(chunk);
-        if (bytes.length > 12 * 1024 * 1024) return null;
-      }
-      if (bytes.isEmpty || _closed) return null;
       await file.parent.create(recursive: true);
       final temp = File('${file.path}.tmp');
       try {
-        await temp.writeAsBytes(bytes.takeBytes(), flush: true);
+        await temp.writeAsBytes(bytes, flush: true);
         return await temp.rename(file.path);
       } finally {
         if (await temp.exists()) await temp.delete();
@@ -1000,6 +1024,29 @@ class ChannelMetadataRepository {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<Uint8List?> _downloadArtwork(Uri uri) async {
+    final request = await _client
+        .getUrl(uri)
+        .timeout(const Duration(seconds: 8));
+    final response = await request.close().timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200 ||
+        response.headers.contentType?.primaryType != 'image') {
+      await response.drain<void>().timeout(const Duration(seconds: 10));
+      if (response.statusCode == 502 ||
+          response.statusCode == 503 ||
+          response.statusCode == 504) {
+        throw const HttpException('Artwork temporarily unavailable');
+      }
+      return null;
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(const Duration(seconds: 10))) {
+      bytes.add(chunk);
+      if (bytes.length > 12 * 1024 * 1024) return null;
+    }
+    return bytes.takeBytes();
   }
 
   void close() {
