@@ -1168,7 +1168,13 @@ class TelegramService extends ChangeNotifier {
     late final Future<Uint8List?> pending;
     bool current() => ready && _videoThumbnails[fileId]?.pending == pending;
     pending = _downloadImage(fileId, current).then((bytes) {
-      if (bytes != null && current()) _videoThumbnailBytes[fileId] = bytes;
+      if (current()) {
+        if (bytes == null) {
+          _videoThumbnails.remove(fileId);
+        } else {
+          _videoThumbnailBytes[fileId] = bytes;
+        }
+      }
       return bytes;
     });
     _videoThumbnails[fileId] = (title: title, pending: pending);
