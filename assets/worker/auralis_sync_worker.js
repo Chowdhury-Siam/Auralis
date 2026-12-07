@@ -5608,20 +5608,28 @@ async function push(db, claims, body2) {
     await checkSession(tx, claims);
     const accepted = [];
     const conflicts = [];
-    const entityIds = [...new Set(operations.map((item) => item.entityId))];
-    const result = await tx.batch([
+    const entityIdsByType = /* @__PURE__ */ new Map();
+    for (const { entityType, entityId } of operations) {
+      const entityIds = entityIdsByType.get(entityType) ?? /* @__PURE__ */ new Set();
+      entityIds.add(entityId);
+      entityIdsByType.set(entityType, entityIds);
+    }
+    const [receiptRows, ...entityRows] = await tx.batch([
       {
         sql: `SELECT operation_id, fingerprint, sequence, version FROM processed_operations
           WHERE user_id=? AND operation_id IN (${operations.map(() => "?").join(",")})`,
         args: [claims.sub, ...ids]
       },
-      {
-        sql: `SELECT entity_type, entity_id, version, payload_json FROM sync_entities WHERE user_id=? AND entity_id IN (${entityIds.map(() => "?").join(",")})`,
-        args: [claims.sub, ...entityIds]
-      }
+      // The composite primary key starts with user_id and entity_type.
+      // Including both lets libSQL seek directly to each requested ID.
+      ...[...entityIdsByType].map(([entityType, entityIds]) => ({
+        sql: `SELECT entity_type, entity_id, version, payload_json FROM sync_entities
+          WHERE user_id=? AND entity_type=? AND entity_id IN (${Array(entityIds.size).fill("?").join(",")})`,
+        args: [claims.sub, entityType, ...entityIds]
+      }))
     ]);
-    const receipts = new Map(result[0].rows.map((row) => [row.operation_id, row]));
-    const records = new Map(result[1].rows.map((row) => [`${row.entity_type}:${row.entity_id}`, { version: Number(row.version), payload: row.payload_json == null ? null : JSON.parse(String(row.payload_json)) }]));
+    const receipts = new Map(receiptRows.rows.map((row) => [row.operation_id, row]));
+    const records = new Map(entityRows.flatMap((result) => result.rows).map((row) => [`${row.entity_type}:${row.entity_id}`, { version: Number(row.version), payload: row.payload_json == null ? null : JSON.parse(String(row.payload_json)) }]));
     const updates = [];
     const pending = [];
     const now = Date.now();
@@ -5984,9 +5992,14 @@ var ListenRoom = class {
     const action = input.action;
     const current = room.queue.find((item) => item.id === room.playback.trackId);
     const now = Date.now();
-    if (action === "queueTelegram") {
+    if (action === "queueTelegram" || action === "playTelegram") {
       this.allow(member, "queue");
-      this.queueTelegram(room, member, input);
+      const playNow = action === "playTelegram";
+      if (playNow) {
+        this.allow(member, "play");
+        if (current) this.allow(member, "skip");
+      }
+      this.queueTelegram(room, member, input, playNow, current);
     } else if (action === "requestBot") {
       if (!Array.isArray(input.requests) || input.requests.length > 2) {
         throw new ApiError(400, "INVALID_DELIVERY");
@@ -6045,10 +6058,7 @@ var ListenRoom = class {
     }
     __name(finalPlayback, "finalPlayback");
   }
-  queueTelegram(room, member, input) {
-    if (room.queue.length >= 40) {
-      throw new ApiError(409, "ROOM_QUEUE_LIMIT");
-    }
+  queueTelegram(room, member, input, playNow, current) {
     const source = input.telegram;
     if (!source || typeof source !== "object" || Array.isArray(source)) {
       throw new ApiError(400, "INVALID_DELIVERY");
@@ -6080,8 +6090,26 @@ var ListenRoom = class {
       duration: integer(input.duration, 0, maxPosition),
       telegram
     };
-    room.queue.push(track);
-    if (!room.playback.trackId) this.select(room, track, false);
+    if (playNow) {
+      const existing = room.queue.find((item) => item.telegram.owner === member.id && item.telegram.chat === telegram.chat && item.telegram.message === telegram.message);
+      if (existing && existing === current) {
+        this.select(room, existing, true);
+        return;
+      }
+      if (existing) {
+        room.queue.splice(room.queue.indexOf(existing), 1);
+      } else if (room.queue.length >= 40) {
+        if (!current || room.queue[0] === current) throw new ApiError(409, "ROOM_QUEUE_LIMIT");
+        room.queue.shift();
+      }
+      const next = existing ?? track;
+      room.queue.splice(current ? room.queue.indexOf(current) + 1 : 0, 0, next);
+      this.select(room, next, true);
+    } else {
+      if (room.queue.length >= 40) throw new ApiError(409, "ROOM_QUEUE_LIMIT");
+      room.queue.push(track);
+      if (!current) this.select(room, track, false);
+    }
   }
   advance(room, track) {
     const next = room.queue[room.queue.indexOf(track) + 1];
