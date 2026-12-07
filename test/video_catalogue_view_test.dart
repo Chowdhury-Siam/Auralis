@@ -97,9 +97,9 @@ void main() {
         'data': 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGMsTVrIwMDAxMDAwMDAAAARngF80MIqSQAAAABJRU5ErkJggg==',
       };
       final posts = [
-        post(1001, 'The Expanse S01E01.mkv'),
-        post(1002, 'The Expanse S02E01.mkv'),
-        post(1003, 'Ne Zha 2 (2025).mkv'),
+        post(1001, '01. The Expanse S01E01.mkv'),
+        post(1002, '02 The Expanse S02E01.mkv'),
+        post(1003, '01 Ne Zha 2 (2025).mkv'),
         unmatched,
         post(1005, '418 2026.mkv'),
         post(1006, 'VID_20260102.mkv'),
@@ -174,7 +174,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('The Expanse')).dx),
       );
       final search = find.byType(TextFormField);
-      await tester.enterText(search, 'ne zha');
+      await tester.enterText(search, '02. ne zha');
       await tester.pumpAndSettle();
       expect(find.text('The Expanse'), findsNothing);
       await tester.enterText(search, '');
