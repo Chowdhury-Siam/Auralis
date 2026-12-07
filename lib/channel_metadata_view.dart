@@ -725,21 +725,17 @@ class _TitleSearch extends StatefulWidget {
 }
 
 class _TitleSearchState extends State<_TitleSearch> {
+  static const _tmdbTokenHelp =
+      'Add a TMDB API Read Access Token in Settings → Library to look up movies and TV.';
   static const _sources = {
     MetadataKind.any: 'Automatic · AniList first',
     MetadataKind.anime: 'Anime · AniList',
-    MetadataKind.tvAndFilm: 'TV & films · Cinemeta',
-  };
-  String _sourceLabel(MetadataKind kind) => switch (kind) {
-    MetadataKind.movie =>
-      'Movies · ${widget.repository.tmdbConfigured ? 'TMDB' : 'Cinemeta'}',
-    MetadataKind.tvAndFilm when widget.repository.tmdbConfigured =>
-      'TV & films · Cinemeta + TMDB',
-    _ => _sources[kind]!,
+    MetadataKind.tvAndFilm: 'TV & films · TMDB',
+    MetadataKind.movie: 'Movies · TMDB',
   };
 
   late final _query = TextEditingController(
-    text: cleanChannelTitle(widget.initialQuery),
+    text: metadataSearchText(widget.initialQuery),
   );
   final _scroll = ScrollController();
   // Keep the text field's focus when the keyboard changes how the header scrolls.
@@ -782,10 +778,15 @@ class _TitleSearchState extends State<_TitleSearch> {
         _rows = rows;
         _busy = false;
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted || generation != _generation) return;
       setState(() {
-        _error = 'Could not search. Check your connection and try again.';
+        _error = switch (error) {
+          TmdbTokenRequired() => _tmdbTokenHelp,
+          TmdbTokenRejected() =>
+            'TMDB rejected the token. Update it in Settings → Library.',
+          _ => 'Could not search. Check your connection and try again.',
+        };
         _busy = false;
       });
     }
@@ -800,7 +801,6 @@ class _TitleSearchState extends State<_TitleSearch> {
     FocusScope.of(context).unfocus();
     final sourceSite = switch (title.provider) {
       'TMDB' => 'TMDB',
-      'Cinemeta' => 'IMDb',
       _ => null,
     };
     showAuralisDialog<void>(
@@ -816,9 +816,8 @@ class _TitleSearchState extends State<_TitleSearch> {
             if (title.provider == 'Wikipedia') 'Wikipedia contributors · CC BY-SA · Image rights vary; see the source article.',
             if (title.provider == 'AniList')
               'Title information and artwork from AniList.',
-            if (title.provider == 'Cinemeta') 'Title information and artwork from Cinemeta. The link opens the IMDb title page.',
             if (title.provider == 'TMDB')
-              'Movie information and artwork from The Movie Database.',
+              'Title information and artwork from The Movie Database.',
           ].join('\n\n'),
           contextMenuBuilder: auralisTextContextMenu,
         ),
@@ -881,7 +880,7 @@ class _TitleSearchState extends State<_TitleSearch> {
                 decoration: InputDecoration(
                   hintText: _kind == MetadataKind.anime
                       ? 'Anime title'
-                      : 'Title, IMDb ID or IMDb link',
+                      : 'Title, IMDb ID, IMDb or TMDB link',
                   filled: true,
                   fillColor: colors.surfaceContainerHighest,
                   contentPadding: const EdgeInsetsDirectional.fromSTEB(
@@ -910,7 +909,7 @@ class _TitleSearchState extends State<_TitleSearch> {
               title: 'Search in',
               value: _kind,
               values: MetadataKind.values,
-              label: _sourceLabel,
+              label: (kind) => _sources[kind]!,
               onSelected: (kind) {
                 if (kind == _kind) return;
                 _kind = kind;
@@ -927,7 +926,9 @@ class _TitleSearchState extends State<_TitleSearch> {
     final message =
         _error ??
         (_searched
-            ? 'No matching titles. Try another name or source.'
+            ? _kind != MetadataKind.anime && !widget.repository.tmdbConfigured
+                  ? _tmdbTokenHelp
+                  : 'No matching titles. Try another name or source.'
             : _query.text.trim().isEmpty
             ? 'Enter a title to search.'
             : 'Press Search to look up this title.');
