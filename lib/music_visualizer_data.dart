@@ -1,6 +1,6 @@
 enum MusicPanel { lyrics, spectrum, visualizer }
 
-/// Device-local rendering preferences. Never included in Music backup/sync.
+/// Rendering preferences and the saved visualizer rotation state.
 class MusicVisualizerSettings {
   static const frameLimits = [20, 23, 29, 30, 60, 90, 100, 120, 144];
   static const spectrumStyles = {
