@@ -46,6 +46,8 @@ class Track {
     this.mime = 'application/octet-stream',
     this.videoWidth,
     this.videoHeight,
+    this.originalFilename,
+    this.videoCaption,
   });
   final String id, title, artist, source, mime;
   final int? fileId, coverFileId;
@@ -54,6 +56,7 @@ class Track {
   final Uint8List? coverPreview;
   final int size, date;
   final int? videoWidth, videoHeight;
+  final String? originalFilename, videoCaption;
   final Duration duration;
 
   // Video sources use the same byte-range proxy as music. They never enter
@@ -110,6 +113,8 @@ class Track {
       duration: Duration(seconds: media['duration'] as int? ?? 0),
       videoWidth: media['width'] as int?,
       videoHeight: media['height'] as int?,
+      originalFilename: name.isEmpty ? null : media['file_name'] as String,
+      videoCaption: caption.isEmpty ? null : caption,
       date: message['date'] as int? ?? 0,
       mime: mime,
       coverPreview: decodePreview(media['minithumbnail']?['data']),
