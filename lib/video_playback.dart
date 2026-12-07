@@ -161,7 +161,6 @@ class _VideoPlaybackState extends State<VideoPlayback>
   int? _shuffleNext;
   String? _preloadCandidate;
   int _preloadGeneration = 0;
-  bool _nextPreloadEligible = false;
   bool _preloadBrowsingBlocked = false, _refreshedReference = false;
   bool _usingOfflineVideo = false;
   bool _queueGrid = false;
@@ -411,6 +410,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
       unawaited(_retry(position: position, play: play));
       return;
     }
+    _updateNextPreload();
     if ((Platform.isAndroid && _waitingForVideo) || _opening || play) {
       final opening = _openingTask;
       final initialPosition = _position;
@@ -587,7 +587,6 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _trackGeneration++;
     _preloadGeneration++;
     _preloadCandidate = null;
-    _nextPreloadEligible = false;
     final fileId = _source.telegram?.fileId;
     if (fileId == null || !widget.proxy.isPreloading(fileId)) {
       unawaited(widget.proxy.preload(null));
@@ -720,12 +719,10 @@ class _VideoPlaybackState extends State<VideoPlayback>
           player.stream.playing.listen((playing) {
             if (_closed) return;
             _watchSample = null;
-            if (playing) {
-              _updateNextPreload();
-            } else if (!_opening && !player.state.completed) {
+            if (!playing && !_opening && !player.state.completed) {
               _saveProgress();
-              unawaited(widget.proxy.pausePreload(true));
             }
+            _updateNextPreload();
             unawaited(_updatePip());
           }),
           player.stream.buffering.listen((buffering) {
@@ -854,6 +851,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
       }
     } finally {
       _opening = _loading = false;
+      _updateNextPreload();
       _changed();
     }
   }
@@ -874,6 +872,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _waitingForVideo = false;
     _startupTimeout?.cancel();
     _episodePreviewDelay?.cancel();
+    _updateNextPreload();
     _changed();
     unawaited(_applyOrientation());
   }
@@ -1062,13 +1061,12 @@ class _VideoPlaybackState extends State<VideoPlayback>
   }
 
   void _updateNextPreload() {
-    if (!_canPlay || _opening || _error != null) return;
-    if (!_nextPreloadEligible) {
-      final duration = _duration.inMicroseconds;
-      if (duration <= 0 || _position.inMicroseconds * 100 < duration * 80) {
-        return;
+    if (!_canPlay || _opening || _waitingForVideo || _error != null) return;
+    if (!widget.music.settings.preloadNextVideo) {
+      if (_preloadCandidate != null || widget.proxy.hasPreload) {
+        _cancelNextPreload();
       }
-      _nextPreloadEligible = true;
+      return;
     }
     final next = _nextIndex;
     final reference =
@@ -1087,11 +1085,12 @@ class _VideoPlaybackState extends State<VideoPlayback>
         ? reference
         : null;
     if (candidate?.id != _preloadCandidate) _cancelNextPreload();
+    final state = _player?.state;
     if (candidate == null ||
         _appInBackground ||
-        _player?.state.playing != true ||
-        _player!.state.buffering ||
-        _position <= Duration.zero) {
+        state == null ||
+        state.buffering ||
+        state.completed) {
       return;
     }
     unawaited(widget.proxy.pausePreload(false));
