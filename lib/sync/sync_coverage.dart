@@ -1,17 +1,20 @@
 import 'dart:convert';
 
+import '../artist_merges.dart';
 import '../library_content.dart';
 import '../storage.dart';
 import '../video_playback_data.dart';
 import 'merge_replica.dart';
 
-/// Each preference and queue occurrence has its own manifest.
+/// Each preference, queue occurrence and artist merge has its own manifest.
 /// Older clients already retain these manifests and chunks in their journals.
 class SyncCoverage {
   SyncCoverage(this.settings) : content = PortableContent(settings);
   final AppSettings settings;
   final PortableContent content;
   static const _prefix = 'appPreference:';
+  static const _artistPrefix = '${ArtistMerges.domain}:';
+  static const _artistInitialized = '_artistMergesInitialized';
   static const _viewBucket = 'syncCoverageView';
   static const _initialized = '_initialized';
   static const maxQueue = 500;
@@ -26,12 +29,20 @@ class SyncCoverage {
       field.domain == 'portable' &&
       field.path[1] == 'content' &&
       (field.path[2].startsWith(_prefix) ||
+          field.path[2].startsWith(_artistPrefix) ||
           field.path[2].startsWith('telegramProfile:') ||
           field.path[2].startsWith('tmdbCredential:') ||
           field.path[2].startsWith('playlistArtwork:'));
 
   Json get _view => settings.portableMedia.putIfAbsent(_viewBucket, () => {});
-  static String _id(String name) => PortableContent.key('appPreference', name);
+  static String _id(String name) => name.startsWith(_artistPrefix)
+      ? PortableContent.key(
+          ArtistMerges.domain,
+          name.substring(_artistPrefix.length),
+        )
+      : PortableContent.key('appPreference', name);
+  static bool _isManifest(String id) =>
+      id.startsWith(_prefix) || id.startsWith(_artistPrefix);
 
   /// Discard legacy download choices without submitting queued edits or
   /// deletions to the cloud. Saved media lives in the device's offline store.
@@ -128,6 +139,12 @@ class SyncCoverage {
       ...items,
       'queue-current': session is Map ? session['current'] : null,
       'queue-shuffle': session is Map && session['shuffle'] == true,
+      for (final entry
+          in (settings.portableMedia[ArtistMerges.domain] ??
+                  const <String, dynamic>{})
+              .entries)
+        if (ArtistMerges.operationId.hasMatch(entry.key))
+          '$_artistPrefix${entry.key}': entry.value,
     };
   }
 
@@ -141,10 +158,26 @@ class SyncCoverage {
     _ => false,
   };
 
-  void capture() {
-    if (_view[_initialized] != true) {
-      apply();
+  void capture(MergeReplica replica) {
+    final initialized = _view[_initialized] == true;
+    if (!initialized || _view[_artistInitialized] != true) {
+      apply(artistOnly: initialized);
       _view[_initialized] = true;
+      if (_view[_artistInitialized] != true) {
+        // An older client may already have pulled a deletion while it still
+        // treated this operation as local-only. Do not seed it back to cloud.
+        settings.portableMedia[ArtistMerges.domain]?.removeWhere((key, _) {
+          final id = MergeField([
+            'portable',
+            'content',
+            _id('$_artistPrefix$key'),
+          ], null).id;
+          return replica.versions.containsKey(id) &&
+              !replica.records.containsKey(id) &&
+              !replica.pending.containsKey(id);
+        });
+        _view[_artistInitialized] = true;
+      }
     }
     final current = _readLocal();
     for (final entry in current.entries) {
@@ -154,11 +187,15 @@ class SyncCoverage {
       if (!_valid(entry.key, entry.value)) continue;
       final fingerprint = mergeId([entry.value]);
       if (previous is List && previous[2] == fingerprint) continue;
-      content.stageSmall(id, utf8.encode(jsonEncode([entry.key, entry.value])));
+      final bytes = utf8.encode(jsonEncode([entry.key, entry.value]));
+      if (entry.key.startsWith(_artistPrefix)) {
+        content.stageBounded(id, bytes, ArtistMerges.maxSyncBytes);
+      } else {
+        content.stageSmall(id, bytes);
+      }
       _view[id] = [entry.key, content.revision(id), fingerprint];
     }
-    for (final id
-        in _view.keys.where((key) => key.startsWith(_prefix)).toList()) {
+    for (final id in _view.keys.where(_isManifest).toList()) {
       final name = (_view[id] as List).first;
       if (current.containsKey(name)) continue;
       content.stageSmall(id, null);
@@ -167,6 +204,14 @@ class SyncCoverage {
   }
 
   static bool _valid(String name, Object? value) {
+    if (name.startsWith(_artistPrefix)) {
+      return ArtistMerges.operationId.hasMatch(
+            name.substring(_artistPrefix.length),
+          ) &&
+          value is Map &&
+          value.length == 2 &&
+          ArtistMerges.valid(value);
+    }
     if (name == 'video:gpuNext' ||
         name == 'video:matchRefreshRate' ||
         name == 'queue-shuffle') {
@@ -196,22 +241,31 @@ class SyncCoverage {
         (value[3] as String).length <= 72;
   }
 
-  void apply() {
+  void apply({bool artistOnly = false}) {
     final headers =
         settings.portableMedia['content'] ?? const <String, dynamic>{};
     final changed = <String, Object?>{};
     final removed = <String>{};
-    for (final id in headers.keys.where((key) => key.startsWith(_prefix))) {
+    bool include(String id) =>
+        artistOnly ? id.startsWith(_artistPrefix) : _isManifest(id);
+    for (final id in headers.keys.where(include)) {
       final revision = content.revision(id, complete: true);
       if (revision == null) continue;
       if (_view[id] case final List seen when seen[1] == revision) continue;
       try {
-        final bytes = content.readSmall(id);
+        final artist = id.startsWith(_artistPrefix);
+        final bytes = artist
+            ? content.readBounded(id, ArtistMerges.maxSyncBytes)
+            : content.readSmall(id);
         if (bytes == null) continue;
         final data = jsonDecode(utf8.decode(bytes));
         if (data is! List || data.length != 2 || data[0] is! String) continue;
         final name = data[0] as String;
-        if (_id(name) != id || !_valid(name, data[1])) continue;
+        if (artist != name.startsWith(_artistPrefix) ||
+            _id(name) != id ||
+            !_valid(name, data[1])) {
+          continue;
+        }
         changed[name] = data[1];
         _view[id] = [
           name,
@@ -222,8 +276,7 @@ class SyncCoverage {
         // Invalid optional metadata cannot stop the merge journal advancing.
       }
     }
-    for (final id
-        in _view.keys.where((key) => key.startsWith(_prefix)).toList()) {
+    for (final id in _view.keys.where(include).toList()) {
       if (headers.containsKey(id)) continue;
       removed.add((_view.remove(id) as List).first as String);
     }
@@ -231,6 +284,18 @@ class SyncCoverage {
     final local = _readLocal();
     for (final name in {...removed, ...changed.keys}) {
       final value = changed[name];
+      if (name.startsWith(_artistPrefix)) {
+        final operations = settings.portableMedia.putIfAbsent(
+          ArtistMerges.domain,
+          () => {},
+        );
+        final key = name.substring(_artistPrefix.length);
+        if (removed.contains(name)) {
+          operations.remove(key);
+        } else {
+          operations[key] = value;
+        }
+      }
       if (_hiddenKey.firstMatch(name) case final match?) {
         final set = match[1] == 'music'
             ? settings.hiddenMusicChannelIds
