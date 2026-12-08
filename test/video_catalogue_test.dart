@@ -162,6 +162,73 @@ void main() {
     },
   );
 
+  test('recognizes anime title fields and season packs', () {
+    final episode = catalogueVideo(
+      _track(12, 'VID_20260101.mkv', caption: '🎬 Anime: Pluto\nEpisode: 3'),
+    );
+    expect(episode.name, 'Pluto');
+    expect(episode.type, CatalogueType.anime);
+    expect(episode.episode, 3);
+
+    final pack = catalogueVideo(
+      _track(13, '[ToonsHub] Pluto S01E01-E08 (1080p).mkv'),
+    );
+    expect(pack.autoKey, episode.autoKey);
+    expect(pack.season, 1);
+    expect(pack.episode, isNull);
+  });
+
+  test(
+    'anime matches distinguish a film, a special and a same-name remake',
+    () {
+      final catalogue =
+          VideoCatalogueIndex(
+            VideoCatalogueEdits(PortableContent(MemorySettings()), _channel),
+          )..add(
+            _track(
+              14,
+              'Star Voyage S01E01.mkv',
+              caption: 'Anime: Star Voyage (2024)',
+            ),
+          );
+      final group = catalogue.groups.single;
+      const candidates = [
+        ChannelTitle(
+          id: '1',
+          provider: 'AniList',
+          title: 'Star Voyage',
+          year: 2024,
+          format: 'MOVIE',
+        ),
+        ChannelTitle(
+          id: '2',
+          provider: 'AniList',
+          title: 'Star Voyage',
+          year: 2024,
+          format: 'SPECIAL',
+        ),
+        ChannelTitle(
+          id: '3',
+          provider: 'AniList',
+          title: 'Star Voyage',
+          year: 1999,
+          format: 'TV',
+        ),
+        ChannelTitle(
+          id: '4',
+          provider: 'AniList',
+          title: 'Hoshi no Tabi',
+          aliases: ['Star Voyage'],
+          year: 2024,
+          format: 'TV',
+        ),
+      ];
+      expect(group.year, 2024);
+      expect(matchVideoCatalogueTitle(group, candidates)?.id, '4');
+      expect(matchVideoCatalogueTitle(group, candidates.take(3)), isNull);
+    },
+  );
+
   test(
     'collection edits merge independently and redirects include new videos',
     () {
