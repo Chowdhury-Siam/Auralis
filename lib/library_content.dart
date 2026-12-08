@@ -92,13 +92,17 @@ class PortableContent {
     return Isolate.run(() => _decode(parts, digest));
   }
 
-  static Uint8List? _decode(List<String> parts, String digest) {
+  static Uint8List? _decode(
+    List<String> parts,
+    String digest, {
+    int limit = maxBytes,
+  }) {
     try {
       final encoded = base64Decode(parts.join());
       if (sha256.convert(encoded).toString() != digest) return null;
       // Chunk limits also apply to compressed input. Bound inflated output
       // before materializing it.
-      final collector = _BoundedContent();
+      final collector = _BoundedContent(limit);
       final sink = gzip.decoder.startChunkedConversion(collector);
       sink.add(encoded);
       sink.close();
@@ -126,7 +130,9 @@ class PortableContent {
   );
 
   static Uint8List? decodeSmall(Object? header, Map<String, dynamic>? chunks) {
-    if (header is! Map || header['parts'] != 1 || header['digest'] is! String) return null;
+    if (header is! Map || header['parts'] != 1 || header['digest'] is! String) {
+      return null;
+    }
     final digest = header['digest'] as String;
     final part = chunks?['$digest:0'];
     if (part is! String || part.length > _partSize) return null;
@@ -134,8 +140,27 @@ class PortableContent {
     return data != null && data.length <= 6000 ? data : null;
   }
 
-  void stageSmall(String id, List<int>? data) {
-    if (data != null && data.length > 6000) {
+  void stageSmall(String id, List<int>? data) => stageBounded(id, data, 6000);
+
+  Uint8List? readBounded(String id, int limit) {
+    final header = settings.portableMedia['content']?[id];
+    if (header case {'digest': final String digest, 'parts': final int count}
+        when count > 0 && count <= (limit * 2 + _partSize - 1) ~/ _partSize) {
+      final parts = <String>[];
+      for (var i = 0; i < count; i++) {
+        final part = settings.portableMedia['contentPart']?['$digest:$i'];
+        if (part is! String || part.isEmpty || part.length > _partSize) {
+          return null;
+        }
+        parts.add(part);
+      }
+      return _decode(parts, digest, limit: limit);
+    }
+    return null;
+  }
+
+  void stageBounded(String id, List<int>? data, int limit) {
+    if (data != null && data.length > limit) {
       throw const FormatException('Portable settings record is too large.');
     }
     _stage(id, data == null ? null : gzip.encode(data));
@@ -170,11 +195,13 @@ class PortableContent {
 }
 
 class _BoundedContent extends ByteConversionSink {
+  _BoundedContent(this.limit);
+  final int limit;
   final bytes = BytesBuilder(copy: false);
 
   @override
   void add(List<int> chunk) {
-    if (bytes.length + chunk.length > PortableContent.maxBytes) {
+    if (bytes.length + chunk.length > limit) {
       throw const FormatException('Portable content exceeds its limit.');
     }
     bytes.add(chunk);
