@@ -242,7 +242,8 @@ void main() {
     var calls = 0;
     final repo = LyricsRepository(
       cache: () => disk,
-      preferences: AppSettings(File('unused'))..automaticTranslation = true,
+      preferences: AppSettings(File('${directory.path}/settings.json'))
+        ..automaticTranslation = true,
       createClient: () {
         calls++;
         return Client([]);
