@@ -104,17 +104,71 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
     widget.onSelectionChanged?.call();
   }
 
-  Widget _editionMenu(BuildContext context) {
+  @override
+  Widget build(BuildContext context) => FutureBuilder<MetadataMatch>(
+    future: _match,
+    builder: (context, snapshot) {
+      final data = snapshot.data;
+      final edition = widget.edition;
+      final title = edition == null ? data?.selected : edition.title;
+      return ChannelTitleHero(
+        key: ValueKey((_match, edition?.key, title?.key)),
+        name: title?.title ?? edition?.label ?? widget.channelName,
+        repository: widget.repository,
+        title: title,
+        facts: channelTitleFacts(title),
+        featuredFilm: widget.videoDetails != null,
+        videoDetails: widget.videoDetails,
+        navigation: widget.filmActions,
+        posterFallback: widget.posterFallback,
+        onPlay: widget.onPlay,
+        onChoose: () => _choose(data?.selected),
+        chooseLabel: data?.selected == null ? 'Identify title' : 'Change title',
+        leadingAction: widget.editions.isEmpty
+            ? null
+            : ChannelEditionMenu(
+                editions: widget.editions,
+                edition: edition,
+                onSelected: widget.onEditionSelected,
+              ),
+        message: snapshot.connectionState != ConnectionState.done
+            ? 'Finding title information…'
+            : title != null
+            ? null
+            : edition != null
+            ? 'Catalogue details are unavailable for this edition.'
+            : data?.failed == true
+            ? 'Title information is unavailable. Your videos are ready to play. Search again when online.'
+            : 'No confident match. Search and select a title to add its details.',
+      );
+    },
+  );
+}
+
+class ChannelEditionMenu extends StatelessWidget {
+  const ChannelEditionMenu({
+    super.key,
+    required this.editions,
+    required this.edition,
+    required this.onSelected,
+  });
+
+  final List<VideoChannelEdition> editions;
+  final VideoChannelEdition? edition;
+  final ValueChanged<VideoChannelEdition>? onSelected;
+
+  @override
+  Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final selected = widget.editions
-        .where((option) => option.key == widget.edition?.key)
+    final selected = editions
+        .where((option) => option.key == edition?.key)
         .firstOrNull;
     final movieKeys = [
-      for (final option in widget.editions)
+      for (final option in editions)
         if (option.isMovie) option.key,
     ];
     final specialKeys = [
-      for (final option in widget.editions)
+      for (final option in editions)
         if (option.isSpecial) option.key,
     ];
     String label(VideoChannelEdition option) => switch (movieKeys.length) {
@@ -137,10 +191,10 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
         tooltip: selected == null
             ? currentLabel
             : 'Select edition · $currentLabel',
-        enabled: widget.onEditionSelected != null,
-        onSelected: (option) => widget.onEditionSelected?.call(option),
+        enabled: onSelected != null,
+        onSelected: (option) => onSelected?.call(option),
         itemBuilder: (_) => [
-          for (final option in widget.editions)
+          for (final option in editions)
             PopupMenuItem(
               value: option,
               padding: EdgeInsets.zero,
@@ -183,40 +237,6 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
       ),
     );
   }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<MetadataMatch>(
-    future: _match,
-    builder: (context, snapshot) {
-      final data = snapshot.data;
-      final edition = widget.edition;
-      final title = edition == null ? data?.selected : edition.title;
-      return ChannelTitleHero(
-        key: ValueKey((_match, edition?.key, title?.key)),
-        name: title?.title ?? edition?.label ?? widget.channelName,
-        repository: widget.repository,
-        title: title,
-        facts: channelTitleFacts(title),
-        featuredFilm: widget.videoDetails != null,
-        videoDetails: widget.videoDetails,
-        navigation: widget.filmActions,
-        posterFallback: widget.posterFallback,
-        onPlay: widget.onPlay,
-        onChoose: () => _choose(data?.selected),
-        chooseLabel: data?.selected == null ? 'Identify title' : 'Change title',
-        leadingAction: widget.editions.isEmpty ? null : _editionMenu(context),
-        message: snapshot.connectionState != ConnectionState.done
-            ? 'Finding title information…'
-            : title != null
-            ? null
-            : edition != null
-            ? 'Catalogue details are unavailable for this edition.'
-            : data?.failed == true
-            ? 'Title information is unavailable. Your videos are ready to play. Search again when online.'
-            : 'No confident match. Search and select a title to add its details.',
-      );
-    },
-  );
 }
 
 List<String> channelTitleFacts(
