@@ -1,6 +1,25 @@
 {
-  "current": "0.1.412",
+  "current": "0.1.415",
   "releases": [
+    {
+      "version": "0.1.415",
+      "changes": [
+        "Open Mixed Media Library search with the same magnifying-glass button, search field, and Cancel controls as Browse."
+      ]
+    },
+    {
+      "version": "0.1.414",
+      "changes": [
+        "Use the same season and edition dropdown in Mixed Media and Single Series, with matching artwork, episodes, and playback queues."
+      ]
+    },
+    {
+      "version": "0.1.413",
+      "changes": [
+        "Group bare episode numbers and SP specials under their series in Mixed Media.",
+        "Join automatic anime collections that share a confirmed AniList title or alias."
+      ]
+    },
     {
       "version": "0.1.412",
       "changes": [
