@@ -6,6 +6,7 @@ import 'package:auralis/app.dart';
 import 'package:auralis/lyrics.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
+import 'package:auralis/release_notes.dart';
 import 'package:auralis/storage.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
@@ -146,6 +147,21 @@ Response notesCatalog(String version, String note) => Response(
     }),
   ),
 );
+
+class _ReleaseNotesBundle extends CachingAssetBundle {
+  _ReleaseNotesBundle(this.notes);
+
+  final String notes;
+
+  @override
+  Future<String> loadString(String key, {bool cache = true}) async {
+    expect(key, 'assets/release-notes.json');
+    return notes;
+  }
+
+  @override
+  Future<ByteData> load(String key) => throw UnimplementedError();
+}
 
 void main() {
   test('default updater targets the canonical Auralis repository', () {
@@ -389,6 +405,7 @@ void main() {
       settings: prefs,
       client: Client([
         metadata(release()..['body'] = 'Changes for this version'),
+        Response([], statusCode: 503),
         metadata(),
         metadata(release(version: '0.3.0')),
       ]),
@@ -579,11 +596,12 @@ void main() {
 
   AppUpdater updater(
     Client client, {
+    String currentVersion = '0.1.0',
     Future<Process> Function(File, List<String>)? launch,
     Future<bool> Function()? exit,
   }) {
     final result = AppUpdater(
-      currentVersion: '0.1.0',
+      currentVersion: currentVersion,
       directory: Directory('${dir.path}/updates'),
       settings: settings,
       client: client,
@@ -946,12 +964,15 @@ void main() {
     expect(updates.error, isNull);
   });
 
-  testWidgets('What changed loads and shares notes during a download', (
+  testWidgets('What changed shares all skipped releases during a download', (
     tester,
   ) async {
     final response = Completer<Response>();
-    final client = Client([metadata(), response.future]);
-    final updates = updater(client);
+    final client = Client([
+      metadata(release(version: '0.1.416')..['body'] = 'Latest release only'),
+      response.future,
+    ]);
+    final updates = updater(client, currentVersion: '0.1.412');
     await tester.runAsync(updates.check);
     updates.downloading = true;
     await tester.pumpWidget(
@@ -971,24 +992,108 @@ void main() {
     await tester.tap(buttons.first);
     await tester.pumpAndSettle();
     expect(find.text('Loading release notes…'), findsOneWidget);
-    expect(find.text('What’s new in 0.2.0'), findsOneWidget);
-    response.complete(notesCatalog('0.2.0', 'Fix playback when resuming'));
+    expect(find.text('What’s new in 0.1.416'), findsOneWidget);
+    response.complete(
+      Response(
+        utf8.encode(
+          jsonEncode({
+            'current': '0.1.416',
+            'releases': [
+              {
+                'version': '0.1.417',
+                'changes': ['Future changes'],
+              },
+              {
+                'version': '0.1.414',
+                'changes': ['Season and edition picker'],
+              },
+              {
+                'version': '0.1.416',
+                'changes': ['Fix cleanup'],
+              },
+              {
+                'version': '0.1.412',
+                'changes': ['Installed changes'],
+              },
+              {
+                'version': '0.1.413',
+                'changes': ['Group anime episodes'],
+              },
+              {
+                'version': '0.1.415',
+                'changes': ['Library search'],
+              },
+              {
+                'version': '0.1.415-beta',
+                'changes': ['Preview changes'],
+              },
+            ],
+          }),
+        ),
+      ),
+    );
     final loading = find.text('Loading release notes…');
     for (var frame = 0; frame < 10 && loading.evaluate().isNotEmpty; frame++) {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(loading, findsNothing);
-    expect(find.text('• Fix playback when resuming'), findsOneWidget);
+    final history = find.text(
+      '0.1.413\n\n• Group anime episodes\n\n'
+      '0.1.414\n\n• Season and edition picker\n\n'
+      '0.1.415\n\n• Library search\n\n'
+      '0.1.416\n\n• Fix cleanup',
+    );
+    expect(history, findsOneWidget);
 
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     await tester.tap(buttons.last);
     await tester.pumpAndSettle();
-    expect(find.text('• Fix playback when resuming'), findsOneWidget);
+    expect(history, findsOneWidget);
     expect(client.requests, hasLength(2));
     expect(updates.downloading, isTrue);
   });
+
+  testWidgets(
+    'the first launch after an update uses the previous seen version',
+    (tester) async {
+      final prefs = MemorySettings()..lastSeenRelease = '0.1.412';
+      final bundle = _ReleaseNotesBundle(
+        File('assets/release-notes.json').readAsStringSync(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DefaultAssetBundle(
+            bundle: bundle,
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => maybeShowWhatsNew(context, prefs, '0.1.416'),
+                  child: const Text('Show update notes'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Show update notes'));
+      await tester.pumpAndSettle();
+      final text = find.byType(SelectableText);
+      expect(text, findsOneWidget);
+      final notes = tester.widget<SelectableText>(text);
+      expect(
+        RegExp(
+          r'^0\.1\.\d+$',
+          multiLine: true,
+        ).allMatches(notes.data!).map((match) => match[0]),
+        ['0.1.413', '0.1.414', '0.1.415', '0.1.416'],
+      );
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(prefs.lastSeenRelease, '0.1.416');
+    },
+  );
 
   test(
     'automatic update preference persists independently of existing settings',
