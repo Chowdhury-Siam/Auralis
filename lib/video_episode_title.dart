@@ -23,60 +23,91 @@ final _brackets = RegExp(
   r'\[([^\[\]]+)\]|\(([^()]+)\)|\{([^{}]+)\}|【([^【】]+)】|（([^（）]+)）|'
   r'〔([^〔〕]+)〕|⟦([^⟦⟧]+)⟧',
 );
+final _bracketGlyphs = RegExp(r'[\[\](){}【】（）〔〕⟦⟧]');
 final _crc = RegExp(
   r'^(?:crc32[ :=-]+|(?=[0-9a-f]*[a-f]))[0-9a-f]{8}$',
   caseSensitive: false,
 );
+const _distinctGroup =
+    r'(?:kayo[ ._-]?anime|ripcrabby[ ._-]?anime|tenrai[ ._-]?sensei|'
+    r'erai[ ._-]?raws|subs[ ._-]?please|horriblesubs)';
+const _namedGroup =
+    '(?:$_distinctGroup|judas|ember|asw|commie|coalgirls|doki|nyaa|'
+    'anime[ ._-]?time|anidl|toonshub|yameii|varyg|animerg|yify|yts|'
+    'rarbg|eztv|sav10r)';
 final _releaseGroup = RegExp(
-  r'^(?:db|subsplease|erai[- .]?raws|horriblesubs|judas|ember|asw|'
-  r'commie|coalgirls|doki|nyaa|anime[- .]?time|anidl|toonshub|yameii|'
-  r'varyg|animerg|yify|yts|rarbg|eztv|sav10r|'
+  '^(?:db|sa|$_namedGroup|'
   r'[a-z0-9][a-z0-9.-]*[-. ](?:raws|encodes|releases|subs))$',
   caseSensitive: false,
 );
-const _source =
-    r'(?:bd(?:rip|remux|mv|r)?|brrip|blu[ ._-]?ray|web[ ._-]?(?:dl|rip)|'
-    r'hdtv|(?:tv|sat|dvd)[ ._-]?rip|dvd|remux)';
+final _bareGroup = RegExp(
+  r'(?<![\p{L}\p{N}])' + _distinctGroup + r'(?![\p{L}\p{N}])',
+  caseSensitive: false,
+  unicode: true,
+);
+final _groupPrefix = RegExp(
+  '^$_namedGroup(?:[._]+|\\s*[,|:·–—]\\s*|\\s*-\\s+)(?=\\p{L})',
+  caseSensitive: false,
+  unicode: true,
+);
+const _releaseSource =
+    r'(?:bd(?:rip|remux|mv|r)|brrip|blu[ ._-]?ray|web[ ._-]?(?:dl|rip)|'
+    r'hdtv|(?:tv|sat|dvd)[ ._-]?rip|remux)';
+const _source = '(?:$_releaseSource|bd|dvd)';
 const _resolution =
     r'(?:(?:144|240|360|480|540|576|720|900|1080|1440|2160|4320)[pi]|'
     r'[248]k|\d{3,4}x\d{3,4})';
 const _codec =
     r'(?:[xh][ .-]?26[456]|hevc|av[1c]|vp[89]|xvid|divx|mpeg[ .-]?[24])';
 const _trackLabel =
-    r'(?:(?:dual|multi|tri)[ ._-]*(?:audio|lang(?:uage)?|subs?|subbed|dubs?)|'
-    r'(?:eng(?:lish)?|jpn|jap(?:anese)?)[ ._-]+(?:audio|subs?|subbed|dubs?|dubbed))';
+    r'(?:(?:dual|multi(?:ple)?|tri)[ ._-]*(?:audio|lang(?:uage)?s?|'
+    r'sub(?:s|bed|titles?)?|dubs?)|'
+    r'(?:eng(?:lish)?|jpn|jap(?:anese)?)[ ._-]*(?:audio|sub(?:s|bed|titles?)?|'
+    r'dubs?|dubbed)|esubs?)';
 const _audio =
     r'(?:jpn[ .-]+eng|'
     r'(?:he[ .-]?)?aac(?:[ .-]?lc)?|flac|opus|e[ .-]?ac[ .-]?3|ac[ .-]?3|'
     r'dd[p+]?|dts(?:[ .-]?hd(?:[ .-]?ma)?)?|true[ .-]?hd|atmos|lpcm|pcm)';
 const _audioChannels = r'(?:[257]\.[01])';
-const _depth = r'(?:8|10|12)[ .-]?bits?|hi10p';
+const _depth = r'(?:(?:8|10|12)[ ._-]?bits?|hi10p)';
 const _range = r'hdr(?:10\+?)?|sdr|dolby[ .-]?vision|hlg';
 const _releaseFlag =
     r'(?:dual|tri|multi|audio|subs?|subbed|dub(?:s|bed)?|(?:soft|hard)[ ._-]?subs?|'
     r'raws?|batch|complete|cr|amzn|nf|dsn?p|b[ ._-]?global)';
+const _shortTag = r'(?:eng|jpn|jap|cc|web|dv|sa)';
 const _technical =
     '(?:$_source(?:$_resolution)?|$_resolution|$_codec|$_trackLabel|'
     '$_audio(?:[ .-]?$_audioChannels)?|$_depth|$_range)';
-const _technicalTail = '(?:$_technical|$_audioChannels|$_releaseFlag)';
+const _technicalTail =
+    '(?:$_technical|$_audioChannels|$_releaseFlag|$_shortTag|$_namedGroup)';
 const _techSeparator = r'[\s._,;|+/·–—-]+';
-const _bracketTag = '(?:$_technicalTail|eng|jpn|jap|cc|web|dv)';
+const _bracketTag = '(?:$_technicalTail|db)';
 final _technicalGroup = RegExp(
   '^$_bracketTag(?:$_techSeparator$_bracketTag)*\$',
   caseSensitive: false,
 );
 final _technicalSuffix = RegExp(
-  '(?:[\\s._|·–—-]+(?:$_technical|$_releaseFlag)|(?<=[\\p{L})\\]])$_resolution)'
+  '(?:$_techSeparator(?:$_technical|$_namedGroup)|'
+  '(?<=[\\p{L})\\]])$_resolution)'
   '(?:$_techSeparator$_technicalTail)*\$',
   caseSensitive: false,
   unicode: true,
 );
-// An explicit resolution or track label anchors technical metadata inside
-// a name. A bare tag can also be a title word when it stands on its own.
+final _onlyRelease = RegExp(
+  '^(?:$_technical|$_namedGroup)(?:$_techSeparator$_technicalTail)*\$',
+  caseSensitive: false,
+);
+final _shortReleaseSuffix = RegExp(
+  '($_techSeparator)(?:$_shortTag|$_releaseFlag)'
+  '(?:$_techSeparator(?:$_shortTag|$_releaseFlag))*\$',
+  caseSensitive: false,
+);
+// A resolution, source or track label anchors technical metadata inside a name.
+// Short tags can also be title words when they stand on their own.
 final _inlineRelease = RegExp(
   r'[._]*(?<![\p{L}\p{N}])'
   '(?:$_technicalTail$_techSeparator)*'
-  '(?:$_source?$_resolution|$_trackLabel)'
+  '(?:$_source?$_resolution|$_releaseSource|$_trackLabel)'
   '(?:$_techSeparator$_technicalTail)*'
   r'(?![\p{L}\p{N}])[._]*',
   caseSensitive: false,
@@ -109,7 +140,12 @@ final _uploader = RegExp(
 final _displayFormatting = RegExp(
   r'[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]',
 );
-final _releaseTail = RegExp(r'[\s._|·–—-]+$');
+final _releaseTail = RegExp(r'[\s._,;|·–—-]+$');
+final _releaseEdges = RegExp(r'^[\s_,;|]+|[\s_,;|]+$');
+final _loosePunctuation = RegExp(
+  r"""(?<![\p{L}\p{N}'’!])['’!]+(?![\p{L}\p{N}'’!])""",
+  unicode: true,
+);
 final _previousNumber = RegExp(
   r'\s[-–—|·]\s*\d+(?:v\d+)?$',
   caseSensitive: false,
@@ -149,6 +185,10 @@ final _titles = <_TitleKey, String>{};
 
 String videoFilenameStem(String filename) =>
     filename.trim().replaceFirst(_extension, '');
+
+/// Removes release information without interpreting season or episode numbers.
+String cleanVideoReleaseTitle(String filename) =>
+    _stripReleaseTags(_filenameForDisplay(filename));
 
 /// Formats a label without changing the original name or the video's ID.
 String formatVideoTitle(
@@ -256,25 +296,47 @@ String _format(
 }
 
 String _stripReleaseTags(String stem) {
-  var untagged = stem.replaceAllMapped(_brackets, (match) {
-    final tag = _bracketText(match);
-    final technical = tag.replaceAll('_', ' ');
-    return _crc.hasMatch(tag) ||
-            _technicalGroup.hasMatch(technical) ||
-            (match[1] != null &&
-                (_releaseGroup.hasMatch(technical) || _uploader.hasMatch(tag)))
-        ? ' '
-        : match[0]!;
-  }).trim();
+  var untagged = stem
+      .replaceAllMapped(_brackets, (match) {
+        final tag = _bracketText(match);
+        final technical = tag
+            .replaceAll(_bracketGlyphs, ' ')
+            .replaceAll('_', ' ')
+            .replaceAll(_loosePunctuation, ' ')
+            .replaceAll(_releaseEdges, '');
+        return _crc.hasMatch(tag) ||
+                technical.isEmpty ||
+                _technicalGroup.hasMatch(technical) ||
+                _releaseGroup.hasMatch(technical) ||
+                (match[1] != null && _uploader.hasMatch(tag))
+            ? ' '
+            : match[0]!;
+      })
+      .replaceAll(_loosePunctuation, ' ')
+      .replaceAll(_bareGroup, ' ')
+      .replaceAll(_releaseEdges, '')
+      .replaceFirst(_groupPrefix, '')
+      .trim();
   if (untagged != stem) untagged = untagged.replaceFirst(_releaseTail, '');
+  if (_onlyRelease.hasMatch(untagged)) return '';
   if (_sceneGroup.firstMatch(untagged) case final group?) {
     final beforeGroup = untagged.substring(0, group.start);
     if (_technicalSuffix.hasMatch(beforeGroup)) untagged = beforeGroup;
   }
   final cleaned = untagged.replaceFirst(_technicalSuffix, '');
-  final withoutTags = cleaned.replaceAll(_inlineRelease, ' ').trim();
+  var withoutTags = cleaned.replaceAll(_inlineRelease, ' ').trim();
+  if (_shortReleaseSuffix.firstMatch(withoutTags) case final tag?) {
+    final before = withoutTags.substring(0, tag.start);
+    if (tag[1]!.contains(',') ||
+        _explicitEpisode.firstMatch(before)?.end == before.length ||
+        _bareEpisode.hasMatch(before)) {
+      withoutTags = before;
+    }
+  }
   if (withoutTags != untagged) {
-    return withoutTags.replaceFirst(_releaseTail, '');
+    return withoutTags
+        .replaceFirst(_releaseTail, '')
+        .replaceAll(_releaseEdges, '');
   }
   if (_audioSuffix.firstMatch(untagged) case final audio?) {
     final before = untagged.substring(0, audio.start);
@@ -315,7 +377,9 @@ String _normalize(String value) => value
     .trim();
 
 String _seriesName(String? series, String? channel) {
-  final name = stripVideoListNumber(series ?? '');
+  final name = _normalize(
+    stripVideoListNumber(cleanVideoReleaseTitle(series ?? '')),
+  );
   if (name.isNotEmpty) return name;
   final original = channel?.trim() ?? '';
   if (_genericChannel.hasMatch(original)) return '';
