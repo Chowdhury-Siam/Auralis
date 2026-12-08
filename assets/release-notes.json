@@ -1,6 +1,12 @@
 {
-  "current": "0.1.416",
+  "current": "0.1.417",
   "releases": [
+    {
+      "version": "0.1.417",
+      "changes": [
+        "See the changes from every release between your installed version and an available update."
+      ]
+    },
     {
       "version": "0.1.416",
       "changes": [
