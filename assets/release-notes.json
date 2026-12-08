@@ -1,6 +1,33 @@
 {
-  "current": "0.1.408",
+  "current": "0.1.412",
   "releases": [
+    {
+      "version": "0.1.412",
+      "changes": [
+        "Keep Mixed Media scrolling steady by preserving the poster grid during scrolls and applying title updates when scrolling stops.",
+        "Match more anime using caption titles, alternate names, episode markers, and release years. Retry temporary lookup failures and let matching continue while artwork downloads."
+      ]
+    },
+    {
+      "version": "0.1.411",
+      "changes": [
+        "Move the Mixed Media channel name, search, shortcuts, media type, and sort controls into the Library header."
+      ]
+    },
+    {
+      "version": "0.1.410",
+      "changes": [
+        "Keep Mixed Media posters and Telegram thumbnails available in Video history after restarting, including offline.",
+        "Recover artwork for existing history from saved metadata or the original Telegram thumbnail when available."
+      ]
+    },
+    {
+      "version": "0.1.409",
+      "changes": [
+        "Sync TMDB API tokens and removals with your other devices using the existing sync encryption passphrase.",
+        "Refresh movie and TV metadata when a TMDB token is saved or received."
+      ]
+    },
     {
       "version": "0.1.408",
       "changes": [
