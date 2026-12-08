@@ -7,53 +7,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'release_notes.dart';
+import 'stable_version.dart';
 import 'storage.dart';
+
+export 'stable_version.dart' show StableVersion;
 
 const releaseRepository = String.fromEnvironment(
   'AURALIS_RELEASE_REPOSITORY',
   defaultValue: 'Chowdhury-Siam/Auralis',
 );
 
-class StableVersion implements Comparable<StableVersion> {
-  StableVersion(this.major, this.minor, this.patch);
-  final int major, minor, patch;
-  static StableVersion parse(String value) {
-    final match = RegExp(r'^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
-        .firstMatch(value);
-    if (match == null) throw const FormatException('Stable version required');
-    return StableVersion(
-      int.parse(match[1]!),
-      int.parse(match[2]!),
-      int.parse(match[3]!),
-    );
-  }
-
-  @override
-  int compareTo(StableVersion other) {
-    for (final pair in [
-      (major, other.major),
-      (minor, other.minor),
-      (patch, other.patch),
-    ]) {
-      final compared = pair.$1.compareTo(pair.$2);
-      if (compared != 0) return compared;
-    }
-    return 0;
-  }
-
-  @override
-  String toString() => '$major.$minor.$patch';
-}
-
 enum UpdateTarget { windows, android }
 
 const _maxInstallerSize = 512 * 1024 * 1024;
-const _maxReleaseNotesLength = 12000;
 const _redirectCodes = {301, 302, 303, 307, 308};
-
-String _limitNotes(String notes) => notes.length > _maxReleaseNotesLength
-    ? notes.substring(0, _maxReleaseNotesLength)
-    : notes;
 
 String _installerName(
   StableVersion version,
@@ -140,7 +107,7 @@ class ReleaseUpdate {
       url,
       digest.substring(7).toLowerCase(),
       size,
-      notes: _limitNotes(body),
+      notes: limitReleaseNotes(body),
     );
   }
 }
@@ -202,8 +169,8 @@ class AppUpdater extends ChangeNotifier {
       Uri.https('github.com', '/$repository/releases/tag/${release.tag}');
 
   FutureOr<String?> releaseNotes(ReleaseUpdate release) {
-    if (release.notes.trim().isNotEmpty) return release.notes;
-    if (_disposed) return null;
+    final fallback = release.notes.trim().isEmpty ? null : release.notes;
+    if (_disposed) return fallback;
     final tag = release.tag;
     if (_notesTag == tag && _notesRequest != null) return _notesRequest!;
     _notesTag = tag;
@@ -212,7 +179,7 @@ class AppUpdater extends ChangeNotifier {
       if (notes == null && identical(_notesRequest, request)) {
         _notesRequest = null;
       }
-      return notes;
+      return notes ?? fallback;
     });
     return _notesRequest = request;
   }
@@ -234,8 +201,11 @@ class AppUpdater extends ChangeNotifier {
       final catalog = jsonDecode(await _readText(response, 1024 * 1024));
       final version = release.version.toString();
       if (catalog is! Map || catalog['current'] != version) return null;
-      final notes = formatReleaseNotes(catalog, version);
-      return notes == null ? null : _limitNotes(notes);
+      return formatUpdateReleaseNotes(
+        catalog,
+        installed: StableVersion.parse(currentVersion),
+        target: release.version,
+      );
     } catch (_) {
       // Opening the dialog again can retry after a connectivity failure.
       return null;
