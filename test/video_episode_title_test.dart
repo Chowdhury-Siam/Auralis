@@ -1,4 +1,6 @@
+import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/models.dart';
+import 'package:auralis/video_catalogue.dart';
 import 'package:auralis/video_episode_title.dart';
 import 'package:auralis/video_playback_data.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -73,6 +75,100 @@ void main() {
       expect(formatVideoTitle(original), expected, reason: original);
     }
   });
+
+  test(
+    'uses the same release tags for labels, metadata and catalogue names',
+    () {
+      const tags = [
+        'Judas',
+        'BDRip 1080p x265 10bit',
+        'Kayoanime',
+        'kayoanime',
+        '1080p Dual Audio HEVC 10 bits DDP',
+        'Ripcrabbyanime',
+        'Multi-Subs',
+        'BD 1080p x265 10bit Opus',
+        'HEVC 10bit x265',
+        'AAC',
+        'Multi Sub',
+        'Multiple Subtitle',
+        'Erai-raws',
+        'h.265',
+        'Dual Audio_10bit_BD1080p_x265',
+        '(Dual Audio_10bit_BD1080p_x265)',
+        'BD',
+        'WEBRip 1080p',
+        'BluRay',
+        'WEB-DL',
+        'ESub',
+        'Batch',
+        '(Batch)',
+        'SA',
+        'Dual',
+        'Audio',
+        'Eng',
+        'sub',
+        'Tenrai-Sensei',
+        'Web',
+        "'",
+        '’',
+        '!',
+      ];
+      for (final tag in tags) {
+        expect(
+          formatVideoTitle('Frieren S02E03 [$tag].mkv'),
+          'Frieren - S02E03',
+          reason: tag,
+        );
+        expect(
+          cleanChannelTitle('Frieren Season 2 [$tag]'),
+          'frieren season 2',
+          reason: tag,
+        );
+      }
+
+      const filename =
+          'Kayoanime Frieren S02E03, BDRip 1080p, Dual, Audio, Eng, sub, '
+          'Multi Subs, Tenrai-Sensei, !, ’, Ripcrabbyanime.mkv';
+      final track = Track.fromVideoMessage(post(78, filename), channel.title)!;
+      final entry = catalogueVideo(track);
+      expect(entry.name, 'Frieren');
+      expect(entry.season, 2);
+      expect(entry.episode, 3);
+      expect(track.originalFilename, filename);
+      expect(
+        metadataSearchText(
+          'Judas, Frieren S02, WEBRip 1080p HEVC 10bit ESub, Kayoanime',
+        ),
+        'frieren season 2',
+      );
+      expect(formatVideoTitle('Show S02E03 - SA.mkv'), 'Show - S02E03');
+      expect(formatVideoTitle('Show S02E03 Web.mkv'), 'Show - S02E03');
+      expect(formatVideoTitle('Show WEB-DL S02E03.mkv'), 'Show - S02E03');
+      expect(formatVideoTitle('K-On!! S02E03 [BD].mkv'), 'K-On!! - S02E03');
+      expect(
+        formatVideoTitle('Show S02E03, Dual, Audio, WEB-DL, 1080p.mkv'),
+        'Show - S02E03',
+      );
+      expect(
+        formatVideoTitle('Star Wars The Bad Batch [1080p].mkv'),
+        'Star Wars The Bad Batch',
+      );
+      expect(formatVideoTitle('BDRip 1080p x265 10bit.mkv'), 'Video');
+      expect(
+        formatVideoTitle("Charlotte's Web (2006) [BD].mkv"),
+        "Charlotte's Web (2006)",
+      );
+      expect(
+        formatVideoTitle('Judas and the Black Messiah [BD].mkv'),
+        'Judas and the Black Messiah',
+      );
+      expect(
+        cleanChannelTitle('Judas and the Black Messiah [BD]'),
+        'judas and the black messiah',
+      );
+    },
+  );
 
   test(
     'edition grouping keeps a multi-episode title without choosing episode one',
