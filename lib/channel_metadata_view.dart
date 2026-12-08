@@ -817,12 +817,14 @@ class _TitleSearchState extends State<_TitleSearch> {
   @override
   void initState() {
     super.initState();
+    widget.repository.tmdbChanges.addListener(_search);
     _search();
   }
 
   @override
   void dispose() {
     _generation++;
+    widget.repository.tmdbChanges.removeListener(_search);
     _query.dispose();
     _scroll.dispose();
     super.dispose();
