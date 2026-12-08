@@ -454,6 +454,7 @@ class AuralisDialog extends StatelessWidget {
     this.maxHeight,
     this.scrollable = true,
     this.scrollKey,
+    this.clampScroll = false,
   });
 
   final Widget title, content;
@@ -466,6 +467,7 @@ class AuralisDialog extends StatelessWidget {
   // Large lists supply their own bounded scroll view.
   final bool scrollable;
   final Key? scrollKey;
+  final bool clampScroll;
 
   @override
   Widget build(BuildContext context) {
@@ -704,30 +706,38 @@ class AuralisDialog extends StatelessWidget {
                     !scrollable ||
                     box.maxHeight >=
                         math.max(176, actions.length * actionHeight + 64);
+                Widget scrollBody() {
+                  final view = SingleChildScrollView(
+                    key: scrollKey,
+                    primary: false,
+                    physics: clampScroll ? const ClampingScrollPhysics() : null,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        header,
+                        body,
+                        if (actions.isNotEmpty && !pinActions) footer,
+                      ],
+                    ),
+                  );
+                  return clampScroll
+                      ? ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(context)
+                              .copyWith(overscroll: false),
+                          child: view,
+                        )
+                      : view;
+                }
+
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (!scrollable) header,
-                    Flexible(
-                      child: scrollable
-                          ? SingleChildScrollView(
-                              key: scrollKey,
-                              primary: false,
-                              keyboardDismissBehavior:
-                                  ScrollViewKeyboardDismissBehavior.onDrag,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  header,
-                                  body,
-                                  if (actions.isNotEmpty && !pinActions) footer,
-                                ],
-                              ),
-                            )
-                          : body,
-                    ),
+                    Flexible(child: scrollable ? scrollBody() : body),
                     if (actions.isNotEmpty && pinActions) footer,
                   ],
                 );
