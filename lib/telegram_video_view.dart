@@ -66,13 +66,21 @@ class _VideoResults {
   final VideoCatalogueIndex catalogue;
   final cataloguePreviews = <String, Future<ChannelTitle?>>{};
   final catalogueTitles = <String, ChannelTitle>{};
+  final catalogueTitleUpdates = <String, ChannelTitle>{};
   final cataloguePending = <String>{};
   final catalogueArtworkPending = <String>{};
   final catalogueArtworkAttempted = <String>{};
+  final catalogueArtworkQueue = <String, (ChannelTitle?, Track?)>{};
+  final catalogueRetryPending = <String>{};
+  final catalogueRetried = <String>{};
+  Timer? catalogueRetry;
   int? catalogueArtworkCount;
   final catalogueEditions = <String, VideoEditionGroups>{};
-  final catalogueDetails = <String, (String, int)>{};
+  final catalogueDetails = <String, (String, int, int)>{};
   bool catalogueWorking = false;
+  bool catalogueArtworkWorking = false;
+  bool catalogueScrolling = false;
+  bool catalogueUpdateScheduled = false;
   bool mixedDuringRefresh = false;
   String? cataloguePage;
   String catalogueQuery = '';
@@ -182,6 +190,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   final _animeEpisodeEditions = <AnimeEpisodeQuery, AnimeEpisodeEdition?>{};
   var _pendingAnimeEditions = <AnimeEpisodeQuery>{};
   final _episodeChanges = ValueNotifier(0);
+  final _historyCovers = <String, Future<String?>>{};
   final _durationLookups = <(String, int?, int), Future<Duration?>>{};
   final _durationWorkers = List.generate(2, (_) => Future<void>.value());
   int _nextDurationWorker = 0, _durationSession = 0;
@@ -246,6 +255,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     _telegram.hasActiveStream = _hasActiveStream;
     _ready = _telegram.ready;
     _telegram.addListener(_authorizationChanged);
+    widget.channelMetadata?.tmdbChanges.addListener(_tmdbChanged);
     widget.music.viewChanges.addListener(_catalogueSettingsChanged);
     _postSubscription = _telegram.videoPosts.listen(_onVideoPost);
     _restoreLibraryChannel();
@@ -256,24 +266,37 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   void didUpdateWidget(covariant TelegramVideoView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.channelMetadata != widget.channelMetadata) {
-      _videoMetadata.clear();
-      _resetEpisodeEditions();
-      if (_library case final results?) {
-        results.catalogueTitles.clear();
-        results.cataloguePreviews.clear();
-        _resetCatalogueArtwork(results);
-        results.catalogueDetails.clear();
-        results.catalogueEditions.clear();
-        results.sorted = null;
-        _setEditionMatch(results, null);
-        results.metadata = _readVideoMetadata(
+      oldWidget.channelMetadata?.tmdbChanges.removeListener(_tmdbChanged);
+      widget.channelMetadata?.tmdbChanges.addListener(_tmdbChanged);
+      _invalidateMetadata();
+    }
+  }
+
+  void _tmdbChanged() {
+    if (!mounted) return;
+    setState(_invalidateMetadata);
+    if (_library case final results?) _reloadActiveCatalogue(results);
+  }
+
+  void _invalidateMetadata() {
+    _videoMetadata.clear();
+    _historyCovers.clear();
+    _resetEpisodeEditions();
+    if (_library case final results?) {
+      results.catalogueTitles.clear();
+      results.cataloguePreviews.clear();
+      _resetCatalogueArtwork(results);
+      results.catalogueDetails.clear();
+      results.catalogueEditions.clear();
+      results.sorted = null;
+      _setEditionMatch(results, null);
+      results.metadata = _readVideoMetadata(
+        results.channel.id,
+        widget.channelMetadata?.identify(
           results.channel.id,
-          widget.channelMetadata?.identify(
-            results.channel.id,
-            results.channel.title,
-          ),
-        );
-      }
+          results.channel.title,
+        ),
+      );
     }
   }
 
@@ -291,6 +314,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     if (_telegram.ready != _ready) {
       setState(() {
         _ready = _telegram.ready;
+        _library?.catalogueRetry?.cancel();
         _library = null;
         _showSearchChannel = false;
         _browseSearchOpen = false;
@@ -299,6 +323,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         _search.clear();
         _videoCounts.clear();
         _videoMetadata.clear();
+        _historyCovers.clear();
         _resetEpisodeEditions();
         ++_durationSession;
         _durationLookups.clear();
@@ -356,6 +381,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       results.catalogueTitles.addAll(_library!.catalogueTitles);
     }
     setState(() {
+      _library?.catalogueRetry?.cancel();
       _library = results;
     });
     if (settings.videoChannelId != channel.id) {
@@ -656,9 +682,16 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         decodeSize: decodeSize,
       );
 
-  Widget? _videoThumbnailFallback(Track? track) {
+  Widget? _videoThumbnailFallback(
+    Track? track, {
+    bool checkCache = false,
+    bool restore = false,
+    int? decodeSize,
+  }) {
     if (track == null ||
-        (track.coverFileId == null && track.coverPreview == null)) {
+        (!checkCache &&
+            track.coverFileId == null &&
+            track.coverPreview == null)) {
       return null;
     }
     return _TelegramVideoThumbnail(
@@ -666,21 +699,69 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       telegram: _telegram,
       repository: widget.channelMetadata,
       track: track,
+      restore: restore && _ready,
+      decodeSize: decodeSize,
     );
   }
 
-  Widget _episodeCover(String? cover, {Track? track, int? decodeSize}) {
+  Widget _episodeCover(
+    String? cover, {
+    Track? track,
+    int? decodeSize,
+    Widget? fallback,
+  }) {
     final repository = widget.channelMetadata;
-    final fallback =
-        _videoThumbnailFallback(track) ?? const VideoEpisodePlaceholder();
-    if (cover == null || repository == null) return fallback;
+    final artworkFallback =
+        fallback ??
+        _videoThumbnailFallback(track, decodeSize: decodeSize) ??
+        const VideoEpisodePlaceholder();
+    if (cover == null || repository == null) return artworkFallback;
     return MetadataArtwork(
       key: ValueKey(cover),
       repository: repository,
       url: cover,
       decodeSize: decodeSize,
-      fallback: fallback,
+      fallback: artworkFallback,
       loadingFallback: const VideoEpisodePlaceholder(),
+    );
+  }
+
+  Widget _historyArtwork(VideoSource source, int decodeSize) {
+    final track = source.telegram;
+    final library = _library;
+    final artworkTrack = library?.videos[track?.id] ?? track;
+    final channel = source.channelId;
+    final restore =
+        artworkTrack != null &&
+        channel != null &&
+        switch (_catalogueModeFor(channel)) {
+          VideoChannelMode.mixedMedia => true,
+          VideoChannelMode.singleSeries => false,
+          VideoChannelMode.automatic =>
+            (library?.channel.id.toString() == channel && library!.mixed) ||
+                catalogueVideo(artworkTrack).strong,
+        };
+    final fallback =
+        _videoThumbnailFallback(
+          artworkTrack,
+          checkCache: widget.channelMetadata != null || restore,
+          restore: restore,
+          decodeSize: decodeSize,
+        ) ??
+        const VideoEpisodePlaceholder();
+    final cover = _episodePresentation(source).cover;
+    if (cover != null) {
+      return _episodeCover(cover, decodeSize: decodeSize, fallback: fallback);
+    }
+    final lookup = _historyCatalogueCover(source);
+    if (lookup == null) return fallback;
+    return FutureBuilder<String?>(
+      future: lookup,
+      builder: (_, snapshot) => _episodeCover(
+        snapshot.connectionState == ConnectionState.done ? snapshot.data : null,
+        decodeSize: decodeSize,
+        fallback: fallback,
+      ),
     );
   }
 
@@ -1049,9 +1130,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
 
   @override
   void dispose() {
+    _library?.catalogueRetry?.cancel();
     _flushDurations();
     unawaited(_postSubscription.cancel());
     _telegram.removeListener(_authorizationChanged);
+    widget.channelMetadata?.tmdbChanges.removeListener(_tmdbChanged);
     widget.music.viewChanges.removeListener(_catalogueSettingsChanged);
     if (identical(_telegram.isStreaming, _isStreaming)) {
       _telegram.isStreaming = _previousStreaming;
@@ -1070,6 +1153,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   }
 
   void _selectTab(int tab) {
+    if (_library case final results? when tab != 2) {
+      _finishCatalogueScroll(results);
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _tab = tab);
     if (tab == 2 && _library != null) _reloadActiveCatalogue(_library!);
@@ -1296,8 +1382,12 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       MediaQuery.paddingOf(context).bottom + (_videoMinimized ? 92 : 20);
 
   void _selectVideoCollection(int index) {
+    if (_library case final results? when index != 0) {
+      _finishCatalogueScroll(results);
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
+      if (_libraryCollection != index && index == 1) _historyCovers.clear();
       _libraryCollection = index;
     });
     if (index == 0 && _library != null) _reloadActiveCatalogue(_library!);
@@ -1311,14 +1401,23 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
 
   Widget _videoLibrary(BuildContext context) {
     final settings = widget.music.settings;
+    final results = _library;
+    // Scaffold consumes body insets; read them above the Scaffold.
+    final keyboardOpen = MediaQuery.viewInsetsOf(this.context).bottom > 0;
     return LibraryLayout(
-      // Scaffold consumes body insets; read them above the Scaffold.
-      keyboardOpen: MediaQuery.viewInsetsOf(this.context).bottom > 0,
+      keyboardOpen: keyboardOpen,
       collections: _collections,
       index: _libraryCollection,
       onSelected: _selectVideoCollection,
-      collectionAction: _libraryCollection == 0 && _library != null
-          ? _channelOrganization(_library!)
+      collectionAction: _libraryCollection == 0 && results != null
+          ? _channelOrganization(results)
+          : null,
+      headerContent:
+          _libraryCollection == 0 &&
+              results != null &&
+              results.mixed &&
+              results.cataloguePage == null
+          ? _catalogueControls(context, results, keyboardOpen: keyboardOpen)
           : null,
       onSettings: MediaQuery.sizeOf(context).width < 900
           ? widget.onSettings
@@ -1347,7 +1446,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         save: settings.save,
         telegram: _telegram,
         historyArtwork: (source) =>
-            _episodeArtwork(source, decodeSize: videoRowDecodeSize(context)),
+            _historyArtwork(source, videoRowDecodeSize(context)),
         displayTitle: _displayTitle,
         lookupDuration: _lookupVideoDuration,
         embedded: true,
@@ -1638,17 +1737,54 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   }
 }
 
+Future<Uint8List?> _loadTelegramVideoThumbnail(
+  TelegramService telegram,
+  ChannelMetadataRepository? repository,
+  Track track, {
+  bool restore = false,
+}) {
+  Future<Uint8List?> download(Track reference) async {
+    final legacy = reference.remoteFileUniqueId;
+    if (repository != null && legacy != null && legacy != track.id) {
+      final cached = await repository.videoThumbnailArtwork(legacy);
+      if (cached != null && cached.isNotEmpty) return cached;
+    }
+    final id = reference.coverFileId;
+    final full = id == null
+        ? null
+        : await telegram.videoThumbnail(id, reference.title);
+    return full ?? reference.coverPreview;
+  }
+
+  Future<Uint8List?> load() async {
+    final reference =
+        restore &&
+            track.fileId == null &&
+            track.coverFileId == null &&
+            track.coverPreview == null
+        ? await telegram.videoArtworkTrack(track) ?? track
+        : track;
+    return download(reference);
+  }
+
+  return repository?.videoThumbnailArtwork(track.id, load) ?? load();
+}
+
 class _TelegramVideoThumbnail extends StatefulWidget {
   const _TelegramVideoThumbnail({
     super.key,
     required this.telegram,
     required this.repository,
     required this.track,
+    required this.restore,
+    this.decodeSize,
   });
 
   final TelegramService telegram;
   final ChannelMetadataRepository? repository;
   final Track track;
+  final bool restore;
+  final int? decodeSize;
 
   @override
   State<_TelegramVideoThumbnail> createState() =>
@@ -1668,7 +1804,9 @@ class _TelegramVideoThumbnailState extends State<_TelegramVideoThumbnail> {
   void didUpdateWidget(_TelegramVideoThumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.track.coverFileId != widget.track.coverFileId ||
+        oldWidget.track.coverPreview != widget.track.coverPreview ||
         oldWidget.track.id != widget.track.id ||
+        oldWidget.restore != widget.restore ||
         oldWidget.repository != widget.repository ||
         oldWidget.telegram != widget.telegram) {
       _load();
@@ -1676,20 +1814,12 @@ class _TelegramVideoThumbnailState extends State<_TelegramVideoThumbnail> {
   }
 
   void _load() {
-    final track = widget.track;
-    final file = track.coverFileId;
-    final telegram = widget.telegram;
-    if (file == null) {
-      _thumbnail = null;
-      return;
-    }
-    Future<Uint8List?> download() => telegram.videoThumbnail(file, track.title);
-    _thumbnail =
-        widget.repository?.videoThumbnailArtwork(
-          track.remoteFileUniqueId ?? track.id,
-          download,
-        ) ??
-        download();
+    _thumbnail = _loadTelegramVideoThumbnail(
+      widget.telegram,
+      widget.repository,
+      widget.track,
+      restore: widget.restore,
+    );
   }
 
   @override
@@ -1698,6 +1828,7 @@ class _TelegramVideoThumbnailState extends State<_TelegramVideoThumbnail> {
     Widget artwork(Uint8List bytes, Widget fallback) => Image.memory(
       bytes,
       fit: BoxFit.cover,
+      cacheWidth: widget.decodeSize,
       width: double.infinity,
       height: double.infinity,
       errorBuilder: (_, _, _) => fallback,
