@@ -37,8 +37,8 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Save token'));
     await tester.pumpAndSettle();
-    expect(find.text('API token saved on this device'), findsOneWidget);
-    expect(vault.data, {'token': 'fake.access.token'});
+    expect(find.text('API token saved'), findsOneWidget);
+    expect(vault.data['token'], 'fake.access.token');
     await tester.tap(tile);
     await tester.pumpAndSettle();
     expect(
@@ -52,7 +52,8 @@ void main() {
     );
     await tester.tap(find.text('Remove token'));
     await tester.pumpAndSettle();
-    expect(vault.data, isEmpty);
+    expect(vault.data['token'], isNull);
+    expect(vault.data['updatedAt'], greaterThan(0));
     expect(repository.tmdbConfigured, isFalse);
   });
 }
