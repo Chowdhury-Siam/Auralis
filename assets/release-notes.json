@@ -1,6 +1,12 @@
 {
-  "current": "0.1.417",
+  "current": "0.1.418",
   "releases": [
+    {
+      "version": "0.1.418",
+      "changes": [
+        "Use the same release-tag cleanup for video names, catalogue grouping, and metadata searches."
+      ]
+    },
     {
       "version": "0.1.417",
       "changes": [
