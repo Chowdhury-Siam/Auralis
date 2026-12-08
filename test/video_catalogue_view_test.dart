@@ -1,8 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/library_content.dart';
+import 'package:auralis/models.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:auralis/telegram_video_view.dart';
@@ -10,6 +13,8 @@ import 'package:auralis/player.dart';
 import 'package:auralis/video_catalogue.dart';
 import 'package:auralis/video_library.dart';
 import 'package:auralis/video_playback.dart';
+import 'package:auralis/video_playback_data.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,9 +24,10 @@ import 'video_playback_test.dart'
     show createFakeVideoController, drainVideoWork;
 
 class _CatalogueMetadata extends ChannelMetadataRepository {
-  _CatalogueMetadata() : super(Directory('unused'));
+  _CatalogueMetadata() : super(Directory('unused'), tmdbVault: MemoryVault());
 
   final artwork = <String>{};
+  int catalogueLookups = 0;
 
   @override
   Future<File?> image(String url) async {
@@ -33,7 +39,10 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
   Future<List<ChannelTitle>> catalogueSearch(
     String query, {
     required MetadataKind kind,
-  }) => search(query, kind: kind);
+  }) {
+    catalogueLookups++;
+    return search(query, kind: kind);
+  }
 
   @override
   Future<AnimeEditions?> animeEditions(ChannelTitle title) async => null;
@@ -83,7 +92,269 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
   Future<ChannelTitle> titleDetails(ChannelTitle title) async => title;
 }
 
+class _QueuedCatalogueMetadata extends ChannelMetadataRepository {
+  _QueuedCatalogueMetadata(super.directory);
+
+  final artwork = Completer<void>();
+  int bravoLookups = 0;
+  bool savingArtwork = false;
+
+  @override
+  Duration get catalogueRetryDelay => const Duration(seconds: 5);
+
+  @override
+  Future<MetadataMatch> identify(int id, String name) async =>
+      const MetadataMatch();
+
+  @override
+  Future<List<ChannelTitle>> catalogueSearch(
+    String query, {
+    required MetadataKind kind,
+  }) async {
+    if (kind != MetadataKind.anime) return [];
+    if (query == 'Alpha Local') {
+      return const [
+        ChannelTitle(
+          id: '10',
+          provider: 'AniList',
+          title: 'Alpha Local',
+          format: 'TV',
+        ),
+      ];
+    }
+    if (query == 'Bravo Local') {
+      if (++bravoLookups == 1) throw const HttpException('Temporary outage');
+      return const [
+        ChannelTitle(
+          id: '11',
+          provider: 'AniList',
+          title: 'Bravo Official',
+          aliases: ['Bravo Local'],
+          format: 'TV',
+        ),
+      ];
+    }
+    return [];
+  }
+
+  @override
+  Future<void> cacheTitleArtwork(ChannelTitle title) async {
+    if (title.id == '10') {
+      savingArtwork = true;
+      await artwork.future;
+    }
+  }
+}
+
 void main() {
+  testWidgets(
+    'catalogue matches keep running and wait to reorder while scrolling',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final root = Directory.systemTemp.createTempSync(
+        'auralis-catalogue-queue',
+      );
+      final metadata = _QueuedCatalogueMetadata(root);
+      final posts = [
+        post(1, 'Alpha Local S01E01.mkv'),
+        post(2, 'Bravo Local aka Bravo Romanized S01E01.mkv'),
+        for (var id = 3; id <= 12; id++) post(id, 'Extra Title $id S01E01.mkv'),
+      ];
+      final transport = FakeTd()
+        ..onRequest = (request) async => switch (request['@type']) {
+          'searchChatMessages' => {
+            'messages':
+                request['filter']?['@type'] == 'searchMessagesFilterVideo'
+                ? posts
+                : [],
+            'next_from_message_id': 0,
+          },
+          'getChatHistory' => {'messages': []},
+          _ => null,
+        };
+      final telegram = TelegramService(
+        root,
+        MemoryVault(),
+        transport: transport,
+      )..state = 'authorizationStateReady';
+      final settings = MemorySettings()
+        ..reducedMotion = true
+        ..selectedChannels = [channel]
+        ..videoChannelId = channel.id;
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        if (!metadata.artwork.isCompleted) metadata.artwork.complete();
+        metadata.close();
+        await player.shutdown();
+        await telegram.shutdown();
+        root.deleteSync(recursive: true);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TelegramVideoView(
+            telegram: telegram,
+            music: player,
+            channelMetadata: metadata,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Library'));
+      await tester.pumpAndSettle();
+      expect(metadata.savingArtwork, isTrue);
+      expect(metadata.bravoLookups, 1);
+
+      final grid = find.byType(SliverGrid);
+      final delegate = tester.widget<SliverGrid>(grid).delegate;
+      final unconfirmed = find.text('Bravo Local aka Bravo Romanized');
+      final gesture = await tester.startGesture(
+        tester.getCenter(unconfirmed) - const Offset(0, 75),
+      );
+      await gesture.moveBy(const Offset(0, -55));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(seconds: 5));
+      expect(grid, findsOneWidget);
+      expect(tester.widget<SliverGrid>(grid).delegate, same(delegate));
+      expect(metadata.bravoLookups, 2);
+      expect(unconfirmed, findsOneWidget);
+      expect(find.text('Bravo Official'), findsNothing);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Bravo Official'), findsOneWidget);
+      expect(metadata.artwork.isCompleted, isFalse);
+    },
+  );
+
+  testWidgets(
+    'Mixed Media History restores saved posters and thumbnails offline',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync(
+        'auralis-history-artwork',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      final posterImage = File('test/fixtures/cover.png').readAsBytesSync();
+      const poster = 'https://example.com/doctor-strange.jpg';
+      final posterHash = sha256.convert(utf8.encode(poster));
+      File('${root.path}/images/$posterHash.img')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(posterImage);
+      final posted = post(1002, 'VID_20260101.mkv');
+      posted['content']['video']['minithumbnail'] = {
+        'data': base64Encode(posterImage),
+      };
+      final film = VideoSource.telegram(
+        Track(
+          id: '${channel.id}:1001',
+          title: 'Doctor Strange 2016',
+          artist: '',
+          source: channel.title,
+        ),
+      );
+      final unknown = VideoSource.telegram(
+        Track.fromVideoMessage(posted, channel.title)!,
+      );
+      final history = VideoPlaybackData()
+        ..recordVideo(film)
+        ..recordVideo(unknown)
+        ..rememberDuration(film, const Duration(minutes: 115))
+        ..rememberDuration(unknown, const Duration(minutes: 90));
+
+      await tester.runAsync(() async {
+        final original = ChannelMetadataRepository(root);
+        try {
+          await original.rememberCatalogueCover(
+            'movie:Doctor Strange 2016',
+            poster,
+          );
+        } finally {
+          original.close();
+        }
+      });
+
+      Finder imageFor(VideoSource source, Matcher provider) => find.descendant(
+        of: find.byKey(ValueKey(source.id)),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is ResizeImage &&
+              provider.matches((widget.image as ResizeImage).imageProvider, {}),
+        ),
+      );
+      final filmImage = imageFor(film, isA<FileImage>());
+      final fallbackImage = imageFor(unknown, isA<MemoryImage>());
+
+      for (final online in [true, false]) {
+        final metadata = ChannelMetadataRepository(root);
+        final transport = FakeTd()
+          ..onRequest = (request) async =>
+              request['@type'] == 'getMessage' && request['message_id'] == 1002
+              ? posted
+              : null;
+        final telegram = TelegramService(
+          root,
+          MemoryVault(),
+          transport: transport,
+        );
+        if (online) telegram.state = 'authorizationStateReady';
+        final settings = MemorySettings()
+          ..reducedMotion = true
+          ..videoPlayback = VideoPlaybackData.fromJson(history.toJson());
+        VideoCatalogueEdits(
+          PortableContent(settings),
+          channel.id,
+        ).setMode(VideoChannelMode.mixedMedia);
+        final player = PlayerController(
+          FakeAudio(),
+          TelegramStreamProxy(telegram.request),
+          settings,
+        );
+        addTearDown(metadata.close);
+        addTearDown(telegram.shutdown);
+        addTearDown(player.shutdown);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TelegramVideoView(
+              telegram: telegram,
+              music: player,
+              channelMetadata: metadata,
+            ),
+          ),
+        );
+        await tester.tap(find.byTooltip('Library'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Show History'));
+        for (var i = 0; i < 50; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pumpAndSettle();
+          if (filmImage.evaluate().isNotEmpty &&
+              fallbackImage.evaluate().isNotEmpty) {
+            break;
+          }
+        }
+        expect(filmImage, findsOneWidget);
+        expect(fallbackImage, findsOneWidget);
+        final messageRequests = transport.requests.where(
+          (request) =>
+              request['@type'] == 'getMessage' && request['message_id'] == 1002,
+        );
+        expect(messageRequests, hasLength(online ? 1 : 0));
+        await tester.pumpWidget(const SizedBox.shrink());
+        metadata.close();
+      }
+    },
+  );
+
   for (final size in [const Size(390, 844), const Size(1280, 800)]) {
     testWidgets('mixed channel catalogue and scoped playback at $size', (
       tester,
@@ -92,6 +363,8 @@ void main() {
       tester.view.physicalSize = size;
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetViewInsets);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final unmatched = post(1004, 'VID_20260101.mkv');
       unmatched['content']['video']['minithumbnail'] = {
         'data': 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGMsTVrIwMDAxMDAwMDAAAARngF80MIqSQAAAABJRU5ErkJggg==',
@@ -158,10 +431,51 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tap(find.byTooltip('Library'));
-      expect(find.text('All Videos'), findsOneWidget);
+      final panel = find.byKey(const ValueKey(('video-library-panel', 0)));
+      final search = find.byType(TextFormField);
+      final mediaType = find.byTooltip('Media type: All types');
+      final sort = find.byTooltip('Sort collections: Title (A–Z)');
+      for (final control in [
+        find.text(channel.title),
+        search,
+        find.text('All Videos'),
+        find.text('Uncategorized'),
+        mediaType,
+        sort,
+      ]) {
+        expect(control, findsOneWidget);
+        expect(
+          tester.getBottomLeft(control).dy,
+          lessThan(tester.getTopLeft(panel).dy),
+        );
+      }
       expect(find.text('The Expanse'), findsOneWidget);
       expect(find.text('Ne Zha 2'), findsOneWidget);
-      await tap(find.byTooltip('Sort collections: Title (A–Z)'));
+      await tap(mediaType);
+      await tap(find.text('Anime'));
+      expect(find.text('The Expanse'), findsNothing);
+      expect(find.text('Ne Zha 2'), findsOneWidget);
+      await tap(find.byTooltip('Media type: Anime'));
+      await tap(find.text('All types'));
+
+      if (size.width == 390) {
+        tester.view.physicalSize = const Size(320, 400);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(sort);
+        await tester.pumpAndSettle();
+        expect(sort.hitTestable(), findsOneWidget);
+        expect(tester.getSize(panel).height, greaterThan(0));
+        expect(tester.takeException(), isNull);
+        tester.view.physicalSize = size;
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        await tester.pumpAndSettle();
+      }
+      final beforeToken = metadata.catalogueLookups;
+      await metadata.saveTmdbToken('updated.test.token');
+      await tester.pumpAndSettle();
+      expect(metadata.catalogueLookups, greaterThan(beforeToken));
+      await tap(sort);
       await tap(find.text('Title (Z–A)'));
       expect(
         tester.getTopLeft(find.text('The Expanse')).dx,
@@ -173,10 +487,26 @@ void main() {
         tester.getTopLeft(find.text('Ne Zha 2')).dx,
         lessThan(tester.getTopLeft(find.text('The Expanse')).dx),
       );
-      final search = find.byType(TextFormField);
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Show History'), findsNothing);
+      expect(find.text('All Videos'), findsNothing);
+      final editor = find.descendant(
+        of: search,
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(editor).focusNode.hasFocus, isTrue);
       await tester.enterText(search, '02. ne zha');
       await tester.pumpAndSettle();
       expect(find.text('The Expanse'), findsNothing);
+      expect(find.text('Ne Zha 2').hitTestable(), findsOneWidget);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(editor).controller.text, '02. ne zha');
+      expect(find.byTooltip('Show History'), findsOneWidget);
+      expect(find.text('All Videos'), findsOneWidget);
       await tester.enterText(search, '');
       await tester.pumpAndSettle();
       expect(
@@ -254,7 +584,10 @@ void main() {
         find.descendant(
           of: unknown,
           matching: find.byWidgetPredicate(
-            (widget) => widget is Image && widget.image is MemoryImage,
+            (widget) =>
+                widget is Image &&
+                widget.image is ResizeImage &&
+                (widget.image as ResizeImage).imageProvider is MemoryImage,
           ),
         ),
         findsOneWidget,
