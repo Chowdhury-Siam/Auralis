@@ -77,13 +77,13 @@ class _VideoResults {
   int? catalogueArtworkCount;
   final catalogueEditions = <String, VideoEditionGroups>{};
   final catalogueDetails = <String, (String, int, int)>{};
+  final catalogueEditionAnchors = <String, String>{};
   bool catalogueWorking = false;
   bool catalogueArtworkWorking = false;
   bool catalogueScrolling = false;
   bool catalogueUpdateScheduled = false;
   bool mixedDuringRefresh = false;
   String? cataloguePage;
-  String catalogueQuery = '';
   bool catalogueSearchOpen = false;
   CatalogueType? catalogueFilter;
   _CatalogueSort catalogueSort = _CatalogueSort.title;
@@ -183,6 +183,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   TelegramService get _telegram => widget.telegram;
   final _search = TextEditingController();
   final _browseSearchFocus = FocusNode();
+  final _catalogueSearchController = TextEditingController();
+  final _catalogueSearchFocus = FocusNode();
   bool _browseSearchOpen = false;
   final _videoCounts = <int, int>{};
   final _videoMetadata =
@@ -321,6 +323,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         _browseFolderId = null;
         _browseFolderLoad = null;
         _search.clear();
+        _catalogueSearchController.clear();
         _videoCounts.clear();
         _videoMetadata.clear();
         _historyCovers.clear();
@@ -376,9 +379,12 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       results.cataloguePage = _library?.cataloguePage;
       results.catalogueFilter = _library?.catalogueFilter;
       results.catalogueSort = _library?.catalogueSort ?? _CatalogueSort.title;
-      results.catalogueQuery = _library?.catalogueQuery ?? '';
       results.catalogueSearchOpen = _library!.catalogueSearchOpen;
       results.catalogueTitles.addAll(_library!.catalogueTitles);
+      results.catalogueEditionAnchors.addAll(_library!.catalogueEditionAnchors);
+    } else {
+      _catalogueSearchFocus.unfocus();
+      _catalogueSearchController.clear();
     }
     setState(() {
       _library?.catalogueRetry?.cancel();
@@ -817,16 +823,21 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   }
 
   void _addVideos(_VideoResults results, Iterable<Track> videos) {
+    final incoming = <Track>[];
     for (final video in videos) {
       if (results.videos.containsKey(video.id)) continue;
       results.videos[video.id] = video;
-      results.catalogue.add(video);
+      incoming.add(video);
       if (results.latest == null || video.date > results.latest!.date) {
         results.latest = video;
       }
       results.sorted = null;
       results.editionGroups = null;
     }
+    _updateCatalogueGroups(results, () {
+      results.catalogue.addAll(incoming);
+      results.catalogue.acceptAnimeMatches(results.catalogueTitles);
+    });
     if (_videoCounts.containsKey(results.channel.id) && !results.hasMore) {
       _videoCounts[results.channel.id] = results.videos.length;
     }
@@ -997,14 +1008,14 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     if (!_available(VideoSource.telegram(video))) return;
     final library = _library;
     final videos =
-        library != null &&
-            library.mixed &&
-            library.catalogue.entry(video.id) != null
-        ? _catalogueQueue(library.catalogue, video)
-        : editionVideos ??
-              (library != null && library.videos.containsKey(video.id)
-                  ? _sortedVideos(library)
-                  : [video]);
+        editionVideos ??
+        (library != null &&
+                library.mixed &&
+                library.catalogue.entry(video.id) != null
+            ? _catalogueQueue(library.catalogue, video)
+            : library != null && library.videos.containsKey(video.id)
+            ? _sortedVideos(library)
+            : [video]);
     await _launchPlayer(
       videos.map(VideoSource.telegram).toList(),
       videos.indexWhere((item) => item.id == video.id),
@@ -1148,6 +1159,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     unawaited(_playbackRelease.whenComplete(_proxy.close));
     _search.dispose();
     _browseSearchFocus.dispose();
+    _catalogueSearchController.dispose();
+    _catalogueSearchFocus.dispose();
     _episodeChanges.dispose();
     super.dispose();
   }
@@ -1269,12 +1282,15 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || _showingPlayer) return;
         if (_library case final results?
-            when _tab == 2 &&
-                _libraryCollection == 0 &&
-                results.mixed &&
-                results.cataloguePage != null) {
-          _openCataloguePage(results, null);
-          return;
+            when _tab == 2 && _libraryCollection == 0 && results.mixed) {
+          if (results.catalogueSearchOpen) {
+            _closeCatalogueSearch(results);
+            return;
+          }
+          if (results.cataloguePage != null) {
+            _openCataloguePage(results, null);
+            return;
+          }
         }
         if (_tab == 2 && _libraryCollection != 0) {
           _selectVideoCollection(0);
@@ -1404,6 +1420,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     final results = _library;
     // Scaffold consumes body insets; read them above the Scaffold.
     final keyboardOpen = MediaQuery.viewInsetsOf(this.context).bottom > 0;
+    final mixed = _libraryCollection == 0 && results != null && results.mixed;
+    final catalogue = mixed && results.cataloguePage == null;
+    final searchOpen = mixed && results.catalogueSearchOpen;
     return LibraryLayout(
       keyboardOpen: keyboardOpen,
       collections: _collections,
@@ -1412,12 +1431,15 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       collectionAction: _libraryCollection == 0 && results != null
           ? _channelOrganization(results)
           : null,
-      headerContent:
-          _libraryCollection == 0 &&
-              results != null &&
-              results.mixed &&
-              results.cataloguePage == null
-          ? _catalogueControls(context, results, keyboardOpen: keyboardOpen)
+      searchButton: catalogue && !searchOpen
+          ? DiscoverySearchButton(
+              tooltip: 'Search Library',
+              onPressed: () => _openCatalogueSearch(results),
+            )
+          : null,
+      inlineSearch: searchOpen ? _catalogueSearch(results) : null,
+      headerContent: catalogue && !keyboardOpen
+          ? _catalogueControls(context, results)
           : null,
       onSettings: MediaQuery.sizeOf(context).width < 900
           ? widget.onSettings
