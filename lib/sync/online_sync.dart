@@ -4,11 +4,13 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../channel_metadata.dart';
 import '../deepl_api.dart';
 import '../playlist_photos.dart';
 import 'playlist_artwork_sync.dart';
 import '../telegram/telegram_service.dart';
 import 'telegram_profile_sync.dart';
+import 'tmdb_credential_sync.dart';
 import '../storage.dart';
 import '../video_playback_data.dart';
 import 'merge_credentials.dart';
@@ -23,6 +25,7 @@ class OnlineSync extends ChangeNotifier {
     this.vault, {
     this.deepL,
     this.telegram,
+    this.channelMetadata,
     PlaylistPhotoStore? playlistPhotoStore,
     this.workerUpdates,
     this.onApplied,
@@ -43,6 +46,7 @@ class OnlineSync extends ChangeNotifier {
     settings.videoPlayback.onRemoveSyncHistory = _removeVideoHistory;
     _telegramWasReady = telegramConnected;
     telegram?.addListener(_telegramChanged);
+    channelMetadata?.tmdbChanges.addListener(_tmdbChanged);
   }
 
   static const _journal = 'mergeJournalV1';
@@ -50,6 +54,7 @@ class OnlineSync extends ChangeNotifier {
   final SecretVault vault;
   final DeepLApi? deepL;
   final TelegramService? telegram;
+  final ChannelMetadataRepository? channelMetadata;
   final WorkerUpdates? workerUpdates;
   final VoidCallback? onApplied;
   final MergeProjection _projection;
@@ -59,6 +64,8 @@ class OnlineSync extends ChangeNotifier {
   _Session? _session;
   MergeCredentials? _credentials;
   TelegramProfileSync? _telegramProfile;
+  TmdbCredentialSync? _tmdbCredential;
+  String? tmdbStatus;
   Timer? _timer;
   Future<void>? _running;
   bool _disposed = false, _journalDamaged = false, _signingIn = false;
@@ -67,6 +74,8 @@ class OnlineSync extends ChangeNotifier {
   String? message;
   Uri? get url => _session?.url;
   String? get username => _session?.username;
+  bool get _usesSyncKey =>
+      deepL != null || telegram != null || channelMetadata?.canConfigureTmdb == true;
   bool get canManageWorker => _session != null && _session!.isOwner != false;
   bool get busy => _running != null || _signingIn || _refreshing != null;
   int get queued => _replica?.pending.length ?? 0;
@@ -112,7 +121,7 @@ class OnlineSync extends ChangeNotifier {
       );
     }
     if (_session != null || _signingIn) return;
-    if ((deepL != null || telegram != null) &&
+    if (_usesSyncKey &&
         (passphrase.trim().length < 12 || passphrase == password)) {
       throw const WorkerDeploymentException(
         'Use a separate sync encryption passphrase of at least 12 characters.',
@@ -144,9 +153,9 @@ class OnlineSync extends ChangeNotifier {
         },
       );
       final user = _text(body, 'userId');
-      final key = deepL == null && telegram == null
-          ? null
-          : await MergeCredentials.derive(passphrase, user);
+      final key = _usesSyncKey
+          ? await MergeCredentials.derive(passphrase, user)
+          : null;
       final session = _Session.response(url, body, device, key);
       _checkGeneration(generation);
       if (_replica != null && _replica!.account != session.account) {
@@ -185,6 +194,13 @@ class OnlineSync extends ChangeNotifier {
     _telegramProfile = telegram == null || key == null
         ? null
         : TelegramProfileSync(settings, session.account, key);
+    final metadata = channelMetadata;
+    _tmdbCredential = key == null || metadata?.canConfigureTmdb != true
+        ? null
+        : TmdbCredentialSync(settings, session.account, key, metadata!);
+    tmdbStatus = metadata?.canConfigureTmdb == true && key == null
+        ? 'Sign in again with your sync encryption passphrase to sync the TMDB token.'
+        : null;
     _timer?.cancel();
     _timer = Timer.periodic(
       const Duration(seconds: 20),
@@ -204,6 +220,8 @@ class OnlineSync extends ChangeNotifier {
       _session = null;
       _credentials = null;
       _telegramProfile = null;
+      _tmdbCredential = null;
+      tmdbStatus = null;
       telegram?.suggestSyncProfile(null);
       _timer?.cancel();
       message = 'Signed out. Local data and queued changes are kept.';
@@ -377,6 +395,19 @@ class OnlineSync extends ChangeNotifier {
           telegramProfileStatus = error.message;
         }
         _checkGeneration(generation);
+        if (_tmdbCredential case final tmdb?) {
+          try {
+            if (await tmdb.reconcile(active)) {
+              await settings.save();
+            }
+            tmdbStatus = null;
+          } on FormatException catch (error) {
+            tmdbStatus = error.message;
+          } catch (_) {
+            tmdbStatus = 'The TMDB token could not sync. Auralis will retry.';
+          }
+          _checkGeneration(generation);
+        }
         _checkCapture();
         final batch = _batch(_replica!, syncedCounters);
         if (batch.operations.isEmpty) {
@@ -418,6 +449,8 @@ class OnlineSync extends ChangeNotifier {
   String? telegramProfileStatus;
   bool get telegramProfileAvailable => telegram?.suggestedProfile != null;
   bool get telegramConnected => telegram?.ready == true;
+
+  void _tmdbChanged() => unawaited(sync());
 
   void _telegramChanged() {
     final ready = telegramConnected;
@@ -608,6 +641,7 @@ class OnlineSync extends ChangeNotifier {
     _generation++;
     _timer?.cancel();
     telegram?.removeListener(_telegramChanged);
+    channelMetadata?.tmdbChanges.removeListener(_tmdbChanged);
     settings.captureSync = null;
     settings.renameSyncPlaylist = null;
     settings.videoPlayback.onRemoveSyncHistory = null;
