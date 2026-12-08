@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/deepl_api.dart';
 import 'package:auralis/library_content.dart';
 import 'package:auralis/models.dart';
@@ -176,6 +177,7 @@ void main() {
     String name, {
     DeepLApi? api,
     TelegramService? telegram,
+    ChannelMetadataRepository? metadata,
     PlaylistPhotoStore? artwork,
     AppSettings? savedSettings,
   }) {
@@ -187,6 +189,7 @@ void main() {
       _Vault(File('${folder.path}/vault')),
       deepL: api,
       telegram: telegram,
+      channelMetadata: metadata,
       playlistPhotoStore: artwork,
       transport: worker,
     );
@@ -608,6 +611,79 @@ void main() {
     expect(right.favoriteIds, {track.id, another.id});
     expect(right.recentIds, [track.id]);
     expect(second.queued, greaterThan(0));
+  });
+
+  test('TMDB sync migrates old tokens, encrypts updates and preserves removals', () async {
+    const original = 'initial.tmdb.token';
+    const updated = 'updated.tmdb.token';
+    final leftVault = _Vault(File('${root.path}/left-tmdb'), {'token': original});
+    final rightVault = _Vault(File('${root.path}/right-tmdb'));
+    final left = ChannelMetadataRepository(root, tmdbVault: leftVault);
+    final right = ChannelMetadataRepository(root, tmdbVault: rightVault);
+    addTearDown(left.close);
+    addTearDown(right.close);
+    await left.loadTmdbToken();
+    await right.loadTmdbToken();
+    final (firstSettings, first) = device('left', metadata: left);
+    final (secondSettings, second) = device('right', metadata: right);
+
+    await login(first);
+    await login(second);
+    expect(second.tmdbStatus, isNull);
+    expect(rightVault.value['token'], original);
+    expect(right.tmdbConfigured, isTrue);
+
+    await right.saveTmdbToken(updated);
+    await second.sync();
+    await first.sync();
+    expect(leftVault.value['token'], updated);
+    expect(left.tmdbCredential, right.tmdbCredential);
+    for (final data in [worker.pages, firstSettings.toJson(), secondSettings.toJson()]) {
+      final encoded = jsonEncode(data);
+      expect(encoded, isNot(contains(original)));
+      expect(encoded, isNot(contains(updated)));
+    }
+
+    worker.offline = true;
+    await left.saveTmdbToken('');
+    await first.sync();
+    worker.offline = false;
+    await first.sync();
+    await second.sync();
+    expect(right.tmdbConfigured, isFalse);
+    expect(rightVault.value.containsKey('token'), isFalse);
+    expect(rightVault.value['updatedAt'], greaterThan(0));
+
+    final oldVault = _Vault(File('${root.path}/old-tmdb'), {'token': original});
+    final oldDevice = ChannelMetadataRepository(root, tmdbVault: oldVault);
+    addTearDown(oldDevice.close);
+    await oldDevice.loadTmdbToken();
+    final (_, third) = device('old', metadata: oldDevice);
+    await login(third);
+    expect(oldDevice.tmdbConfigured, isFalse);
+    expect(oldVault.value['updatedAt'], rightVault.value['updatedAt']);
+  });
+
+  test('a different encryption passphrase cannot read or replace the TMDB token', () async {
+    final leftVault = _Vault(File('${root.path}/left-tmdb'), {'token': 'original.tmdb.token'});
+    final rightVault = _Vault(File('${root.path}/right-tmdb'));
+    final left = ChannelMetadataRepository(root, tmdbVault: leftVault);
+    final right = ChannelMetadataRepository(root, tmdbVault: rightVault);
+    addTearDown(left.close);
+    addTearDown(right.close);
+    await left.loadTmdbToken();
+    final (_, first) = device('left', metadata: left);
+    final (settings, second) = device('right', metadata: right);
+    await login(first);
+
+    await right.saveTmdbToken('different.tmdb.token');
+    await login(second, 'different sync passphrase');
+    expect(second.tmdbStatus, contains('could not be opened'));
+    expect(rightVault.value['token'], 'different.tmdb.token');
+    settings.favoriteIds.add(track.id);
+    await second.sync();
+    await first.sync();
+    expect(leftVault.value['token'], 'original.tmdb.token');
   });
 
   test(
