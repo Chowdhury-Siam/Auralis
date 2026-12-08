@@ -21,8 +21,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
 import 'telegram_video_test.dart' show channel, post;
+import 'updater_test.dart' show Client;
 import 'video_playback_test.dart'
-    show createFakeVideoController, drainVideoWork;
+    show createFakeVideoController, createFakeVideoStreamProxy, drainVideoWork;
 
 const _firstSeason = ChannelTitle(
   id: '100101',
@@ -47,7 +48,16 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
     : super(directory ?? Directory('unused'), tmdbVault: MemoryVault());
 
   final artwork = <String>{};
+  final _covers = <String, String>{};
   int catalogueLookups = 0;
+
+  @override
+  Future<String?> cachedCatalogueCover(String key) async => _covers[key];
+
+  @override
+  Future<void> rememberCatalogueCover(String key, String cover) async {
+    _covers[key] = cover;
+  }
 
   @override
   Future<File?> image(String url) async {
@@ -232,72 +242,71 @@ void main() {
         TelegramStreamProxy(telegram.request),
         settings,
       );
-      addTearDown(metadata.close);
-      addTearDown(telegram.shutdown);
-      addTearDown(player.shutdown);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: TelegramVideoView(
-            telegram: telegram,
-            music: player,
-            channelMetadata: metadata,
-            createVideoController: createFakeVideoController,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final picker = find.byKey(const ValueKey('channel-edition-select'));
-      final title = find.byKey(const ValueKey('channel-metadata-title'));
-      Finder row(int id) => find.byKey(ValueKey('${channel.id}:$id'));
-      Future<void> tap(Finder finder) async {
-        await tester.tap(finder);
-        await tester.pumpAndSettle();
-      }
-
-      Future<void> select(String label) async {
-        await tap(picker);
-        await tap(find.text(label).last);
-      }
-
-      await tap(find.byTooltip('Library'));
-      await tap(find.text('Road to Mars'));
-      expect(find.byTooltip('Select edition · Part 1'), findsOneWidget);
-      expect(row(64), findsOneWidget);
-      expect(row(65), findsNothing);
-      await select('Part 2');
-      expect(row(64), findsNothing);
-      expect(row(65), findsOneWidget);
-      await tap(find.byTooltip('Back to catalogue'));
-
-      await tap(find.text(_firstSeason.title));
-      expect(tester.widget<Text>(title).data, _firstSeason.title);
-      expect(find.byTooltip('Select edition · Season 1'), findsOneWidget);
-      expect(row(61), findsOneWidget);
-      expect(row(62), findsNothing);
-      await select('Season 2');
-      expect(tester.widget<Text>(title).data, _secondSeason.title);
-      expect(find.text(_secondSeason.description), findsOneWidget);
-      expect(row(61), findsNothing);
-      expect(row(62), findsOneWidget);
-      expect(row(63), findsOneWidget);
-      expect(metadata.artwork, contains(_secondSeason.banner));
-      expect(
-        find.descendant(
-          of: row(62),
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget is MetadataArtwork && widget.url == _secondSeason.cover,
-          ),
-        ),
-        findsOneWidget,
-      );
-      await tap(find.byTooltip('Back to catalogue'));
-      await tap(find.text(_firstSeason.title));
-      expect(find.byTooltip('Select edition · Season 2'), findsOneWidget);
-
-      final playbackFinder = find.byType(VideoPlayback);
+      final proxy = createFakeVideoStreamProxy();
       try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TelegramVideoView(
+              telegram: telegram,
+              music: player,
+              channelMetadata: metadata,
+              createVideoController: createFakeVideoController,
+              createStreamProxy: () => proxy,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final picker = find.byKey(const ValueKey('channel-edition-select'));
+        final title = find.byKey(const ValueKey('channel-metadata-title'));
+        Finder row(int id) => find.byKey(ValueKey('${channel.id}:$id'));
+        Future<void> tap(Finder finder) async {
+          await tester.tap(finder);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> select(String label) async {
+          await tap(picker);
+          await tap(find.text(label).last);
+        }
+
+        await tap(find.byTooltip('Library'));
+        await tap(find.text('Road to Mars'));
+        expect(find.byTooltip('Select edition · Part 1'), findsOneWidget);
+        expect(row(64), findsOneWidget);
+        expect(row(65), findsNothing);
+        await select('Part 2');
+        expect(row(64), findsNothing);
+        expect(row(65), findsOneWidget);
+        await tap(find.byTooltip('Back to catalogue'));
+
+        await tap(find.text(_firstSeason.title));
+        expect(tester.widget<Text>(title).data, _firstSeason.title);
+        expect(find.byTooltip('Select edition · Season 1'), findsOneWidget);
+        expect(row(61), findsOneWidget);
+        expect(row(62), findsNothing);
+        await select('Season 2');
+        expect(tester.widget<Text>(title).data, _secondSeason.title);
+        expect(find.text(_secondSeason.description), findsOneWidget);
+        expect(row(61), findsNothing);
+        expect(row(62), findsOneWidget);
+        expect(row(63), findsOneWidget);
+        expect(metadata.artwork, contains(_secondSeason.banner));
+        expect(
+          find.descendant(
+            of: row(62),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is MetadataArtwork && widget.url == _secondSeason.cover,
+            ),
+          ),
+          findsOneWidget,
+        );
+        await tap(find.byTooltip('Back to catalogue'));
+        await tap(find.text(_firstSeason.title));
+        expect(find.byTooltip('Select edition · Season 2'), findsOneWidget);
+
+        final playbackFinder = find.byType(VideoPlayback);
         await tester.tap(find.byKey(const ValueKey('channel-metadata-play')));
         await tester.pump();
         await tester.pump();
@@ -307,14 +316,17 @@ void main() {
           '${channel.id}:63',
         ]);
         expect(playback.initialIndex, 0);
+        expect(player.releaseVideo, isNotNull);
         expect(tester.takeException(), isNull);
       } finally {
-        final playback = tester
-            .widgetList<VideoPlayback>(playbackFinder)
-            .singleOrNull;
-        final closed = playback?.proxy.errors.drain<void>();
+        final closed = proxy.errors.drain<void>();
         await tester.pumpWidget(const SizedBox.shrink());
-        if (closed != null) await drainVideoWork(tester, closed);
+        metadata.close();
+        await drainVideoWork(tester, closed);
+        expect(player.releaseVideo, isNull);
+        await drainVideoWork(tester, player.shutdown());
+        await drainVideoWork(tester, telegram.shutdown());
+        telegram.dispose();
       }
     },
   );
@@ -362,50 +374,56 @@ void main() {
         TelegramStreamProxy(telegram.request),
         settings,
       );
-      addTearDown(() async {
+      addTearDown(() => root.deleteSync(recursive: true));
+      final proxy = createFakeVideoStreamProxy();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TelegramVideoView(
+              telegram: telegram,
+              music: player,
+              channelMetadata: metadata,
+              createStreamProxy: () => proxy,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Library'));
+        await tester.pumpAndSettle();
+        expect(metadata.savingArtwork, isTrue);
+        expect(metadata.bravoLookups, 1);
+        expect(find.text('Alpha Alternate'), findsNothing);
+        expect(find.text('2 episodes'), findsOneWidget);
+
+        final grid = find.byType(SliverGrid);
+        final delegate = tester.widget<SliverGrid>(grid).delegate;
+        final unconfirmed = find.text('Bravo Local aka Bravo Romanized');
+        final gesture = await tester.startGesture(
+          tester.getCenter(unconfirmed) - const Offset(0, 75),
+        );
+        await gesture.moveBy(const Offset(0, -55));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(seconds: 5));
+        expect(grid, findsOneWidget);
+        expect(tester.widget<SliverGrid>(grid).delegate, same(delegate));
+        expect(metadata.bravoLookups, 2);
+        expect(unconfirmed, findsOneWidget);
+        expect(find.text('Bravo Official'), findsNothing);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(find.text('Bravo Official'), findsOneWidget);
+        expect(metadata.artwork.isCompleted, isFalse);
+      } finally {
+        final closed = proxy.errors.drain<void>();
         await tester.pumpWidget(const SizedBox.shrink());
         if (!metadata.artwork.isCompleted) metadata.artwork.complete();
         metadata.close();
-        await player.shutdown();
-        await telegram.shutdown();
-        root.deleteSync(recursive: true);
-      });
-      await tester.pumpWidget(
-        MaterialApp(
-          home: TelegramVideoView(
-            telegram: telegram,
-            music: player,
-            channelMetadata: metadata,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Library'));
-      await tester.pumpAndSettle();
-      expect(metadata.savingArtwork, isTrue);
-      expect(metadata.bravoLookups, 1);
-      expect(find.text('Alpha Alternate'), findsNothing);
-      expect(find.text('2 episodes'), findsOneWidget);
-
-      final grid = find.byType(SliverGrid);
-      final delegate = tester.widget<SliverGrid>(grid).delegate;
-      final unconfirmed = find.text('Bravo Local aka Bravo Romanized');
-      final gesture = await tester.startGesture(
-        tester.getCenter(unconfirmed) - const Offset(0, 75),
-      );
-      await gesture.moveBy(const Offset(0, -55));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.pump(const Duration(seconds: 5));
-      expect(grid, findsOneWidget);
-      expect(tester.widget<SliverGrid>(grid).delegate, same(delegate));
-      expect(metadata.bravoLookups, 2);
-      expect(unconfirmed, findsOneWidget);
-      expect(find.text('Bravo Official'), findsNothing);
-
-      await gesture.up();
-      await tester.pumpAndSettle();
-      expect(find.text('Bravo Official'), findsOneWidget);
-      expect(metadata.artwork.isCompleted, isFalse);
+        await drainVideoWork(tester, closed);
+        await drainVideoWork(tester, player.shutdown());
+        await drainVideoWork(tester, telegram.shutdown());
+        telegram.dispose();
+      }
     },
   );
 
@@ -468,7 +486,18 @@ void main() {
       final fallbackImage = imageFor(unknown, isA<MemoryImage>());
 
       for (final online in [true, false]) {
-        final metadata = ChannelMetadataRepository(root);
+        final network = Client([
+          const HttpException('Unexpected artwork request'),
+        ]);
+        final metadataRequests = <Uri>[];
+        final metadata = ChannelMetadataRepository(
+          root,
+          fetch: (uri, _) async {
+            metadataRequests.add(uri);
+            throw const HttpException('Unexpected metadata request');
+          },
+          createHttpClient: () => network,
+        );
         final transport = FakeTd()
           ..onRequest = (request) async =>
               request['@type'] == 'getMessage' && request['message_id'] == 1002
@@ -524,6 +553,8 @@ void main() {
               request['@type'] == 'getMessage' && request['message_id'] == 1002,
         );
         expect(messageRequests, hasLength(online ? 1 : 0));
+        expect(metadataRequests, isEmpty);
+        expect(network.requests, isEmpty);
         await tester.pumpWidget(const SizedBox.shrink());
         metadata.close();
       }
@@ -582,6 +613,7 @@ void main() {
         TelegramStreamProxy(telegram.request),
         settings,
       );
+      final proxy = createFakeVideoStreamProxy();
       addTearDown(metadata.close);
       addTearDown(telegram.shutdown);
       addTearDown(player.shutdown);
@@ -601,6 +633,7 @@ void main() {
             music: player,
             channelMetadata: metadata,
             createVideoController: createFakeVideoController,
+            createStreamProxy: () => proxy,
           ),
         ),
       );
@@ -888,14 +921,13 @@ void main() {
           'telegram:${channel.id}:1001',
           'telegram:${channel.id}:1002',
         ]);
+        expect(player.releaseVideo, isNotNull);
         expect(tester.takeException(), isNull);
       } finally {
-        final playback = tester
-            .widgetList<VideoPlayback>(find.byType(VideoPlayback))
-            .singleOrNull;
-        final closed = playback?.proxy.errors.drain<void>();
+        final closed = proxy.errors.drain<void>();
         await tester.pumpWidget(const SizedBox.shrink());
-        if (closed != null) await drainVideoWork(tester, closed);
+        await drainVideoWork(tester, closed);
+        expect(player.releaseVideo, isNull);
       }
     });
   }
