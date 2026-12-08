@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'channel_metadata.dart';
 import 'library_content.dart';
 import 'models.dart';
+import 'video_anime.dart' show animeCatalogueAliases;
 import 'video_episode_title.dart';
 
 enum VideoChannelMode {
@@ -209,6 +210,20 @@ final _animeTag = RegExp(
   r'\b(?:anime|ova|oad|ona|subsplease|erai[- .]?raws|horriblesubs|toonshub)\b',
   caseSensitive: false,
 );
+final _specialNumber = RegExp(
+  r'^(.+?)[\s(\[–—-]+sp[\s._-]*(\d{1,3})(?:v\d+)?(?=$|[\s)\]:：–—-])',
+  caseSensitive: false,
+);
+final _bareNumber = RegExp(
+  r'\s+(\d{1,3})(?:v\d+)?(?=$|[\s:：–—-])',
+  caseSensitive: false,
+);
+// AniList's official series hashtag is #BORUTO. Older cached results contain
+// the full title and translations, without this short name.
+const _aniListShortTitles = {'97938': 'Boruto'};
+
+String _automaticKey(String identity) =>
+    'auto-${sha256.convert(utf8.encode(identity))}';
 
 class VideoCatalogueEntry {
   const VideoCatalogueEntry({
@@ -410,9 +425,7 @@ VideoCatalogueEntry _catalogueVideo(
   return VideoCatalogueEntry(
     track: track,
     name: known ? name : null,
-    autoKey: known
-        ? 'auto-${sha256.convert(utf8.encode(identity))}'
-        : uncategorizedVideos,
+    autoKey: known ? _automaticKey(identity) : uncategorizedVideos,
     type: type,
     strong:
         known &&
@@ -429,6 +442,53 @@ VideoCatalogueEntry _catalogueVideo(
     year: year,
     edition: edition,
   );
+}
+
+List<VideoCatalogueEntry> _episodeCandidates(VideoCatalogueEntry entry) {
+  final name = entry.name;
+  if (name == null ||
+      entry.episode != null ||
+      entry.season != null ||
+      entry.year != null ||
+      entry.edition != null ||
+      entry.type == CatalogueType.film ||
+      entry.type == CatalogueType.documentary) {
+    return const [];
+  }
+  VideoCatalogueEntry? candidate(
+    String prefix,
+    String number, {
+    bool special = false,
+  }) {
+    final parts = animeTitleParts(prefix.replaceAll(_separator, ''));
+    final identity = cleanChannelTitle(parts.name);
+    final episode = int.parse(number);
+    if (episode == 0 || identity.isEmpty || _generic.hasMatch(identity)) {
+      return null;
+    }
+    return VideoCatalogueEntry(
+      track: entry.track,
+      name: parts.name,
+      autoKey: _automaticKey(identity),
+      type: special ? CatalogueType.anime : CatalogueType.series,
+      strong: true,
+      season: parts.season,
+      part: parts.cour,
+      episode: episode,
+      edition: special ? 'Specials' : null,
+    );
+  }
+
+  if (_specialNumber.firstMatch(name) case final mark?) {
+    return [?candidate(mark[1]!, mark[2]!, special: true)];
+  }
+  if (entry.track.duration >= const Duration(minutes: 45)) return const [];
+  // An unmarked number is only a candidate until a series with the exact
+  // prefix is known. Test longer prefixes first for names such as Mob Psycho 100.
+  return [
+    for (final mark in _bareNumber.allMatches(name).toList().reversed)
+      ?candidate(name.substring(0, mark.start), mark[1]!),
+  ];
 }
 
 class VideoCatalogueGroup {
@@ -504,11 +564,22 @@ class VideoCatalogueIndex {
   final _groupViews = <String, VideoCatalogueGroup>{};
   final _previousKeys = <String, String>{};
   final _renumberedKeys = <String, String>{};
+  final _numberedCandidates = <String, List<VideoCatalogueEntry>>{};
+  final _candidateSeriesKeys = <String>{};
+  final _seriesKeys = <String>{};
+  final _animeMatches = <String, ChannelTitle>{};
+  Map<String, String> _animeRoutes = {};
+  Map<String, ChannelTitle> _recognizedTitles = {};
   bool? _automatic;
 
-  Iterable<VideoCatalogueEntry> get entries => _entries.values;
-  VideoCatalogueEntry? entry(String id) => _entries[id];
+  Iterable<VideoCatalogueEntry> get entries => _entries.values.map(_classify);
+  VideoCatalogueEntry? entry(String id) {
+    final original = _entries[id];
+    return original == null ? null : _classify(original);
+  }
+
   String? groupId(String video) => _groupIds[video];
+  ChannelTitle? recognizedTitle(String group) => _recognizedTitles[group];
   VideoChannelMode get mode => edits.mode;
   bool get mixed => switch (mode) {
     VideoChannelMode.automatic => _automatic ??= _detectMixed(),
@@ -516,18 +587,139 @@ class VideoCatalogueIndex {
     VideoChannelMode.mixedMedia => true,
   };
 
-  void add(Track track) {
-    if (_entries.containsKey(track.id)) return;
-    final entry = catalogueVideo(track);
-    _entries[track.id] = entry;
-    _rememberName(entry.autoKey, entry);
+  void add(Track track) => addAll([track]);
 
-    if (_rememberPreviousKey(entry)) {
-      _rebuildGroups();
-      return;
+  void addAll(Iterable<Track> tracks) {
+    final added = <VideoCatalogueEntry>[];
+    var rebuild = false;
+    var newSeries = false;
+    for (final track in tracks) {
+      if (_entries.containsKey(track.id)) continue;
+      final entry = catalogueVideo(track);
+      _entries[track.id] = entry;
+      _rememberName(entry.autoKey, entry);
+      added.add(entry);
+      rebuild = _rememberPreviousKey(entry) || rebuild;
+      if (_regularEpisode(entry) && _seriesKeys.add(entry.autoKey)) {
+        newSeries = true;
+        rebuild = _candidateSeriesKeys.contains(entry.autoKey) || rebuild;
+      }
+      final candidates = _episodeCandidates(entry);
+      if (candidates.isNotEmpty) {
+        _numberedCandidates[track.id] = candidates;
+        _candidateSeriesKeys.addAll(candidates.map((entry) => entry.autoKey));
+      }
     }
-    _place(entry);
+    if (added.isEmpty) return;
+    final routesChanged = newSeries && _refreshAnimeRoutes();
+    if (rebuild || routesChanged) {
+      _rebuildGroups();
+    } else {
+      for (final entry in added) {
+        _place(entry);
+      }
+    }
     _automatic = null;
+  }
+
+  bool _regularEpisode(VideoCatalogueEntry entry) =>
+      entry.edition == null &&
+      (entry.episode != null || entry.season != null) &&
+      entry.type != CatalogueType.documentary &&
+      entry.type != CatalogueType.film;
+
+  VideoCatalogueEntry _classify(VideoCatalogueEntry entry) {
+    final candidates = _numberedCandidates[entry.track.id];
+    return candidates
+            ?.where(
+              (candidate) =>
+                  candidate.edition != null ||
+                  _seriesKeys.contains(candidate.autoKey) ||
+                  _animeRoutes.containsKey(candidate.autoKey),
+            )
+            .firstOrNull ??
+        entry;
+  }
+
+  /// Catalogue aliases can connect existing automatic collections once AniList
+  /// confirms the series. Films and separately named specials retain their IDs.
+  void acceptAnimeMatches(Map<String, ChannelTitle> matches) {
+    var changed = false;
+    for (final update in matches.entries) {
+      final title = update.value;
+      if (title.provider != 'AniList' ||
+          !const {'TV', 'TV_SHORT', 'ONA'}.contains(title.format) ||
+          !_seriesKeys.contains(update.key) ||
+          _animeMatches[update.key]?.key == title.key) {
+        continue;
+      }
+      _animeMatches[update.key] = title;
+      changed = true;
+    }
+    if (changed && _refreshAnimeRoutes()) _rebuildGroups();
+  }
+
+  bool _refreshAnimeRoutes() {
+    if (_animeMatches.isEmpty) return false;
+    final destinations = <String, String>{};
+    final titles = <String, ChannelTitle>{};
+    final aliases = <String, Set<String>>{};
+    for (final match in _animeMatches.entries) {
+      final title = match.value;
+      if (_hasCollectionDetails(match.key) ||
+          edits.redirect(match.key) != null) {
+        continue;
+      }
+      final preferred = _automaticKey(cleanChannelTitle(title.title));
+      final preferredMatch = _animeMatches[preferred];
+      final preferredYear = _names[preferred]?.year;
+      final target = destinations.putIfAbsent(
+        title.key,
+        () =>
+            _seriesKeys.contains(preferred) &&
+                (preferredMatch == null || preferredMatch.key == title.key) &&
+                (preferredYear == null ||
+                    title.year == null ||
+                    preferredYear == title.year) &&
+                !_hasCollectionDetails(preferred) &&
+                edits.redirect(preferred) == null
+            ? preferred
+            : match.key,
+      );
+      titles[target] = title;
+      for (final name in [
+        ...animeCatalogueAliases(title),
+        ?_aniListShortTitles[title.id],
+      ]) {
+        final identity = cleanChannelTitle(name);
+        if (identity.isNotEmpty) {
+          aliases.putIfAbsent(_automaticKey(identity), () => {}).add(title.key);
+        }
+      }
+      aliases.putIfAbsent(match.key, () => {}).add(title.key);
+    }
+    final routes = {
+      for (final alias in aliases.entries)
+        if (alias.value.length == 1 ||
+            destinations.containsKey(_animeMatches[alias.key]?.key))
+          alias.key:
+              destinations[_animeMatches[alias.key]?.key] ??
+              destinations[alias.value.single]!,
+    };
+    bool affectsEntries(String id, String? before, String? after) =>
+        before != after &&
+        (before != id || after != id) &&
+        (_candidateSeriesKeys.contains(id) ||
+            (_seriesKeys.contains(id) &&
+                (before != null && before != id ||
+                    after != null && after != id)));
+    final rebuild = {
+      ..._animeRoutes.keys,
+      ...routes.keys,
+    }.any((id) => affectsEntries(id, _animeRoutes[id], routes[id]));
+    _animeRoutes = routes;
+    _recognizedTitles = titles;
+    return rebuild;
   }
 
   // Keep existing manual edits addressable when numbering changes a key.
@@ -555,6 +747,7 @@ class VideoCatalogueIndex {
 
   bool refreshEdits() {
     if (!edits.changed()) return false;
+    _refreshAnimeRoutes();
     _rebuildGroups();
     return true;
   }
@@ -594,11 +787,33 @@ class VideoCatalogueIndex {
     return route.last;
   }
 
-  void _place(VideoCatalogueEntry entry) {
+  void _place(VideoCatalogueEntry original) {
+    final entry = _classify(original);
     final previous = _previousKeys[entry.track.id];
-    final id = destination(
-      edits.assignment(entry.track.id) ?? previous ?? entry.autoKey,
-    );
+    final assigned = edits.assignment(entry.track.id);
+    final originalId = destination(previous ?? original.autoKey);
+    final preservesEdits =
+        _hasCollectionDetails(originalId) ||
+        (originalId != original.autoKey && originalId != previous);
+    final automatic = assigned == null && !preservesEdits;
+    final base = assigned == null
+        ? (automatic && entry.autoKey != original.autoKey
+              ? destination(entry.autoKey)
+              : originalId)
+        : destination(assigned);
+    final matchedGroup = _animeRoutes[base];
+    final matchedYear = _recognizedTitles[matchedGroup]?.year;
+    final compatibleYear =
+        entry.year == null || matchedYear == null || entry.year == matchedYear;
+    final id =
+        automatic &&
+            base == entry.autoKey &&
+            !_hasCollectionDetails(base) &&
+            compatibleYear &&
+            (_regularEpisode(entry) || entry.edition == 'Specials')
+        ? matchedGroup ?? base
+        : base;
+    _rememberName(entry.autoKey, entry);
     _groupIds[entry.track.id] = id;
     _members.putIfAbsent(id, () => []).add(entry);
     _groupViews.remove(id);
