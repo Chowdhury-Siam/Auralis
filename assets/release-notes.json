@@ -1,6 +1,13 @@
 {
-  "current": "0.1.418",
+  "current": "0.1.419",
   "releases": [
+    {
+      "version": "0.1.419",
+      "changes": [
+        "Stop pull-down stretching in the What's new popup while keeping release notes scrollable and other popups unchanged.",
+        "Sync existing and new artist merges and undo actions between devices on the same account."
+      ]
+    },
     {
       "version": "0.1.418",
       "changes": [
