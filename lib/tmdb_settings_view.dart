@@ -5,32 +5,25 @@ import 'channel_metadata.dart';
 import 'external_links.dart';
 import 'preference_widgets.dart';
 
-class TmdbSettingsTile extends StatefulWidget {
+class TmdbSettingsTile extends StatelessWidget {
   const TmdbSettingsTile({super.key, required this.repository});
 
   final ChannelMetadataRepository repository;
 
   @override
-  State<TmdbSettingsTile> createState() => _TmdbSettingsTileState();
-}
-
-class _TmdbSettingsTileState extends State<TmdbSettingsTile> {
-  Future<void> _edit() async {
-    await showAuralisDialog<void>(
-      context: context,
-      builder: (_) => _TmdbTokenDialog(widget.repository),
-    );
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) => SettingsActionTile(
-    icon: Icons.movie_filter_outlined,
-    title: 'TMDB movie and TV metadata',
-    subtitle: widget.repository.tmdbConfigured
-        ? 'API token saved on this device'
-        : 'Add an API Read Access Token',
-    onTap: _edit,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: repository.tmdbChanges,
+    builder: (context, _) => SettingsActionTile(
+      icon: Icons.movie_filter_outlined,
+      title: 'TMDB movie and TV metadata',
+      subtitle: repository.tmdbConfigured
+          ? 'API token saved'
+          : 'Add an API Read Access Token',
+      onTap: () => showAuralisDialog<void>(
+        context: context,
+        builder: (_) => _TmdbTokenDialog(repository),
+      ),
+    ),
   );
 }
 
@@ -71,7 +64,7 @@ class _TmdbTokenDialogState extends State<_TmdbTokenDialog> {
     icon: Icons.movie_filter_outlined,
     title: const Text('TMDB movie and TV metadata'),
     description: const Text(
-      'Paste the API Read Access Token from your TMDB account.',
+      'Paste the API Read Access Token from your TMDB account. Online Sync shares token changes, including removals, with devices on the same sync account.',
     ),
     content: Column(
       mainAxisSize: MainAxisSize.min,
