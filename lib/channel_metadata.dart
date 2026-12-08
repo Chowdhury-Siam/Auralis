@@ -7,7 +7,8 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'json_processing.dart';
 import 'storage.dart';
-import 'video_episode_title.dart' show stripVideoListNumber;
+import 'video_episode_title.dart'
+    show cleanVideoReleaseTitle, stripVideoListNumber;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
@@ -139,22 +140,17 @@ String metadataPlainText(String value) => value
 
 /// Remove release tags, retaining title words, non-Latin letters and seasons.
 String cleanChannelTitle(String value, {bool ignoreListNumber = true}) {
-  var s = value
-      .replaceAll(RegExp(r'https?://\S+|@\w+'), ' ')
-      .replaceAll(
-        RegExp(
-          r'\b(?:480|720|1080|1440|2160)p\b|\b[248]k\b',
-          caseSensitive: false,
+  var s = cleanVideoReleaseTitle(
+    value
+        .replaceAll(RegExp(r'https?://\S+|@\w+'), ' ')
+        .replaceAll(
+          RegExp(
+            r'\b(?:completed|ongoing|hindi|bangla|telegram|channel)\b',
+            caseSensitive: false,
+          ),
+          ' ',
         ),
-        ' ',
-      )
-      .replaceAll(
-        RegExp(
-          r'\b(?:dual|multi)[ -]*(?:audio|sub(?:s|bed)?)\b|\b(?:judas|subsplease|erai[ -]raws|ember|asw|x26[45]|hevc|av1|aac|bluray|blu-ray|web-dl|webrip|hdtv|batch|complete|completed|ongoing|dubbed|dub|subbed|sub|eng(?:lish)?|hindi|bangla|telegram|channel)\b',
-          caseSensitive: false,
-        ),
-        ' ',
-      );
+  );
   if (ignoreListNumber) s = stripVideoListNumber(s);
   s = s
       .replaceAllMapped(
