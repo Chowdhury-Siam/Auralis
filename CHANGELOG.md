@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.419
+
+- Stop pull-down stretching in the What's new popup while keeping release notes scrollable and other popups unchanged.
+- Sync existing and new artist merges and undo actions between devices on the same account.
+
 ## 0.1.418
 
 - Use the same release-tag cleanup for video names, catalogue grouping, and metadata searches.
