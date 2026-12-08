@@ -1,6 +1,13 @@
 {
-  "current": "0.1.415",
+  "current": "0.1.416",
   "releases": [
+    {
+      "version": "0.1.416",
+      "changes": [
+        "Drain background lyrics writes before removing their temporary test storage.",
+        "Make Mixed Media playback and catalogue cleanup deterministic in widget tests while keeping real socket and offline artwork coverage."
+      ]
+    },
     {
       "version": "0.1.415",
       "changes": [
