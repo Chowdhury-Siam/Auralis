@@ -208,6 +208,13 @@ void main() {
       'Example',
     );
     expect((await repository.search('Example')).single.title, 'Example');
+    expect(
+      (await restarted.catalogueSearch(
+        'Example',
+        kind: MetadataKind.anime,
+      )).single.title,
+      'Example',
+    );
     expect(calls, 1);
   });
 
@@ -838,7 +845,7 @@ void main() {
       expect((await repository.identify(-4, 'Interstellar')).selected, isNull);
 
       await repository.saveTmdbToken('fake.first.token');
-      expect(vault.data, {'token': 'fake.first.token'});
+      expect(vault.data['token'], 'fake.first.token');
       await expectLater(
         repository.search('Interstellar', kind: MetadataKind.movie),
         throwsA(isA<TmdbTokenRejected>()),
@@ -859,7 +866,8 @@ void main() {
         'TMDB:157336',
       );
       await repository.saveTmdbToken('');
-      expect(vault.data, isEmpty);
+      expect(vault.data['token'], isNull);
+      expect(vault.data['updatedAt'], greaterThan(0));
       expect(repository.tmdbConfigured, isFalse);
     },
   );
