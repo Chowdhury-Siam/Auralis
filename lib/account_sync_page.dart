@@ -226,6 +226,7 @@ class _AccountSyncPageState extends State<AccountSyncPage> {
                 Text('Signed in as ${sync.username}'),
                 if (sync.queued > 0) Text('${sync.queued} changes queued'),
                 if (sync.message case final String message) Text(message),
+                if (sync.tmdbStatus case final status?) Text(status),
                 Wrap(
                   spacing: 8,
                   children: [
