@@ -166,7 +166,7 @@ extension on String {
 }
 
 final _numberedEpisode = RegExp(
-  r'\b(?:s(?:eason)?\s*(\d{1,3})[\s.·–—-]*(?:e(?:p(?:isode)?)?|x)|(?:ep(?:isode)?|e)\.?)[\s.-]*(\d{1,4})\b',
+  r'\b(?:s(?:eason)?\s*(\d{1,3})[\s.·–—-]*(?:e(?:p(?:isode)?)?|x)|(?:ep(?:isode)?|e)\.?)[\s.:：-]*(\d{1,4})\b',
   caseSensitive: false,
 );
 final _seasonXEpisode = RegExp(
@@ -174,8 +174,11 @@ final _seasonXEpisode = RegExp(
   caseSensitive: false,
 );
 final _titleField = RegExp(
-  r'^(?:title|anime|series|show|movie|film|documentary)\s*[:：]\s*(.+)$',
+  r'^[^\p{L}\p{N}]*'
+  r'(?:title|anime|series|show|movie|film|documentary)'
+  r'\s*[:：]\s*(.+)$',
   caseSensitive: false,
+  unicode: true,
 );
 final _seriesTag = RegExp(
   r'\b(?:anime|series|tv show)\b',
@@ -203,7 +206,7 @@ final _possibleListNumber = RegExp(
 );
 final _uploader = RegExp(r'^\[[^\[\]\n]{2,32}\]\s*');
 final _animeTag = RegExp(
-  r'\b(?:anime|ova|oad|ona|subsplease|erai[- ]raws)\b',
+  r'\b(?:anime|ova|oad|ona|subsplease|erai[- .]?raws|horriblesubs|toonshub)\b',
   caseSensitive: false,
 );
 
@@ -271,9 +274,12 @@ VideoCatalogueEntry _catalogueVideo(
       _numberedEpisode.firstMatch(cleaned) ??
       _seasonXEpisode.firstMatch(cleaned);
   final fileBare = parseAnimeEpisode(raw, ignoreListNumber: ignoreListNumber);
-  final stem = fileEpisode == null
-      ? fileBare?.title.name ?? cleaned
-      : cleaned.substring(0, fileEpisode.start);
+  final range = animeEpisodeRangeTitle(cleaned);
+  final stem =
+      range?.name ??
+      (fileEpisode == null
+          ? fileBare?.title.name ?? cleaned
+          : cleaned.substring(0, fileEpisode.start));
   final unstamped = stem.replaceFirst(_uploader, '');
   final looseName =
       (ignoreListNumber ? stripVideoListNumber(unstamped) : unstamped)
@@ -293,7 +299,7 @@ VideoCatalogueEntry _catalogueVideo(
       _numberedEpisode.firstMatch(caption) ??
       _seasonXEpisode.firstMatch(caption);
   final marker = fileEpisode ?? captionEpisode;
-  final multiple = animeEpisodeRangeTitle(cleaned) != null;
+  final multiple = range != null;
   final number = multiple
       ? null
       : int.tryParse(marker?[2] ?? '') ?? fileBare?.number;
@@ -314,7 +320,10 @@ VideoCatalogueEntry _catalogueVideo(
   }
   final parts = animeTitleParts(name);
   final season =
-      int.tryParse(marker?[1] ?? '') ?? fileBare?.title.season ?? parts.season;
+      int.tryParse(marker?[1] ?? '') ??
+      range?.season ??
+      fileBare?.title.season ??
+      parts.season;
   name = parts.name;
   final yearMatch = _releaseYear.firstMatch(name);
   var year = int.tryParse(yearMatch?[1] ?? '');
@@ -368,6 +377,7 @@ VideoCatalogueEntry _catalogueVideo(
     _ when _animeTag.hasMatch(tags) => CatalogueType.anime,
     _
         when number != null ||
+            multiple ||
             season != null ||
             _seriesTag.hasMatch(namedCaption?[0] ?? '') =>
       CatalogueType.series,
@@ -415,7 +425,7 @@ VideoCatalogueEntry _catalogueVideo(
             track.duration >= const Duration(minutes: 45)),
     season: season,
     episode: number,
-    part: parts.cour,
+    part: range?.cour ?? parts.cour,
     year: year,
     edition: edition,
   );
@@ -437,6 +447,50 @@ class VideoCatalogueGroup {
   final int? year;
   final ChannelTitle? pinned;
   String get query => year == null ? name : '$name $year';
+  Track? get thumbnailTrack => entries
+      .map((entry) => entry.track)
+      .where((track) => track.coverFileId != null || track.coverPreview != null)
+      .firstOrNull;
+}
+
+/// Use the local release year and episode markers to distinguish catalogue
+/// entries that share a title or synonym.
+ChannelTitle? matchVideoCatalogueTitle(
+  VideoCatalogueGroup group,
+  Iterable<ChannelTitle> candidates, {
+  bool moviesOnly = false,
+  String? alternateName,
+}) {
+  final query = alternateName == null
+      ? group.query
+      : [alternateName, if (group.year != null) '${group.year}'].join(' ');
+  final hasEpisodes =
+      group.type == CatalogueType.series ||
+      group.entries.any(
+        (entry) => entry.episode != null || entry.season != null,
+      );
+  final hasRegularEpisodes = group.entries.any(
+    (entry) => entry.episode != null && entry.edition == null,
+  );
+  final explicitlyFilm = group.entries.every(
+    (entry) => entry.edition == 'Films',
+  );
+  final eligible = candidates.where((title) {
+    if ((moviesOnly || explicitlyFilm) && !title.isMovie) return false;
+    if (hasEpisodes && title.isMovie) return false;
+    if (group.year != null && title.year != null && title.year != group.year) {
+      return false;
+    }
+    return !hasRegularEpisodes ||
+        title.provider != 'AniList' ||
+        !const {'OVA', 'OAD', 'SPECIAL', 'TV_SPECIAL'}.contains(title.format);
+  });
+  final ranking = ChannelTitleMatcher.ranked(query, eligible);
+  final yearMatches = group.year == null
+      ? const <ChannelTitle>[]
+      : ranking.where((title) => title.year == group.year).toList();
+  return ChannelTitleMatcher.confident(query, yearMatches) ??
+      ChannelTitleMatcher.confident(query, ranking);
 }
 
 class VideoCatalogueIndex {
