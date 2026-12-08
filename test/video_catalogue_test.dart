@@ -25,6 +25,115 @@ Track _track(int id, String filename, {String? caption, int minutes = 0}) =>
     );
 
 void main() {
+  test('uses known series to group unmarked episodes and SP specials', () {
+    final index = VideoCatalogueIndex(
+      VideoCatalogueEdits(PortableContent(MemorySettings()), _channel),
+    );
+    final aho = _track(
+      201,
+      'Aho Girl 03 Security in Senior Citizenship! Aho Girl.mkv',
+    );
+    final finalBattle = _track(
+      202,
+      'Aho Girl 11 Final Battle! Decisive Blow! Aho Girl.mkv',
+    );
+    final bake = _track(203, 'Bakemonogatari 10.mkv');
+    final special = _track(204, 'Daily Lives of High School Boys - SP01.mkv');
+    final numberedMovie = _track(205, 'Bakemonogatari 2.mkv', minutes: 80);
+    final numberInName = _track(206, 'Mob Psycho 100 11 Area 51.mkv');
+    index.addAll([
+      aho,
+      finalBattle,
+      bake,
+      special,
+      numberedMovie,
+      numberInName,
+    ]);
+    expect(index.entry(aho.id)?.episode, isNull);
+    expect(index.entry(bake.id)?.episode, isNull);
+    expect(index.entry(special.id)?.episode, 1);
+    expect(index.entry(special.id)?.section, 'Specials');
+    index.addAll([
+      _track(211, 'AHO-GIRL 01.mkv'),
+      _track(212, 'Bakemonogatari 09.mkv'),
+      _track(213, 'Daily Lives of High School Boys S01E01.mkv'),
+      _track(214, 'Mob Psycho 100 S01E01.mkv'),
+      _track(215, 'Daily Lives of High School Boys - SP02.mkv'),
+    ]);
+    List<VideoCatalogueEntry> collection(Track track) =>
+        index.group(index.groupId(track.id)!)!.entries;
+    expect(
+      collection(aho).map((entry) => entry.episode),
+      unorderedEquals([1, 3, 11]),
+    );
+    expect(
+      collection(bake).map((entry) => entry.episode),
+      unorderedEquals([9, 10]),
+    );
+    expect(
+      collection(special).where((entry) => entry.section == 'Specials'),
+      hasLength(2),
+    );
+    expect(
+      collection(numberInName).map((entry) => entry.episode),
+      unorderedEquals([1, 11]),
+    );
+    expect(collection(numberedMovie), hasLength(1));
+  });
+
+  test(
+    'joins verified anime aliases while preserving edits and distinct editions',
+    () {
+      final edits = VideoCatalogueEdits(
+        PortableContent(MemorySettings()),
+        _channel,
+      );
+      final index = VideoCatalogueIndex(edits);
+      final boruto = _track(221, 'Boruto S01E25.mkv');
+      final full = _track(222, 'Boruto Naruto Next Generations S01E01.mkv');
+      final bungo = _track(223, 'Bungo Stray Dogs S01E01.mkv');
+      final bungou = _track(224, 'Bungou Stray Dogs S02E08.mkv');
+      final spinoff = _track(225, 'Bungo Stray Dogs WAN! S01E01.mkv');
+      final film = _track(226, 'Boruto (2015).mkv', minutes: 90);
+      final edition = _track(227, 'Bungou Stray Dogs S03E01.mkv');
+      final manual = VideoCatalogueEdits.newCollectionId();
+      edits
+        ..rename(manual, 'My picks')
+        ..assign(edition.id, manual);
+      index.addAll([boruto, full, bungo, bungou, spinoff, film, edition]);
+      final borutoGroup = index.groupId(full.id)!;
+      final bungoGroup = index.groupId(bungo.id)!;
+      final originalAlias = index.groupId(bungou.id)!;
+      index.acceptAnimeMatches({
+        borutoGroup: const ChannelTitle(
+          provider: 'AniList',
+          id: '97938',
+          title: 'Boruto: Naruto Next Generations',
+          format: 'TV',
+          year: 2017,
+        ),
+        bungoGroup: const ChannelTitle(
+          provider: 'AniList',
+          id: '21311',
+          title: 'Bungo Stray Dogs',
+          aliases: ['Bungou Stray Dogs'],
+          format: 'TV',
+          year: 2016,
+        ),
+      });
+      expect(index.groupId(boruto.id), borutoGroup);
+      expect(index.groupId(bungou.id), bungoGroup);
+      expect(index.recognizedTitle(bungoGroup)?.provider, 'AniList');
+      expect(index.groupId(spinoff.id), isNot(bungoGroup));
+      expect(index.groupId(film.id), isNot(borutoGroup));
+      expect(index.groupId(edition.id), manual);
+      edits.rename(originalAlias, 'Saved title');
+      expect(index.refreshEdits(), isTrue);
+      expect(index.groupId(bungou.id), originalAlias);
+      expect(index.group(originalAlias)?.name, 'Saved title');
+    },
+  );
+
   test('isolates list numbering from names, grouping and catalogue search', () {
     final first = _track(1, '01. The Expanse S01E01.mkv');
     final second = _track(2, '02 The Expanse S01E02.mkv');
