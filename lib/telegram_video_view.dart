@@ -40,6 +40,7 @@ class TelegramVideoView extends StatefulWidget {
     required this.telegram,
     required this.music,
     this.createVideoController,
+    this.createStreamProxy,
     this.onMusic,
     this.channelMetadata,
     this.onSettings,
@@ -50,6 +51,7 @@ class TelegramVideoView extends StatefulWidget {
   final ChannelMetadataRepository? channelMetadata;
   final PlayerController music;
   final VideoController Function()? createVideoController;
+  final TelegramStreamProxy Function()? createStreamProxy;
   final VoidCallback? onMusic, onSettings, onConnect;
 
   @override
@@ -239,12 +241,14 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   @override
   void initState() {
     super.initState();
-    _proxy = TelegramStreamProxy(
-      _telegram.request,
-      releaseAudio: _telegram.releaseAudio,
-      videoCache: _telegram.videoStreamCache,
-      cancelPreload: _telegram.cancelVideoPreload,
-    );
+    _proxy =
+        widget.createStreamProxy?.call() ??
+        TelegramStreamProxy(
+          _telegram.request,
+          releaseAudio: _telegram.releaseAudio,
+          videoCache: _telegram.videoStreamCache,
+          cancelPreload: _telegram.cancelVideoPreload,
+        );
     _previousStreaming = _telegram.isStreaming;
     _previousPreloading = _telegram.isPreloading;
     _isPreloading = (id) => _proxy.isPreloading(id) || _previousPreloading(id);
