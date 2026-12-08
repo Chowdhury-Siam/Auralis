@@ -313,7 +313,9 @@ class ChannelMetadataRepository {
     this.portable,
     this._tmdbVault,
     DateTime Function()? now,
+    HttpClient Function()? createHttpClient,
   }) : _customFetch = fetch,
+       _createHttpClient = createHttpClient ?? HttpClient.new,
        _now = now ?? DateTime.now;
   final Directory directory;
   final MetadataFetch? _customFetch;
@@ -331,7 +333,10 @@ class ChannelMetadataRepository {
   bool get canConfigureTmdb => _tmdbVault != null;
 
   final DateTime Function() _now;
-  final _client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  final HttpClient Function() _createHttpClient;
+  HttpClient? _httpClient;
+  HttpClient get _client => _httpClient ??=
+      _createHttpClient()..connectionTimeout = const Duration(seconds: 8);
   final _identifying = <(int, String, int), Future<MetadataMatch>>{};
   final _searching = <String, Future<List<ChannelTitle>>>{};
   final _images = <String, Future<File?>>{};
@@ -1143,7 +1148,7 @@ class ChannelMetadataRepository {
   void close() {
     if (_closed) return;
     _closed = true;
-    _client.close(force: true);
+    _httpClient?.close(force: true);
     _tmdbChanges.dispose();
   }
 }
