@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:auralis/channel_metadata.dart';
+import 'package:auralis/channel_metadata_view.dart';
 import 'package:auralis/library_content.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
@@ -23,8 +24,27 @@ import 'telegram_video_test.dart' show channel, post;
 import 'video_playback_test.dart'
     show createFakeVideoController, drainVideoWork;
 
+const _firstSeason = ChannelTitle(
+  id: '100101',
+  provider: 'AniList',
+  title: 'Starlight Academy',
+  format: 'TV',
+  description: 'First season overview.',
+  cover: 'https://example.com/starlight.jpg',
+);
+const _secondSeason = ChannelTitle(
+  id: '100102',
+  provider: 'AniList',
+  title: 'Starlight Academy: Night Shift',
+  format: 'TV',
+  description: 'Second season overview.',
+  cover: 'https://example.com/night-shift.jpg',
+  banner: 'https://example.com/night-shift-banner.jpg',
+);
+
 class _CatalogueMetadata extends ChannelMetadataRepository {
-  _CatalogueMetadata() : super(Directory('unused'), tmdbVault: MemoryVault());
+  _CatalogueMetadata([Directory? directory])
+    : super(directory ?? Directory('unused'), tmdbVault: MemoryVault());
 
   final artwork = <String>{};
   int catalogueLookups = 0;
@@ -45,7 +65,14 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
   }
 
   @override
-  Future<AnimeEditions?> animeEditions(ChannelTitle title) async => null;
+  Future<AnimeEditions?> animeEditions(ChannelTitle title) async =>
+      title.key == _firstSeason.key
+      ? AnimeEditions(
+          hasPrequel: false,
+          related: const [_secondSeason],
+          sequels: [_secondSeason.id],
+        )
+      : null;
 
   @override
   Future<MetadataMatch> identify(int id, String name) async =>
@@ -56,6 +83,14 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
     String name, {
     MetadataKind kind = MetadataKind.any,
   }) async => [
+    if (kind == MetadataKind.anime && name == _firstSeason.title) _firstSeason,
+    if (kind == MetadataKind.tvAndFilm && name == 'Road to Mars')
+      const ChannelTitle(
+        id: '100103',
+        provider: 'TMDB',
+        title: 'Road to Mars',
+        format: 'Film',
+      ),
     if (name.startsWith('The Expanse'))
       const ChannelTitle(
         id: 'tt3230854',
@@ -118,6 +153,7 @@ class _QueuedCatalogueMetadata extends ChannelMetadataRepository {
           id: '10',
           provider: 'AniList',
           title: 'Alpha Local',
+          aliases: ['Alpha Alternate'],
           format: 'TV',
         ),
       ];
@@ -148,6 +184,142 @@ class _QueuedCatalogueMetadata extends ChannelMetadataRepository {
 
 void main() {
   testWidgets(
+    'Mixed Media switches season artwork, episode rows and the playback queue',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final root = Directory.systemTemp.createTempSync(
+        'auralis-mixed-editions',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      final metadata = _CatalogueMetadata(root);
+      final posts = [
+        post(61, 'Starlight Academy S01E01.mkv'),
+        post(62, 'Starlight Academy S02E01.mkv'),
+        post(63, 'Starlight Academy S02E02.mkv'),
+        post(64, 'Road to Mars - Part 1.mkv'),
+        post(65, 'Road to Mars - Part 2.mkv'),
+      ];
+      final transport = FakeTd()
+        ..onRequest = (request) async => switch (request['@type']) {
+          'searchChatMessages' => {
+            'messages':
+                request['filter']?['@type'] == 'searchMessagesFilterVideo'
+                ? posts
+                : [],
+            'next_from_message_id': 0,
+          },
+          'getChatHistory' => {'messages': []},
+          _ => null,
+        };
+      final telegram = TelegramService(
+        root,
+        MemoryVault(),
+        transport: transport,
+      )..state = 'authorizationStateReady';
+      final settings = MemorySettings()
+        ..reducedMotion = true
+        ..selectedChannels = [channel]
+        ..videoChannelId = channel.id;
+      VideoCatalogueEdits(
+        PortableContent(settings),
+        channel.id,
+      ).setMode(VideoChannelMode.mixedMedia);
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      addTearDown(metadata.close);
+      addTearDown(telegram.shutdown);
+      addTearDown(player.shutdown);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TelegramVideoView(
+            telegram: telegram,
+            music: player,
+            channelMetadata: metadata,
+            createVideoController: createFakeVideoController,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final picker = find.byKey(const ValueKey('channel-edition-select'));
+      final title = find.byKey(const ValueKey('channel-metadata-title'));
+      Finder row(int id) => find.byKey(ValueKey('${channel.id}:$id'));
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> select(String label) async {
+        await tap(picker);
+        await tap(find.text(label).last);
+      }
+
+      await tap(find.byTooltip('Library'));
+      await tap(find.text('Road to Mars'));
+      expect(find.byTooltip('Select edition · Part 1'), findsOneWidget);
+      expect(row(64), findsOneWidget);
+      expect(row(65), findsNothing);
+      await select('Part 2');
+      expect(row(64), findsNothing);
+      expect(row(65), findsOneWidget);
+      await tap(find.byTooltip('Back to catalogue'));
+
+      await tap(find.text(_firstSeason.title));
+      expect(tester.widget<Text>(title).data, _firstSeason.title);
+      expect(find.byTooltip('Select edition · Season 1'), findsOneWidget);
+      expect(row(61), findsOneWidget);
+      expect(row(62), findsNothing);
+      await select('Season 2');
+      expect(tester.widget<Text>(title).data, _secondSeason.title);
+      expect(find.text(_secondSeason.description), findsOneWidget);
+      expect(row(61), findsNothing);
+      expect(row(62), findsOneWidget);
+      expect(row(63), findsOneWidget);
+      expect(metadata.artwork, contains(_secondSeason.banner));
+      expect(
+        find.descendant(
+          of: row(62),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is MetadataArtwork && widget.url == _secondSeason.cover,
+          ),
+        ),
+        findsOneWidget,
+      );
+      await tap(find.byTooltip('Back to catalogue'));
+      await tap(find.text(_firstSeason.title));
+      expect(find.byTooltip('Select edition · Season 2'), findsOneWidget);
+
+      final playbackFinder = find.byType(VideoPlayback);
+      try {
+        await tester.tap(find.byKey(const ValueKey('channel-metadata-play')));
+        await tester.pump();
+        await tester.pump();
+        final playback = tester.widget<VideoPlayback>(playbackFinder);
+        expect(playback.sources.map((source) => source.telegram?.id), [
+          '${channel.id}:62',
+          '${channel.id}:63',
+        ]);
+        expect(playback.initialIndex, 0);
+        expect(tester.takeException(), isNull);
+      } finally {
+        final playback = tester
+            .widgetList<VideoPlayback>(playbackFinder)
+            .singleOrNull;
+        final closed = playback?.proxy.errors.drain<void>();
+        await tester.pumpWidget(const SizedBox.shrink());
+        if (closed != null) await drainVideoWork(tester, closed);
+      }
+    },
+  );
+
+  testWidgets(
     'catalogue matches keep running and wait to reorder while scrolling',
     (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -161,6 +333,7 @@ void main() {
       final posts = [
         post(1, 'Alpha Local S01E01.mkv'),
         post(2, 'Bravo Local aka Bravo Romanized S01E01.mkv'),
+        post(13, 'Alpha Alternate S01E02.mkv'),
         for (var id = 3; id <= 12; id++) post(id, 'Extra Title $id S01E01.mkv'),
       ];
       final transport = FakeTd()
@@ -211,6 +384,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(metadata.savingArtwork, isTrue);
       expect(metadata.bravoLookups, 1);
+      expect(find.text('Alpha Alternate'), findsNothing);
+      expect(find.text('2 episodes'), findsOneWidget);
 
       final grid = find.byType(SliverGrid);
       final delegate = tester.widget<SliverGrid>(grid).delegate;
@@ -432,12 +607,14 @@ void main() {
       await tester.pumpAndSettle();
       await tap(find.byTooltip('Library'));
       final panel = find.byKey(const ValueKey(('video-library-panel', 0)));
-      final search = find.byType(TextFormField);
+      final search = find.widgetWithText(TextField, 'Search titles or videos');
+      final searchButton = find.byTooltip('Search Library');
+      expect(search, findsNothing);
       final mediaType = find.byTooltip('Media type: All types');
       final sort = find.byTooltip('Sort collections: Title (A–Z)');
       for (final control in [
         find.text(channel.title),
-        search,
+        searchButton,
         find.text('All Videos'),
         find.text('Uncategorized'),
         mediaType,
@@ -487,8 +664,14 @@ void main() {
         tester.getTopLeft(find.text('Ne Zha 2')).dx,
         lessThan(tester.getTopLeft(find.text('The Expanse')).dx),
       );
-      await tester.tap(search);
-      await tester.pumpAndSettle();
+      await tap(searchButton);
+      expect(search, findsOneWidget);
+      expect(searchButton, findsNothing);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect(
+        tester.getBottomLeft(search).dy,
+        lessThan(tester.getTopLeft(panel).dy),
+      );
       tester.view.viewInsets = const FakeViewPadding(bottom: 280);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Show History'), findsNothing);
@@ -505,10 +688,25 @@ void main() {
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
       expect(tester.widget<EditableText>(editor).controller.text, '02. ne zha');
-      expect(find.byTooltip('Show History'), findsOneWidget);
+      expect(find.byTooltip('Show History'), findsNothing);
       expect(find.text('All Videos'), findsOneWidget);
-      await tester.enterText(search, '');
+      await tap(find.byTooltip('Clear Library search'));
+      expect(tester.widget<EditableText>(editor).controller.text, isEmpty);
+      expect(find.text('The Expanse'), findsOneWidget);
+      await tester.enterText(search, 'no such title');
       await tester.pumpAndSettle();
+      expect(find.text('No matching titles or videos'), findsOneWidget);
+      await tap(find.text('Cancel'));
+      expect(search, findsNothing);
+      expect(searchButton, findsOneWidget);
+      expect(find.byTooltip('Show History'), findsOneWidget);
+      expect(find.text('The Expanse'), findsOneWidget);
+      await tap(searchButton);
+      expect(tester.widget<EditableText>(editor).controller.text, isEmpty);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(search, findsNothing);
+      expect(searchButton, findsOneWidget);
       expect(
         metadata.artwork,
         containsAll([
@@ -516,7 +714,10 @@ void main() {
           'https://example.com/film-backdrop.jpg',
         ]),
       );
-      await tap(find.text('Ne Zha 2'));
+      await tap(searchButton);
+      await tester.enterText(search, 'ne zha');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
       final hero = find.byKey(const ValueKey('channel-metadata-title'));
       final poster = find.byKey(const ValueKey('channel-metadata-poster'));
       final film = find.byKey(ValueKey('${channel.id}:1003'));
@@ -532,6 +733,10 @@ void main() {
       expect(find.text('Change title'), findsOneWidget);
       expect(film, findsNothing);
       expect(find.byTooltip('Search videos'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('channel-edition-select')),
+        findsNothing,
+      );
       if (size.width == 1280) {
         expect(tester.getSize(poster), const Size(194, 285));
         final backdrop = find.byKey(
@@ -546,20 +751,26 @@ void main() {
       await tap(find.byTooltip('Back to catalogue'));
       await tap(find.text('The Expanse'));
       final episode = find.byKey(ValueKey('${channel.id}:1001'));
+      final videoSearch = find.widgetWithText(TextField, 'Search videos');
       expect(episode, findsOneWidget);
-      expect(search, findsNothing);
+      expect(videoSearch, findsNothing);
       await tap(find.byTooltip('Search videos'));
-      await tester.enterText(search, 'no such video');
+      await tester.enterText(videoSearch, 'no such video');
       await tester.pumpAndSettle();
       expect(episode, findsNothing);
-      await tap(find.byTooltip('Close video search'));
+      await tap(find.text('Cancel'));
+      expect(videoSearch, findsNothing);
       expect(episode, findsOneWidget);
       expect(
         find.text('A series about a solar system in conflict.'),
         findsOneWidget,
       );
-      expect(find.text('Season 1'), findsOneWidget);
-      expect(find.text('Season 2'), findsOneWidget);
+      expect(find.byTooltip('Select edition · Season 1'), findsOneWidget);
+      expect(find.byKey(ValueKey('${channel.id}:1002')), findsNothing);
+      await tap(find.byKey(const ValueKey('channel-edition-select')));
+      await tap(find.text('Season 2'));
+      expect(episode, findsNothing);
+      expect(find.byKey(ValueKey('${channel.id}:1002')), findsOneWidget);
       expect(find.byKey(ValueKey('${channel.id}:1003')), findsNothing);
 
       await tap(find.byTooltip('Collection actions'));
@@ -580,6 +791,14 @@ void main() {
       await tap(find.text('Uncategorized'));
       final unknown = find.byKey(ValueKey('${channel.id}:1004'));
       expect(unknown, findsOneWidget);
+      expect(videoSearch, findsNothing);
+      await tap(find.byTooltip('Search videos'));
+      await tester.enterText(videoSearch, 'VID_20260101');
+      await tester.pumpAndSettle();
+      expect(unknown, findsOneWidget);
+      expect(find.byKey(ValueKey('${channel.id}:1005')), findsNothing);
+      await tap(find.text('Cancel'));
+      expect(videoSearch, findsNothing);
       expect(
         find.descendant(
           of: unknown,
