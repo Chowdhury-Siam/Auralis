@@ -5,28 +5,67 @@ import 'package:flutter/material.dart';
 
 import 'app_popups.dart';
 import 'external_links.dart';
-
-import 'package:flutter/services.dart';
-
+import 'stable_version.dart';
 import 'storage.dart';
 
-const currentReleaseVersion = '0.1.416';
+const currentReleaseVersion = '0.1.417';
+const _maxReleaseNotesLength = 12000;
 const _notesUnavailable =
     'Could not load release notes. Try opening the release.';
+
+String limitReleaseNotes(String notes) => notes.length > _maxReleaseNotesLength
+    ? notes.substring(0, _maxReleaseNotesLength)
+    : notes;
 
 String? formatReleaseNotes(Object? catalog, String version) {
   if (catalog is! Map || catalog['releases'] is! List) return null;
   for (final release in (catalog['releases'] as List).whereType<Map>()) {
     if (release['version'] != version || release['changes'] is! List) continue;
-    final notes = (release['changes'] as List)
-        .whereType<String>()
-        .map((line) => line.trim())
-        .where((line) => line.isNotEmpty)
-        .map((line) => '• $line')
-        .join('\n\n');
+    final notes = _formatChanges(release['changes']);
     return notes.isEmpty ? null : notes;
   }
   return null;
+}
+
+String _formatChanges(Object? changes) => changes is List
+    ? changes
+          .whereType<String>()
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty)
+          .map((line) => '• $line')
+          .join('\n\n')
+    : '';
+
+String? formatUpdateReleaseNotes(
+  Object? catalog, {
+  required StableVersion installed,
+  required StableVersion target,
+}) {
+  if (catalog is! Map || catalog['releases'] is! List) return null;
+  final releases = <String, (StableVersion, String)>{};
+  for (final release in (catalog['releases'] as List).whereType<Map>()) {
+    final version = StableVersion.tryParse(release['version']);
+    if (version == null ||
+        version.compareTo(installed) <= 0 ||
+        version.compareTo(target) > 0) {
+      continue;
+    }
+    final notes = _formatChanges(release['changes']);
+    if (notes.isNotEmpty) {
+      releases.putIfAbsent(
+        version.toString(),
+        () => (version, limitReleaseNotes(notes)),
+      );
+    }
+  }
+  final latest = releases[target.toString()];
+  if (latest == null) return null;
+  if (releases.length == 1) return latest.$2;
+
+  final ordered = releases.values.toList()
+    ..sort((a, b) => a.$1.compareTo(b.$1));
+  return [for (final (version, notes) in ordered) '$version\n\n$notes']
+      .join('\n\n');
 }
 
 Future<void> showReleaseChanges(
@@ -80,13 +119,28 @@ Future<void> showReleaseChanges(
     ],
   ),
 );
-Future<void> showInstalledChanges(BuildContext context, String version) async {
+Future<void> showInstalledChanges(
+  BuildContext context,
+  String version, {
+  String? previousVersion,
+}) async {
   String notes;
   try {
     final catalog = jsonDecode(
-      await rootBundle.loadString('assets/release-notes.json'),
+      await DefaultAssetBundle.of(context)
+          .loadString('assets/release-notes.json'),
     );
+    final installed = StableVersion.tryParse(previousVersion);
+    final target = StableVersion.tryParse(version);
+    final history = installed != null && target != null
+        ? formatUpdateReleaseNotes(
+            catalog,
+            installed: installed,
+            target: target,
+          )
+        : null;
     notes =
+        history ??
         formatReleaseNotes(catalog, version) ??
         'Release notes are unavailable for this version.';
   } catch (_) {
@@ -101,7 +155,11 @@ Future<void> maybeShowWhatsNew(
   String version,
 ) async {
   if (settings.lastSeenRelease == version) return;
-  await showInstalledChanges(context, version);
+  await showInstalledChanges(
+    context,
+    version,
+    previousVersion: settings.lastSeenRelease,
+  );
   if (!context.mounted) return;
   settings.lastSeenRelease = version;
   try {
