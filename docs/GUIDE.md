@@ -107,7 +107,7 @@ Choose **Music** or **Video** under **Open on startup** in setup or **Settings �
 
 In the channel title picker, choose **Movies** for films or **TV & films** to search both on TMDB. The picker accepts titles, IMDb IDs and links, and TMDB movie and TV links. **Automatic** checks AniList first for anime titles.
 
-For movie and TV lookups, open **Settings → Library → TMDB movie and TV metadata** and paste the **API Read Access Token** from your TMDB account. Auralis stores it in the device's credential vault. [TMDB API settings](https://www.themoviedb.org/settings/api)
+For movie and TV lookups, open **Settings → Library → TMDB movie and TV metadata** and paste the **API Read Access Token** from your TMDB account. Auralis stores it in the device's credential vault. With Online Sync, the token is encrypted before it is shared with devices using the same sync account and passphrase. Saving or removing it updates your synced devices. [TMDB API settings](https://www.themoviedb.org/settings/api)
 
 Use **Channel organization** in the Video Library toolbar to choose **Automatic**, **Single Series**, or **Mixed Media** for the selected channel. Mixed Media uses video filenames and captions to group titles as the channel loads. Search the poster catalogue, filter by media type, or use **All Videos** and **Uncategorized** to find individual files.
 
