@@ -27,6 +27,7 @@ class SyncCoverage {
       field.path[1] == 'content' &&
       (field.path[2].startsWith(_prefix) ||
           field.path[2].startsWith('telegramProfile:') ||
+          field.path[2].startsWith('tmdbCredential:') ||
           field.path[2].startsWith('playlistArtwork:'));
 
   Json get _view => settings.portableMedia.putIfAbsent(_viewBucket, () => {});
