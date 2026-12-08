@@ -10,6 +10,7 @@ import 'storage.dart';
 import 'video_episode_title.dart' show stripVideoListNumber;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 
 part 'tmdb_catalogue.dart';
 
@@ -303,6 +304,8 @@ class AnimeEditions {
   final List<String> prequels, sequels;
 }
 
+typedef TmdbCredential = ({String? token, int updatedAt});
+
 class ChannelMetadataRepository {
   ChannelMetadataRepository(
     this.directory, {
@@ -316,15 +319,20 @@ class ChannelMetadataRepository {
   final MetadataFetch? _customFetch;
   final PortableContent? portable;
   final SecretVault? _tmdbVault;
-  String? _tmdbToken;
+  TmdbCredential _tmdbCredential = (token: null, updatedAt: 0);
   DateTime? _tmdbCredentialsChanged;
-  int _tmdbRevision = 0;
+  final _tmdbChanges = ValueNotifier(0);
+  Future<void> _tmdbWrites = Future.value();
+  ValueListenable<int> get tmdbChanges => _tmdbChanges;
+  TmdbCredential get tmdbCredential => _tmdbCredential;
+  String? get _tmdbToken => _tmdbCredential.token;
+  int get _tmdbRevision => _tmdbChanges.value;
   bool get tmdbConfigured => _tmdbToken != null;
   bool get canConfigureTmdb => _tmdbVault != null;
 
   final DateTime Function() _now;
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-  final _identifying = <(int, String), Future<MetadataMatch>>{};
+  final _identifying = <(int, String, int), Future<MetadataMatch>>{};
   final _searching = <String, Future<List<ChannelTitle>>>{};
   final _images = <String, Future<File?>>{};
   final _animeEditions = <int, Future<AnimeEditions?>>{};
@@ -334,17 +342,33 @@ class ChannelMetadataRepository {
   final _lastRequest = <String, DateTime>{};
   Future<void> _writes = Future.value();
   bool _closed = false;
+
+  Duration get catalogueRetryDelay {
+    final now = _now();
+    final aniList = _blocked['graphql.anilist.co']?.difference(now);
+    const delay = Duration(seconds: 30);
+    return aniList != null && aniList > delay ? aniList : delay;
+  }
+
   String _hash(String s) => sha256.convert(utf8.encode(s)).toString();
   File _file(String key) => File('${directory.path}/$key.json');
 
   Future<void> loadTmdbToken() async {
-    final value = (await _tmdbVault?.read())?['token'];
-    if (value is String && isTmdbToken(value)) _tmdbToken = value;
+    final stored = await _tmdbVault?.read();
+    if (_closed) return;
+    final value = stored?['token'];
+    final at = stored?['updatedAt'];
+    final updatedAt = at is int && at > 0 && at <= 8640000000000000 ? at : 0;
+    _tmdbCredential = (
+      token: value is String && isTmdbToken(value) ? value : null,
+      updatedAt: updatedAt,
+    );
+    if (updatedAt > 0) {
+      _tmdbCredentialsChanged = DateTime.fromMillisecondsSinceEpoch(updatedAt);
+    }
   }
 
   Future<void> saveTmdbToken(String value) async {
-    final vault = _tmdbVault;
-    if (vault == null) throw StateError('TMDB credentials are unavailable.');
     final token = value.trim().replaceFirst(
       RegExp(r'^Bearer\s+', caseSensitive: false),
       '',
@@ -352,11 +376,49 @@ class ChannelMetadataRepository {
     if (token.isNotEmpty && !isTmdbToken(token)) {
       throw const FormatException('Enter a TMDB API Read Access Token.');
     }
-    await vault.write({if (token.isNotEmpty) 'token': token});
-    _tmdbToken = token.isEmpty ? null : token;
-    _tmdbCredentialsChanged = _now();
-    _tmdbRevision++;
-    _blocked.remove(_tmdbHost);
+    await _writeTmdbCredential(() {
+      final now = _now().millisecondsSinceEpoch;
+      final previous = _tmdbCredential.updatedAt;
+      return (
+        token: token.isEmpty ? null : token,
+        updatedAt: now > previous ? now : previous + 1,
+      );
+    }, refresh: true);
+  }
+
+  Future<void> applyTmdbCredential(
+    TmdbCredential credential, {
+    required TmdbCredential ifUnchanged,
+    required bool Function() active,
+  }) => _writeTmdbCredential(() {
+    return active() && _tmdbCredential == ifUnchanged ? credential : null;
+  });
+
+  Future<void> _writeTmdbCredential(
+    TmdbCredential? Function() update, {
+    bool refresh = false,
+  }) {
+    final operation = _tmdbWrites.then((_) async {
+      if (_closed) return;
+      final vault = _tmdbVault;
+      if (vault == null) throw StateError('TMDB credentials are unavailable.');
+      final next = update();
+      if (next == null || next == _tmdbCredential) return;
+      await vault.write({'token': ?next.token, 'updatedAt': next.updatedAt});
+      if (_closed) return;
+      final tokenChanged = _tmdbToken != next.token;
+      _tmdbCredential = next;
+      if (refresh || tokenChanged) {
+        _tmdbCredentialsChanged = _now();
+        _blocked.remove(_tmdbHost);
+        _tmdbChanges.value++;
+      }
+    });
+    _tmdbWrites = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return operation;
   }
 
   Future<Map<String, dynamic>?> _read(String key) async {
@@ -593,17 +655,24 @@ class ChannelMetadataRepository {
     final allowTmdb = kind != MetadataKind.anime;
     final revision = _tmdbRevision;
     final key = _searchFileKey(query, kind);
-    final cached =
+    var cached =
         await _read(key) ??
         (allowTmdb
             ? await _read(_searchFileKey(query, kind, legacy: true))
             : null);
-    final saved = _searchRows(
-      cached,
+    List<ChannelTitle> readRows(Map<String, dynamic>? snapshot) => _searchRows(
+      snapshot,
       allowAnime: allowAnime,
       allowTmdb: allowTmdb,
       kind: kind,
     );
+    if (cached == null &&
+        preferSaved &&
+        (kind == MetadataKind.anime || kind == MetadataKind.tvAndFilm)) {
+      final previous = await _read(_searchFileKey(query, MetadataKind.any));
+      if (readRows(previous).isNotEmpty) cached = previous;
+    }
+    final saved = readRows(cached);
     final stamp = DateTime.tryParse(cached?['at'] as String? ?? '');
     final ttl = saved.isEmpty
         ? const Duration(hours: 6)
@@ -676,15 +745,17 @@ class ChannelMetadataRepository {
     throw failure ?? const HttpException('Metadata services are unavailable.');
   }
 
-  Future<MetadataMatch> identify(int channelId, String name) =>
-      _identifying.putIfAbsent(
-        (channelId, name),
-        () => _identify(channelId, name).whenComplete(() {
-          _identifying.remove((channelId, name));
-        }),
-      );
+  Future<MetadataMatch> identify(int channelId, String name) {
+    final key = (channelId, name, _tmdbRevision);
+    return _identifying.putIfAbsent(
+      key,
+      () => _identify(channelId, name, key.$3).whenComplete(() {
+        _identifying.remove(key);
+      }),
+    );
+  }
 
-  Future<MetadataMatch> _identify(int id, String name) async {
+  Future<MetadataMatch> _identify(int id, String name, int tmdbRevision) async {
     final revision = _revisions[id] ?? 0;
     final cached = await _read('channel-$id');
     final selected = cached?['selected'];
@@ -709,6 +780,7 @@ class ChannelMetadataRepository {
                 (previous != null ||
                     cached?['tmdbConfigured'] == tmdbConfigured))) &&
         at != null &&
+        (previous != null || _tmdbCredentialsChanged?.isBefore(at) != false) &&
         _now().difference(at) <
             (previous == null
                 ? const Duration(hours: 6)
@@ -723,6 +795,7 @@ class ChannelMetadataRepository {
           : ChannelTitleMatcher.confident(name, candidates);
       if (title != null) title = await _enrich(title);
       if ((_revisions[id] ?? 0) != revision) return await identifySaved(id);
+      if (_tmdbRevision != tmdbRevision) return await identify(id, name);
       if (title == null && same && previous != null) {
         return MetadataMatch(selected: previous, candidates: candidates);
       }
@@ -950,6 +1023,15 @@ class ChannelMetadataRepository {
 
   Future<ChannelTitle> titleDetails(ChannelTitle title) => _enrich(title);
 
+  Future<String?> cachedCatalogueCover(String key) async {
+    final value = await _read('catalogue-cover-${_hash(key)}');
+    final cover = value?['cover'];
+    return cover is String && cover.trim().isNotEmpty ? cover : null;
+  }
+
+  Future<void> rememberCatalogueCover(String key, String cover) =>
+      _write('catalogue-cover-${_hash(key)}', {'cover': cover});
+
   Future<void> cacheTitleArtwork(ChannelTitle title) async {
     final urls = {title.cover?.trim(), title.banner?.trim()};
     await Future.wait([
@@ -979,16 +1061,22 @@ class ChannelMetadataRepository {
   }
 
   Future<Uint8List?> videoThumbnailArtwork(
-    String id,
-    Future<Uint8List?> Function() download,
-  ) async {
-    final file = await _cachedArtwork('telegram-thumbnail:$id', download);
+    String id, [
+    Future<Uint8List?> Function()? download,
+  ]) async {
+    final key = 'telegram-thumbnail:$id';
+    final file = download == null
+        ? _artworkFile(key)
+        : await _cachedArtwork(key, download);
     try {
       return await file?.readAsBytes();
     } on FileSystemException {
       return null;
     }
   }
+
+  File _artworkFile(String key) =>
+      File('${directory.path}/images/${_hash(key)}.img');
 
   Future<File?> _cachedArtwork(
     String key,
@@ -1005,7 +1093,7 @@ class ChannelMetadataRepository {
     Future<Uint8List?> Function() load,
   ) async {
     try {
-      final file = File('${directory.path}/images/${_hash(key)}.img');
+      final file = _artworkFile(key);
       final info = await file.stat();
       if (info.type == FileSystemEntityType.file && info.size > 0) return file;
       if (_closed) return null;
@@ -1053,7 +1141,9 @@ class ChannelMetadataRepository {
   }
 
   void close() {
+    if (_closed) return;
     _closed = true;
     _client.close(force: true);
+    _tmdbChanges.dispose();
   }
 }
