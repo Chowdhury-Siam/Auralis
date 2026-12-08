@@ -146,14 +146,8 @@ class BrowseChannelsHeader extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    IconButton.filledTonal(
+                    DiscoverySearchButton(
                       tooltip: 'Search channels',
-                      style: IconButton.styleFrom(
-                        backgroundColor: colors.surfaceContainerHighest,
-                        foregroundColor: colors.onSurface,
-                        minimumSize: const Size.square(48),
-                      ),
-                      icon: const Icon(Icons.search_rounded, size: 23),
                       onPressed: onSearch,
                     ),
                   ],
@@ -236,6 +230,32 @@ class _BrowseHeaderArt extends CustomPainter {
       mode != oldDelegate.mode ||
       accent != oldDelegate.accent ||
       direction != oldDelegate.direction;
+}
+
+class DiscoverySearchButton extends StatelessWidget {
+  const DiscoverySearchButton({
+    super.key,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return IconButton.filledTonal(
+      tooltip: tooltip,
+      style: IconButton.styleFrom(
+        backgroundColor: colors.surfaceContainerHighest,
+        foregroundColor: colors.onSurface,
+        minimumSize: const Size.square(48),
+      ),
+      icon: const Icon(Icons.search_rounded, size: 23),
+      onPressed: onPressed,
+    );
+  }
 }
 
 class InlineSearchField extends StatelessWidget {
