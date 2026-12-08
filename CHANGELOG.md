@@ -1,5 +1,24 @@
 # Auralis changes
 
+## 0.1.412
+
+- Keep Mixed Media scrolling steady by preserving the poster grid during scrolls and applying title updates when scrolling stops.
+- Match more anime using caption titles, alternate names, episode markers, and release years. Retry temporary lookup failures and let matching continue while artwork downloads.
+
+## 0.1.411
+
+- Move the Mixed Media channel name, search, shortcuts, media type, and sort controls into the Library header.
+
+## 0.1.410
+
+- Keep Mixed Media posters and Telegram thumbnails available in Video history after restarting, including offline.
+- Recover artwork for existing history from saved metadata or the original Telegram thumbnail when available.
+
+## 0.1.409
+
+- Sync TMDB API tokens and removals with your other devices using the existing sync encryption passphrase.
+- Refresh movie and TV metadata when a TMDB token is saved or received.
+
 ## 0.1.408
 
 - Ignore leading list numbers in video titles, catalogue grouping and metadata searches.
