@@ -912,7 +912,8 @@ extension _DiscoveryPages on _PlayerShellState {
   }
 
   Future<void> _undoArtistMerge() async {
-    final operations = _artistMerges.operations;
+    // A cloud pull can remove an operation while the dialog is open.
+    final operations = Map.of(_artistMerges.operations);
     final ids = operations.keys.where((id) => ArtistMerges.valid(operations[id])).toList()
       ..sort((a, b) => b.compareTo(a));
     final id = await showAuralisDialog<String>(
