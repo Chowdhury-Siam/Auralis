@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:auralis/artist_merges.dart';
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/deepl_api.dart';
 import 'package:auralis/library_content.dart';
@@ -15,6 +17,7 @@ import 'package:crypto/crypto.dart';
 import 'package:auralis/video_playback_data.dart';
 import 'package:auralis/sync/merge_replica.dart';
 import 'package:auralis/sync/online_sync.dart';
+import 'package:auralis/sync/sync_coverage.dart';
 import 'package:auralis/sync/worker_deployment.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -202,37 +205,174 @@ void main() {
     String passphrase = 'independent passphrase',
   ]) => sync.signIn(url, 'member', 'test-password', passphrase);
 
-  test('idle sync skips empty pulls and batches ongoing playback totals', () async {
-    final (settings, sync) = device('playback');
-    await login(sync);
-    worker.requests.clear();
-    await sync.sync();
-    expect(worker.requests, ['/v1/sync/status']);
+  test(
+    'existing artist merges, independent edits and undo sync across devices',
+    () async {
+      const oldId = '1796716199570000-0000000000000001';
+      const newId = '1796716199570001-0000000000000002';
+      const oldMerge = {
+        'target': 'LiSA',
+        'aliases': ['FictionJunction, LiSA', 'LiSA, Felix of Stray Kids'],
+      };
+      // Seed the settings file as written by 0.1.418, with no manifest.
+      final file = File('${root.path}/legacy.json');
+      final legacy = AppSettings(file);
+      legacy.portableMedia[ArtistMerges.domain] = {oldId: oldMerge};
+      await legacy.save();
+      final saved = AppSettings(file);
+      await saved.load();
+      final (desktop, first) = device('artist-desktop', savedSettings: saved);
+      final (phone, second) = device('artist-phone');
+      final (third, fresh) = device('artist-fresh');
+      expect(desktop.portableMedia[ArtistMerges.domain]?[oldId], oldMerge);
+      await login(second);
+      await login(first);
+      await second.sync();
+      expect(phone.portableMedia[ArtistMerges.domain], {oldId: oldMerge});
+      expect(
+        ArtistMerges(phone.portableMedia[ArtistMerges.domain]!)
+            .resolve()['fictionjunction, lisa'],
+        'LiSA',
+      );
 
-    final now = DateTime(2026, 12, 7, 12);
-    settings.listening.record(track, 5000, 1, now);
-    worker.duringPush = () async {
-      settings.listening.record(track, 5000, 0, now);
-      await settings.save();
+      const newMerge = {
+        'target': 'Artist',
+        'aliases': ['Other Artist'],
+      };
+      phone.portableMedia[ArtistMerges.domain]![newId] = newMerge;
+      await phone.save();
+      desktop.portableMedia[ArtistMerges.domain]!.remove(oldId);
+      await desktop.save();
+      await second.sync();
+      await first.sync();
+      await second.sync();
+      await login(fresh);
+      for (final settings in [desktop, phone, third]) {
+        expect(settings.portableMedia[ArtistMerges.domain], {newId: newMerge});
+      }
+      expect(first.queued, 0);
+      expect(second.queued, 0);
+      expect(
+        worker.pages.any(
+          (row) =>
+              row['operation'] == 'delete' &&
+              (row['payload']['path'] as List).last ==
+                  PortableContent.key(ArtistMerges.domain, oldId),
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'artist merges sync on already linked devices, including multi-part names',
+    () async {
+      const id = '1796716199570002-0000000000000003';
+      final (origin, first) = device('large-artist-origin');
+      final (target, second) = device('large-artist-target');
+      await login(first);
+      await login(second);
+      final random = Random(930);
+      final merge = {
+        'target': 'Artist',
+        'aliases': List.generate(
+          40,
+          (_) => String.fromCharCodes(
+            List.generate(200, (_) => 0x4e00 + random.nextInt(0x4fff)),
+          ),
+        ),
+      };
+      origin.portableMedia[ArtistMerges.domain] = {id: merge};
+      await origin.save();
+      worker.offline = true;
+      await first.sync();
+      expect(first.queued, greaterThan(0));
+      expect(target.portableMedia[ArtistMerges.domain], isNull);
+      worker.offline = false;
+      await first.sync();
+      await second.sync();
+      expect(target.portableMedia[ArtistMerges.domain]?[id], merge);
+      final key = PortableContent.key(ArtistMerges.domain, id);
+      expect(
+        (target.portableMedia['content']![key] as Map)['parts'],
+        greaterThan(1),
+      );
+      final restored = AppSettings(target.file);
+      await restored.load();
+      expect(restored.portableMedia[ArtistMerges.domain]?[id], merge);
+    },
+  );
+
+  test('upgrade applies stored artist manifests and does not revive known deletions', () {
+    const deleted = '1796716199570000-0000000000000001';
+    const received = '1796716199570001-0000000000000002';
+    const merge = {
+      'target': 'LiSA',
+      'aliases': ['FictionJunction, LiSA'],
     };
-    worker.requests.clear();
-    await sync.sync();
-    expect(worker.requests, ['/v1/sync/status', '/v1/sync/push', '/v1/sync/pull']);
-    expect(sync.queued, 2);
-    expect(settings.listening.milliseconds, 10000);
-
-    worker.duringPush = null;
-    worker.requests.clear();
-    await sync.sync();
-    expect(worker.requests, ['/v1/sync/status', '/v1/sync/push', '/v1/sync/pull']);
-    expect(sync.queued, 0);
-    expect(
-      worker.pages
-          .where((change) => (change['payload']?['path'] as List?)?.first == 'listenTrack')
-          .map((change) => change['payload']['value']['milliseconds']),
-      [5000, 10000],
+    final settings = MemorySettings();
+    settings.portableMedia[ArtistMerges.domain] = {deleted: merge};
+    settings.portableMedia['syncCoverageView'] = {'_initialized': true};
+    final replica = MergeReplica(account: 'member', device: 'fixture');
+    final deletedKey = PortableContent.key(ArtistMerges.domain, deleted);
+    final receivedKey = PortableContent.key(ArtistMerges.domain, received);
+    replica.versions[MergeField(['portable', 'content', deletedKey], null).id] =
+        2;
+    PortableContent(settings).stageBounded(
+      receivedKey,
+      utf8.encode(jsonEncode(['${ArtistMerges.domain}:$received', merge])),
+      ArtistMerges.maxSyncBytes,
     );
+    SyncCoverage(settings).capture(replica);
+    expect(settings.portableMedia[ArtistMerges.domain], {received: merge});
+    expect(settings.portableMedia['content']!.containsKey(deletedKey), isFalse);
   });
+
+  test(
+    'idle sync skips empty pulls and batches ongoing playback totals',
+    () async {
+      final (settings, sync) = device('playback');
+      await login(sync);
+      worker.requests.clear();
+      await sync.sync();
+      expect(worker.requests, ['/v1/sync/status']);
+
+      final now = DateTime(2026, 12, 7, 12);
+      settings.listening.record(track, 5000, 1, now);
+      worker.duringPush = () async {
+        settings.listening.record(track, 5000, 0, now);
+        await settings.save();
+      };
+      worker.requests.clear();
+      await sync.sync();
+      expect(worker.requests, [
+        '/v1/sync/status',
+        '/v1/sync/push',
+        '/v1/sync/pull',
+      ]);
+      expect(sync.queued, 2);
+      expect(settings.listening.milliseconds, 10000);
+
+      worker.duringPush = null;
+      worker.requests.clear();
+      await sync.sync();
+      expect(worker.requests, [
+        '/v1/sync/status',
+        '/v1/sync/push',
+        '/v1/sync/pull',
+      ]);
+      expect(sync.queued, 0);
+      expect(
+        worker.pages
+            .where(
+              (change) =>
+                  (change['payload']?['path'] as List?)?.first == 'listenTrack',
+            )
+            .map((change) => change['payload']['value']['milliseconds']),
+        [5000, 10000],
+      );
+    },
+  );
 
   test('a synced queue removal lets the active song finish without restoring its entry', () async {
     const playing = Track(
@@ -374,109 +514,117 @@ void main() {
     expect(targetTelegram.suggestedProfile, isNull);
   });
 
-  test('offline files stay local and old download selections are ignored', () async {
-    List<MergeField> legacySelection(AppSettings settings, String name) {
-      final id = PortableContent.key('appPreference', name);
-      PortableContent(settings).stageSmall(
-        id,
-        utf8.encode(jsonEncode([name, true])),
+  test(
+    'offline files stay local and old download selections are ignored',
+    () async {
+      List<MergeField> legacySelection(AppSettings settings, String name) {
+        final id = PortableContent.key('appPreference', name);
+        PortableContent(settings)
+            .stageSmall(id, utf8.encode(jsonEncode([name, true])));
+        final header = settings.portableMedia['content']![id] as Json;
+        final part = '${header['digest']}:0';
+        return [
+          MergeField(['portable', 'content', id], header),
+          MergeField([
+            'portable',
+            'contentPart',
+            part,
+          ], settings.portableMedia['contentPart']![part]),
+        ];
+      }
+
+      // A previously deployed client can leave choices in the cloud history.
+      final oldCloud = AppSettings(File('${root.path}/old-cloud.json'));
+      final remoteFields = legacySelection(
+        oldCloud,
+        'offline:video:${another.id}',
       );
-      final header = settings.portableMedia['content']![id] as Json;
-      final part = '${header['digest']}:0';
-      return [
-        MergeField(['portable', 'content', id], header),
-        MergeField(
-          ['portable', 'contentPart', part],
-          settings.portableMedia['contentPart']![part],
-        ),
-      ];
-    }
+      await worker.requestJson(
+        'POST',
+        url.replace(path: '/v1/sync/push'),
+        token: 'older-client',
+        payload: jsonEncode({
+          'operations': [
+            for (final field in remoteFields) MergeEdit(field, 1).request(0),
+          ],
+        }),
+      );
 
-    // A previously deployed client can leave choices in the cloud history.
-    final oldCloud = AppSettings(File('${root.path}/old-cloud.json'));
-    final remoteFields = legacySelection(oldCloud, 'offline:video:${another.id}');
-    await worker.requestJson(
-      'POST',
-      url.replace(path: '/v1/sync/push'),
-      token: 'older-client',
-      payload: jsonEncode({
-        'operations': [
-          for (final field in remoteFields) MergeEdit(field, 1).request(0),
-        ],
-      }),
-    );
+      // An upgrade also needs to discard selections queued while offline.
+      final localSettings = AppSettings(File('${root.path}/local.json'));
+      final name = 'offline:music:${track.id}';
+      localSettings.portableMedia['offlinePlan'] = {name: true};
+      final localFields = legacySelection(localSettings, name);
+      final replica = MergeReplica(
+        account: mergeId([url.origin, 'member']),
+        device: 'upgrading-client',
+      );
+      for (final field in localFields) {
+        replica.edit(field);
+        replica.observed[field.id] = field.fingerprint;
+      }
+      localSettings.syncState['mergeJournalV1'] = replica.toJson();
 
-    // An upgrade also needs to discard selections queued while offline.
-    final localSettings = AppSettings(File('${root.path}/local.json'));
-    final name = 'offline:music:${track.id}';
-    localSettings.portableMedia['offlinePlan'] = {name: true};
-    final localFields = legacySelection(localSettings, name);
-    final replica = MergeReplica(
-      account: mergeId([url.origin, 'member']),
-      device: 'upgrading-client',
-    );
-    for (final field in localFields) {
-      replica.edit(field);
-      replica.observed[field.id] = field.fingerprint;
-    }
-    localSettings.syncState['mergeJournalV1'] = replica.toJson();
+      final source = _Telegram(
+        Directory('${root.path}/td-source'),
+        _Vault(File('${root.path}/td-source.vault')),
+        null,
+      );
+      final media = await File('${root.path}/media').writeAsBytes([1, 2, 3]);
+      await source.offline.save(
+        track,
+        video: false,
+        download: (copy, _) => copy(media),
+      );
+      final (_, sender) = device(
+        'sender',
+        telegram: source,
+        savedSettings: localSettings,
+      );
+      expect(sender.queued, 0);
+      await login(sender);
+      final localIds = localFields.map((field) => field.id.split(':').last);
+      expect(
+        worker.pages
+            .map((change) => change['entityId'])
+            .toSet()
+            .intersection(localIds.toSet()),
+        isEmpty,
+      );
+      expect(localSettings.portableMedia['offlinePlan'], isNull);
+      final existing = await source.offline.uri(track.id, video: false);
+      expect(await File.fromUri(existing!).readAsBytes(), [1, 2, 3]);
 
-    final source = _Telegram(
-      Directory('${root.path}/td-source'),
-      _Vault(File('${root.path}/td-source.vault')),
-      null,
-    );
-    final media = await File('${root.path}/media').writeAsBytes([1, 2, 3]);
-    await source.offline.save(
-      track,
-      video: false,
-      download: (copy, _) => copy(media),
-    );
-    final (_, sender) = device(
-      'sender',
-      telegram: source,
-      savedSettings: localSettings,
-    );
-    expect(sender.queued, 0);
-    await login(sender);
-    final localIds = localFields.map((field) => field.id.split(':').last);
-    expect(
-      worker.pages.map((change) => change['entityId']).toSet().intersection(localIds.toSet()),
-      isEmpty,
-    );
-    expect(localSettings.portableMedia['offlinePlan'], isNull);
-    final existing = await source.offline.uri(track.id, video: false);
-    expect(await File.fromUri(existing!).readAsBytes(), [1, 2, 3]);
+      final transport = FakeTd();
+      final target = TelegramService(
+        Directory('${root.path}/td-target'),
+        _Vault(File('${root.path}/td-target.vault')),
+        transport: transport,
+      )..state = 'authorizationStateReady';
+      addTearDown(target.shutdown);
+      final (targetSettings, receiver) = device('receiver', telegram: target);
+      await login(receiver);
+      expect(targetSettings.portableMedia['offlinePlan'], isNull);
+      final syncedChanges = worker.pages.length;
 
-    final transport = FakeTd();
-    final target = TelegramService(
-      Directory('${root.path}/td-target'),
-      _Vault(File('${root.path}/td-target.vault')),
-      transport: transport,
-    )..state = 'authorizationStateReady';
-    addTearDown(target.shutdown);
-    final (targetSettings, receiver) = device('receiver', telegram: target);
-    await login(receiver);
-    expect(targetSettings.portableMedia['offlinePlan'], isNull);
-    final syncedChanges = worker.pages.length;
-
-    await source.offline.save(
-      another,
-      video: true,
-      download: (copy, _) => copy(media),
-    );
-    await source.offline.remove(track.id, video: false);
-    await sender.sync();
-    await receiver.sync();
-    expect(worker.pages, hasLength(syncedChanges));
-    expect(source.offline.contains(another.id, video: true), isTrue);
-    expect(target.offline.tracks(video: false), isEmpty);
-    expect(target.offline.tracks(video: true), isEmpty);
-    expect(
-      transport.requests.where((call) => call['@type'] == 'getMessage'),
-      isEmpty,
-    );
-  });
+      await source.offline.save(
+        another,
+        video: true,
+        download: (copy, _) => copy(media),
+      );
+      await source.offline.remove(track.id, video: false);
+      await sender.sync();
+      await receiver.sync();
+      expect(worker.pages, hasLength(syncedChanges));
+      expect(source.offline.contains(another.id, video: true), isTrue);
+      expect(target.offline.tracks(video: false), isEmpty);
+      expect(target.offline.tracks(video: true), isEmpty);
+      expect(
+        transport.requests.where((call) => call['@type'] == 'getMessage'),
+        isEmpty,
+      );
+    },
+  );
 
   test(
     'playlist artwork arrives independently of playlist membership',
@@ -613,78 +761,94 @@ void main() {
     expect(second.queued, greaterThan(0));
   });
 
-  test('TMDB sync migrates old tokens, encrypts updates and preserves removals', () async {
-    const original = 'initial.tmdb.token';
-    const updated = 'updated.tmdb.token';
-    final leftVault = _Vault(File('${root.path}/left-tmdb'), {'token': original});
-    final rightVault = _Vault(File('${root.path}/right-tmdb'));
-    final left = ChannelMetadataRepository(root, tmdbVault: leftVault);
-    final right = ChannelMetadataRepository(root, tmdbVault: rightVault);
-    addTearDown(left.close);
-    addTearDown(right.close);
-    await left.loadTmdbToken();
-    await right.loadTmdbToken();
-    final (firstSettings, first) = device('left', metadata: left);
-    final (secondSettings, second) = device('right', metadata: right);
+  test(
+    'TMDB sync migrates old tokens, encrypts updates and preserves removals',
+    () async {
+      const original = 'initial.tmdb.token';
+      const updated = 'updated.tmdb.token';
+      final leftVault = _Vault(File('${root.path}/left-tmdb'), {
+        'token': original,
+      });
+      final rightVault = _Vault(File('${root.path}/right-tmdb'));
+      final left = ChannelMetadataRepository(root, tmdbVault: leftVault);
+      final right = ChannelMetadataRepository(root, tmdbVault: rightVault);
+      addTearDown(left.close);
+      addTearDown(right.close);
+      await left.loadTmdbToken();
+      await right.loadTmdbToken();
+      final (firstSettings, first) = device('left', metadata: left);
+      final (secondSettings, second) = device('right', metadata: right);
 
-    await login(first);
-    await login(second);
-    expect(second.tmdbStatus, isNull);
-    expect(rightVault.value['token'], original);
-    expect(right.tmdbConfigured, isTrue);
+      await login(first);
+      await login(second);
+      expect(second.tmdbStatus, isNull);
+      expect(rightVault.value['token'], original);
+      expect(right.tmdbConfigured, isTrue);
 
-    await right.saveTmdbToken(updated);
-    await second.sync();
-    await first.sync();
-    expect(leftVault.value['token'], updated);
-    expect(left.tmdbCredential, right.tmdbCredential);
-    for (final data in [worker.pages, firstSettings.toJson(), secondSettings.toJson()]) {
-      final encoded = jsonEncode(data);
-      expect(encoded, isNot(contains(original)));
-      expect(encoded, isNot(contains(updated)));
-    }
+      await right.saveTmdbToken(updated);
+      await second.sync();
+      await first.sync();
+      expect(leftVault.value['token'], updated);
+      expect(left.tmdbCredential, right.tmdbCredential);
+      for (final data in [
+        worker.pages,
+        firstSettings.toJson(),
+        secondSettings.toJson(),
+      ]) {
+        final encoded = jsonEncode(data);
+        expect(encoded, isNot(contains(original)));
+        expect(encoded, isNot(contains(updated)));
+      }
 
-    worker.offline = true;
-    await left.saveTmdbToken('');
-    await first.sync();
-    worker.offline = false;
-    await first.sync();
-    await second.sync();
-    expect(right.tmdbConfigured, isFalse);
-    expect(rightVault.value.containsKey('token'), isFalse);
-    expect(rightVault.value['updatedAt'], greaterThan(0));
+      worker.offline = true;
+      await left.saveTmdbToken('');
+      await first.sync();
+      worker.offline = false;
+      await first.sync();
+      await second.sync();
+      expect(right.tmdbConfigured, isFalse);
+      expect(rightVault.value.containsKey('token'), isFalse);
+      expect(rightVault.value['updatedAt'], greaterThan(0));
 
-    final oldVault = _Vault(File('${root.path}/old-tmdb'), {'token': original});
-    final oldDevice = ChannelMetadataRepository(root, tmdbVault: oldVault);
-    addTearDown(oldDevice.close);
-    await oldDevice.loadTmdbToken();
-    final (_, third) = device('old', metadata: oldDevice);
-    await login(third);
-    expect(oldDevice.tmdbConfigured, isFalse);
-    expect(oldVault.value['updatedAt'], rightVault.value['updatedAt']);
-  });
+      final oldVault = _Vault(File('${root.path}/old-tmdb'), {
+        'token': original,
+      });
+      final oldDevice = ChannelMetadataRepository(root, tmdbVault: oldVault);
+      addTearDown(oldDevice.close);
+      await oldDevice.loadTmdbToken();
+      final (_, third) = device('old', metadata: oldDevice);
+      await login(third);
+      expect(oldDevice.tmdbConfigured, isFalse);
+      expect(oldVault.value['updatedAt'], rightVault.value['updatedAt']);
+    },
+  );
 
-  test('a different encryption passphrase cannot read or replace the TMDB token', () async {
-    final leftVault = _Vault(File('${root.path}/left-tmdb'), {'token': 'original.tmdb.token'});
-    final rightVault = _Vault(File('${root.path}/right-tmdb'));
-    final left = ChannelMetadataRepository(root, tmdbVault: leftVault);
-    final right = ChannelMetadataRepository(root, tmdbVault: rightVault);
-    addTearDown(left.close);
-    addTearDown(right.close);
-    await left.loadTmdbToken();
-    final (_, first) = device('left', metadata: left);
-    final (settings, second) = device('right', metadata: right);
-    await login(first);
+  test(
+    'a different encryption passphrase cannot read or replace the TMDB token',
+    () async {
+      final leftVault = _Vault(File('${root.path}/left-tmdb'), {
+        'token': 'original.tmdb.token',
+      });
+      final rightVault = _Vault(File('${root.path}/right-tmdb'));
+      final left = ChannelMetadataRepository(root, tmdbVault: leftVault);
+      final right = ChannelMetadataRepository(root, tmdbVault: rightVault);
+      addTearDown(left.close);
+      addTearDown(right.close);
+      await left.loadTmdbToken();
+      final (_, first) = device('left', metadata: left);
+      final (settings, second) = device('right', metadata: right);
+      await login(first);
 
-    await right.saveTmdbToken('different.tmdb.token');
-    await login(second, 'different sync passphrase');
-    expect(second.tmdbStatus, contains('could not be opened'));
-    expect(rightVault.value['token'], 'different.tmdb.token');
-    settings.favoriteIds.add(track.id);
-    await second.sync();
-    await first.sync();
-    expect(leftVault.value['token'], 'original.tmdb.token');
-  });
+      await right.saveTmdbToken('different.tmdb.token');
+      await login(second, 'different sync passphrase');
+      expect(second.tmdbStatus, contains('could not be opened'));
+      expect(rightVault.value['token'], 'different.tmdb.token');
+      settings.favoriteIds.add(track.id);
+      await second.sync();
+      await first.sync();
+      expect(leftVault.value['token'], 'original.tmdb.token');
+    },
+  );
 
   test(
     'API key sync sends encrypted records, merges vaults and honors deletion',
