@@ -89,6 +89,7 @@ class LibraryLayout extends StatelessWidget {
     required this.body,
     this.collectionAction,
     this.searchButton,
+    this.headerContent,
     this.onSettings,
     this.titleKey,
     this.indicatorKey,
@@ -100,7 +101,7 @@ class LibraryLayout extends StatelessWidget {
   final int index;
   final ValueChanged<int> onSelected;
   final Widget body;
-  final Widget? collectionAction, searchButton;
+  final Widget? collectionAction, searchButton, headerContent;
   final VoidCallback? onSettings;
   final Key? titleKey, indicatorKey;
   final bool reducedMotion, keyboardOpen;
@@ -108,34 +109,48 @@ class LibraryLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, icon) = collections[index];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!keyboardOpen && MediaQuery.viewInsetsOf(context).bottom == 0) ...[
-          _LibraryHeader(
-            title: _LibraryTitle(title: label, icon: icon, titleKey: titleKey),
-            actions: [
-              ?collectionAction,
-              ?searchButton,
-              if (onSettings != null)
-                IconButton(
-                  tooltip: 'Settings',
-                  onPressed: onSettings,
-                  icon: const Icon(Icons.settings_outlined, size: 20),
-                ),
-            ],
-            tabs: _LibraryCollectionTabs(
-              key: indicatorKey,
-              collections: collections,
-              index: index,
-              onSelected: onSelected,
-              reducedMotion: reducedMotion,
-            ),
+    final showToolbar =
+        !keyboardOpen && MediaQuery.viewInsetsOf(context).bottom == 0;
+    final header = _LibraryHeader(
+      title: _LibraryTitle(title: label, icon: icon, titleKey: titleKey),
+      actions: [
+        ?collectionAction,
+        ?searchButton,
+        if (onSettings != null)
+          IconButton(
+            tooltip: 'Settings',
+            onPressed: onSettings,
+            icon: const Icon(Icons.settings_outlined, size: 20),
           ),
-          const SizedBox(height: 8),
-        ],
-        Expanded(child: body),
       ],
+      tabs: _LibraryCollectionTabs(
+        key: indicatorKey,
+        collections: collections,
+        index: index,
+        onSelected: onSelected,
+        reducedMotion: reducedMotion,
+      ),
+      showToolbar: showToolbar,
+      content: headerContent,
+    );
+    return LayoutBuilder(
+      builder: (context, box) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showToolbar || headerContent != null) ...[
+            if (headerContent == null)
+              header
+            else
+              // Leave room for results when catalogue controls wrap.
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: box.maxHeight * .7),
+                child: header,
+              ),
+            const SizedBox(height: 8),
+          ],
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }
@@ -145,15 +160,49 @@ class _LibraryHeader extends StatelessWidget {
     required this.title,
     required this.actions,
     required this.tabs,
+    required this.showToolbar,
+    this.content,
   });
 
   final Widget title, tabs;
+  final Widget? content;
   final List<Widget> actions;
+  final bool showToolbar;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(24);
+    final layout = LayoutBuilder(
+      builder: (context, box) {
+        final inline =
+            box.maxWidth >= 760 &&
+            MediaQuery.textScalerOf(context).scale(16) <= 24;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            showToolbar
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _LibraryToolbar(
+                        title: title,
+                        actions: actions,
+                        tabs: inline ? tabs : null,
+                      ),
+                      if (!inline) ...[const SizedBox(height: 4), tabs],
+                    ],
+                  )
+                : const SizedBox.shrink(),
+            if (content case final controls?)
+              Padding(
+                padding: EdgeInsets.fromLTRB(4, showToolbar ? 8 : 0, 4, 3),
+                child: controls,
+              ),
+          ],
+        );
+      },
+    );
     return ClipRRect(
       borderRadius: radius,
       child: DecoratedBox(
@@ -192,24 +241,9 @@ class _LibraryHeader extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
               child: Material(
                 type: MaterialType.transparency,
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    final inline =
-                        box.maxWidth >= 760 &&
-                        MediaQuery.textScalerOf(context).scale(16) <= 24;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _LibraryToolbar(
-                          title: title,
-                          actions: actions,
-                          tabs: inline ? tabs : null,
-                        ),
-                        if (!inline) ...[const SizedBox(height: 4), tabs],
-                      ],
-                    );
-                  },
-                ),
+                child: content == null
+                    ? layout
+                    : SingleChildScrollView(primary: false, child: layout),
               ),
             ),
           ],
