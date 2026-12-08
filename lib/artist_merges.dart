@@ -4,6 +4,9 @@ class ArtistMerges {
   ArtistMerges(this.operations);
 
   static const domain = 'artistMerge';
+  static final operationId = RegExp(r'^\d{16}-[a-f0-9]{16}$');
+  // Up to 41 names × 200 UTF-16 units × six JSON escape bytes.
+  static const maxSyncBytes = 52 * 1024;
   final Map<String, dynamic> operations;
 
   static String key(String name) => name.trim().toLowerCase();
@@ -17,7 +20,8 @@ class ArtistMerges {
       (value['aliases'] as List).isNotEmpty &&
       (value['aliases'] as List).length <= 40 &&
       (value['aliases'] as List).every(
-        (alias) => alias is String && alias.trim().isNotEmpty && alias.length <= 200,
+        (alias) =>
+            alias is String && alias.trim().isNotEmpty && alias.length <= 200,
       );
 
   Map<String, String> resolve() {
