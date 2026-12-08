@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.418
+
+- Use the same release-tag cleanup for video names, catalogue grouping, and metadata searches.
+
 ## 0.1.417
 
 - See the changes from every release between your installed version and an available update.
