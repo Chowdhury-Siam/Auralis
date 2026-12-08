@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.417
+
+- See the changes from every release between your installed version and an available update.
+
 ## 0.1.416
 
 - Drain background lyrics writes before removing their temporary test storage.
