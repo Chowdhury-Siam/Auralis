@@ -43,6 +43,14 @@ class _DelayedLyricsCache extends MediaCache {
   Future<void> write(Track track, String kind, List<int> bytes) async {}
 }
 
+Future<AppSettings> _temporaryPreferences() async {
+  final directory = await Directory.systemTemp.createTemp(
+    'auralis-lyrics-settings-',
+  );
+  addTearDown(() => directory.delete(recursive: true));
+  return AppSettings(File('${directory.path}/settings.json'));
+}
+
 void main() {
   test('a local lyric import supersedes a pending disk read', () async {
     final track = Track(
@@ -78,7 +86,7 @@ void main() {
   test(
     'automatic preparation finds and translates while preserving originals',
     () async {
-      final preferences = AppSettings(File('unused'));
+      final preferences = await _temporaryPreferences();
       final client = Client([
         jsonResponse({'syncedLyrics': '[00:02]今日は晴れです。'}),
         jsonResponse([
@@ -154,7 +162,7 @@ void main() {
   test(
     'a new lyric import wins over a late embedded-lyric preparation',
     () async {
-      final preferences = AppSettings(File('unused'))
+      final preferences = (await _temporaryPreferences())
         ..automaticTranslation = false;
       final repository = LyricsRepository(
         preferences: preferences,
@@ -170,7 +178,7 @@ void main() {
       );
       await Future<void>.delayed(Duration.zero);
       final imported = Lyrics.parse('Imported original', imported: true);
-      repository.save(song, imported);
+      await repository.save(song, imported);
       embedded.complete(
         Lyrics.parse('Older embedded original', embedded: true),
       );
@@ -259,7 +267,8 @@ void main() {
         }),
       ]);
       final repository = LyricsRepository(
-        preferences: AppSettings(File('unused'))..automaticTranslation = false,
+        preferences: (await _temporaryPreferences())
+          ..automaticTranslation = false,
         createClient: () => client,
       );
       addTearDown(repository.close);
@@ -292,7 +301,7 @@ void main() {
         jsonResponse({'lyrics': 'Available from the fallback'}),
       ]);
       final repository = LyricsRepository(
-        preferences: AppSettings(File('unused'))
+        preferences: (await _temporaryPreferences())
           ..lyricsFirst = LyricsSource.japaneseCatalogs
           ..lyricsFallback = LyricsSource.lyricsOvh,
         createClient: () => client,
