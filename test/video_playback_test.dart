@@ -313,6 +313,8 @@ class _VideoController implements VideoController {
 
 VideoController createFakeVideoController() => _VideoController(_NativeVideo());
 
+TelegramStreamProxy createFakeVideoStreamProxy() => _RecordingVideoProxy();
+
 Future<void> drainVideoWork(WidgetTester tester, Future<void> work) async {
   var finished = false;
   (Object, StackTrace)? failure;
