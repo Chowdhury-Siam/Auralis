@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.416
+
+- Drain background lyrics writes before removing their temporary test storage.
+- Make Mixed Media playback and catalogue cleanup deterministic in widget tests while keeping real socket and offline artwork coverage.
+
 ## 0.1.415
 
 - Open Mixed Media Library search with the same magnifying-glass button, search field, and Cancel controls as Browse.
