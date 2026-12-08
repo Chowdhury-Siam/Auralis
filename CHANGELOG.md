@@ -1,5 +1,18 @@
 # Auralis changes
 
+## 0.1.415
+
+- Open Mixed Media Library search with the same magnifying-glass button, search field, and Cancel controls as Browse.
+
+## 0.1.414
+
+- Use the same season and edition dropdown in Mixed Media and Single Series, with matching artwork, episodes, and playback queues.
+
+## 0.1.413
+
+- Group bare episode numbers and SP specials under their series in Mixed Media.
+- Join automatic anime collections that share a confirmed AniList title or alias.
+
 ## 0.1.412
 
 - Keep Mixed Media scrolling steady by preserving the poster grid during scrolls and applying title updates when scrolling stops.
