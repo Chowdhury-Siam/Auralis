@@ -216,7 +216,7 @@ class MergeProjection {
   }
 
   void capture(MergeReplica replica, Json raw, {bool initial = false}) {
-    coverage.capture();
+    coverage.capture(replica);
     final previousHead = replica.observed['recent-head'];
     final credentials = _credentialObservations(replica);
     final current = read(replica, raw);
