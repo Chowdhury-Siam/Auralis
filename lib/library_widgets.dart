@@ -90,6 +90,7 @@ class LibraryLayout extends StatelessWidget {
     this.collectionAction,
     this.searchButton,
     this.headerContent,
+    this.inlineSearch,
     this.onSettings,
     this.titleKey,
     this.indicatorKey,
@@ -102,6 +103,7 @@ class LibraryLayout extends StatelessWidget {
   final ValueChanged<int> onSelected;
   final Widget body;
   final Widget? collectionAction, searchButton, headerContent;
+  final Widget? inlineSearch;
   final VoidCallback? onSettings;
   final Key? titleKey, indicatorKey;
   final bool reducedMotion, keyboardOpen;
@@ -110,7 +112,9 @@ class LibraryLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final (label, icon) = collections[index];
     final showToolbar =
-        !keyboardOpen && MediaQuery.viewInsetsOf(context).bottom == 0;
+        inlineSearch == null &&
+        !keyboardOpen &&
+        MediaQuery.viewInsetsOf(context).bottom == 0;
     final header = _LibraryHeader(
       title: _LibraryTitle(title: label, icon: icon, titleKey: titleKey),
       actions: [
@@ -137,6 +141,10 @@ class LibraryLayout extends StatelessWidget {
       builder: (context, box) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (inlineSearch case final search?) ...[
+            search,
+            const SizedBox(height: 8),
+          ],
           if (showToolbar || headerContent != null) ...[
             if (headerContent == null)
               header
