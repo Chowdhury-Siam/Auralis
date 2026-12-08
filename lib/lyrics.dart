@@ -372,7 +372,13 @@ class LyricsRepository extends ChangeNotifier {
           !result.lines.any((line) => line.text.trim().isNotEmpty)) {
         result = null;
       }
-      if (result != null) unawaited(save(track, result));
+      if (result != null) {
+        unawaited(
+          save(track, result).catchError((Object _) {
+            debugPrint('Could not cache the embedded lyrics.');
+          }),
+        );
+      }
     }
     result ??= await find(track);
     if (!active() || _closed || result == null) return null;
@@ -502,7 +508,25 @@ class LyricsRepository extends ChangeNotifier {
     }
   }
 
-  Future<void> persist(Track track, Lyrics value) async {
+  final _pendingWrites = <Future<void>>{};
+
+  /// Waits for both the media cache and portable content writes to settle.
+  Future<void> drainWrites() async {
+    while (_pendingWrites.isNotEmpty) {
+      await Future.wait(_pendingWrites.toList());
+    }
+  }
+
+  Future<void> persist(Track track, Lyrics value) {
+    late final Future<void> write;
+    write = _persist(track, value).whenComplete(() {
+      _pendingWrites.remove(write);
+    });
+    _pendingWrites.add(write);
+    return write;
+  }
+
+  Future<void> _persist(Track track, Lyrics value) async {
     final key = _key(track);
     final kind = _lyricsKind(track, value);
     final bytes = utf8.encode(
@@ -533,11 +557,15 @@ class LyricsRepository extends ChangeNotifier {
     );
     final diskWrite = _cacheFor(track)?.write(track, 'lyrics', bytes);
     final id = _contentId(track, kind);
-    if (id != null && _portable != null) {
-      await _portable.write(id, bytes);
-      if (_key(track) == key) _portableVersions[key] = _sharedVersion(track);
-    }
-    await diskWrite;
+    await Future.wait([
+      ?diskWrite,
+      if (id != null && _portable != null)
+        _portable.write(id, bytes).then((_) {
+          if (!_closed && _key(track) == key) {
+            _portableVersions[key] = _sharedVersion(track);
+          }
+        }),
+    ]);
   }
 
   int _cacheGeneration = 0;
