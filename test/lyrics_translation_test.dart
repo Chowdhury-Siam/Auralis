@@ -15,6 +15,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fakes.dart' show MemorySettings;
 import 'updater_test.dart' show Client, Response, Request;
 
+class _GatedSettings extends AppSettings {
+  _GatedSettings(super.file);
+
+  final writeStarted = Completer<void>();
+  final allowWrite = Completer<void>();
+
+  @override
+  Future<void> save() async {
+    writeStarted.complete();
+    await allowWrite.future;
+    await super.save();
+  }
+}
+
 const track = Track(
   id: 'japanese',
   title: 'Test',
@@ -232,6 +246,8 @@ void main() {
     );
     addTearDown(() => directory.delete(recursive: true));
     final disk = MediaCache(directory);
+    final settings = _GatedSettings(File('${directory.path}/settings.json'))
+      ..automaticTranslation = true;
     final tags = Lyrics.parse('[00:01]今日は晴れです。').editedTagText;
     final edited = Lyrics.parse(tags, embedded: true);
     expect(edited.edited, isTrue);
@@ -242,13 +258,18 @@ void main() {
     var calls = 0;
     final repo = LyricsRepository(
       cache: () => disk,
-      preferences: AppSettings(File('${directory.path}/settings.json'))
-        ..automaticTranslation = true,
+      preferences: settings,
       createClient: () {
         calls++;
         return Client([]);
       },
     );
+    addTearDown(() async {
+      if (!settings.allowWrite.isCompleted) settings.allowWrite.complete();
+      repo.close();
+      await repo.drainWrites();
+      await MediaCache.drain(directory);
+    });
     expect(
       await repo.prepare(
         track,
@@ -257,8 +278,16 @@ void main() {
       ),
       same(edited),
     );
+    expect(settings.writeStarted.isCompleted, isTrue);
     await MediaCache.drain(directory);
     repo.close();
+    var drained = false;
+    final writes = repo.drainWrites().then((_) => drained = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(drained, isFalse);
+    settings.allowWrite.complete();
+    await writes;
+    expect(await settings.file.exists(), isTrue);
 
     final restored = LyricsRepository(
       cache: () => disk,
