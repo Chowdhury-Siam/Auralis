@@ -135,6 +135,7 @@ Future<void> main() async {
           : SecretVault(File(p.join(root.path, 'online-sync.dpapi'))),
       deepL: deepL,
       telegram: telegram,
+      channelMetadata: channelMetadata,
       playlistPhotoStore: PlaylistPhotoStore.shared,
       workerUpdates: workerUpdates,
       onApplied: () {
