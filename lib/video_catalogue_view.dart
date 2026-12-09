@@ -165,8 +165,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       final destination = results.catalogue.groupId(anchor);
       results.cataloguePage = destination;
       final edition = results.catalogueEditionAnchors.remove(page);
-      if (destination != null && edition != null) {
-        results.catalogueEditionAnchors[destination] = edition;
+      if (destination != null) {
+        results.catalogueEditionAnchors[destination] = edition ?? anchor;
       }
     }
   }
@@ -233,7 +233,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   void _publishCatalogueTitles(_VideoResults results) {
     if (results.catalogueScrolling ||
         results.catalogueUpdateScheduled ||
-        results.catalogueTitleUpdates.isEmpty) {
+        (results.catalogueTitleUpdates.isEmpty &&
+            results.catalogueRelationUpdates.isEmpty)) {
       return;
     }
     results.catalogueUpdateScheduled = true;
@@ -243,20 +244,22 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       if (!mounted ||
           !identical(results, _library) ||
           results.catalogueScrolling ||
-          results.catalogueTitleUpdates.isEmpty) {
+          (results.catalogueTitleUpdates.isEmpty &&
+              results.catalogueRelationUpdates.isEmpty)) {
         return;
       }
       _updateBrowse(() {
         for (final update in results.catalogueTitleUpdates.entries) {
           results.catalogueTitles.putIfAbsent(update.key, () => update.value);
         }
-        _updateCatalogueGroups(
-          results,
-          () => results.catalogue.acceptAnimeMatches(
-            results.catalogueTitleUpdates,
-          ),
-        );
+        _updateCatalogueGroups(results, () {
+          results.catalogue.acceptAnimeMatches(results.catalogueTitleUpdates);
+          results.catalogue.acceptAnimeRelations(
+            results.catalogueRelationUpdates,
+          );
+        });
         results.catalogueTitleUpdates.clear();
+        results.catalogueRelationUpdates.clear();
       });
       _episodeChanges.value++;
       _reloadActiveCatalogue(results);
@@ -423,6 +426,9 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     results.catalogueArtworkAttempted.clear();
     results.catalogueArtworkQueue.clear();
     results.catalogueTitleUpdates.clear();
+    results.catalogueRelationUpdates.clear();
+    results.catalogueRelationQueue.clear();
+    results.catalogueRelationSeen.clear();
     results.catalogueRetry?.cancel();
     results.catalogueRetry = null;
     results.catalogueRetryPending.clear();
@@ -455,6 +461,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     }
     _startCatalogueArtwork(results);
     _startCatalogueArtworkCache(results);
+    _startCatalogueRelations(results);
   }
 
   bool _catalogueWorkActive(_VideoResults results) =>
@@ -527,6 +534,13 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
               _startCatalogueArtworkCache(results);
             }
           }
+          if (active() &&
+              title?.provider == 'AniList' &&
+              results.catalogue.mayHaveAnimeFamily(group, title!) &&
+              results.catalogueRelationSeen.add(title.id)) {
+            results.catalogueRelationQueue[title.id] = title;
+            _startCatalogueRelations(results);
+          }
           if (!active()) break;
         }
       } finally {
@@ -536,6 +550,46 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
             (widget.channelMetadata != repository ||
                 repository.tmdbChanges.value != revision)) {
           _queueCatalogueArtwork(results);
+        }
+      }
+    }());
+  }
+
+  void _startCatalogueRelations(_VideoResults results) {
+    final repository = widget.channelMetadata;
+    if (repository == null ||
+        results.catalogueRelationsWorking ||
+        results.catalogueRelationQueue.isEmpty ||
+        !_catalogueWorkActive(results)) {
+      return;
+    }
+    final revision = repository.tmdbChanges.value;
+    bool current() =>
+        mounted &&
+        identical(results, _library) &&
+        widget.channelMetadata == repository &&
+        repository.tmdbChanges.value == revision;
+    results.catalogueRelationsWorking = true;
+    unawaited(() async {
+      try {
+        while (current() && _catalogueWorkActive(results)) {
+          final id = results.catalogueRelationQueue.keys.firstOrNull;
+          if (id == null) break;
+          final title = results.catalogueRelationQueue.remove(id)!;
+          try {
+            final related = await repository.animeEditions(title);
+            if (current() && related != null) {
+              results.catalogueRelationUpdates[id] = related;
+              _publishCatalogueTitles(results);
+            }
+          } catch (_) {
+            // Relation enrichment must not block catalogue cards or playback.
+          }
+        }
+      } finally {
+        results.catalogueRelationsWorking = false;
+        if (mounted && identical(results, _library)) {
+          _startCatalogueRelations(results);
         }
       }
     }());
@@ -627,6 +681,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         active: active,
       );
       if (!active()) return;
+      results.catalogueRelationUpdates.addAll(relations);
+      _publishCatalogueTitles(results);
       final grouped = groupVideoChannelEditions(
         channel,
         tracks,
@@ -677,10 +733,14 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     final metadata = group == null ? null : _catalogueTitle(results, group);
     final edition =
         collectionEdition ??
+        _familyExtraEdition(results, entry) ??
         results.catalogueEditions[id]?.byVideo[entry.track.id];
+    final familyTitle = results.catalogue.familyEdition(entry.track.id);
     final season = edition?.season ?? entry.season;
     if (metadata?.provider == 'AniList' && entry.episode != null) {
-      final name = animeCatalogueParts(edition?.title ?? metadata!).name;
+      final name = animeCatalogueParts(
+        edition?.title ?? familyTitle ?? metadata!,
+      ).name;
       final query = (
         name: name,
         season: season,
@@ -707,16 +767,46 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         title: number == null
             ? entry.displayTitle
             : animeEpisodeLabel(name, number, entry.episode!),
-        cover: edition?.title?.cover ?? resolved?.cover ?? identified?.cover,
+        cover:
+            edition?.title?.cover ??
+            familyTitle?.cover ??
+            resolved?.cover ??
+            identified?.cover,
       );
     }
     return (
       title: entry.displayTitle,
       cover:
           edition?.title?.cover ??
+          familyTitle?.cover ??
           (metadata?.provider == 'AniList' && entry.edition != null
               ? null
               : metadata?.cover),
+    );
+  }
+
+  VideoChannelEdition? _familyExtraEdition(
+    _VideoResults results,
+    VideoCatalogueEntry entry,
+  ) {
+    final title = results.catalogue.familyEdition(entry.track.id);
+    if (title == null ||
+        !const {
+          'MOVIE',
+          'OVA',
+          'OAD',
+          'SPECIAL',
+          'TV_SPECIAL',
+        }.contains(title.format) ||
+        (entry.edition != 'Films' && entry.edition != 'Specials')) {
+      return null;
+    }
+    return VideoChannelEdition(
+      key: 'family:${title.id}',
+      label: title.title,
+      isMovie: entry.edition == 'Films',
+      isSpecial: entry.edition == 'Specials',
+      title: title,
     );
   }
 
@@ -727,11 +817,17 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         : index.group(id);
     final current = index.entry(chosen.id);
     if (group == null || current == null) return [chosen];
+    final currentExtra = current.edition == null
+        ? null
+        : index.familyEdition(chosen.id);
     final eligible =
         group.entries
             .where(
               (entry) => current.edition != null
-                  ? entry.section == current.section
+                  ? entry.section == current.section &&
+                        (currentExtra == null ||
+                            index.familyEdition(entry.track.id)?.key ==
+                                currentExtra.key)
                   : entry.edition == null,
             )
             .toList()
@@ -798,11 +894,22 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     final ordered = group.entries.toList()..sort(compareCatalogueEpisodes);
     final options = <String, _CatalogueEdition>{};
     for (final entry in ordered) {
-      final edition = _catalogueEntryEdition(
-        entry,
-        matched?[entry.track.id],
-        movieCollection: movie,
-      );
+      final family = results.catalogue.familyEdition(entry.track.id);
+      final edition =
+          _familyExtraEdition(results, entry) ??
+          _catalogueEntryEdition(
+            entry,
+            family != null && entry.edition == null
+                ? VideoChannelEdition(
+                    key: 'family:${family.id}',
+                    label: family.title,
+                    title: family,
+                    season: entry.season,
+                    cour: entry.part,
+                  )
+                : matched?[entry.track.id],
+            movieCollection: movie,
+          );
       final previous = options[edition.key];
       if (previous == null) {
         options[edition.key] = (edition: edition, entries: [entry]);
