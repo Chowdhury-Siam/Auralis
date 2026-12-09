@@ -1481,7 +1481,19 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       index: _libraryCollection,
       onSelected: _selectVideoCollection,
       collectionAction: _libraryCollection == 0 && results != null
-          ? _channelOrganization(results)
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _channelOrganization(results),
+                if (catalogue)
+                  IconButton(
+                    tooltip: 'Uncategorized',
+                    icon: const Icon(Icons.folder_outlined),
+                    onPressed: () =>
+                        _openCataloguePage(results, uncategorizedVideos),
+                  ),
+              ],
+            )
           : null,
       searchButton: catalogue && !searchOpen
           ? DiscoverySearchButton(
@@ -1491,7 +1503,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
           : null,
       inlineSearch: searchOpen ? _catalogueSearch(results) : null,
       headerContent: catalogue && !keyboardOpen
-          ? _catalogueControls(context, results)
+          ? _catalogueFilters(results)
           : null,
       onSettings: MediaQuery.sizeOf(context).width < 900
           ? widget.onSettings
