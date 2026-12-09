@@ -25,6 +25,195 @@ Track _track(int id, String filename, {String? caption, int minutes = 0}) =>
     );
 
 void main() {
+  test('official franchise links join editions without joining a crossover’s parents', () {
+    final edits = VideoCatalogueEdits(
+      PortableContent(MemorySettings()),
+      _channel,
+    );
+    final index = VideoCatalogueIndex(edits);
+    final first = _track(
+      401,
+      '[SubsPlease] Northern Lights S01E01 [1080p HEVC Dual Audio].mkv',
+    );
+    final second = _track(
+      402,
+      '[Erai-raws] The Long Winter S01E01 [720p x264 English Sub].mkv',
+    );
+    final ova = _track(403, 'A Restless Night - Episode 01.mkv');
+    final ona = _track(404, 'Cloud Dispatch S01E01.mkv');
+    final movie = _track(
+      405,
+      'Northern Lights - Midnight Sun Movie.mkv',
+      minutes: 90,
+    );
+    final unrelated = _track(406, 'Northern Lights Academy S01E01.mkv');
+    final crossover = _track(407, 'Festival of Stars Movie.mkv', minutes: 90);
+    final picked = _track(408, 'S01E02-The Return.mkv');
+    const main = ChannelTitle(
+      id: '401',
+      provider: 'AniList',
+      title: 'Northern Lights: Aurora',
+      aliases: ['Northern Lights'],
+      format: 'TV',
+      year: 2020,
+      cover: 'https://example.com/first.jpg',
+    );
+    const next = ChannelTitle(
+      id: '402',
+      provider: 'AniList',
+      title: 'The Long Winter',
+      aliases: ['Northern Lights Season 2'],
+      format: 'TV',
+      year: 2022,
+      cover: 'https://example.com/next.jpg',
+    );
+    const bridge = ChannelTitle(
+      id: '403',
+      provider: 'AniList',
+      title: 'Northern Lights: Aurora - The Movie: Midnight Sun',
+      format: 'MOVIE',
+      year: 2021,
+      cover: 'https://example.com/film.jpg',
+    );
+    const special = ChannelTitle(
+      id: '404',
+      provider: 'AniList',
+      title: 'A Restless Night',
+      format: 'OVA',
+      episodes: 1,
+    );
+    const online = ChannelTitle(
+      id: '405',
+      provider: 'AniList',
+      title: 'Cloud Dispatch',
+      format: 'ONA',
+    );
+    const academy = ChannelTitle(
+      id: '406',
+      provider: 'AniList',
+      title: 'Northern Lights Academy',
+      format: 'TV',
+      year: 2021,
+    );
+    const festival = ChannelTitle(
+      id: '407',
+      provider: 'AniList',
+      title: 'Festival of Stars Movie',
+      format: 'MOVIE',
+    );
+    index.addAll([
+      first,
+      second,
+      ova,
+      ona,
+      movie,
+      unrelated,
+      crossover,
+      picked,
+    ]);
+    final firstId = index.groupId(first.id)!;
+    final secondId = index.groupId(second.id)!;
+    final otherId = index.groupId(unrelated.id)!;
+    final festivalId = index.groupId(crossover.id)!;
+    edits.assign(picked.id, secondId);
+    expect(index.refreshEdits(), isTrue);
+    index.acceptAnimeMatches(
+      {firstId: main, secondId: next, otherId: academy, festivalId: festival},
+      relations: const {
+        '401': AnimeEditions(
+          hasPrequel: false,
+          related: [bridge, special, online, festival, academy],
+          sequels: ['403'],
+          relationTypes: {
+            '403': 'SEQUEL',
+            '404': 'SIDE_STORY',
+            '405': 'SPIN_OFF',
+            '407': 'SIDE_STORY',
+            '406': 'CHARACTER',
+          },
+        ),
+        '402': AnimeEditions(
+          hasPrequel: true,
+          related: [bridge],
+          prequels: ['403'],
+          relationTypes: {'403': 'PREQUEL'},
+        ),
+        '406': AnimeEditions(
+          hasPrequel: false,
+          related: [festival],
+          relationTypes: {'407': 'SIDE_STORY'},
+        ),
+      },
+    );
+
+    expect(
+      index.group(firstId)!.entries.map((entry) => entry.track),
+      unorderedEquals([first, second, ova, ona, movie, picked]),
+    );
+    expect(index.recognizedTitle(firstId)?.cover, main.cover);
+    expect(index.familyEdition(movie.id)?.cover, bridge.cover);
+    expect(index.familyEdition(second.id)?.cover, next.cover);
+    expect(index.entry(second.id)?.section, 'Season 2');
+    expect(index.entry(ova.id)?.section, 'Specials');
+    expect(index.entry(ona.id)?.section, 'ONAs');
+    expect(index.entry(movie.id)?.section, 'Films');
+    expect(index.groupId(unrelated.id), otherId);
+    expect(index.groupId(crossover.id), festivalId);
+    expect(edits.assignment(picked.id), secondId);
+  });
+
+  test('a film trilogy groups through official links without a TV anchor', () {
+    final index = VideoCatalogueIndex(
+      VideoCatalogueEdits(PortableContent(MemorySettings()), _channel),
+    );
+    final first = _track(421, 'Ashes of Tomorrow.mkv', minutes: 90);
+    final last = _track(422, 'The Last Ember.mkv', minutes: 90);
+    const origin = ChannelTitle(
+      id: '421',
+      provider: 'AniList',
+      title: 'Ashes of Tomorrow',
+      year: 2010,
+      format: 'MOVIE',
+    );
+    const middle = ChannelTitle(
+      id: '422',
+      provider: 'AniList',
+      title: 'City of Fire',
+      year: 2011,
+      format: 'MOVIE',
+    );
+    const sequel = ChannelTitle(
+      id: '423',
+      provider: 'AniList',
+      title: 'The Last Ember',
+      year: 2012,
+      format: 'MOVIE',
+    );
+    index.addAll([last, first]);
+    final firstId = index.groupId(first.id)!;
+    final lastId = index.groupId(last.id)!;
+    index.acceptAnimeMatches(
+      {lastId: sequel, firstId: origin},
+      relations: const {
+        '421': AnimeEditions(
+          hasPrequel: false,
+          related: [middle],
+          sequels: ['422'],
+          relationTypes: {'422': 'SEQUEL'},
+        ),
+        '423': AnimeEditions(
+          hasPrequel: true,
+          related: [middle],
+          prequels: ['422'],
+          relationTypes: {'422': 'PREQUEL'},
+        ),
+      },
+    );
+    expect(index.groups.single.id, firstId);
+    expect(index.familyEdition(last.id), sequel);
+    expect(index.entry(last.id)?.section, 'Films');
+  });
+
   test('groups numbered and compact filenames across Telegram pages', () {
     final edits = VideoCatalogueEdits(
       PortableContent(MemorySettings()),
@@ -46,6 +235,11 @@ void main() {
       _track(321, 'Dragon Ball Z 27 Nimbus Speed.mkv', minutes: 24),
       _track(322, 'Dragon Ball Z 28 Goku’s Arrival.mkv', minutes: 24),
       _track(323, 'Dragon Ball Z 29 Battle Begins.mkv', minutes: 24),
+      _track(
+        324,
+        "Dragon Ball Z 123 Goku's Special Technique.mkv",
+        minutes: 24,
+      ),
     ];
     final ronja = [
       _track(331, "Ronja, the Robber's DaughterS01E02.mkv"),
@@ -89,7 +283,7 @@ void main() {
 
     expectSeries(original, 'Dragon Ball', [2, 131, 132, 133]);
     expectSeries(gt, 'Dragon Ball GT', [1, 2, 3]);
-    expectSeries(z, 'Dragon Ball Z', [27, 28, 29]);
+    expectSeries(z, 'Dragon Ball Z', [27, 28, 29, 123]);
     expectSeries(ronja, "Ronja, the Robber's Daughter", [2, 3]);
     expectSeries(monster, 'Monster', [72, 73, 74]);
     expect(index.groupId(ova.id), index.groupId(main.id));
