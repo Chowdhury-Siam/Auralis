@@ -1,6 +1,7 @@
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import 'app_popups.dart';
 import 'app_theme.dart';
@@ -80,7 +81,7 @@ class _LibraryRefreshState extends State<LibraryRefresh> {
   }
 }
 
-class LibraryLayout extends StatelessWidget {
+class LibraryLayout extends StatefulWidget {
   const LibraryLayout({
     super.key,
     required this.collections,
@@ -94,6 +95,7 @@ class LibraryLayout extends StatelessWidget {
     this.onSettings,
     this.titleKey,
     this.indicatorKey,
+    this.scrollCollapseKey,
     this.reducedMotion = false,
     this.keyboardOpen = false,
   });
@@ -106,59 +108,206 @@ class LibraryLayout extends StatelessWidget {
   final Widget? inlineSearch;
   final VoidCallback? onSettings;
   final Key? titleKey, indicatorKey;
+  final Object? scrollCollapseKey;
   final bool reducedMotion, keyboardOpen;
 
   @override
+  State<LibraryLayout> createState() => _LibraryLayoutState();
+}
+
+class _LibraryLayoutState extends State<LibraryLayout> {
+  bool _minimized = false;
+  bool _scrollingDown = false;
+
+  @override
+  void didUpdateWidget(covariant LibraryLayout oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollCollapseKey != widget.scrollCollapseKey) {
+      _minimized = false;
+      _scrollingDown = false;
+    }
+  }
+
+  bool _onBodyScroll(ScrollNotification notification) {
+    if (widget.scrollCollapseKey == null ||
+        _minimized ||
+        notification.depth > 1 ||
+        notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    if (notification is UserScrollNotification) {
+      _scrollingDown = notification.direction == ScrollDirection.reverse;
+    } else if (notification is ScrollUpdateNotification &&
+        _scrollingDown &&
+        (notification.scrollDelta ?? 0) > 0 &&
+        notification.metrics.extentBefore >= 24) {
+      setState(() => _minimized = true);
+    }
+    return false;
+  }
+
+  void _expandHeader() {
+    setState(() {
+      _minimized = false;
+      _scrollingDown = false;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final (label, icon) = collections[index];
+    final (label, icon) = widget.collections[widget.index];
+    final headerContent = widget.headerContent;
+    final inlineSearch = widget.inlineSearch;
     final showToolbar =
         inlineSearch == null &&
-        !keyboardOpen &&
+        !widget.keyboardOpen &&
         MediaQuery.viewInsetsOf(context).bottom == 0;
     final header = _LibraryHeader(
-      title: _LibraryTitle(title: label, icon: icon, titleKey: titleKey),
+      title: _LibraryTitle(title: label, icon: icon, titleKey: widget.titleKey),
       actions: [
-        ?collectionAction,
-        ?searchButton,
-        if (onSettings != null)
+        ?widget.collectionAction,
+        ?widget.searchButton,
+        if (widget.onSettings != null)
           IconButton(
             tooltip: 'Settings',
-            onPressed: onSettings,
+            onPressed: widget.onSettings,
             icon: const Icon(Icons.settings_outlined, size: 20),
           ),
       ],
       tabs: _LibraryCollectionTabs(
-        key: indicatorKey,
-        collections: collections,
-        index: index,
-        onSelected: onSelected,
-        reducedMotion: reducedMotion,
+        key: widget.indicatorKey,
+        collections: widget.collections,
+        index: widget.index,
+        onSelected: widget.onSelected,
+        reducedMotion: widget.reducedMotion,
       ),
       showToolbar: showToolbar,
       content: headerContent,
     );
     return LayoutBuilder(
-      builder: (context, box) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (inlineSearch case final search?) ...[
-            search,
-            const SizedBox(height: 8),
-          ],
-          if (showToolbar || headerContent != null) ...[
-            if (headerContent == null)
-              header
-            else
-              // Leave room for results when catalogue controls wrap.
-              ConstrainedBox(
+      builder: (context, box) {
+        // Leave room for results when catalogue controls wrap.
+        final controls = headerContent == null
+            ? header
+            : ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: box.maxHeight * .7),
                 child: header,
+              );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (inlineSearch case final search?) ...[
+              search,
+              const SizedBox(height: 8),
+            ],
+            if (showToolbar || headerContent != null) ...[
+              if (showToolbar && widget.scrollCollapseKey != null)
+                _CollapsibleLibraryHeader(
+                  minimized: _minimized,
+                  reducedMotion: widget.reducedMotion,
+                  onExpand: _expandHeader,
+                  child: controls,
+                )
+              else
+                controls,
+              const SizedBox(height: 8),
+            ],
+            Expanded(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _onBodyScroll,
+                child: widget.body,
               ),
-            const SizedBox(height: 8),
+            ),
           ],
-          Expanded(child: body),
-        ],
+        );
+      },
+    );
+  }
+}
+
+class _CollapsibleLibraryHeader extends StatelessWidget {
+  const _CollapsibleLibraryHeader({
+    required this.minimized,
+    required this.reducedMotion,
+    required this.onExpand,
+    required this.child,
+  });
+
+  final bool minimized, reducedMotion;
+  final VoidCallback onExpand;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final progress = minimized ? 0.0 : 1.0;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: progress, end: progress),
+      duration: reducedMotion || MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 360),
+      curve: Curves.easeInOutCubicEmphasized,
+      child: ExcludeFocus(
+        excluding: minimized,
+        child: ExcludeSemantics(
+          excluding: minimized,
+          child: IgnorePointer(ignoring: minimized, child: child),
+        ),
       ),
+      builder: (context, expansion, panel) {
+        final menuOpacity = (1 - 1.6 * expansion).clamp(0.0, 1.0).toDouble();
+        return Stack(
+          alignment: AlignmentDirectional.topEnd,
+          children: [
+            const SizedBox(height: 48),
+            if (expansion > 0)
+              ClipRect(
+                child: Align(
+                  alignment: AlignmentDirectional.topEnd,
+                  heightFactor: expansion,
+                  child: Opacity(
+                    opacity: expansion,
+                    child: Transform.scale(
+                      scale: .84 + .16 * expansion,
+                      alignment: AlignmentDirectional.topEnd,
+                      child: panel,
+                    ),
+                  ),
+                ),
+              ),
+            if (menuOpacity > 0)
+              PositionedDirectional(
+                top: 0,
+                end: 0,
+                child: Opacity(
+                  opacity: menuOpacity,
+                  child: Transform.scale(
+                    scale: .8 + .2 * menuOpacity,
+                    child: SizedBox.square(
+                      dimension: 48,
+                      child: IconButton.filledTonal(
+                        tooltip: 'Expand Library controls',
+                        onPressed: minimized ? onExpand : null,
+                        style: IconButton.styleFrom(
+                          backgroundColor: colors.primaryContainer,
+                          foregroundColor: colors.onPrimaryContainer,
+                          disabledBackgroundColor: colors.primaryContainer,
+                          disabledForegroundColor: colors.onPrimaryContainer,
+                          shape: auralisSurfaceShape(colors, radius: 16),
+                        ),
+                        icon: AnimatedIcon(
+                          icon: AnimatedIcons.menu_close,
+                          progress: AlwaysStoppedAnimation(expansion),
+                          size: 23,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -402,6 +551,8 @@ class _LibraryCollectionTabs extends StatelessWidget {
 class LibraryPanel extends StatelessWidget {
   const LibraryPanel({super.key, this.panelKey, required this.child});
 
+  static const contentPadding = EdgeInsets.fromLTRB(8, 4, 8, 0);
+
   final Key? panelKey;
   final Widget child;
 
@@ -410,10 +561,7 @@ class LibraryPanel extends StatelessWidget {
     key: panelKey,
     color: Theme.of(context).colorScheme.surfaceContainerLowest,
     borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-      child: child,
-    ),
+    child: Padding(padding: contentPadding, child: child),
   );
 }
 
