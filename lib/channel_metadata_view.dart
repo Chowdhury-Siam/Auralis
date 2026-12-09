@@ -151,11 +151,13 @@ class ChannelEditionMenu extends StatelessWidget {
     required this.editions,
     required this.edition,
     required this.onSelected,
+    this.groupByType = false,
   });
 
   final List<VideoChannelEdition> editions;
   final VideoChannelEdition? edition;
   final ValueChanged<VideoChannelEdition>? onSelected;
+  final bool groupByType;
 
   @override
   Widget build(BuildContext context) {
@@ -178,6 +180,34 @@ class ChannelEditionMenu extends StatelessWidget {
       _ => 'Movie ${movieKeys.indexOf(option.key) + 1}',
     };
     final currentLabel = selected == null ? 'Choose edition' : label(selected);
+    final sections = <String, List<VideoChannelEdition>>{};
+    if (groupByType) {
+      for (final option in editions) {
+        final section = switch (option) {
+          _ when option.isMovie => 'Movies',
+          _ when option.isSpecial => 'Specials',
+          _ when option.title?.format == 'ONA' => 'ONAs',
+          _ => 'Seasons and episodes',
+        };
+        sections.putIfAbsent(section, () => []).add(option);
+      }
+    }
+    PopupMenuItem<VideoChannelEdition> menuItem(VideoChannelEdition option) =>
+        PopupMenuItem(
+          value: option,
+          padding: EdgeInsets.zero,
+          child: AuralisMenuRow(
+            title: option.isSpecial && specialKeys.length > 1
+                ? 'Special ${specialKeys.indexOf(option.key) + 1}'
+                : label(option),
+            subtitle: option.isMovie && movieKeys.length > 1
+                ? option.title?.title ?? option.label
+                : groupByType && option.isSpecial
+                ? option.title?.title
+                : null,
+            selected: option.key == selected?.key,
+          ),
+        );
 
     return Material(
       color: colors.surfaceContainerHigh,
@@ -193,22 +223,18 @@ class ChannelEditionMenu extends StatelessWidget {
             : 'Select edition · $currentLabel',
         enabled: onSelected != null,
         onSelected: (option) => onSelected?.call(option),
-        itemBuilder: (_) => [
-          for (final option in editions)
-            PopupMenuItem(
-              value: option,
-              padding: EdgeInsets.zero,
-              child: AuralisMenuRow(
-                title: option.isSpecial && specialKeys.length > 1
-                    ? 'Special ${specialKeys.indexOf(option.key) + 1}'
-                    : label(option),
-                subtitle: option.isMovie && movieKeys.length > 1
-                    ? option.title?.title ?? option.label
-                    : null,
-                selected: option.key == selected?.key,
-              ),
-            ),
-        ],
+        itemBuilder: (_) => sections.length < 2
+            ? editions.map(menuItem).toList()
+            : [
+                for (final section in sections.entries) ...[
+                  PopupMenuItem<VideoChannelEdition>(
+                    enabled: false,
+                    height: 32,
+                    child: Semantics(header: true, child: Text(section.key)),
+                  ),
+                  ...section.value.map(menuItem),
+                ],
+              ],
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
