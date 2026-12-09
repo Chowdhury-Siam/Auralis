@@ -988,21 +988,6 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     ];
   }
 
-  Widget _catalogueControls(BuildContext context, _VideoResults results) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (!results.catalogueSearchOpen)
-            Text(
-              results.channel.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-          _catalogueFilters(results),
-        ],
-      );
-
   void _openCatalogueSearch(_VideoResults results) {
     if (!identical(results, _library)) return;
     _updateBrowse(() => results.catalogueSearchOpen = true);
@@ -1091,11 +1076,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     final editionVideos = selected?.entries
         .map((entry) => entry.track)
         .toList();
-    final tracks = switch (page) {
-      null => const <VideoCatalogueEntry>[],
-      allCatalogueVideos => index.entries,
-      _ => selected?.entries ?? group?.entries ?? const <VideoCatalogueEntry>[],
-    };
+    final tracks =
+        selected?.entries ?? group?.entries ?? const <VideoCatalogueEntry>[];
     final searchOpen = results.catalogueSearchOpen;
     final canSelect = uncategorized && group != null && selection == null;
     void selectEpisodes() =>
@@ -1121,13 +1103,6 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       page,
       selected?.edition.key,
     );
-    final title = switch (page) {
-      null => results.channel.title,
-      allCatalogueVideos => 'All Videos',
-      uncategorizedVideos => 'Uncategorized',
-      _ =>
-        group == null ? 'Collection' : _catalogueName(results, group, metadata),
-    };
     return LibraryContentPanel(
       panelKey: const ValueKey(('video-library-panel', 0)),
       loading: results.loading,
@@ -1142,7 +1117,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
               ),
               Expanded(
                 child: Text(
-                  title,
+                  uncategorized ? 'Uncategorized' : 'Collection',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleLarge,
@@ -1311,45 +1286,32 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     });
   }
 
-  Widget _catalogueFilters(_VideoResults results) => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: Wrap(
-      spacing: 8,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        ActionChip(
-          avatar: const Icon(Icons.video_library_outlined, size: 17),
-          label: const Text('All Videos'),
-          onPressed: () => _openCataloguePage(results, allCatalogueVideos),
-        ),
-        ActionChip(
-          avatar: const Icon(Icons.folder_open_rounded, size: 17),
-          label: const Text('Uncategorized'),
-          onPressed: () => _openCataloguePage(results, uncategorizedVideos),
-        ),
-        ChoiceMenu<int>(
-          title: 'Media type',
-          value: results.catalogueFilter?.index ?? -1,
-          values: [-1, ...CatalogueType.values.map((type) => type.index)],
-          label: (value) =>
-              value < 0 ? 'All types' : CatalogueType.values[value].label,
-          onSelected: (value) => _updateBrowse(() {
-            results.catalogueFilter = value < 0
-                ? null
-                : CatalogueType.values[value];
-          }),
-        ),
-        ChoiceMenu<_CatalogueSort>(
-          title: 'Sort collections',
-          value: results.catalogueSort,
-          values: _CatalogueSort.values,
-          label: (value) => value.label,
-          onSelected: (value) =>
-              _updateBrowse(() => results.catalogueSort = value),
-        ),
-      ],
-    ),
+  Widget _catalogueFilters(_VideoResults results) => Wrap(
+    spacing: 8,
+    runSpacing: 6,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      ChoiceMenu<int>(
+        title: 'Media type',
+        value: results.catalogueFilter?.index ?? -1,
+        values: [-1, ...CatalogueType.values.map((type) => type.index)],
+        label: (value) =>
+            value < 0 ? 'All types' : CatalogueType.values[value].label,
+        onSelected: (value) => _updateBrowse(() {
+          results.catalogueFilter = value < 0
+              ? null
+              : CatalogueType.values[value];
+        }),
+      ),
+      ChoiceMenu<_CatalogueSort>(
+        title: 'Sort collections',
+        value: results.catalogueSort,
+        values: _CatalogueSort.values,
+        label: (value) => value.label,
+        onSelected: (value) =>
+            _updateBrowse(() => results.catalogueSort = value),
+      ),
+    ],
   );
 
   Widget _catalogueGrid(
