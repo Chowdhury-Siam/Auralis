@@ -226,8 +226,29 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   }
 
   void _finishCatalogueScroll(_VideoResults results) {
+    results.catalogueScrollIdle?.cancel();
+    results.catalogueScrollIdle = null;
     results.catalogueScrolling = false;
     _publishCatalogueTitles(results);
+  }
+
+  void _catalogueScrollChanged(
+    _VideoResults results,
+    ScrollNotification notification,
+  ) {
+    if (notification is ScrollStartNotification) {
+      results.catalogueScrollIdle?.cancel();
+      results.catalogueScrollIdle = null;
+      results.catalogueScrolling = true;
+    } else if (notification is ScrollEndNotification) {
+      // A Windows wheel tick starts and ends a scroll synchronously. Keep
+      // the grid stable across successive ticks as well as during drags.
+      results.catalogueScrollIdle?.cancel();
+      results.catalogueScrollIdle = Timer(
+        const Duration(milliseconds: 140),
+        () => _finishCatalogueScroll(results),
+      );
+    }
   }
 
   void _publishCatalogueTitles(_VideoResults results) {
@@ -253,9 +274,9 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
           results.catalogueTitles.putIfAbsent(update.key, () => update.value);
         }
         _updateCatalogueGroups(results, () {
-          results.catalogue.acceptAnimeMatches(results.catalogueTitleUpdates);
-          results.catalogue.acceptAnimeRelations(
-            results.catalogueRelationUpdates,
+          results.catalogue.acceptAnimeMatches(
+            results.catalogueTitleUpdates,
+            relations: results.catalogueRelationUpdates,
           );
         });
         results.catalogueTitleUpdates.clear();
@@ -536,7 +557,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
           }
           if (active() &&
               title?.provider == 'AniList' &&
-              results.catalogue.mayHaveAnimeFamily(group, title!) &&
+              !results.catalogueRelationSeen.contains(title!.id) &&
+              results.catalogue.mayHaveAnimeFamily(group, title) &&
               results.catalogueRelationSeen.add(title.id)) {
             results.catalogueRelationQueue[title.id] = title;
             _startCatalogueRelations(results);
@@ -1094,12 +1116,11 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
           onRefresh: _refresh,
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
-              if (catalogue && notification.depth == 0) {
-                if (notification is ScrollStartNotification) {
-                  results.catalogueScrolling = true;
-                } else if (notification is ScrollEndNotification) {
-                  _finishCatalogueScroll(results);
-                }
+              if (catalogue &&
+                  notification.depth == 0 &&
+                  _catalogueWorkActive(results) &&
+                  results.cataloguePage == null) {
+                _catalogueScrollChanged(results, notification);
               }
               return false;
             },
@@ -1170,13 +1191,15 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     _VideoResults results,
     String query,
   ) {
+    final filter = results.catalogueFilter;
     final groups = results.catalogue.groups.where((group) {
+      if (filter == null && query.isEmpty) return true;
       final title = _catalogueTitle(results, group);
-      final type = title == null
-          ? group.type
-          : CatalogueType.fromTitle(title, group.type);
-      if (results.catalogueFilter != null && results.catalogueFilter != type) {
-        return false;
+      if (filter != null) {
+        final type = title == null
+            ? group.type
+            : CatalogueType.fromTitle(title, group.type);
+        if (filter != type) return false;
       }
       return query.isEmpty ||
           '${group.query} ${title?.title ?? ''} ${title?.year ?? ''}'
@@ -1277,6 +1300,13 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   ) {
     final columns = (availableWidth / 184).round().clamp(2, 7);
     final width = (availableWidth - (columns - 1) * 10) / columns;
+    final posterPixels = width * 1.4 * MediaQuery.devicePixelRatioOf(context);
+    final decodeSize = const [
+      256,
+      384,
+      512,
+      640,
+    ].firstWhere((size) => size >= posterPixels, orElse: () => 640);
     final textHeight = MediaQuery.textScalerOf(context).scale(14) * 4.9;
     final indices = {
       for (final (index, group) in groups.indexed) group.id: index,
@@ -1308,7 +1338,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
           artwork: _episodeCover(
             title?.cover,
             track: group.thumbnailTrack,
-            decodeSize: 384,
+            decodeSize: decodeSize,
           ),
           title: name,
           facts: [if (year != null) '$year', type.label].join(' · '),
