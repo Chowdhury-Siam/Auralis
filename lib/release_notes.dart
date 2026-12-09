@@ -8,7 +8,7 @@ import 'external_links.dart';
 import 'stable_version.dart';
 import 'storage.dart';
 
-const currentReleaseVersion = '0.1.420';
+const currentReleaseVersion = '0.1.421';
 const _maxReleaseNotesLength = 12000;
 const _notesUnavailable =
     'Could not load release notes. Try opening the release.';
