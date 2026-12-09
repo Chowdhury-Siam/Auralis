@@ -1,6 +1,12 @@
 {
-  "current": "0.1.419",
+  "current": "0.1.420",
   "releases": [
+    {
+      "version": "0.1.420",
+      "changes": [
+        "Group an anime's seasons and identifiable films and specials under one card in Mixed Media. Keep the seasons and editions selectable inside the card, and preserve unrelated titles and manual collections."
+      ]
+    },
     {
       "version": "0.1.419",
       "changes": [
