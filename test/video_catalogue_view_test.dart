@@ -194,7 +194,7 @@ class _QueuedCatalogueMetadata extends ChannelMetadataRepository {
 
 void main() {
   testWidgets(
-    'Mixed Media switches season artwork, episode rows and the playback queue',
+    'Mixed Media folds a subtitled sequel into one card and keeps its artwork and queue',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1440, 1000);
@@ -207,8 +207,8 @@ void main() {
       final metadata = _CatalogueMetadata(root);
       final posts = [
         post(61, 'Starlight Academy S01E01.mkv'),
-        post(62, 'Starlight Academy S02E01.mkv'),
-        post(63, 'Starlight Academy S02E02.mkv'),
+        post(62, 'Starlight Academy Night Shift - Episode 01.mkv'),
+        post(63, 'Starlight Academy Night Shift - Episode 02.mkv'),
         post(64, 'Road to Mars - Part 1.mkv'),
         post(65, 'Road to Mars - Part 2.mkv'),
       ];
@@ -271,6 +271,9 @@ void main() {
         }
 
         await tap(find.byTooltip('Library'));
+        expect(find.text(_firstSeason.title), findsOneWidget);
+        expect(find.textContaining('Night Shift'), findsNothing);
+        expect(find.text('3 episodes'), findsOneWidget);
         await tap(find.text('Road to Mars'));
         expect(find.byTooltip('Select edition · Part 1'), findsOneWidget);
         expect(row(64), findsOneWidget);
@@ -297,7 +300,8 @@ void main() {
             of: row(62),
             matching: find.byWidgetPredicate(
               (widget) =>
-                  widget is MetadataArtwork && widget.url == _secondSeason.cover,
+                  widget is MetadataArtwork &&
+                  widget.url == _secondSeason.cover,
             ),
           ),
           findsOneWidget,
