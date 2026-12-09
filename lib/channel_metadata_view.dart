@@ -19,6 +19,7 @@ Future<ChannelTitle?> showChannelTitlePicker(
   required String query,
   ChannelTitle? selected,
   MetadataKind initialKind = MetadataKind.any,
+  MetadataSources metadataSources = MetadataSources.all,
 }) => showAuralisDialog<ChannelTitle>(
   context: context,
   builder: (_) => _TitleSearch(
@@ -26,6 +27,7 @@ Future<ChannelTitle?> showChannelTitlePicker(
     initialQuery: query,
     selected: selected,
     initialKind: initialKind,
+    metadataSources: metadataSources,
   ),
 );
 
@@ -36,6 +38,7 @@ class ChannelMetadataHeader extends StatefulWidget {
     required this.channelName,
     required this.repository,
     this.match,
+    this.metadataSources = MetadataSources.all,
     this.onPlay,
     this.onSelectionChanged,
     this.editions = const [],
@@ -49,6 +52,7 @@ class ChannelMetadataHeader extends StatefulWidget {
   final String channelName;
   final ChannelMetadataRepository repository;
   final Future<MetadataMatch>? match;
+  final MetadataSources metadataSources;
   final VoidCallback? onPlay;
   final VoidCallback? onSelectionChanged;
   final List<VideoChannelEdition> editions;
@@ -70,7 +74,11 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   void _load() {
     _match =
         widget.match ??
-        widget.repository.identify(widget.channelId, widget.channelName);
+        widget.repository.identifyFromSources(
+          widget.channelId,
+          widget.channelName,
+          widget.metadataSources,
+        );
   }
 
   @override
@@ -79,6 +87,7 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
     if (oldWidget.channelId != widget.channelId ||
         oldWidget.channelName != widget.channelName ||
         oldWidget.repository != widget.repository ||
+        oldWidget.metadataSources != widget.metadataSources ||
         !identical(oldWidget.match, widget.match)) {
       _load();
     }
@@ -87,19 +96,32 @@ class _ChannelMetadataHeaderState extends State<ChannelMetadataHeader> {
   Future<void> _choose(ChannelTitle? selected) async {
     final repository = widget.repository;
     final id = widget.channelId, name = widget.channelName;
+    final sources = widget.metadataSources;
     final result = await showChannelTitlePicker(
       context,
       repository: repository,
       query: name,
       selected: selected,
+      metadataSources: sources,
     );
-    if (result == null) return;
+    if (result == null ||
+        !mounted ||
+        widget.channelId != id ||
+        widget.repository != repository ||
+        widget.metadataSources != sources) {
+      return;
+    }
     await repository.select(id, name, result);
-    if (!mounted || widget.channelId != id || widget.repository != repository) {
+    if (!mounted ||
+        widget.channelId != id ||
+        widget.repository != repository ||
+        widget.metadataSources != sources) {
       return;
     }
     setState(() {
-      if (widget.match == null) _match = repository.identifySaved(id);
+      if (widget.match == null) {
+        _match = repository.identifySavedFromSources(id, sources);
+      }
     });
     widget.onSelectionChanged?.call();
   }
@@ -829,11 +851,13 @@ class _TitleSearch extends StatefulWidget {
     required this.initialQuery,
     required this.selected,
     required this.initialKind,
+    required this.metadataSources,
   });
   final ChannelMetadataRepository repository;
   final String initialQuery;
   final ChannelTitle? selected;
   final MetadataKind initialKind;
+  final MetadataSources metadataSources;
   @override
   State<_TitleSearch> createState() => _TitleSearchState();
 }
@@ -854,7 +878,11 @@ class _TitleSearchState extends State<_TitleSearch> {
   final _scroll = ScrollController();
   // Keep the text field's focus when the keyboard changes how the header scrolls.
   final _controlsKey = GlobalKey();
-  late MetadataKind _kind = widget.initialKind;
+  late MetadataKind _kind = widget.metadataSources.restrict(widget.initialKind);
+  late final _kinds = MetadataKind.values
+      .map(widget.metadataSources.restrict)
+      .toSet()
+      .toList();
   List<ChannelTitle> _rows = [];
   bool _busy = false;
   bool _searched = false;
@@ -891,7 +919,7 @@ class _TitleSearchState extends State<_TitleSearch> {
       final rows = await widget.repository.search(term, kind: _kind);
       if (!mounted || generation != _generation) return;
       setState(() {
-        _rows = rows;
+        _rows = rows.where(widget.metadataSources.allows).toList();
         _busy = false;
       });
     } catch (error) {
@@ -1021,17 +1049,18 @@ class _TitleSearchState extends State<_TitleSearch> {
                 ),
               ),
             ),
-            ChoiceMenu<MetadataKind>(
-              title: 'Search in',
-              value: _kind,
-              values: MetadataKind.values,
-              label: (kind) => _sources[kind]!,
-              onSelected: (kind) {
-                if (kind == _kind) return;
-                _kind = kind;
-                _submitSearch();
-              },
-            ),
+            if (_kinds.length > 1)
+              ChoiceMenu<MetadataKind>(
+                title: 'Search in',
+                value: _kind,
+                values: _kinds,
+                label: (kind) => _sources[kind]!,
+                onSelected: (kind) {
+                  if (kind == _kind) return;
+                  _kind = kind;
+                  _submitSearch();
+                },
+              ),
           ],
         ),
       ),
