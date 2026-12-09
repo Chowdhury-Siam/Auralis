@@ -43,6 +43,10 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   void _catalogueSettingsChanged() {
     final results = _library;
     if (mounted && results != null && results.catalogue.refreshEdits()) {
+      if (results.metadataSources != results.catalogue.edits.metadataSources) {
+        unawaited(_browseChannel(results.channel));
+        return;
+      }
       results.catalogueDetails.clear();
       results.catalogueEditions.clear();
       _resetCatalogueArtwork(results);
@@ -88,47 +92,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     key: const ValueKey('video-channel-organization'),
     tooltip: 'Channel organization',
     icon: const Icon(Icons.view_cozy_outlined),
-    onPressed: () async {
-      final mode = await showAuralisDialog<VideoChannelMode>(
-        context: context,
-        builder: (dialog) => AuralisDialog(
-          title: const Text('Channel organization'),
-          description: Text(results.channel.title),
-          icon: Icons.view_cozy_outlined,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final mode in VideoChannelMode.values)
-                ListTile(
-                  title: Text(mode.label),
-                  subtitle: Text(switch (mode) {
-                    VideoChannelMode.automatic =>
-                      'Detect collections from the videos in this channel',
-                    VideoChannelMode.singleSeries =>
-                      'Use the series, season and edition layout',
-                    VideoChannelMode.mixedMedia =>
-                      'Show a poster catalogue of individual titles',
-                  }),
-                  selected: mode == results.catalogue.mode,
-                  leading: Icon(switch (mode) {
-                    VideoChannelMode.automatic => Icons.auto_awesome_rounded,
-                    VideoChannelMode.singleSeries =>
-                      Icons.video_library_outlined,
-                    VideoChannelMode.mixedMedia => Icons.grid_view_rounded,
-                  }),
-                  onTap: () => Navigator.pop(dialog, mode),
-                ),
-            ],
-          ),
-        ),
-      );
-      if (mode != null && mode != results.catalogue.mode) {
-        await _saveCatalogue(
-          results,
-          () => results.catalogue.edits.setMode(mode),
-        );
-      }
-    },
+    onPressed: () =>
+        unawaited(_chooseChannel(results.channel, configureOnly: true)),
   );
 
   void _openCataloguePage(_VideoResults results, String? id) {
@@ -205,12 +170,16 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       final (selected, failed) = await _matchCatalogueTitle(
         repository,
         group,
+        sources: results.metadataSources,
         active: active,
       );
       final cover = selected?.cover?.trim();
       if (active() && cover != null && cover.isNotEmpty) {
         unawaited(
-          repository.rememberCatalogueCover(_catalogueMatchKey(group), cover),
+          repository.rememberCatalogueCover(
+            _catalogueMatchKey(group, results.metadataSources),
+            cover,
+          ),
         );
       }
       if (active() &&
@@ -320,8 +289,11 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         _ => MetadataKind.any,
       };
 
-  String _catalogueMatchKey(VideoCatalogueGroup group) =>
-      '${_catalogueKind(group).name}:${group.query}';
+  String _catalogueMatchKey(
+    VideoCatalogueGroup group,
+    MetadataSources sources,
+  ) =>
+      '${sources == MetadataSources.all ? '' : '${sources.name}:'}${_catalogueKind(group).name}:${group.query}';
 
   Future<String?>? _historyCatalogueCover(VideoSource source) {
     final repository = widget.channelMetadata;
@@ -350,7 +322,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       return null;
     }
 
-    final key = _catalogueMatchKey(group);
+    final sources = index.edits.metadataSources;
+    final key = _catalogueMatchKey(group, sources);
     if (_historyCovers[key] case final pending?) return pending;
     if (_historyCovers.length >= 128) {
       _historyCovers.remove(_historyCovers.keys.first);
@@ -367,6 +340,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       final (title, _) = await _matchCatalogueTitle(
         repository,
         group,
+        sources: sources,
         active: active,
       );
       final cover = title?.cover?.trim();
@@ -379,6 +353,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   Future<(ChannelTitle?, bool)> _matchCatalogueTitle(
     ChannelMetadataRepository repository,
     VideoCatalogueGroup group, {
+    required MetadataSources sources,
     required bool Function() active,
   }) async {
     final kind = _catalogueKind(group);
@@ -393,7 +368,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         final rows = await repository.catalogueSearch(query, kind: source);
         return matchVideoCatalogueTitle(
           group,
-          rows,
+          rows.where(sources.allows),
           moviesOnly: moviesOnly,
           alternateName: alternateName,
         );
@@ -427,11 +402,16 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
             );
     }
 
-    final animeFirst = kind != MetadataKind.tvAndFilm;
+    final animeFirst =
+        sources == MetadataSources.aniList ||
+        sources == MetadataSources.all && kind != MetadataKind.tvAndFilm;
     var title = animeFirst
         ? await matchAnime(moviesOnly: kind == MetadataKind.movie)
-        : await match(group.query, kind);
-    if (animeFirst && active() && title?.cover?.trim().isNotEmpty != true) {
+        : await match(group.query, sources.restrict(kind));
+    if (sources == MetadataSources.all &&
+        animeFirst &&
+        active() &&
+        title?.cover?.trim().isNotEmpty != true) {
       final alternative = await match(
         group.query,
         kind == MetadataKind.movie || title?.isMovie == true
@@ -1784,6 +1764,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
           repository: repository,
           query: group.name,
           selected: _catalogueTitle(results, group),
+          metadataSources: results.metadataSources,
           initialKind: group.type == CatalogueType.film
               ? MetadataKind.movie
               : MetadataKind.any,
@@ -1848,6 +1829,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       context,
       repository: repository,
       query: entry.displayTitle,
+      metadataSources: results.metadataSources,
       initialKind: entry.type == CatalogueType.film
           ? MetadataKind.movie
           : MetadataKind.any,
