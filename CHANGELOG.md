@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.427
+
+- Simplify the Mixed Media Library header and open Uncategorized directly from the toolbar.
+
 ## 0.1.426
 
 - Choose AniList, TMDB, or both metadata sources and an organization mode when selecting a video channel. Edit the saved choices from the Library’s channel organization button.
