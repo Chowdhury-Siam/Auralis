@@ -194,7 +194,140 @@ class _QueuedCatalogueMetadata extends ChannelMetadataRepository {
   }
 }
 
+class _IndirectCatalogueMetadata extends _CatalogueMetadata {
+  _IndirectCatalogueMetadata(super.directory);
+
+  static const first = ChannelTitle(
+    id: '701',
+    provider: 'AniList',
+    title: 'Distant Harbor',
+    format: 'TV',
+    year: 2019,
+  );
+  static const middle = ChannelTitle(
+    id: '702',
+    provider: 'AniList',
+    title: 'The Open Sea',
+    format: 'TV',
+    year: 2021,
+  );
+  static const last = ChannelTitle(
+    id: '703',
+    provider: 'AniList',
+    title: 'The Final Crossing',
+    format: 'TV',
+    year: 2023,
+  );
+
+  int bridgeRequests = 0;
+
+  @override
+  Future<List<ChannelTitle>> search(
+    String name, {
+    MetadataKind kind = MetadataKind.any,
+  }) async => [
+    if (kind == MetadataKind.anime && name == first.title) first,
+    if (kind == MetadataKind.anime && name == last.title) last,
+  ];
+
+  @override
+  Future<AnimeEditions?> animeEditions(ChannelTitle title) async {
+    switch (title.id) {
+      case '701':
+        return const AnimeEditions(
+          hasPrequel: false,
+          related: [middle],
+          sequels: ['702'],
+          relationTypes: {'702': 'SEQUEL'},
+        );
+      case '702':
+        if (++bridgeRequests == 1) return null;
+        return const AnimeEditions(
+          hasPrequel: true,
+          related: [first, last],
+          prequels: ['701'],
+          sequels: ['703'],
+          relationTypes: {'701': 'PREQUEL', '703': 'SEQUEL'},
+        );
+      default:
+        return const AnimeEditions(hasPrequel: true, relationTypes: {});
+    }
+  }
+}
+
 void main() {
+  testWidgets('follows an unposted AniList season after its lookup recovers', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync(
+      'auralis-indirect-franchise',
+    );
+    addTearDown(() => root.deleteSync(recursive: true));
+    final metadata = _IndirectCatalogueMetadata(root);
+    final posts = [
+      post(1001, 'Distant Harbor S01E01.mkv'),
+      post(1002, 'The Final Crossing S01E01.mkv'),
+    ];
+    final td = FakeTd()
+      ..onRequest = (request) async => switch (request['@type']) {
+        'searchChatMessages' => {
+          'messages': request['filter']?['@type'] == 'searchMessagesFilterVideo'
+              ? posts
+              : [],
+          'next_from_message_id': 0,
+        },
+        'getChatHistory' => {'messages': []},
+        _ => null,
+      };
+    final telegram = TelegramService(root, MemoryVault(), transport: td)
+      ..state = 'authorizationStateReady';
+    final settings = MemorySettings()
+      ..reducedMotion = true
+      ..selectedChannels = [channel]
+      ..videoChannelId = channel.id;
+    VideoCatalogueEdits(
+      PortableContent(settings),
+      channel.id,
+    ).setMode(VideoChannelMode.mixedMedia);
+    final player = PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy(telegram.request),
+      settings,
+    );
+    final proxy = createFakeVideoStreamProxy();
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TelegramVideoView(
+            telegram: telegram,
+            music: player,
+            channelMetadata: metadata,
+            createStreamProxy: () => proxy,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Library'));
+      await tester.pumpAndSettle();
+      expect(metadata.bridgeRequests, 1);
+      expect(find.text('The Final Crossing'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 2100));
+      await tester.pumpAndSettle();
+      expect(metadata.bridgeRequests, 2);
+      expect(find.text('The Final Crossing'), findsNothing);
+      expect(find.text('Distant Harbor'), findsOneWidget);
+      expect(find.text('2 episodes'), findsOneWidget);
+    } finally {
+      final closed = proxy.errors.drain<void>();
+      await tester.pumpWidget(const SizedBox.shrink());
+      metadata.close();
+      await drainVideoWork(tester, closed);
+      await drainVideoWork(tester, player.shutdown());
+      await drainVideoWork(tester, telegram.shutdown());
+      telegram.dispose();
+    }
+  });
+
   testWidgets(
     'selects Uncategorized episodes and merges into existing and new collections',
     (tester) async {
@@ -387,6 +520,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(requestedNextPage, isTrue);
       expect(nextPage.isCompleted, isFalse);
+      expect(find.text('2 episodes'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Uncategorized'));
       await tester.pump();
@@ -633,13 +767,25 @@ void main() {
 
         final grid = find.byType(SliverGrid);
         final delegate = tester.widget<SliverGrid>(grid).delegate;
+        final panel = find.byKey(const ValueKey(('video-library-panel', 0)));
+        final searchButton = find.byTooltip('Search Library');
+        final menu = find.byTooltip('Expand Library controls');
+        final expandedTop = tester.getTopLeft(panel).dy;
+        expect(searchButton.hitTestable(), findsOneWidget);
+        expect(menu, findsNothing);
         final unconfirmed = find.text('Bravo Local aka Bravo Romanized');
         final gesture = await tester.startGesture(
           tester.getCenter(unconfirmed) - const Offset(0, 75),
         );
         await gesture.moveBy(const Offset(0, -55));
+        await gesture.moveBy(const Offset(0, -36));
         await tester.pump(const Duration(milliseconds: 100));
         await tester.pump(const Duration(seconds: 5));
+        expect(menu.hitTestable(), findsOneWidget);
+        expect(searchButton, findsNothing);
+        final minimizedTop = tester.getTopLeft(panel).dy;
+        expect(minimizedTop, lessThan(expandedTop));
+        expect(tester.getTopRight(menu).dx, tester.getTopRight(panel).dx);
         expect(grid, findsOneWidget);
         expect(tester.widget<SliverGrid>(grid).delegate, same(delegate));
         expect(metadata.bravoLookups, 2);
@@ -667,6 +813,23 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Bravo Official'), findsOneWidget);
         expect(metadata.artwork.isCompleted, isFalse);
+
+        settings.reducedMotion = false;
+        player.refreshSettings();
+        await tester.pumpAndSettle();
+        final offsetBeforeExpand = position.pixels;
+        await tester.tap(menu);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(
+          tester.getTopLeft(panel).dy,
+          inExclusiveRange(minimizedTop, expandedTop),
+        );
+        await tester.pumpAndSettle();
+        expect(menu, findsNothing);
+        expect(searchButton.hitTestable(), findsOneWidget);
+        expect(find.byTooltip('Uncategorized').hitTestable(), findsOneWidget);
+        expect(position.pixels, closeTo(offsetBeforeExpand, .01));
       } finally {
         final closed = proxy.errors.drain<void>();
         await tester.pumpWidget(const SizedBox.shrink());
