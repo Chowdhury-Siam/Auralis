@@ -286,6 +286,8 @@ void main() {
         await tester.enterText(searchField, channel.title.toUpperCase());
         await tester.testTextInput.receiveAction(TextInputAction.search);
         await tester.pumpAndSettle();
+        await tester.tap(find.text('Select channel'));
+        await tester.pumpAndSettle();
         expect(tester.widget<AppNavigation>(navigation).selected, 1);
         expect(find.text('Full movie'), findsOneWidget);
         expect(find.byTooltip('Back to channels'), findsOneWidget);
@@ -611,6 +613,8 @@ void main() {
       scrollable: scrollable,
     );
     await tester.tap(card(channels.last));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select channel'));
     await tester.pumpAndSettle();
     expect(settings.videoChannelId, channels.last.id);
     expect(find.byKey(ValueKey('${channels.last.id}:30')), findsOneWidget);
@@ -1549,6 +1553,8 @@ void main() {
       );
       await tester.tap(find.text(archive.title));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Select channel'));
+      await tester.pumpAndSettle();
       expect(tester.widget<AppNavigation>(navigation).selected, 1);
       expect(find.text('Archive series - S02E09'), findsOneWidget);
       final episodeArtwork = find.descendant(
@@ -1584,6 +1590,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(archive.title), findsNothing);
       await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select channel'));
       await tester.pumpAndSettle();
       expect(settings.videoChannelId, channel.id);
       expect(find.text('Archive series - S02E09'), findsNothing);
