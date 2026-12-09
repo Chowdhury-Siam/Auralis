@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:developer' show Timeline;
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -167,13 +169,19 @@ class VideoCatalogueEdits {
     return 'custom-${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
   }
 
-  bool changed() {
-    final before = _readRecords.length;
-    _readRecords.removeWhere((_, record) {
-      return record.revision != content.revision(record.key, complete: true);
+  Set<String> takeChangedKinds() {
+    final changed = <String>{};
+    _readRecords.removeWhere((id, record) {
+      if (record.revision == content.revision(record.key, complete: true)) {
+        return false;
+      }
+      changed.add(id.$1);
+      return true;
     });
-    return before != _readRecords.length;
+    return changed;
   }
+
+  bool changed() => takeChangedKinds().isNotEmpty;
 
   Object? _read(String kind, String id) {
     return _readRecords.putIfAbsent((kind, id), () {
@@ -298,7 +306,8 @@ class VideoCatalogueEntry {
   final CatalogueType type;
   final bool strong;
   final int? year, season, episode, part;
-  String get searchable =>
+  static final _searchTexts = Expando<String>();
+  String get searchable => _searchTexts[this] ??=
       '${track.originalFilename ?? track.title} ${name ?? ''} ${year ?? ''}'
           .toLowerCase();
 
@@ -521,6 +530,56 @@ VideoCatalogueEntry _catalogueVideo(
 
 typedef _EpisodeCandidate = ({VideoCatalogueEntry entry, bool explicit});
 
+typedef _PreparedCatalogueEntry = ({
+  VideoCatalogueEntry entry,
+  List<_EpisodeCandidate> candidates,
+  String? previousKey,
+  (String, String)? namedExtra,
+});
+
+class PreparedVideoCatalogueBatch {
+  const PreparedVideoCatalogueBatch._(this._entries);
+
+  final List<_PreparedCatalogueEntry> _entries;
+
+  static Future<PreparedVideoCatalogueBatch> parse(List<Track> tracks) =>
+      tracks.length < 16
+      ? Future.value(_parse(tracks))
+      : Isolate.run(() => _parse(tracks), debugName: 'Video catalogue parsing');
+
+  static PreparedVideoCatalogueBatch _parse(Iterable<Track> tracks) =>
+      Timeline.timeSync(
+        'VideoCatalogue.parse',
+        () => PreparedVideoCatalogueBatch._(tracks.map(_prepare).toList()),
+      );
+
+  static _PreparedCatalogueEntry _prepare(Track track) {
+    final entry = catalogueVideo(track);
+    final previous =
+        _possibleListNumber.hasMatch(track.originalFilename ?? track.title) ||
+            _possibleListNumber.hasMatch(track.videoCaption ?? '')
+        ? _catalogueVideo(track, ignoreListNumber: false).autoKey
+        : null;
+    final film = entry._numberedFilmMatch;
+    final extra = film ?? _attachedAnimeEdition.firstMatch(entry.name ?? '');
+    return (
+      entry: entry,
+      candidates: _episodeCandidates(entry),
+      previousKey: previous == entry.autoKey || previous == uncategorizedVideos
+          ? null
+          : previous,
+      namedExtra: extra == null
+          ? null
+          : (
+              _automaticKey(cleanChannelTitle(extra[1]!)),
+              film != null || extra[2]!.toLowerCase().startsWith('the ')
+                  ? 'Films'
+                  : 'Specials',
+            ),
+    );
+  }
+}
+
 List<_EpisodeCandidate> _episodeCandidates(VideoCatalogueEntry entry) {
   final name = entry.name;
   if (entry.year != null ||
@@ -537,8 +596,11 @@ List<_EpisodeCandidate> _episodeCandidates(VideoCatalogueEntry entry) {
   }) {
     final parts = animeTitleParts(prefix.replaceAll(_separator, ''));
     final identity = cleanChannelTitle(parts.name);
-    final episode = int.parse(number);
-    if (episode == 0 || identity.isEmpty || _generic.hasMatch(identity)) {
+    final episode = int.tryParse(number);
+    if (episode == null ||
+        episode == 0 ||
+        identity.isEmpty ||
+        _generic.hasMatch(identity)) {
       return null;
     }
     return (
@@ -595,7 +657,8 @@ List<_EpisodeCandidate> _episodeCandidates(VideoCatalogueEntry entry) {
   if (joined.moveNext()) {
     final marker = joined.current;
     if (!joined.moveNext()) {
-      final season = int.parse(marker[1]!);
+      final season = int.tryParse(marker[1]!);
+      if (season == null) return const [];
       return [
         ?candidate(
           name.substring(0, marker.start),
@@ -625,15 +688,27 @@ class VideoCatalogueGroup {
     this.entries,
     this.type,
     this.year,
-    this.pinned,
-  );
+    this.pinned, {
+    this.manualName,
+    this.pinnedSourceId,
+    String? sourceName,
+    CatalogueType? sourceType,
+    int? sourceYear,
+  }) : sourceName = sourceName ?? name,
+       sourceType = sourceType ?? type,
+       sourceYear = sourceName == null ? year : sourceYear;
 
   final String id, name;
   final List<VideoCatalogueEntry> entries;
   final CatalogueType type;
   final int? year;
   final ChannelTitle? pinned;
-  String get query => year == null ? name : '$name $year';
+  final String? manualName, pinnedSourceId;
+  final String sourceName;
+  final CatalogueType sourceType;
+  final int? sourceYear;
+  String get query =>
+      sourceYear == null ? sourceName : '$sourceName $sourceYear';
   Track? get thumbnailTrack => entries
       .map((entry) => entry.track)
       .where((track) => track.coverFileId != null || track.coverPreview != null)
@@ -650,9 +725,12 @@ ChannelTitle? matchVideoCatalogueTitle(
 }) {
   final query = alternateName == null
       ? group.query
-      : [alternateName, if (group.year != null) '${group.year}'].join(' ');
+      : [
+          alternateName,
+          if (group.sourceYear != null) '${group.sourceYear}',
+        ].join(' ');
   final hasEpisodes =
-      group.type == CatalogueType.series ||
+      group.sourceType == CatalogueType.series ||
       group.entries.any(
         (entry) => entry.episode != null || entry.season != null,
       );
@@ -662,7 +740,9 @@ ChannelTitle? matchVideoCatalogueTitle(
   final eligible = candidates.where((title) {
     if ((moviesOnly || explicitlyFilm) && !title.isMovie) return false;
     if (hasEpisodes && !explicitlyFilm && title.isMovie) return false;
-    if (group.year != null && title.year != null && title.year != group.year) {
+    if (group.sourceYear != null &&
+        title.year != null &&
+        title.year != group.sourceYear) {
       return false;
     }
     if (hasEpisodes &&
@@ -671,10 +751,10 @@ ChannelTitle? matchVideoCatalogueTitle(
         group.entries.any((entry) => entry.edition == null)) {
       // A short extra can also be numbered. Require its exact catalogue name
       // and reject an extra whose episode count conflicts with the files.
-      final name = cleanChannelTitle(alternateName ?? group.name);
-      return animeCatalogueAliases(title)
-              .map(cleanChannelTitle)
-              .contains(name) &&
+      final name = cleanChannelTitle(alternateName ?? group.sourceName);
+      return animeCatalogueAliases(
+            title,
+          ).map(cleanChannelTitle).contains(name) &&
           title.episodes != null &&
           group.entries.every(
             (entry) => (entry.episode ?? 1) <= title.episodes!,
@@ -683,14 +763,16 @@ ChannelTitle? matchVideoCatalogueTitle(
     return true;
   });
   final ranking = ChannelTitleMatcher.ranked(query, eligible);
-  final yearMatches = group.year == null
+  final yearMatches = group.sourceYear == null
       ? const <ChannelTitle>[]
-      : ranking.where((title) => title.year == group.year).toList();
+      : ranking.where((title) => title.year == group.sourceYear).toList();
   final confident =
       ChannelTitleMatcher.confident(query, yearMatches) ??
       ChannelTitleMatcher.confident(query, ranking);
   if (confident != null || (!moviesOnly && !explicitlyFilm)) return confident;
-  final edition = _editionName(cleanChannelTitle(alternateName ?? group.name));
+  final edition = _editionName(
+    cleanChannelTitle(alternateName ?? group.sourceName),
+  );
   if (edition.isEmpty) return null;
   return ranking
       .where(
@@ -705,12 +787,14 @@ class VideoCatalogueIndex {
 
   final VideoCatalogueEdits edits;
   final _entries = <String, VideoCatalogueEntry>{};
+  final _prepared = <String, _PreparedCatalogueEntry>{};
   final _placed = <String, VideoCatalogueEntry>{};
   final _names = <String, VideoCatalogueEntry>{};
   final _normalizedNames = <String, String>{};
   final _members = <String, List<VideoCatalogueEntry>>{};
   final _groupIds = <String, String>{};
   final _groupViews = <String, VideoCatalogueGroup>{};
+  final _groupAliases = <String, Set<String>>{};
   final _previousKeys = <String, String>{};
   final _renumberedKeys = <String, String>{};
   final _numberedCandidates = <String, List<_EpisodeCandidate>>{};
@@ -729,6 +813,8 @@ class VideoCatalogueIndex {
   Map<String, String> _animeRoutes = {};
   Map<String, ChannelTitle> _recognizedTitles = {};
   bool? _automatic;
+  int _revision = 0;
+  int get revision => _revision;
 
   Iterable<VideoCatalogueEntry> get entries => _placed.values;
   VideoCatalogueEntry? entry(String id) => _placed[id];
@@ -756,7 +842,33 @@ class VideoCatalogueIndex {
 
   void add(Track track) => addAll([track]);
 
-  void addAll(Iterable<Track> tracks) {
+  void addAll(Iterable<Track> tracks) => addPrepared(
+    PreparedVideoCatalogueBatch._parse(
+      tracks.where((track) => !_entries.containsKey(track.id)),
+    ),
+  );
+
+  VideoCatalogueIndex reconcile(
+    Iterable<Track> tracks,
+    PreparedVideoCatalogueBatch changes,
+  ) {
+    final updated = {
+      for (final item in changes._entries) item.entry.track.id: item,
+    };
+    final next = VideoCatalogueIndex(edits);
+    next.addPrepared(
+      PreparedVideoCatalogueBatch._([
+        for (final track in tracks)
+          updated[track.id] ??
+              _prepared[track.id] ??
+              PreparedVideoCatalogueBatch._prepare(track),
+      ]),
+    );
+    next.acceptAnimeMatches(_animeMatches, relations: _animeRelations);
+    return next;
+  }
+
+  void addPrepared(PreparedVideoCatalogueBatch batch) {
     final added = <VideoCatalogueEntry>[];
     var rebuild = false;
     var newSeries = false;
@@ -778,29 +890,24 @@ class VideoCatalogueIndex {
           rebuild;
     }
 
-    for (final track in tracks) {
+    for (final parsed in batch._entries) {
+      final entry = parsed.entry;
+      final track = entry.track;
       if (_entries.containsKey(track.id)) continue;
-      final entry = catalogueVideo(track);
       _entries[track.id] = entry;
+      _prepared[track.id] = parsed;
       newKey = _rawKeys.add(entry.autoKey) || newKey;
       _rememberName(entry.autoKey, entry);
       added.add(entry);
-      rebuild = _rememberPreviousKey(entry) || rebuild;
-      rememberSeries(entry);
-      final name = entry.name ?? '';
-      final numberedFilm = entry._numberedFilmMatch;
-      if ((numberedFilm ?? _attachedAnimeEdition.firstMatch(name))
-          case final extra?) {
-        final parent = _automaticKey(cleanChannelTitle(extra[1]!));
-        _extraParents.add(parent);
-        _namedExtras[entry.autoKey] = (
-          parent,
-          numberedFilm != null || extra[2]!.toLowerCase().startsWith('the ')
-              ? 'Films'
-              : 'Specials',
-        );
+      if (parsed.previousKey case final old?) {
+        rebuild = _rememberPreviousKey(entry, old) || rebuild;
       }
-      final candidates = _episodeCandidates(entry);
+      rememberSeries(entry);
+      if (parsed.namedExtra case final extra?) {
+        _extraParents.add(extra.$1);
+        _namedExtras[entry.autoKey] = extra;
+      }
+      final candidates = parsed.candidates;
       if (candidates.isNotEmpty) {
         _numberedCandidates[track.id] = candidates;
         for (final candidate in candidates) {
@@ -816,6 +923,7 @@ class VideoCatalogueIndex {
       }
     }
     if (added.isEmpty) return;
+    _revision++;
     final routesChanged = newSeries && _refreshAnimeRoutes();
     final familyChanged = (newKey || newSeries) && _refreshFamilies();
     if (rebuild || routesChanged || familyChanged) {
@@ -885,6 +993,7 @@ class VideoCatalogueIndex {
       relationsChanged = true;
     }
     if (!matchesChanged && !relationsChanged) return;
+    _revision++;
     final aliases = matchesChanged && _refreshAnimeRoutes();
     if (_refreshFamilies() || aliases) _rebuildGroups();
   }
@@ -920,8 +1029,7 @@ class VideoCatalogueIndex {
 
   bool _refreshFamilies() {
     if (_animeMatches.isEmpty) return false;
-    bool automatic(String id) =>
-        !_hasCollectionDetails(id) && edits.redirect(id) == null;
+    bool automatic(String id) => _automaticGroup(id);
     final titles = <String, ChannelTitle>{
       for (final relation in _animeRelations.values)
         for (final title in relation.related)
@@ -1057,6 +1165,8 @@ class VideoCatalogueIndex {
       for (final other in item.value.related) {
         if (!supported(other) || source.id == other.id) continue;
         final types = item.value.relationTypes;
+        if (types?[other.id] == 'PREQUEL') sequence(other.id, source.id);
+        if (types?[other.id] == 'SEQUEL') sequence(source.id, other.id);
         final link = switch (types?[other.id]) {
           'PARENT' || 'CONTAINS' => (source.id, other.id),
           'SIDE_STORY' ||
@@ -1116,23 +1226,36 @@ class VideoCatalogueIndex {
       final from = root(child), to = root(primary);
       if (from != to) parents.putIfAbsent(from, () => {}).add(to);
     }
-    final lineages = <String, String?>{};
-    final visiting = <String>{};
-    String? lineage(String id) {
-      if (lineages.containsKey(id)) return lineages[id];
-      final links = parents[id];
-      if (links == null) return id;
-      if (!visiting.add(id)) return null;
-      final sources = links.map(lineage).toSet();
-      visiting.remove(id);
-      return lineages[id] = sources.length == 1 ? sources.single : null;
+    final children = <String, Set<String>>{};
+    final unresolved = <String, int>{};
+    for (final entry in parents.entries) {
+      unresolved[entry.key] = entry.value.length;
+      for (final primary in entry.value) {
+        children.putIfAbsent(primary, () => {}).add(entry.key);
+      }
     }
-
-    for (final member in parents.keys) {
-      lineage(member);
+    final ready = children.keys
+        .where((id) => !parents.containsKey(id))
+        .toList();
+    final lineages = <String, String?>{for (final id in ready) id: id};
+    for (var offset = 0; offset < ready.length; offset++) {
+      final id = ready[offset];
+      for (final child in children[id] ?? const <String>{}) {
+        final primary = lineages[id];
+        if (!lineages.containsKey(child)) {
+          lineages[child] = primary;
+        } else if (lineages[child] != primary) {
+          lineages[child] = null;
+        }
+        if (unresolved.update(child, (count) => count - 1) == 0) {
+          ready.add(child);
+        }
+      }
     }
     for (final link in lineages.entries) {
-      if (link.value case final primary?) join(primary, link.key);
+      if (link.value case final primary? when unresolved[link.key] == 0) {
+        join(primary, link.key);
+      }
     }
 
     final available = <String, List<MapEntry<String, ChannelTitle>>>{};
@@ -1161,9 +1284,13 @@ class VideoCatalogueIndex {
         if (season != 0) return season;
         final title = byMainTitle(a.value, b.value);
         if (title != 0) return title;
-        final canonical = _titleNames(a.value).firstOrNull;
-        final preferred = (_normalizedName(a.key) == canonical ? 0 : 1)
-            .compareTo(_normalizedName(b.key) == canonical ? 0 : 1);
+        final preferred =
+            (_normalizedName(a.key) == _titleNames(a.value).firstOrNull ? 0 : 1)
+                .compareTo(
+                  _normalizedName(b.key) == _titleNames(b.value).firstOrNull
+                      ? 0
+                      : 1,
+                );
         if (preferred != 0) return preferred;
         return a.key.compareTo(b.key);
       });
@@ -1228,8 +1355,7 @@ class VideoCatalogueIndex {
       final title = match.value;
       if (!_tv(title) ||
           !_seriesKeys.contains(match.key) ||
-          _hasCollectionDetails(match.key) ||
-          edits.redirect(match.key) != null) {
+          !_automaticGroup(match.key)) {
         continue;
       }
       final keys = _animeRouteKeys[title] ??= (
@@ -1251,8 +1377,7 @@ class VideoCatalogueIndex {
                 (preferredYear == null ||
                     title.year == null ||
                     preferredYear == title.year) &&
-                !_hasCollectionDetails(preferred) &&
-                edits.redirect(preferred) == null
+                _automaticGroup(preferred)
             ? preferred
             : match.key,
       );
@@ -1288,15 +1413,8 @@ class VideoCatalogueIndex {
   }
 
   // Keep existing manual edits addressable when numbering changes a key.
-  bool _rememberPreviousKey(VideoCatalogueEntry entry) {
-    final track = entry.track;
-    if (!_possibleListNumber.hasMatch(track.originalFilename ?? track.title) &&
-        !_possibleListNumber.hasMatch(track.videoCaption ?? '')) {
-      return false;
-    }
-    final old = _catalogueVideo(track, ignoreListNumber: false).autoKey;
-    if (old == entry.autoKey || old == uncategorizedVideos) return false;
-    _previousKeys[track.id] = old;
+  bool _rememberPreviousKey(VideoCatalogueEntry entry, String old) {
+    _previousKeys[entry.track.id] = old;
     _rememberName(old, entry);
     if (_renumberedKeys[old] == entry.autoKey) return false;
     _renumberedKeys[old] = entry.autoKey;
@@ -1312,26 +1430,34 @@ class VideoCatalogueIndex {
   }
 
   bool refreshEdits() {
-    if (!edits.changed()) return false;
-    _refreshAnimeRoutes();
-    _refreshFamilies();
-    _rebuildGroups();
+    final changed = edits.takeChangedKinds();
+    if (changed.isEmpty) return false;
+    _revision++;
+    if (changed.contains('video') || changed.contains('merge')) {
+      _refreshAnimeRoutes();
+      _refreshFamilies();
+      _rebuildGroups();
+    } else {
+      _groupViews.clear();
+      _automatic = null;
+    }
     return true;
   }
 
-  void _rebuildGroups() {
+  void _rebuildGroups() => Timeline.timeSync('VideoCatalogue.rebuild', () {
     _members.clear();
     _groupIds.clear();
     _groupViews.clear();
+    _groupAliases.clear();
     _placed.clear();
     for (final entry in _entries.values) {
       _place(entry);
     }
     _automatic = null;
-  }
+  }, arguments: {'videos': _entries.length});
 
-  bool _hasCollectionDetails(String id) =>
-      edits.label(id) != null || edits.title(id) != null;
+  bool _automaticGroup(String id) =>
+      id.startsWith('auto-') && edits.redirect(id) == null;
 
   String destination(String id) {
     final route = <String>[];
@@ -1346,11 +1472,7 @@ class VideoCatalogueIndex {
       route.add(next);
       final redirect = edits.redirect(next);
       final currentId = _renumberedKeys[next];
-      next =
-          redirect ??
-          (currentId != null && !_hasCollectionDetails(next)
-              ? currentId
-              : null);
+      next = redirect ?? currentId;
     }
     return route.last;
   }
@@ -1360,10 +1482,10 @@ class VideoCatalogueIndex {
     final previous = _previousKeys[entry.track.id];
     final assigned = edits.assignment(entry.track.id);
     final originalId = destination(previous ?? original.autoKey);
-    final preservesEdits =
-        _hasCollectionDetails(originalId) ||
-        (originalId != original.autoKey && originalId != previous);
-    final automatic = assigned == null && !preservesEdits;
+    final redirected =
+        edits.redirect(previous ?? original.autoKey) != null ||
+        (previous != null && edits.redirect(original.autoKey) != null);
+    final automatic = assigned == null && !redirected;
     final base = assigned == null
         ? (automatic && entry.autoKey != original.autoKey
               ? destination(entry.autoKey)
@@ -1384,10 +1506,8 @@ class VideoCatalogueIndex {
         parentKey != null &&
             parentSeries != null &&
             _seriesKeys.contains(parentSeries) &&
-            !_hasCollectionDetails(parentKey) &&
-            edits.redirect(parentKey) == null &&
-            !_hasCollectionDetails(parentSeries) &&
-            edits.redirect(parentSeries) == null
+            _automaticGroup(parentKey) &&
+            _automaticGroup(parentSeries)
         ? _families[parentSeries]?.$1 ?? parentSeries
         : null;
     final id =
@@ -1396,7 +1516,6 @@ class VideoCatalogueIndex {
         (assigned != null ? _families[base]?.$1 ?? matchedGroup : null) ??
         (automatic &&
                 base == entry.autoKey &&
-                !_hasCollectionDetails(base) &&
                 compatibleYear &&
                 (_regularEpisode(entry) || entry.edition == 'Specials')
             ? matchedGroup ?? base
@@ -1425,6 +1544,13 @@ class VideoCatalogueIndex {
           );
     _placed[entry.track.id] = placed;
     _members.putIfAbsent(id, () => []).add(placed);
+    if (automatic) {
+      for (final key in [previous, original.autoKey, entry.autoKey]) {
+        if (key != null && key != id && _automaticGroup(key)) {
+          _groupAliases.putIfAbsent(id, () => {}).add(key);
+        }
+      }
+    }
     _groupViews.remove(id);
   }
 
@@ -1437,19 +1563,35 @@ class VideoCatalogueIndex {
     if (members == null || members.isEmpty) return null;
     return _groupViews.putIfAbsent(id, () {
       final seed = _names[id] ?? members.first;
-      final saved = edits.title(id);
-      final pinned = edits.metadataSources.allows(saved) ? saved : null;
+      final aliases = _groupAliases[id]?.toList() ?? <String>[];
+      aliases.sort();
+      final label =
+          edits.label(id) ?? aliases.map(edits.label).nonNulls.firstOrNull;
+      String? pinnedSourceId;
+      ChannelTitle? pinned;
+      for (final key in [id, ...aliases]) {
+        final saved = edits.title(key);
+        if (!edits.metadataSources.allows(saved)) continue;
+        pinned = saved;
+        pinnedSourceId = key;
+        break;
+      }
       return VideoCatalogueGroup(
         id,
         id == uncategorizedVideos
             ? 'Uncategorized'
             : stripVideoListNumber(
-                edits.label(id) ?? pinned?.title ?? seed.name ?? 'Collection',
+                label ?? pinned?.title ?? seed.name ?? 'Collection',
               ),
         List.unmodifiable(members),
         pinned == null ? seed.type : CatalogueType.fromTitle(pinned, seed.type),
         pinned?.year ?? seed.year,
         pinned,
+        manualName: label,
+        pinnedSourceId: pinnedSourceId,
+        sourceName: seed.name ?? 'Collection',
+        sourceType: seed.type,
+        sourceYear: seed.year,
       );
     });
   }
@@ -1462,7 +1604,7 @@ class VideoCatalogueIndex {
         continue;
       }
       final seed = _names[member.key] ?? member.value.first;
-      final key = cleanChannelTitle(edits.label(member.key) ?? seed.name ?? '');
+      final key = cleanChannelTitle(seed.name ?? '');
       if (key.isNotEmpty) {
         roots.add((key, seed.type == CatalogueType.film ? seed.year : null));
       }
