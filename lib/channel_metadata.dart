@@ -22,6 +22,29 @@ typedef MetadataFetch = Future<Object?> Function(
 
 enum MetadataKind { any, anime, tvAndFilm, movie }
 
+enum MetadataSources {
+  all('All sources'),
+  aniList('AniList only'),
+  tmdb('TMDB only');
+
+  const MetadataSources(this.label);
+  final String label;
+
+  bool allows(ChannelTitle? title) =>
+      title != null &&
+      switch (this) {
+        all => true,
+        aniList => title.provider == 'AniList',
+        tmdb => title.provider == _tmdbProvider,
+      };
+
+  MetadataKind restrict(MetadataKind kind) => switch (this) {
+    all => kind,
+    aniList => MetadataKind.anime,
+    tmdb => kind == MetadataKind.movie ? kind : MetadataKind.tvAndFilm,
+  };
+}
+
 final _imdbTitleIdPattern = RegExp(r'^tt\d{7,12}$');
 
 String? _imdbTitleId(String input) {
@@ -337,7 +360,8 @@ class ChannelMetadataRepository {
   HttpClient get _client =>
       _httpClient ??= _createHttpClient()
         ..connectionTimeout = const Duration(seconds: 8);
-  final _identifying = <(int, String, int), Future<MetadataMatch>>{};
+  final _identifying =
+      <(int, String, int, MetadataSources), Future<MetadataMatch>>{};
   final _searching = <String, Future<List<ChannelTitle>>>{};
   final _images = <String, Future<File?>>{};
   final _animeEditions = <int, Future<AnimeEditions?>>{};
@@ -750,33 +774,72 @@ class ChannelMetadataRepository {
     throw failure ?? const HttpException('Metadata services are unavailable.');
   }
 
-  Future<MetadataMatch> identify(int channelId, String name) {
-    final key = (channelId, name, _tmdbRevision);
+  Future<MetadataMatch> identify(int channelId, String name) =>
+      _identifyUsing(channelId, name, MetadataSources.all);
+
+  Future<MetadataMatch> identifyFromSources(
+    int channelId,
+    String name,
+    MetadataSources sources,
+  ) => sources == MetadataSources.all
+      ? identify(channelId, name)
+      : _identifyUsing(channelId, name, sources);
+
+  Future<MetadataMatch> _identifyUsing(
+    int channelId,
+    String name,
+    MetadataSources sources,
+  ) {
+    final key = (channelId, name, _tmdbRevision, sources);
     return _identifying.putIfAbsent(
       key,
-      () => _identify(channelId, name, key.$3).whenComplete(() {
+      () => _identify(channelId, name, key.$3, sources).whenComplete(() {
         _identifying.remove(key);
       }),
     );
   }
 
-  Future<MetadataMatch> _identify(int id, String name, int tmdbRevision) async {
-    final revision = _revisions[id] ?? 0;
-    final cached = await _read('channel-$id');
-    final selected = cached?['selected'];
-    ChannelTitle? previous;
+  String _sourceMatchKey(int id, MetadataSources sources) =>
+      sources == MetadataSources.all
+      ? 'channel-$id'
+      : 'channel-automatic-$id-${sources.name}';
+
+  ChannelTitle? _savedTitle(
+    Map<String, dynamic>? record,
+    MetadataSources sources,
+  ) {
     try {
-      if (selected is Map<String, dynamic>) {
-        previous = ChannelTitle.fromJson(selected);
+      if (record?['selected'] case final Map<String, dynamic> selected) {
+        final title = ChannelTitle.fromJson(selected);
+        if (sources.allows(title)) return title;
       }
-    } catch (_) {}
-    if (cached?['manual'] == true && previous != null) {
+    } catch (_) {
+      // Ignore damaged optional catalogue data.
+    }
+    return null;
+  }
+
+  Future<MetadataMatch> _identify(
+    int id,
+    String name,
+    int tmdbRevision,
+    MetadataSources sources,
+  ) async {
+    final revision = _revisions[id] ?? 0;
+    final saved = await _read('channel-$id');
+    final savedTitle = _savedTitle(saved, sources);
+    if (saved?['manual'] == true && savedTitle != null) {
       final key = PortableContent.key('metadata', 'channel-$id');
       if (portable?.revision(key) == null) {
-        await portable?.write(key, utf8.encode(jsonEncode(cached)));
+        await portable?.write(key, utf8.encode(jsonEncode(saved)));
       }
-      return MetadataMatch(selected: previous, manual: true);
+      return MetadataMatch(selected: savedTitle, manual: true);
     }
+    final key = _sourceMatchKey(id, sources);
+    final cached = sources == MetadataSources.all
+        ? saved
+        : await _read(key) ?? (savedTitle == null ? null : saved);
+    final previous = _savedTitle(cached, sources);
     final at = DateTime.tryParse(cached?['at'] as String? ?? '');
     final same = cached?['name'] == name;
     if (same &&
@@ -793,18 +856,25 @@ class ChannelMetadataRepository {
       return MetadataMatch(selected: previous);
     }
     try {
-      final candidates = await search(name);
+      final candidates = (await search(
+        name,
+        kind: sources.restrict(MetadataKind.any),
+      )).where(sources.allows).toList();
       final exactId = _imdbTitleId(name) ?? _tmdbQuery(name);
       var title = exactId != null && candidates.length == 1
           ? candidates.single
           : ChannelTitleMatcher.confident(name, candidates);
       if (title != null) title = await _enrich(title);
-      if ((_revisions[id] ?? 0) != revision) return await identifySaved(id);
-      if (_tmdbRevision != tmdbRevision) return await identify(id, name);
+      if ((_revisions[id] ?? 0) != revision) {
+        return await identifySavedFromSources(id, sources);
+      }
+      if (_tmdbRevision != tmdbRevision) {
+        return await identifyFromSources(id, name, sources);
+      }
       if (title == null && same && previous != null) {
         return MetadataMatch(selected: previous, candidates: candidates);
       }
-      await _write('channel-$id', {
+      await _write(key, {
         'name': name,
         'at': _now().toIso8601String(),
         'manual': false,
@@ -827,6 +897,25 @@ class ChannelMetadataRepository {
           ? ChannelTitle.fromJson(title)
           : null,
       manual: value?['manual'] == true,
+    );
+  }
+
+  Future<MetadataMatch> identifySavedFromSources(
+    int id,
+    MetadataSources sources,
+  ) async {
+    final saved = await identifySaved(id);
+    if (sources == MetadataSources.all ||
+        (saved.manual && sources.allows(saved.selected))) {
+      return saved;
+    }
+    final title = _savedTitle(
+      await _read(_sourceMatchKey(id, sources)),
+      sources,
+    );
+    return MetadataMatch(
+      selected:
+          title ?? (sources.allows(saved.selected) ? saved.selected : null),
     );
   }
 
