@@ -178,7 +178,7 @@ String cleanChannelTitle(String value, {bool ignoreListNumber = true}) {
   s = s
       .replaceAllMapped(
         RegExp(r'\bs(?:eason)?\s*0*(\d+)\b', caseSensitive: false),
-        (m) => ' season ${int.parse(m[1]!)} ',
+        (m) => ' season ${m[1]} ',
       )
       .replaceAllMapped(
         RegExp(r'\b(\d+)(?:st|nd|rd|th)\s+season\b', caseSensitive: false),
@@ -186,7 +186,7 @@ String cleanChannelTitle(String value, {bool ignoreListNumber = true}) {
       )
       .replaceAllMapped(
         RegExp(r'\bpart\s*0*(\d+)\b', caseSensitive: false),
-        (m) => ' part ${int.parse(m[1]!)} ',
+        (m) => ' part ${m[1]} ',
       )
       .replaceAll(RegExp(r'[^\p{L}\p{N}\s]', unicode: true), ' ')
       .toLowerCase();
@@ -223,7 +223,11 @@ class ChannelTitleMatcher {
     }
     if (query.isEmpty) return 0;
     var best = 0.0;
-    for (final alias in [item.title, ...item.aliases]) {
+    for (final alias in [
+      item.title,
+      if (item.nativeTitle != null) item.nativeTitle!,
+      ...item.aliases,
+    ]) {
       final name = cleanChannelTitle(alias);
       if (name.isEmpty) continue;
       if (name == query) return 1;
@@ -317,6 +321,7 @@ class AnimeEditions {
     this.prequels = const [],
     this.sequels = const [],
     this.relationTypes,
+    this.stale = false,
   });
 
   final bool hasPrequel;
@@ -324,6 +329,19 @@ class AnimeEditions {
   final List<String> prequels, sequels;
   // A missing map denotes an older cache with untyped related titles.
   final Map<String, String>? relationTypes;
+  final bool stale;
+
+  static bool follows(String? relation) => const {
+    'PREQUEL',
+    'SEQUEL',
+    'SIDE_STORY',
+    'PARENT',
+    'SPIN_OFF',
+    'SUMMARY',
+    'ALTERNATIVE',
+    'COMPILATION',
+    'CONTAINS',
+  }.contains(relation);
 }
 
 typedef TmdbCredential = ({String? token, int updatedAt});
@@ -364,7 +382,13 @@ class ChannelMetadataRepository {
       <(int, String, int, MetadataSources), Future<MetadataMatch>>{};
   final _searching = <String, Future<List<ChannelTitle>>>{};
   final _images = <String, Future<File?>>{};
+  final _artworkWorkers = List.generate(3, (_) => Future<void>.value());
+  int _nextArtworkWorker = 0;
+  final _thumbnailBytes = <String, Uint8List>{};
+  int _thumbnailByteCount = 0;
+  static const _thumbnailBudget = 8 * 1024 * 1024;
   final _animeEditions = <int, Future<AnimeEditions?>>{};
+  final _animeEditionExpiry = <int, DateTime>{};
   final _revisions = <int, int>{};
   final _blocked = <String, DateTime>{};
   final _requests = <String, Future<void>>{};
@@ -374,9 +398,12 @@ class ChannelMetadataRepository {
 
   Duration get catalogueRetryDelay {
     final now = _now();
-    final aniList = _blocked['graphql.anilist.co']?.difference(now);
-    const delay = Duration(seconds: 30);
-    return aniList != null && aniList > delay ? aniList : delay;
+    var delay = Duration.zero;
+    for (final until in _blocked.values) {
+      final remaining = until.difference(now);
+      if (remaining > delay) delay = remaining;
+    }
+    return delay;
   }
 
   String _hash(String s) => sha256.convert(utf8.encode(s)).toString();
@@ -455,9 +482,8 @@ class ChannelMetadataRepository {
       final shared = key.startsWith('channel-')
           ? await portable?.read(PortableContent.key('metadata', key))
           : null;
-      return jsonDecode(
-        shared == null ? await _file(key).readAsString() : utf8.decode(shared),
-      ) as Map<String, dynamic>;
+      return await decodeJsonBytes(shared ?? await _file(key).readAsBytes())
+          as Map<String, dynamic>;
     } catch (_) {
       return null;
     }
@@ -526,19 +552,43 @@ class ChannelMetadataRepository {
         final response = await request.close().timeout(
           const Duration(seconds: 10),
         );
-        if (response.statusCode == 429) {
-          final seconds =
-              int.tryParse(response.headers.value('retry-after') ?? '') ?? 60;
-          _blocked[host] = _now().add(
-            Duration(seconds: seconds.clamp(30, 3600).toInt()),
+        final rateLimitReached =
+            response.statusCode == 429 ||
+            host == 'graphql.anilist.co' &&
+                response.headers.value('x-ratelimit-remaining') == '0';
+        if (rateLimitReached) {
+          final retry = response.headers.value('retry-after');
+          final seconds = int.tryParse(retry ?? '');
+          final reset = int.tryParse(
+            response.headers.value('x-ratelimit-reset') ?? '',
           );
+          DateTime? retryAt;
+          if (seconds != null && seconds >= 0 && seconds <= 31536000) {
+            retryAt = _now().add(Duration(seconds: seconds));
+          } else if (retry != null) {
+            try {
+              retryAt = HttpDate.parse(retry);
+            } catch (_) {
+              // Use the provider cooldown below if the header cannot be read.
+            }
+          }
+          if (reset != null && reset > 0 && reset < 8640000000000) {
+            final resetAt = DateTime.fromMillisecondsSinceEpoch(reset * 1000);
+            if (retryAt == null || resetAt.isAfter(retryAt)) retryAt = resetAt;
+          }
+          final minimum = _now().add(const Duration(seconds: 1));
+          _blocked[host] = retryAt == null
+              ? _now().add(const Duration(minutes: 1))
+              : retryAt.isBefore(minimum)
+              ? minimum
+              : retryAt;
         } else if (needsToken &&
             token == _tmdbToken &&
             (response.statusCode == 401 || response.statusCode == 403)) {
           _blocked[host] = _now().add(const Duration(minutes: 5));
         }
         if (response.statusCode != 200) {
-          await response.drain<void>();
+          await response.timeout(const Duration(seconds: 10)).drain<void>();
           if (needsToken &&
               (response.statusCode == 401 || response.statusCode == 403)) {
             throw const TmdbTokenRejected();
@@ -995,16 +1045,26 @@ class ChannelMetadataRepository {
   Future<AnimeEditions?> animeEditions(ChannelTitle title) {
     final id = title.provider == 'AniList' ? int.tryParse(title.id) : null;
     if (id == null || _closed) return Future.value(null);
-    if (_animeEditions[id] case final cached?) return cached;
-    if (_animeEditions.length >= 96) {
-      _animeEditions.remove(_animeEditions.keys.first);
+    if (_animeEditions[id] case final cached?) {
+      final expiry = _animeEditionExpiry[id];
+      if (expiry == null || expiry.isAfter(_now())) return cached;
+      _animeEditions.remove(id);
+      _animeEditionExpiry.remove(id);
+    }
+    if (_animeEditionExpiry.length >= 256) {
+      final oldest = _animeEditionExpiry.keys.first;
+      _animeEditionExpiry.remove(oldest);
+      _animeEditions.remove(oldest);
     }
     final request = _loadAnimeEditions(id);
     _animeEditions[id] = request;
     unawaited(
       request.then((result) {
-        if (result == null && identical(_animeEditions[id], request)) {
+        if (!identical(_animeEditions[id], request)) return;
+        if (result == null || result.stale) {
           _animeEditions.remove(id);
+        } else {
+          _animeEditionExpiry[id] = _now().add(const Duration(days: 7));
         }
       }),
     );
@@ -1014,23 +1074,31 @@ class ChannelMetadataRepository {
   Future<AnimeEditions?> _loadAnimeEditions(int id) async {
     final key = 'anime-editions-$id';
     final cached = await _read(key);
-    AnimeEditions parse(Map<String, dynamic> data) => AnimeEditions(
-      hasPrequel: data['hasPrequel'] as bool,
-      related: [
-        for (final row in data['related'] as List)
-          ChannelTitle.fromJson(row as Map<String, dynamic>),
-      ],
-      prequels: _strings(data['prequels']),
-      sequels: _strings(data['sequels']),
-      relationTypes: (data['relationTypes'] as Map?)?.cast<String, String>(),
-    );
+    AnimeEditions parse(Map<String, dynamic> data, {required bool stale}) =>
+        AnimeEditions(
+          hasPrequel: data['hasPrequel'] as bool,
+          related: [
+            for (final row in data['related'] as List)
+              ChannelTitle.fromJson(row as Map<String, dynamic>),
+          ],
+          prequels: _strings(data['prequels']),
+          sequels: _strings(data['sequels']),
+          relationTypes: (data['relationTypes'] as Map?)
+              ?.cast<String, String>(),
+          stale: stale,
+        );
     AnimeEditions? previous;
     if (cached != null) {
       try {
-        previous = parse(cached);
-        final stamp = DateTime.parse(cached['at'] as String);
-        if (previous.relationTypes != null &&
-            _now().difference(stamp) < const Duration(days: 7)) {
+        final stamp = DateTime.tryParse(cached['at'] as String? ?? '');
+        previous = parse(
+          cached,
+          stale:
+              cached['relationTypes'] == null ||
+              stamp == null ||
+              !_now().isBefore(stamp.add(const Duration(days: 7))),
+        );
+        if (!previous.stale) {
           return previous;
         }
       } catch (_) {}
@@ -1060,17 +1128,7 @@ class ChannelMetadataRepository {
         }
         if (relation == 'PREQUEL') prequels.add('${node['id']}');
         if (relation == 'SEQUEL') sequels.add('${node['id']}');
-        if (const [
-          'PREQUEL',
-          'SEQUEL',
-          'SIDE_STORY',
-          'PARENT',
-          'SPIN_OFF',
-          'SUMMARY',
-          'ALTERNATIVE',
-          'COMPILATION',
-          'CONTAINS',
-        ].contains(relation)) {
+        if (AnimeEditions.follows(relation)) {
           relationTypes['${node['id']}'] = relation;
           related.add(_animeTitle(node));
         }
@@ -1172,11 +1230,32 @@ class ChannelMetadataRepository {
     Future<Uint8List?> Function()? download,
   ]) async {
     final key = 'telegram-thumbnail:$id';
+    if (_thumbnailBytes.remove(key) case final cached?) {
+      _thumbnailBytes[key] = cached;
+      return cached;
+    }
     final file = download == null
         ? _artworkFile(key)
         : await _cachedArtwork(key, download);
     try {
-      return await file?.readAsBytes();
+      final bytes = await file?.readAsBytes();
+      if (bytes == null ||
+          bytes.isEmpty ||
+          bytes.length > _thumbnailBudget ||
+          _closed) {
+        return bytes;
+      }
+      if (_thumbnailBytes[key] case final cached?) return cached;
+      while (_thumbnailBytes.isNotEmpty &&
+          (_thumbnailByteCount + bytes.length > _thumbnailBudget ||
+              _thumbnailBytes.length >= 128)) {
+        _thumbnailByteCount -= _thumbnailBytes
+            .remove(_thumbnailBytes.keys.first)!
+            .length;
+      }
+      _thumbnailBytes[key] = bytes;
+      _thumbnailByteCount += bytes.length;
+      return bytes;
     } on FileSystemException {
       return null;
     }
@@ -1204,7 +1283,15 @@ class ChannelMetadataRepository {
       final info = await file.stat();
       if (info.type == FileSystemEntityType.file && info.size > 0) return file;
       if (_closed) return null;
-      final bytes = await load();
+      final slot = _nextArtworkWorker++ % _artworkWorkers.length;
+      final download = _artworkWorkers[slot].then<Uint8List?>(
+        (_) => _closed ? null : load(),
+      );
+      _artworkWorkers[slot] = download.then<void>(
+        (_) {},
+        onError: (Object _, StackTrace _) {},
+      );
+      final bytes = await download;
       if (bytes == null ||
           bytes.isEmpty ||
           bytes.length > 12 * 1024 * 1024 ||
@@ -1250,6 +1337,10 @@ class ChannelMetadataRepository {
   void close() {
     if (_closed) return;
     _closed = true;
+    _thumbnailBytes.clear();
+    _thumbnailByteCount = 0;
+    _animeEditions.clear();
+    _animeEditionExpiry.clear();
     _httpClient?.close(force: true);
     _tmdbChanges.dispose();
   }
