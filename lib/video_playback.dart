@@ -863,7 +863,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     try {
       return await Future.any<T?>([lookup(), canceled.future]);
     } finally {
-      _cancelSourceLookup = null;
+      if (identical(_cancelSourceLookup, canceled)) _cancelSourceLookup = null;
     }
   }
 
@@ -1420,7 +1420,10 @@ class _VideoPlaybackState extends State<VideoPlayback>
     VideoPlayback playback, {
     required bool detachSurface,
   }) async {
-    if (!detachSurface || _opening || Platform.isAndroid) {
+    if (!detachSurface ||
+        _opening ||
+        Platform.isAndroid ||
+        _player?.state.buffering == true) {
       // Close active HTTP sockets so mpv can abort a read during shutdown.
       // Keep the Telegram file buffer until the decoder has stopped.
       await _releaseStep(playback.proxy.interrupt, 'interrupt video reads');
@@ -1496,7 +1499,9 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _saveProgress();
     _flushChannelSettings();
     _closed = true;
-    _cancelSourceLookup?.complete(null);
+    if (_cancelSourceLookup case final lookup? when !lookup.isCompleted) {
+      lookup.complete(null);
+    }
     _checkpoint?.cancel();
     _foregroundCheck?.cancel();
     _startupTimeout?.cancel();
