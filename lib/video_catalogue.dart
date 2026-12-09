@@ -52,6 +52,11 @@ final _attachedAnimeEdition = RegExp(
   r'^(.+?)(?:\s*[:：–—]\s*|\s+-\s+|\s+)(the (?:movie|motion picture)\b|ex season\b|(?:ova|oad|specials?|recap)\b)',
   caseSensitive: false,
 );
+final _numberedFilm = RegExp(
+  r'^(.+?)(?:\s*[:：–—]\s*|\s+-\s+|\s+)((?:the )?(?:movie|film)\s+(\d{1,3})(?=$|[\s:：~–—-]).*)$',
+  caseSensitive: false,
+);
+final _filmCredit = RegExp(r'\s*(?:~\s*|[-–—]\s+)?@\w.*$');
 
 /// Small, independent records use the existing portable merge protocol.
 /// Every assignment is keyed by the original Telegram message.
@@ -216,7 +221,18 @@ final _animeTag = RegExp(
   caseSensitive: false,
 );
 final _specialNumber = RegExp(
-  r'^(.+?)[\s(\[–—-]+sp[\s._-]*(\d{1,3})(?:v\d+)?(?=$|[\s)\]:：–—-])',
+  r'^(.+?)[\s(\[–—-]+(?:s(\d{1,3})[\s._-]*)?'
+  r'(?:sp|ova|oad)[\s._-]*(\d{1,3})(?:v\d+)?(?=$|[\s)\]:：–—-])',
+  caseSensitive: false,
+);
+final _joinedSeasonEpisode = RegExp(
+  r'(?<=[\p{L})\]])s(\d{1,3})e(\d{1,4})(?:v\d+)?(?![\p{L}\p{N}]|\.\d)',
+  caseSensitive: false,
+  unicode: true,
+);
+final _bracketSeries = RegExp(r'^\[([^\[\]\n]{2,80})\][\s._:–—-]*$');
+final _uploaderLabel = RegExp(
+  r'^@|(?:raws|fansubs|encodes|releases|uploads)$',
   caseSensitive: false,
 );
 final _bareNumber = RegExp(
@@ -267,6 +283,24 @@ class VideoCatalogueEntry {
     }
     if (episode != null) return 'Episodes';
     return type == CatalogueType.film ? 'Films' : 'Videos';
+  }
+
+  RegExpMatch? get _numberedFilmMatch => edition != 'Films'
+      ? null
+      : _numberedFilm.firstMatch(name ?? '') ??
+            _numberedFilm.firstMatch(
+              formatVideoTitle(track.originalFilename ?? track.title),
+            );
+
+  ({String key, String label})? get numberedFilm {
+    final match = _numberedFilmMatch;
+    if (match == null) return null;
+    final parent = cleanChannelTitle(match[1]!);
+    final number = int.parse(match[3]!);
+    return (
+      key: 'numbered-film:$parent:$number',
+      label: match[2]!.replaceFirst(_filmCredit, '').trimRight(),
+    );
   }
 }
 
@@ -449,21 +483,21 @@ VideoCatalogueEntry _catalogueVideo(
   );
 }
 
-List<VideoCatalogueEntry> _episodeCandidates(VideoCatalogueEntry entry) {
+typedef _EpisodeCandidate = ({VideoCatalogueEntry entry, bool explicit});
+
+List<_EpisodeCandidate> _episodeCandidates(VideoCatalogueEntry entry) {
   final name = entry.name;
-  if (name == null ||
-      entry.episode != null ||
-      entry.season != null ||
-      entry.year != null ||
-      entry.edition != null ||
+  if (entry.year != null ||
       entry.type == CatalogueType.film ||
       entry.type == CatalogueType.documentary) {
     return const [];
   }
-  VideoCatalogueEntry? candidate(
+  _EpisodeCandidate? candidate(
     String prefix,
     String number, {
+    int? season,
     bool special = false,
+    bool explicit = false,
   }) {
     final parts = animeTitleParts(prefix.replaceAll(_separator, ''));
     final identity = cleanChannelTitle(parts.name);
@@ -471,25 +505,70 @@ List<VideoCatalogueEntry> _episodeCandidates(VideoCatalogueEntry entry) {
     if (episode == 0 || identity.isEmpty || _generic.hasMatch(identity)) {
       return null;
     }
-    return VideoCatalogueEntry(
-      track: entry.track,
-      name: parts.name,
-      autoKey: _automaticKey(identity),
-      type: special ? CatalogueType.anime : CatalogueType.series,
-      strong: true,
-      season: parts.season,
-      part: parts.cour,
-      episode: episode,
-      edition: special ? 'Specials' : null,
+    return (
+      explicit: explicit,
+      entry: VideoCatalogueEntry(
+        track: entry.track,
+        name: parts.name,
+        autoKey: _automaticKey(identity),
+        type: special ? CatalogueType.anime : CatalogueType.series,
+        strong: true,
+        season: season ?? parts.season,
+        part: parts.cour,
+        episode: episode,
+        edition: special ? 'Specials' : null,
+      ),
     );
   }
 
-  if (_specialNumber.firstMatch(name) case final mark?) {
-    return [?candidate(mark[1]!, mark[2]!, special: true)];
+  if (name == null) {
+    final episode = entry.episode;
+    if (episode == null || entry.edition != null) return const [];
+    final cleaned = formatVideoTitle(
+      entry.track.originalFilename ?? entry.track.title,
+    );
+    final marker = _numberedEpisode.firstMatch(cleaned);
+    if (marker == null) return const [];
+    final bracket = _bracketSeries.firstMatch(
+      cleaned.substring(0, marker.start),
+    );
+    return bracket == null || _uploaderLabel.hasMatch(bracket[1]!)
+        ? const []
+        : [?candidate(bracket[1]!, '$episode', season: entry.season)];
   }
-  if (entry.track.duration >= const Duration(minutes: 45)) return const [];
+  if (entry.episode != null || entry.season != null) return const [];
+  if (_specialNumber.firstMatch(name) case final mark?) {
+    return [
+      ?candidate(
+        mark[1]!,
+        mark[3]!,
+        season: int.tryParse(mark[2] ?? ''),
+        special: true,
+        explicit: true,
+      ),
+    ];
+  }
+  if (entry.edition != null) return const [];
+  final joined = _joinedSeasonEpisode.allMatches(name).iterator;
+  if (joined.moveNext()) {
+    final marker = joined.current;
+    if (!joined.moveNext()) {
+      final season = int.parse(marker[1]!);
+      return [
+        ?candidate(
+          name.substring(0, marker.start),
+          marker[2]!,
+          season: season,
+          special: season == 0,
+          explicit: true,
+        ),
+      ];
+    }
+    return const [];
+  }
   // An unmarked number is only a candidate until a series with the exact
-  // prefix is known. Test longer prefixes first for names such as Mob Psycho 100.
+  // prefix is known or a local run confirms it. Try longer prefixes first.
+  if (entry.track.duration >= const Duration(minutes: 45)) return const [];
   return [
     for (final mark in _bareNumber.allMatches(name).toList().reversed)
       ?candidate(name.substring(0, mark.start), mark[1]!),
@@ -571,7 +650,8 @@ class VideoCatalogueIndex {
   final _groupViews = <String, VideoCatalogueGroup>{};
   final _previousKeys = <String, String>{};
   final _renumberedKeys = <String, String>{};
-  final _numberedCandidates = <String, List<VideoCatalogueEntry>>{};
+  final _numberedCandidates = <String, List<_EpisodeCandidate>>{};
+  final _episodeRuns = <(String, int?), Set<int>>{};
   final _candidateSeriesKeys = <String>{};
   final _seriesKeys = <String>{};
   final _animeMatches = <String, ChannelTitle>{};
@@ -618,6 +698,23 @@ class VideoCatalogueIndex {
     var rebuild = false;
     var newSeries = false;
     var newKey = false;
+    void rememberSeries(VideoCatalogueEntry entry) {
+      final key = entry.autoKey;
+      if (key == uncategorizedVideos ||
+          !_regularEpisode(entry) ||
+          !_seriesKeys.add(key)) {
+        return;
+      }
+      newSeries = true;
+      newKey = _rawKeys.add(key) || newKey;
+      _rememberName(key, entry);
+      rebuild =
+          _candidateSeriesKeys.contains(key) ||
+          _extraParents.contains(key) ||
+          _namedExtras.containsKey(key) ||
+          rebuild;
+    }
+
     for (final track in tracks) {
       if (_entries.containsKey(track.id)) continue;
       final entry = catalogueVideo(track);
@@ -626,27 +723,33 @@ class VideoCatalogueIndex {
       _rememberName(entry.autoKey, entry);
       added.add(entry);
       rebuild = _rememberPreviousKey(entry) || rebuild;
-      if (_regularEpisode(entry) && _seriesKeys.add(entry.autoKey)) {
-        newSeries = true;
-        rebuild =
-            _candidateSeriesKeys.contains(entry.autoKey) ||
-            _extraParents.contains(entry.autoKey) ||
-            _namedExtras.containsKey(entry.autoKey) ||
-            rebuild;
-      }
-      if (_attachedAnimeEdition.firstMatch(entry.name ?? '')
+      rememberSeries(entry);
+      final name = entry.name ?? '';
+      final numberedFilm = entry._numberedFilmMatch;
+      if ((numberedFilm ?? _attachedAnimeEdition.firstMatch(name))
           case final extra?) {
         final parent = _automaticKey(cleanChannelTitle(extra[1]!));
         _extraParents.add(parent);
         _namedExtras[entry.autoKey] = (
           parent,
-          extra[2]!.toLowerCase().startsWith('the ') ? 'Films' : 'Specials',
+          numberedFilm != null || extra[2]!.toLowerCase().startsWith('the ')
+              ? 'Films'
+              : 'Specials',
         );
       }
       final candidates = _episodeCandidates(entry);
       if (candidates.isNotEmpty) {
         _numberedCandidates[track.id] = candidates;
-        _candidateSeriesKeys.addAll(candidates.map((entry) => entry.autoKey));
+        for (final candidate in candidates) {
+          if (candidate.explicit || _confirmsEpisodeRun(candidate.entry)) {
+            rememberSeries(candidate.entry);
+            if (candidate.entry.edition != null) {
+              newKey = _rawKeys.add(candidate.entry.autoKey) || newKey;
+              _rememberName(candidate.entry.autoKey, candidate.entry);
+            }
+          }
+          _candidateSeriesKeys.add(candidate.entry.autoKey);
+        }
       }
     }
     if (added.isEmpty) return;
@@ -662,6 +765,19 @@ class VideoCatalogueIndex {
     _automatic = null;
   }
 
+  bool _confirmsEpisodeRun(VideoCatalogueEntry entry) {
+    final id = entry.autoKey;
+    if (_seriesKeys.contains(id)) return false;
+    final n = entry.episode!;
+    final numbers = _episodeRuns.putIfAbsent((id, entry.season), () => {});
+    // Distinct consecutive numbers distinguish a local run from a title
+    // that happens to contain a number or from repeated copies of one file.
+    return numbers.add(n) &&
+        ((numbers.contains(n - 2) && numbers.contains(n - 1)) ||
+            (numbers.contains(n - 1) && numbers.contains(n + 1)) ||
+            (numbers.contains(n + 1) && numbers.contains(n + 2)));
+  }
+
   bool _regularEpisode(VideoCatalogueEntry entry) =>
       entry.edition == null &&
       (entry.episode != null || entry.season != null) &&
@@ -673,11 +789,12 @@ class VideoCatalogueIndex {
     return candidates
             ?.where(
               (candidate) =>
-                  candidate.edition != null ||
-                  _seriesKeys.contains(candidate.autoKey) ||
-                  _animeRoutes.containsKey(candidate.autoKey),
+                  candidate.explicit ||
+                  _seriesKeys.contains(candidate.entry.autoKey) ||
+                  _animeRoutes.containsKey(candidate.entry.autoKey),
             )
-            .firstOrNull ??
+            .firstOrNull
+            ?.entry ??
         entry;
   }
 
@@ -992,6 +1109,7 @@ class VideoCatalogueIndex {
         before != after &&
         (before != id || after != id) &&
         (_candidateSeriesKeys.contains(id) ||
+            _extraParents.contains(id) ||
             (_seriesKeys.contains(id) &&
                 (before != null && before != id ||
                     after != null && after != id)));
@@ -1095,12 +1213,17 @@ class VideoCatalogueIndex {
         automatic && base == entry.autoKey && !_seriesKeys.contains(base)
         ? _namedExtras[base]
         : null;
+    final parentKey = named?.$1;
+    final parentSeries = _animeRoutes[parentKey] ?? parentKey;
     final namedParent =
-        named != null &&
-            _seriesKeys.contains(named.$1) &&
-            !_hasCollectionDetails(named.$1) &&
-            edits.redirect(named.$1) == null
-        ? _families[named.$1]?.$1 ?? _animeRoutes[named.$1] ?? named.$1
+        parentKey != null &&
+            parentSeries != null &&
+            _seriesKeys.contains(parentSeries) &&
+            !_hasCollectionDetails(parentKey) &&
+            edits.redirect(parentKey) == null &&
+            !_hasCollectionDetails(parentSeries) &&
+            edits.redirect(parentSeries) == null
+        ? _families[parentSeries]?.$1 ?? parentSeries
         : null;
     final id =
         family?.$1 ??
