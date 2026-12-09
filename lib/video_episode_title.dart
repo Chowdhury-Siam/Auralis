@@ -382,7 +382,8 @@ String _bracketText(Match match) =>
             match[7]!)
         .trim();
 
-String _number(String digits) => int.parse(digits).toString().padLeft(2, '0');
+String _number(String digits) =>
+    (int.tryParse(digits)?.toString() ?? digits).padLeft(2, '0');
 
 String _part(String value) => value.replaceAll(_edge, '');
 
@@ -594,9 +595,11 @@ AnimeEpisodeNumber? _parseAnimeEpisode(
   final edition = animeTitleParts(prefix);
   final season = explicitSeason ?? edition.season;
   final tail = _part(title.substring(marker.end));
+  final episode = int.tryParse(number);
+  if (episode == null) return null;
   return (
     title: (name: edition.name, season: season, cour: edition.cour),
-    number: int.parse(number),
+    number: episode,
     special:
         season == 0 ||
         _extraEdition.hasMatch(prefix) ||
