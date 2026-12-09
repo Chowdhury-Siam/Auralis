@@ -1,5 +1,13 @@
 # Auralis changes
 
+## 0.1.426
+
+- Choose AniList, TMDB, or both metadata sources and an organization mode when selecting a video channel. Edit the saved choices from the Library’s channel organization button.
+
+## 0.1.425
+
+- Hide release tags such as [1080p BDRip] from Mixed Media episode titles when season metadata is unavailable.
+
 ## 0.1.424
 
 - Select multiple episodes in Uncategorized and merge them into an existing or new collection.
