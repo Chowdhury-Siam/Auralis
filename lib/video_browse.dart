@@ -1,6 +1,73 @@
 part of 'telegram_video_view.dart';
 
+typedef _ChannelSetup = ({MetadataSources sources, VideoChannelMode mode});
+
 extension _VideoBrowse on _TelegramVideoViewState {
+  Future<void> _chooseChannel(
+    MusicChat channel, {
+    bool openLibrary = false,
+    bool configureOnly = false,
+  }) async {
+    if (!_ready || _channelSetupOpen) return;
+    final settings = widget.music.settings;
+    final transport = _telegram.transport;
+    final edits = VideoCatalogueEdits(PortableContent(settings), channel.id);
+    FocusManager.instance.primaryFocus?.unfocus();
+    _channelSetupOpen = true;
+    final _ChannelSetup? choice;
+    try {
+      choice = await showAuralisDialog<_ChannelSetup>(
+        context: context,
+        builder: (_) => _VideoChannelSetupDialog(
+          channel: channel.title,
+          initial: (sources: edits.metadataSources, mode: edits.mode),
+          tmdbConfigured: widget.channelMetadata?.tmdbConfigured == true,
+          configureOnly: configureOnly,
+        ),
+      );
+    } finally {
+      _channelSetupOpen = false;
+    }
+    if (choice == null ||
+        !mounted ||
+        !_ready ||
+        !identical(transport, _telegram.transport) ||
+        settings.hiddenVideoChannelIds.contains(channel.id)) {
+      return;
+    }
+    final previousSources = _metadataSourcesFor(channel.id);
+    final sameChannel = _library?.channel.id == channel.id;
+    final currentEdits = VideoCatalogueEdits(
+      PortableContent(settings),
+      channel.id,
+    );
+    final sourcesChanged = choice.sources != currentEdits.metadataSources;
+    final modeChanged = choice.mode != currentEdits.mode;
+    if (sourcesChanged) currentEdits.setMetadataSources(choice.sources);
+    if (modeChanged) currentEdits.setMode(choice.mode);
+    final selectionChanged = settings.videoChannelId != channel.id;
+    settings.videoChannelId = channel.id;
+    if (previousSources != choice.sources) _videoMetadata.remove(channel.id);
+    if (!configureOnly) {
+      _updateBrowse(() {
+        _showSearchChannel = !openLibrary && _search.text.trim().isNotEmpty;
+        if (openLibrary) _libraryCollection = 0;
+      });
+    }
+    if (!sameChannel || previousSources != choice.sources) {
+      unawaited(_browseChannel(channel));
+    } else if (modeChanged) {
+      _updateBrowse(_catalogueSettingsChanged);
+    }
+    if (openLibrary) _selectTab(2);
+    if (!selectionChanged && !sourcesChanged && !modeChanged) return;
+    try {
+      await settings.save();
+    } catch (_) {
+      if (mounted) _notice('Could not save the video channel settings.');
+    }
+  }
+
   ({List<MusicChat> channels, bool checking}) _matchingChannels(
     String query, {
     int? folderId,
@@ -53,7 +120,7 @@ extension _VideoBrowse on _TelegramVideoViewState {
                 folderId: _browseFolderId,
               );
               if (!checking && channels.length == 1) {
-                _chooseChannel(channels.single);
+                unawaited(_chooseChannel(channels.single));
               }
             },
           ),
@@ -189,6 +256,7 @@ extension _VideoBrowse on _TelegramVideoViewState {
       telegram: _telegram,
       repository: widget.channelMetadata,
       selected: selected,
+      sources: _metadataSourcesFor(channel.id),
     );
     return ChannelMediaCount(
       key: ValueKey(channel.id),
@@ -201,7 +269,7 @@ extension _VideoBrowse on _TelegramVideoViewState {
         subtitle: subtitle,
         selected: selected,
         artwork: artwork,
-        onTap: () => _chooseChannel(channel),
+        onTap: () => unawaited(_chooseChannel(channel)),
         onLongPress: () => _deleteBrowseChannel(channel),
       ),
     );
@@ -248,6 +316,85 @@ extension _VideoBrowse on _TelegramVideoViewState {
       }
     });
   }
+}
+
+class _VideoChannelSetupDialog extends StatefulWidget {
+  const _VideoChannelSetupDialog({
+    required this.channel,
+    required this.initial,
+    required this.tmdbConfigured,
+    required this.configureOnly,
+  });
+
+  final String channel;
+  final _ChannelSetup initial;
+  final bool tmdbConfigured, configureOnly;
+
+  @override
+  State<_VideoChannelSetupDialog> createState() =>
+      _VideoChannelSetupDialogState();
+}
+
+class _VideoChannelSetupDialogState extends State<_VideoChannelSetupDialog> {
+  late MetadataSources _sources = widget.initial.sources;
+  late VideoChannelMode _mode = widget.initial.mode;
+
+  @override
+  Widget build(BuildContext context) => AuralisDialog(
+    title: Text(
+      widget.configureOnly ? 'Channel preferences' : 'Set up video channel',
+    ),
+    description: Text(widget.channel),
+    icon: Icons.video_library_outlined,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        const Text('Metadata sources'),
+        ChoiceMenu<MetadataSources>(
+          title: 'Metadata sources',
+          value: _sources,
+          values: MetadataSources.values,
+          label: (source) => source.label,
+          onSelected: (source) => setState(() => _sources = source),
+        ),
+        if (!widget.tmdbConfigured && _sources != MetadataSources.aniList)
+          Text(
+            'TMDB requires an API Read Access Token in Settings → Library.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        const SizedBox(height: 4),
+        const Text('Channel organization'),
+        ChoiceMenu<VideoChannelMode>(
+          title: 'Channel organization',
+          value: _mode,
+          values: VideoChannelMode.values,
+          label: (mode) => mode.label,
+          onSelected: (mode) => setState(() => _mode = mode),
+        ),
+        Text(switch (_mode) {
+          VideoChannelMode.automatic =>
+            'Detect the best layout for this channel.',
+          VideoChannelMode.singleSeries =>
+            'Organize videos into seasons and editions.',
+          VideoChannelMode.mixedMedia =>
+            'Group videos into separate title collections.',
+        }, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () =>
+            Navigator.pop(context, (sources: _sources, mode: _mode)),
+        child: Text(widget.configureOnly ? 'Save' : 'Select channel'),
+      ),
+    ],
+  );
 }
 
 class _BrowsePoster extends StatelessWidget {
@@ -373,12 +520,14 @@ class _BrowseChannelArtwork extends StatefulWidget {
     required this.telegram,
     required this.repository,
     required this.selected,
+    required this.sources,
   });
 
   final MusicChat channel;
   final TelegramService telegram;
   final ChannelMetadataRepository? repository;
   final bool selected;
+  final MetadataSources sources;
 
   @override
   State<_BrowseChannelArtwork> createState() => _BrowseChannelArtworkState();
@@ -399,7 +548,8 @@ class _BrowseChannelArtworkState extends State<_BrowseChannelArtwork> {
     if (widget.channel.id != oldWidget.channel.id ||
         widget.channel.title != oldWidget.channel.title ||
         widget.repository != oldWidget.repository ||
-        widget.selected != oldWidget.selected) {
+        widget.selected != oldWidget.selected ||
+        widget.sources != oldWidget.sources) {
       _load();
     }
   }
@@ -408,8 +558,12 @@ class _BrowseChannelArtworkState extends State<_BrowseChannelArtwork> {
     final repository = widget.repository;
     final channel = widget.channel;
     _match = widget.selected
-        ? repository?.identify(channel.id, channel.title)
-        : repository?.identifySaved(channel.id);
+        ? repository?.identifyFromSources(
+            channel.id,
+            channel.title,
+            widget.sources,
+          )
+        : repository?.identifySavedFromSources(channel.id, widget.sources);
   }
 
   @override
