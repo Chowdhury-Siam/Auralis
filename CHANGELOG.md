@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.424
+
+- Select multiple episodes in Uncategorized and merge them into an existing or new collection.
+- Group anime seasons, films, and specials using AniList titles and relationships, including franchises whose editions have different names.
+
 ## 0.1.423
 
 - Group numbered episodes, compact season labels, and OVAs into their series in Mixed Media. Recognize bracketed series names when consecutive episodes confirm them, and keep numbered films individually selectable under their parent collection.
