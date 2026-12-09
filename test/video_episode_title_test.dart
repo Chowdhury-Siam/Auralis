@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/video_catalogue.dart';
@@ -8,6 +10,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'telegram_video_test.dart' show channel, post;
 
 void main() {
+  test(
+    'long ambiguous tag runs leave neighbouring title words intact',
+    () async {
+      final results = ReceivePort();
+      final worker = await Isolate.spawn(
+        (SendPort port) {
+          final tags = List.filled(64, 'Dual Audio').join(' ');
+          port.send([
+            formatVideoTitle('Archive $tags Bonus Feature.mkv'),
+            formatVideoTitle('Archive 1080p $tags Bonus Feature.mkv'),
+            formatVideoTitle('Archive [$tags Bonus Feature].mkv'),
+            formatVideoTitle('Archive [$tags] Bonus Feature.mkv'),
+            formatVideoTitle('1080p $tags Bonus Feature.mkv'),
+          ]);
+        },
+        results.sendPort,
+        onError: results.sendPort,
+      );
+      try {
+        expect(await results.first.timeout(const Duration(seconds: 5)), [
+          'Archive Bonus Feature',
+          'Archive Bonus Feature',
+          'Archive [ Bonus Feature]',
+          'Archive Bonus Feature',
+          'Bonus Feature',
+        ]);
+      } finally {
+        worker.kill(priority: Isolate.immediate);
+        results.close();
+      }
+    },
+  );
+
   test('ignores list numbers while preserving title and episode numbers', () {
     const titles = {
       '01 Kyoukai no Kanta - Mira-Hen.mkv': 'Kyoukai no Kanta - Mira-Hen',
