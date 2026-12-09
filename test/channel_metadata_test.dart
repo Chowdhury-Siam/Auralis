@@ -79,32 +79,91 @@ MemoryVault _tmdbVault() =>
     MemoryVault()..data = {'token': 'fake.header.signature'};
 
 void main() {
-  test('video metadata sources independently limit channel lookups and preserve manual choices', () async {
-    final directory = await Directory.systemTemp.createTemp(
-      'auralis-channel-sources',
-    );
-    addTearDown(() => directory.delete(recursive: true));
-    final requests = <String>[];
-    final repository = ChannelMetadataRepository(
-      directory,
-      tmdbVault: _tmdbVault(),
-      fetch: (uri, _) async {
-        requests.add(uri.host);
-        if (uri.host == 'graphql.anilist.co') {
-          return animeResponse([anime('Interstellar')]);
-        }
-        return switch (uri.path) {
-          '/3/search/movie' => {
-            'results': [film],
-          },
-          '/3/search/tv' => {'results': []},
-          '/3/movie/157336' => film,
-          _ => throw StateError('Unexpected metadata request'),
-        };
-      },
-    );
-    addTearDown(repository.close);
-    await repository.loadTmdbToken();
+  test(
+    'stale AniList relationships survive downtime and retry on recovery',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'auralis-relation-recovery',
+      );
+      addTearDown(() => root.delete(recursive: true));
+      var now = DateTime.utc(2026, 1, 1);
+      var failed = false;
+      var relatedId = 2;
+      var requests = 0;
+      final repository = ChannelMetadataRepository(
+        root,
+        now: () => now,
+        fetch: (_, _) async {
+          requests++;
+          if (failed) throw const SocketException('Unavailable');
+          return {
+            'data': {
+              'Media': {
+                'relations': {
+                  'edges': [
+                    {
+                      'relationType': 'SEQUEL',
+                      'node': {
+                        ...anime('The sequel', id: relatedId),
+                        'type': 'ANIME',
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          };
+        },
+      );
+      addTearDown(repository.close);
+      final initial = await repository.animeEditions(first);
+      expect(initial?.sequels, ['2']);
+      expect(await repository.animeEditions(first), same(initial));
+      expect(requests, 1);
+
+      now = now.add(const Duration(days: 8));
+      failed = true;
+      final cached = await repository.animeEditions(first);
+      expect(cached?.stale, isTrue);
+      expect(cached?.sequels, ['2']);
+
+      failed = false;
+      relatedId = 3;
+      final recovered = await repository.animeEditions(first);
+      expect(recovered?.stale, isFalse);
+      expect(recovered?.sequels, ['3']);
+      expect(requests, 3);
+    },
+  );
+
+  test(
+    'video metadata sources independently limit channel lookups and preserve manual choices',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'auralis-channel-sources',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final requests = <String>[];
+      final repository = ChannelMetadataRepository(
+        directory,
+        tmdbVault: _tmdbVault(),
+        fetch: (uri, _) async {
+          requests.add(uri.host);
+          if (uri.host == 'graphql.anilist.co') {
+            return animeResponse([anime('Interstellar')]);
+          }
+          return switch (uri.path) {
+            '/3/search/movie' => {
+              'results': [film],
+            },
+            '/3/search/tv' => {'results': []},
+            '/3/movie/157336' => film,
+            _ => throw StateError('Unexpected metadata request'),
+          };
+        },
+      );
+      addTearDown(repository.close);
+      await repository.loadTmdbToken();
 
     const channel = -451;
     final animeTitle = (await repository.identifyFromSources(
