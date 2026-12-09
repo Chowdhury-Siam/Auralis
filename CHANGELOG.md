@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.423
+
+- Group numbered episodes, compact season labels, and OVAs into their series in Mixed Media. Recognize bracketed series names when consecutive episodes confirm them, and keep numbered films individually selectable under their parent collection.
+
 ## 0.1.422
 
 - Keep the Video Library responsive during reload. Prevent long release tags from stalling title parsing and group related titles after all Telegram pages arrive.
