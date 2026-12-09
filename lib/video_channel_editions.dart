@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'channel_metadata.dart';
 import 'models.dart';
 import 'video_anime.dart';
@@ -136,9 +138,11 @@ Map<String, int> animeEditionSeasonNumbers(
 ) {
   final numbers = <String, int>{};
   final edges = <String, Set<String>>{};
+  final splitCours = <String>{};
   for (final item in titles.values.where(_tv)) {
     final parts = animeCatalogueParts(item);
     final links = relations[item.id];
+    if (parts.cour != null) splitCours.add(item.id);
     if (parts.season case final season?) {
       numbers[item.id] = season;
     } else if (links?.hasPrequel == false &&
@@ -161,24 +165,24 @@ Map<String, int> animeEditionSeasonNumbers(
   for (final next in edges.values.expand((items) => items)) {
     incoming.update(next, (count) => count + 1, ifAbsent: () => 1);
   }
-  var changed = true;
-  while (changed) {
-    changed = false;
-    for (final entry in edges.entries) {
-      if (entry.value.length != 1) continue;
-      final next = entry.value.single;
-      if (incoming[next] != 1) continue;
-      final previousSeason = numbers[entry.key], nextSeason = numbers[next];
-      final isPart = animeCatalogueParts(titles[next]!).cour != null;
-      if (previousSeason != null && nextSeason == null) {
-        numbers[next] = previousSeason + (isPart ? 0 : 1);
-        changed = true;
-      } else if (nextSeason != null && previousSeason == null) {
-        final season = nextSeason - (isPart ? 0 : 1);
-        if (season < 1) continue;
-        numbers[entry.key] = season;
-        changed = true;
-      }
+  final neighbors = <String, List<(String, int)>>{};
+  for (final entry in edges.entries) {
+    if (entry.value.length != 1) continue;
+    final next = entry.value.single;
+    if (incoming[next] != 1) continue;
+    final delta = splitCours.contains(next) ? 0 : 1;
+    neighbors.putIfAbsent(entry.key, () => []).add((next, delta));
+    neighbors.putIfAbsent(next, () => []).add((entry.key, -delta));
+  }
+  final ready = numbers.keys.toList();
+  for (var offset = 0; offset < ready.length; offset++) {
+    final current = ready[offset];
+    for (final (id, delta) in neighbors[current] ?? const <(String, int)>[]) {
+      if (numbers.containsKey(id)) continue;
+      final season = numbers[current]! + delta;
+      if (season < 1) continue;
+      numbers[id] = season;
+      ready.add(id);
     }
   }
   return numbers;
@@ -193,6 +197,7 @@ Future<Map<String, AnimeEditions>> loadVideoChannelEditions(
   required MusicChat channel,
   Iterable<Track> namedEditions = const [],
   required bool Function() active,
+  void Function()? onUnavailable,
 }) async {
   final titles = {base.id: base};
   final results = <String, AnimeEditions>{};
@@ -202,6 +207,8 @@ Future<Map<String, AnimeEditions>> loadVideoChannelEditions(
     final title = pending.removeAt(0);
     if (!visited.add(title.id)) continue;
     final related = await repository.animeEditions(title);
+    if (!active()) break;
+    if (related == null || related.stale) onUnavailable?.call();
     if (related == null) continue;
     results[title.id] = related;
     for (final entry in related.related) {
@@ -239,6 +246,7 @@ Future<List<ChannelTitle>> searchNamedVideoEditions(
   ChannelMetadataRepository repository,
   Iterable<Track> videos, {
   required bool Function() active,
+  void Function()? onUnavailable,
 }) async {
   final titles = <String, ChannelTitle>{};
   final searched = <String>{};
@@ -257,6 +265,7 @@ Future<List<ChannelTitle>> searchNamedVideoEditions(
     try {
       found = await repository.search(name, kind: MetadataKind.anime);
     } catch (_) {
+      onUnavailable?.call();
       continue;
     }
     final matches = {
@@ -277,6 +286,7 @@ VideoEditionGroups groupVideoChannelEditions(
   MetadataMatch? match,
   Map<String, AnimeEditions> relations, {
   Iterable<ChannelTitle> additionalTitles = const [],
+  VideoEditionGroups? previous,
 }) {
   final base = match?.selected;
   final titles = <String, ChannelTitle>{
@@ -295,8 +305,11 @@ VideoEditionGroups groupVideoChannelEditions(
     _name(channel.title),
     if (base != null) ...animeCatalogueAliases(base).map(_name),
   }..remove('');
-  final editions = <String, VideoChannelEdition>{};
-  final byVideo = <String, VideoChannelEdition>{};
+  final editions = <String, VideoChannelEdition>{
+    if (previous != null)
+      for (final edition in previous.editions) edition.key: edition,
+  };
+  final byVideo = <String, VideoChannelEdition>{...?previous?.byVideo};
 
   for (final video in videos) {
     final episode = parseAnimeEpisode(video.title);
@@ -440,4 +453,23 @@ VideoEditionGroups groupVideoChannelEditions(
       }),
     byVideo: byVideo.map((id, edition) => MapEntry(id, editions[edition.key]!)),
   );
+}
+
+Future<VideoEditionGroups> prepareVideoChannelEditions(
+  MusicChat channel,
+  List<Track> tracks,
+  MetadataMatch match,
+  Map<String, AnimeEditions> relations, {
+  List<ChannelTitle> additionalTitles = const [],
+}) {
+  VideoEditionGroups build() => groupVideoChannelEditions(
+    channel,
+    tracks,
+    match,
+    relations,
+    additionalTitles: additionalTitles,
+  );
+  return tracks.length < 128
+      ? Future.sync(build)
+      : Isolate.run(build, debugName: 'Video edition grouping');
 }
