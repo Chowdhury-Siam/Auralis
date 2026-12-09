@@ -5,7 +5,7 @@ workers_dev = true
 preview_urls = false
 
 [vars]
-AURALIS_WORKER_VERSION = "0.1.418"
+AURALIS_WORKER_VERSION = "0.1.420"
 
 [[durable_objects.bindings]]
 name = "SYNC_HUB"
