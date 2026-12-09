@@ -65,7 +65,7 @@ class _VideoResults {
 
   final MusicChat channel;
   final MetadataSources metadataSources;
-  final VideoCatalogueIndex catalogue;
+  VideoCatalogueIndex catalogue;
   final cataloguePreviews = <String, Future<ChannelTitle?>>{};
   final catalogueTitles = <String, ChannelTitle>{};
   final catalogueTitleUpdates = <String, ChannelTitle>{};
@@ -78,12 +78,30 @@ class _VideoResults {
   final catalogueArtworkAttempted = <String>{};
   final catalogueFamilyArtwork = <String>{};
   final catalogueArtworkQueue = <String, (ChannelTitle?, Track?)>{};
-  final catalogueRetryPending = <String>{};
-  final catalogueRetried = <String>{};
-  Timer? catalogueRetry;
+  final catalogueRetryAttempts = <(bool, String), int>{};
+  final catalogueRetryQueues = <int, Map<(bool, String), ChannelTitle?>>{};
+  final catalogueRetryTimers = <int, Timer>{};
+  final catalogueFailedRelations = <String, ChannelTitle>{};
+  String? catalogueRelationInFlight;
+  Timer? editionRetry;
+  int editionRetryAttempts = 0;
+  void clearCatalogueRetries() {
+    for (final timer in catalogueRetryTimers.values) {
+      timer.cancel();
+    }
+    catalogueRetryTimers.clear();
+    catalogueRetryQueues.clear();
+    catalogueRetryAttempts.clear();
+    catalogueFailedRelations.clear();
+    editionRetry?.cancel();
+    editionRetry = null;
+    editionRetryAttempts = 0;
+  }
+
   int? catalogueArtworkCount;
   final catalogueEditions = <String, VideoEditionGroups>{};
-  final catalogueDetails = <String, (String, int, int)>{};
+  final catalogueDetails = <String, (String, int, int, int)>{};
+  int catalogueDetailsRevision = 0;
   final catalogueEditionAnchors = <String, String>{};
   bool catalogueWorking = false;
   bool catalogueArtworkWorking = false;
@@ -96,6 +114,24 @@ class _VideoResults {
   bool catalogueSearchOpen = false;
   CatalogueType? catalogueFilter;
   _CatalogueSort catalogueSort = _CatalogueSort.title;
+  int catalogueMetadataRevision = 0;
+  ({
+    (VideoCatalogueIndex, int, int, CatalogueType?, _CatalogueSort, String) key,
+    List<VideoCatalogueGroup> groups,
+  })?
+  catalogueOrder;
+  ({
+    (
+      VideoCatalogueIndex,
+      int,
+      VideoCatalogueGroup,
+      ChannelTitle?,
+      VideoEditionGroups?,
+    )
+    key,
+    List<_CatalogueEdition> options,
+  })?
+  catalogueOptions;
   bool get mixed =>
       catalogue.mixed ||
       (loading &&
@@ -103,6 +139,7 @@ class _VideoResults {
           catalogue.mode == VideoChannelMode.automatic);
   Future<MetadataMatch>? metadata;
   final videos = <String, Track>{};
+  Map<String, Track>? rescan;
   Track? latest;
   final cursors = <bool, int>{false: 0, true: 0};
   List<Track>? sorted;
@@ -329,7 +366,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     if (_telegram.ready != _ready) {
       setState(() {
         _ready = _telegram.ready;
-        _library?.catalogueRetry?.cancel();
+        _library?.clearCatalogueRetries();
         _library?.catalogueScrollIdle?.cancel();
         _library = null;
         _showSearchChannel = false;
@@ -412,7 +449,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
           _library!.catalogue.animeRelations,
         );
         results.catalogueRelationSeen.addAll(
-          results.catalogueRelationUpdates.keys,
+          results.catalogueRelationUpdates.entries
+              .where((entry) => !entry.value.stale)
+              .map((entry) => entry.key),
         );
         results.catalogueEditionAnchors.addAll(
           _library!.catalogueEditionAnchors,
@@ -426,7 +465,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       _catalogueSearchController.clear();
     }
     setState(() {
-      _library?.catalogueRetry?.cancel();
+      _library?.clearCatalogueRetries();
       _library?.catalogueScrollIdle?.cancel();
       _library = results;
     });
@@ -517,6 +556,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   );
 
   void _setEditionMatch(_VideoResults results, MetadataMatch? match) {
+    results.editionRetry?.cancel();
+    results.editionRetry = null;
+    results.editionRetryAttempts = 0;
     results.editionMatch = match;
     results.editionRelations = const {};
     results.editionTitles = const [];
@@ -579,6 +621,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         identical(results.editionRequest, request);
     unawaited(() async {
       var relations = results.editionRelations;
+      var unavailable = false;
       try {
         if (loadRelations) {
           relations = {
@@ -590,11 +633,12 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
               channel: results.channel,
               namedEditions: named,
               active: active,
+              onUnavailable: () => unavailable = true,
             ),
           };
         }
       } catch (_) {
-        // Exact title search can still run if the relation lookup failed.
+        unavailable = true;
       }
       if (!active()) return;
       if (relations.isNotEmpty) {
@@ -607,11 +651,36 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         repository,
         named.where((video) => found[video.id]?.title == null),
         active: active,
+        onUnavailable: () => unavailable = true,
       );
-      if (!active() || standalone.isEmpty) return;
-      results.editionTitles = [...results.editionTitles, ...standalone];
-      results.editionGroups = null;
-      _episodePresentationChanged();
+      if (!active()) return;
+      if (standalone.isNotEmpty) {
+        results.editionTitles = {
+          for (final title in [...results.editionTitles, ...standalone])
+            title.key: title,
+        }.values.toList();
+        results.editionGroups = null;
+        _episodePresentationChanged();
+      }
+      if (!unavailable) {
+        results.editionRetryAttempts = 0;
+      } else if (results.editionRetryAttempts < 4) {
+        final backoff = Duration(seconds: 2 << results.editionRetryAttempts++);
+        final cooldown = repository.catalogueRetryDelay;
+        results.editionRetry?.cancel();
+        results.editionRetry = Timer(
+          cooldown > backoff ? cooldown : backoff,
+          () {
+            if (!active()) return;
+            results.editionRetry = null;
+            results.editionRequest = null;
+            results.checkedEditions = null;
+            if (_tab == 2 && _libraryCollection == 0 && !results.mixed) {
+              _ensureEditionMetadata(results, _editions(results));
+            }
+          },
+        );
+      }
     }());
   }
 
@@ -841,9 +910,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                 documents: documents,
               );
               if (!current()) return;
-              if (_addVideos(results, page.tracks)) setState(() {});
+              await _addVideoPage(results, page.tracks);
+              if (!current()) return;
               final next = page.nextMessageId;
               if (next == 0 || (before != 0 && next >= before)) {
+                if (next != 0) results.failed = true;
                 results.cursors.remove(documents);
               } else {
                 results.cursors[documents] = next;
@@ -860,7 +931,16 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         }(),
     ]);
     if (current()) {
+      if (!results.hasMore && !results.failed && results.rescan != null) {
+        try {
+          await _finishVideoRescan(results);
+        } catch (_) {
+          results.failed = true;
+        }
+        if (!current()) return;
+      }
       setState(() {
+        results.rescan = null;
         results.loading = false;
         if (!results.hasMore && !results.failed) {
           _videoCounts[results.channel.id] = results.videos.length;
@@ -877,9 +957,75 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     }
   }
 
-  bool _addVideos(_VideoResults results, Iterable<Track> videos) {
+  Future<void> _addVideoPage(_VideoResults results, List<Track> tracks) async {
+    final fresh = tracks
+        .where((track) => !results.videos.containsKey(track.id))
+        .toList();
+    final parsed = fresh.length < 16
+        ? null
+        : await PreparedVideoCatalogueBatch.parse(fresh);
+    if (!mounted || !_ready || !identical(results, _library)) return;
+    if (_addVideos(results, tracks, prepared: parsed)) setState(() {});
+  }
+
+  Future<void> _finishVideoRescan(_VideoResults results) async {
+    final scanned = results.rescan!;
+    final replacements = <Track>[];
+    for (final item in scanned.entries) {
+      final previous = results.videos[item.key];
+      if (previous != null && _sameVideo(previous, item.value)) {
+        scanned[item.key] = previous;
+      } else {
+        replacements.add(item.value);
+      }
+    }
+    if (replacements.isEmpty && results.videos.length == scanned.length) return;
+    final prepared = await PreparedVideoCatalogueBatch.parse(replacements);
+    if (!mounted || !_ready || !identical(results, _library)) return;
+    // Live posts accepted during parsing are already included in the snapshot.
+    _updateCatalogueGroups(results, () {
+      results.catalogue = results.catalogue.reconcile(scanned.values, prepared);
+      results.videos
+        ..clear()
+        ..addAll(scanned);
+      results.sorted = null;
+      results.editionGroups = null;
+      results.catalogueEditions.clear();
+      results.catalogueDetails.clear();
+      results.catalogueDetailsRevision++;
+      results.catalogueArtworkCount = null;
+      results.latest = null;
+      for (final video in results.videos.values) {
+        if (results.latest == null || video.date > results.latest!.date) {
+          results.latest = video;
+        }
+      }
+    });
+  }
+
+  bool _sameVideo(Track a, Track b) =>
+      a.title == b.title &&
+      a.originalFilename == b.originalFilename &&
+      a.videoCaption == b.videoCaption &&
+      a.fileId == b.fileId &&
+      a.remoteFileUniqueId == b.remoteFileUniqueId &&
+      a.coverFileId == b.coverFileId &&
+      listEquals(a.coverPreview, b.coverPreview) &&
+      a.mime == b.mime &&
+      a.date == b.date &&
+      a.size == b.size &&
+      a.duration == b.duration &&
+      a.videoWidth == b.videoWidth &&
+      a.videoHeight == b.videoHeight;
+
+  bool _addVideos(
+    _VideoResults results,
+    Iterable<Track> videos, {
+    PreparedVideoCatalogueBatch? prepared,
+  }) {
     final incoming = <Track>[];
     for (final video in videos) {
+      results.rescan?[video.id] = video;
       if (results.videos.containsKey(video.id)) continue;
       results.videos[video.id] = video;
       incoming.add(video);
@@ -887,11 +1033,24 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         results.latest = video;
       }
       results.sorted = null;
-      results.editionGroups = null;
     }
     if (incoming.isEmpty) return false;
+    if (results.editionGroups case final editions?) {
+      results.editionGroups = groupVideoChannelEditions(
+        results.channel,
+        incoming,
+        results.editionMatch,
+        results.editionRelations,
+        additionalTitles: results.editionTitles,
+        previous: editions,
+      );
+    }
     _updateCatalogueGroups(results, () {
-      results.catalogue.addAll(incoming);
+      if (prepared == null) {
+        results.catalogue.addAll(incoming);
+      } else {
+        results.catalogue.addPrepared(prepared);
+      }
       if (!results.loading) {
         results.catalogue.acceptAnimeMatches(results.catalogueTitles);
       }
@@ -907,7 +1066,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       final videos = await _telegram.recentVideos(results.channel);
       if (!mounted || !_ready || !identical(results, _library)) return;
       results.recentPending = false;
-      if (_addVideos(results, videos)) setState(() {});
+      await _addVideoPage(results, videos);
     } catch (_) {
       if (mounted && identical(results, _library)) {
         results.failed = true;
@@ -1178,10 +1337,25 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       _selectBrowseFolder(_browseFolderId);
     }
     await Future.wait([
-      if (results != null && !results.loading) _browseChannel(results.channel),
+      if (results != null && !results.loading) _rescanVideoLibrary(results),
       _refreshChannels(reportError: true),
       if (browseFolders) ?_browseFolderLoad,
     ]);
+  }
+
+  Future<void> _rescanVideoLibrary(_VideoResults results) {
+    results.rescan = {};
+    results.recentPending = true;
+    results.cursors
+      ..clear()
+      ..addAll({false: 0, true: 0});
+    _resumeCatalogueRetries(results);
+    if (results.editionRetryAttempts >= 4 && results.editionRetry == null) {
+      results.editionRetryAttempts = 0;
+      results.editionRequest = null;
+      results.checkedEditions = null;
+    }
+    return _load(results);
   }
 
   Future<void> _refreshChannels({bool reportError = false}) async {
@@ -1198,7 +1372,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
 
   @override
   void dispose() {
-    _library?.catalogueRetry?.cancel();
+    _library?.clearCatalogueRetries();
     _library?.catalogueScrollIdle?.cancel();
     _flushDurations();
     unawaited(_postSubscription.cancel());
@@ -1307,24 +1481,26 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
             size.width < 1180 ? 16 : 26,
             0,
           ),
-          child: ListenableBuilder(
-            listenable: Listenable.merge([
-              _telegram.structureChanges,
-              widget.music.viewChanges,
-            ]),
-            builder: (context, _) => switch (_tab) {
-              0 => ListenableBuilder(
-                listenable: _telegram.browseMediaChanges,
-                builder: (context, _) => _home(context),
-              ),
-              1 when !_showSearchChannel || _library == null =>
-                ListenableBuilder(
+          child: LayoutBuilder(
+            builder: (context, box) => ListenableBuilder(
+              listenable: Listenable.merge([
+                _telegram.structureChanges,
+                widget.music.viewChanges,
+              ]),
+              builder: (context, _) => switch (_tab) {
+                0 => ListenableBuilder(
                   listenable: _telegram.browseMediaChanges,
-                  builder: (context, _) => _channelSearch(context),
+                  builder: (context, _) => _home(context),
                 ),
-              1 => _browser(context),
-              _ => _videoLibrary(context),
-            },
+                1 when !_showSearchChannel || _library == null =>
+                  ListenableBuilder(
+                    listenable: _telegram.browseMediaChanges,
+                    builder: (context, _) => _channelSearch(context),
+                  ),
+                1 => _browser(context, box.maxWidth),
+                _ => _videoLibrary(context, box.maxWidth),
+              },
+            ),
           ),
         ),
       ),
@@ -1467,7 +1643,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     onSelected: _setVideoSort,
   );
 
-  Widget _videoLibrary(BuildContext context) {
+  Widget _videoLibrary(BuildContext context, double width) {
     final settings = widget.music.settings;
     final results = _library;
     // Scaffold consumes body insets; read them above the Scaffold.
@@ -1505,6 +1681,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       headerContent: catalogue && !keyboardOpen
           ? _catalogueFilters(results)
           : null,
+      scrollCollapseKey: catalogue && !searchOpen && !keyboardOpen
+          ? results.channel.id
+          : null,
       onSettings: MediaQuery.sizeOf(context).width < 900
           ? widget.onSettings
           : null,
@@ -1518,7 +1697,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         onChanged: _selectVideoCollection,
         reducedMotion: settings.reducedMotion,
         itemBuilder: (context, index) =>
-            index == 0 ? _browser(context) : _videoHistory(context),
+            index == 0 ? _browser(context, width) : _videoHistory(context),
       ),
     );
   }
@@ -1578,12 +1757,16 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     ),
   );
 
-  Widget _browser(BuildContext context) {
+  Widget _browser(BuildContext context, double width) {
     final decodeSize = videoRowDecodeSize(context);
     final searching = _tab == 1;
     final results = _library;
     if (!searching && results != null && results.mixed) {
-      return _mixedLibrary(context, results);
+      return _mixedLibrary(
+        context,
+        results,
+        width - LibraryPanel.contentPadding.horizontal,
+      );
     }
     final allVideos = results == null
         ? const <Track>[]
