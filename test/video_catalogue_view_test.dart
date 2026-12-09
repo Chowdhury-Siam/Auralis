@@ -38,7 +38,7 @@ const _firstSeason = ChannelTitle(
 const _secondSeason = ChannelTitle(
   id: '100102',
   provider: 'AniList',
-  title: 'Starlight Academy: Night Shift',
+  title: 'Night Shift',
   format: 'TV',
   description: 'Second season overview.',
   cover: 'https://example.com/night-shift.jpg',
@@ -195,6 +195,128 @@ class _QueuedCatalogueMetadata extends ChannelMetadataRepository {
 }
 
 void main() {
+  testWidgets(
+    'selects Uncategorized episodes and merges into existing and new collections',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final root = Directory.systemTemp.createTempSync(
+        'auralis-bulk-collection',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      final posts = [
+        post(70, 'Starlight Academy S01E01.mkv'),
+        post(71, 'S01E02-After the Rain.mkv'),
+        post(72, 'S01E03-The Visitor.mkv'),
+        post(73, 'S02E01-First Flight.mkv'),
+        post(74, 'S02E02-The Arrival.mkv'),
+      ];
+      final transport = FakeTd()
+        ..onRequest = (request) async => switch (request['@type']) {
+          'searchChatMessages' => {
+            'messages':
+                request['filter']?['@type'] == 'searchMessagesFilterVideo'
+                ? posts
+                : [],
+            'next_from_message_id': 0,
+          },
+          'getChatHistory' => {'messages': []},
+          _ => null,
+        };
+      final telegram = TelegramService(
+        root,
+        MemoryVault(),
+        transport: transport,
+      )..state = 'authorizationStateReady';
+      final settings = MemorySettings()
+        ..reducedMotion = true
+        ..selectedChannels = [channel]
+        ..videoChannelId = channel.id;
+      final edits = VideoCatalogueEdits(PortableContent(settings), channel.id)
+        ..setMode(VideoChannelMode.mixedMedia);
+      final existing = catalogueVideo(
+        Track.fromVideoMessage(posts.first, channel.title)!,
+      ).autoKey;
+      final watch = VideoSource.telegram(
+        Track.fromVideoMessage(posts[1], channel.title)!,
+      );
+      const resume = Duration(seconds: 45);
+      settings.videoPlayback.positions[watch.id] = resume;
+      settings.videoPlayback.recordVideo(watch);
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      final proxy = createFakeVideoStreamProxy();
+      String id(int message) => '${channel.id}:$message';
+      Finder row(int message) => find.byKey(ValueKey(id(message)));
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TelegramVideoView(
+              telegram: telegram,
+              music: player,
+              createStreamProxy: () => proxy,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tap(find.byTooltip('Library'));
+        await tap(find.text('Uncategorized'));
+        await tap(find.byTooltip('Select episodes'));
+        await tap(row(71));
+        await tap(
+          find.descendant(of: row(72), matching: find.byType(Checkbox)),
+        );
+        expect(find.text('2 selected'), findsOneWidget);
+        await tap(find.text('Merge selected'));
+        await tap(find.text('Cancel'));
+        expect(find.text('2 selected'), findsOneWidget);
+        expect(edits.assignment(id(71)), isNull);
+        await tap(find.text('Merge selected'));
+        await tap(find.text('Starlight Academy'));
+        expect(edits.changed(), isTrue);
+        expect(edits.assignment(id(71)), existing);
+        expect(edits.assignment(id(72)), existing);
+        expect(row(71), findsNothing);
+        expect(settings.videoPlayback.positions[watch.id], resume);
+        expect(settings.videoPlayback.history[watch.id]?.source.id, watch.id);
+
+        await tap(find.byTooltip('Select episodes'));
+        await tap(row(73));
+        await tap(row(74));
+        expect(find.text('2 selected'), findsOneWidget);
+        await tap(find.text('Merge selected'));
+        await tap(find.text('New collection'));
+        await tester.enterText(find.byType(TextFormField), 'Flight extras');
+        await tester.pump();
+        await tap(find.text('Save'));
+        final created = edits.assignment(id(73));
+        expect(created, isNotNull);
+        expect(edits.assignment(id(74)), created);
+        expect(edits.label(created!), 'Flight extras');
+        await tap(find.byTooltip('Back to catalogue'));
+        expect(find.text('Flight extras'), findsOneWidget);
+        expect(find.text('Starlight Academy'), findsOneWidget);
+      } finally {
+        final closed = proxy.errors.drain<void>();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await drainVideoWork(tester, closed);
+        await drainVideoWork(tester, player.shutdown());
+        await drainVideoWork(tester, telegram.shutdown());
+        telegram.dispose();
+      }
+    },
+  );
+
   testWidgets('Mixed Media remains interactive during a paged reload', (
     tester,
   ) async {
@@ -202,7 +324,7 @@ void main() {
     addTearDown(() => root.deleteSync(recursive: true));
     final metadata = _CatalogueMetadata(root);
     final first = post(61, 'Starlight Academy S01E01.mkv');
-    final sequel = post(62, 'Starlight Academy Night Shift - Episode 01.mkv');
+    final sequel = post(62, 'Night Shift - Episode 01.mkv');
     final nextPage = Completer<Json>();
     var reloading = false;
     var requestedNextPage = false;
@@ -304,8 +426,8 @@ void main() {
       final metadata = _CatalogueMetadata(root);
       final posts = [
         post(61, 'Starlight Academy S01E01.mkv'),
-        post(62, 'Starlight Academy Night Shift - Episode 01.mkv'),
-        post(63, 'Starlight Academy Night Shift - Episode 02.mkv'),
+        post(62, 'Night Shift - Episode 01.mkv'),
+        post(63, 'Night Shift - Episode 02.mkv'),
         post(64, 'Road to Mars - Part 1.mkv'),
         post(65, 'Road to Mars - Part 2.mkv'),
         post(66, 'Starlight Academy Movie 01 Dawn~ @Uploader.mkv'),
@@ -387,7 +509,10 @@ void main() {
         expect(find.byTooltip('Select edition · Season 1'), findsOneWidget);
         expect(row(61), findsOneWidget);
         expect(row(62), findsNothing);
-        await select('Movie 01 Dawn');
+        await tap(picker);
+        expect(find.text('Seasons and episodes'), findsOneWidget);
+        expect(find.text('Movies'), findsOneWidget);
+        await tap(find.text('Movie 01 Dawn'));
         expect(row(66), findsOneWidget);
         expect(row(67), findsNothing);
         await select('Movie 02 Twilight');
