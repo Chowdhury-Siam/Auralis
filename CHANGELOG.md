@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.420
+
+- Group an anime's seasons and identifiable films and specials under one card in Mixed Media. Keep the seasons and editions selectable inside the card, and preserve unrelated titles and manual collections.
+
 ## 0.1.419
 
 - Stop pull-down stretching in the What's new popup while keeping release notes scrollable and other popups unchanged.
