@@ -308,6 +308,8 @@ void main() {
         post(63, 'Starlight Academy Night Shift - Episode 02.mkv'),
         post(64, 'Road to Mars - Part 1.mkv'),
         post(65, 'Road to Mars - Part 2.mkv'),
+        post(66, 'Starlight Academy Movie 01 Dawn~ @Uploader.mkv'),
+        post(67, 'Starlight Academy Movie 02 Twilight~ @Uploader.mkv'),
       ];
       final transport = FakeTd()
         ..onRequest = (request) async => switch (request['@type']) {
@@ -385,6 +387,12 @@ void main() {
         expect(find.byTooltip('Select edition · Season 1'), findsOneWidget);
         expect(row(61), findsOneWidget);
         expect(row(62), findsNothing);
+        await select('Movie 01 Dawn');
+        expect(row(66), findsOneWidget);
+        expect(row(67), findsNothing);
+        await select('Movie 02 Twilight');
+        expect(row(66), findsNothing);
+        expect(row(67), findsOneWidget);
         await select('Season 2');
         expect(tester.widget<Text>(title).data, _secondSeason.title);
         expect(find.text(_secondSeason.description), findsOneWidget);
