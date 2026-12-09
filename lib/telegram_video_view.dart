@@ -87,6 +87,7 @@ class _VideoResults {
   bool catalogueWorking = false;
   bool catalogueArtworkWorking = false;
   bool catalogueScrolling = false;
+  Timer? catalogueScrollIdle;
   bool catalogueUpdateScheduled = false;
   bool mixedDuringRefresh = false;
   String? cataloguePage;
@@ -325,6 +326,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       setState(() {
         _ready = _telegram.ready;
         _library?.catalogueRetry?.cancel();
+        _library?.catalogueScrollIdle?.cancel();
         _library = null;
         _showSearchChannel = false;
         _browseSearchOpen = false;
@@ -396,6 +398,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     }
     setState(() {
       _library?.catalogueRetry?.cancel();
+      _library?.catalogueScrollIdle?.cancel();
       _library = results;
     });
     if (settings.videoChannelId != channel.id) {
@@ -1150,6 +1153,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   @override
   void dispose() {
     _library?.catalogueRetry?.cancel();
+    _library?.catalogueScrollIdle?.cancel();
     _flushDurations();
     unawaited(_postSubscription.cancel());
     _telegram.removeListener(_authorizationChanged);
