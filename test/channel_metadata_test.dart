@@ -79,6 +79,74 @@ MemoryVault _tmdbVault() =>
     MemoryVault()..data = {'token': 'fake.header.signature'};
 
 void main() {
+  test('AniList keeps franchise edge types in the offline cache', () async {
+    final root = await Directory.systemTemp.createTemp(
+      'auralis-anime-relations',
+    );
+    addTearDown(() => root.delete(recursive: true));
+    const title = ChannelTitle(
+      id: '1',
+      provider: 'AniList',
+      title: 'Sky Watch',
+      format: 'TV',
+    );
+    var fetches = 0;
+    final online = ChannelMetadataRepository(
+      root,
+      fetch: (_, _) async {
+        fetches++;
+        return {
+          'data': {
+            'Media': {
+              'relations': {
+                'edges': [
+                  {
+                    'relationType': 'SEQUEL',
+                    'node': {
+                      ...anime('Wings of Ice', id: 2),
+                      'type': 'ANIME',
+                      'format': 'MOVIE',
+                    },
+                  },
+                  {
+                    'relationType': 'SPIN_OFF',
+                    'node': {
+                      ...anime('Under Cloud', id: 3),
+                      'type': 'ANIME',
+                      'format': 'ONA',
+                    },
+                  },
+                  {
+                    'relationType': 'CHARACTER',
+                    'node': {...anime('Other show', id: 4), 'type': 'ANIME'},
+                  },
+                ],
+              },
+            },
+          },
+        };
+      },
+    );
+    final first = (await online.animeEditions(title))!;
+    online.close();
+    final offline = ChannelMetadataRepository(
+      root,
+      fetch: (_, _) async {
+        fetches++;
+        throw const SocketException('Offline');
+      },
+    );
+    addTearDown(offline.close);
+    final cached = (await offline.animeEditions(title))!;
+    expect(fetches, 1);
+    expect(cached.relationTypes, {'2': 'SEQUEL', '3': 'SPIN_OFF'});
+    expect(cached.sequels, ['2']);
+    expect(
+      cached.related.map((entry) => entry.key),
+      first.related.map((entry) => entry.key),
+    );
+  });
+
   test(
     'release tags, abbreviations, seasons and non-Latin names stay meaningful',
     () {
