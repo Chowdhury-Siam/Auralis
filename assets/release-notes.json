@@ -1,6 +1,12 @@
 {
-  "current": "0.1.420",
+  "current": "0.1.421",
   "releases": [
+    {
+      "version": "0.1.421",
+      "changes": [
+        "Keep the Mixed Media Library poster grid steady while dragging or using the mouse wheel. Apply catalogue updates after scrolling settles and size poster decoding for the display."
+      ]
+    },
     {
       "version": "0.1.420",
       "changes": [
