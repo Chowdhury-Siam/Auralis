@@ -1,5 +1,19 @@
 # Auralis changes
 
+## 0.1.430
+
+- Follow indirect AniList franchise relationships and retry transient lookup failures while retaining cached metadata.
+- Keep renamed collections and custom artwork eligible for franchise grouping while respecting explicit splits and assignments.
+- Keep the Video Library open during refresh, parse larger Telegram batches off the UI isolate, and reuse catalogue ordering and artwork.
+
+## 0.1.429
+
+- Restyle video controls with separate translucent transport buttons, a media details strip, and a more visible seek bar.
+
+## 0.1.428
+
+- Minimize the Mixed Media Library header as you scroll down and reopen it from the top-right menu.
+
 ## 0.1.427
 
 - Simplify the Mixed Media Library header and open Uncategorized directly from the toolbar.
