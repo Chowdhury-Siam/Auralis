@@ -69,6 +69,10 @@ class _VideoResults {
   final cataloguePreviews = <String, Future<ChannelTitle?>>{};
   final catalogueTitles = <String, ChannelTitle>{};
   final catalogueTitleUpdates = <String, ChannelTitle>{};
+  final catalogueRelationUpdates = <String, AnimeEditions>{};
+  final catalogueRelationQueue = <String, ChannelTitle>{};
+  final catalogueRelationSeen = <String>{};
+  bool catalogueRelationsWorking = false;
   final cataloguePending = <String>{};
   final catalogueArtworkPending = <String>{};
   final catalogueArtworkAttempted = <String>{};
