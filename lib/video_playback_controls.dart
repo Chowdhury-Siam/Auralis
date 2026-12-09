@@ -31,6 +31,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   _VideoPlaybackState get session => widget.session;
   mpv.Player get player => session._player!;
   ColorScheme get colors => Theme.of(context).colorScheme;
+  Color get _chromeAccent => Color.lerp(Colors.white, colors.primary, .40)!;
   bool get _playing => player.state.playing;
   bool get _buffering =>
       session._error == null &&
@@ -77,11 +78,13 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   _DragMode? _drag;
   String? _feedback;
   IconData? _feedbackIcon;
-  static const _playButtonSize = 56.0;
-  static const _skipButtonSize = 48.0;
-  static const _transportPadding = 4.0;
-  static const _transportHeight = _playButtonSize + 2 * _transportPadding;
+  static const _playButtonSize = 64.0;
+  static const _skipButtonSize = 52.0;
   static const _seekTrackInset = 14.0;
+  static final _containerExtension = RegExp(
+    r'\.([a-z0-9]{2,5})$',
+    caseSensitive: false,
+  );
   DateTime? _lastZoomUpdate;
   VideoSkipSegment? _lastSegment;
   bool _skippingSegment = false;
@@ -117,6 +120,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
         if (_timelineVisible) _timelineChanges.value++;
       }),
       player.stream.rate.listen((_) => _refresh()),
+      player.stream.videoParams.listen((_) => _refresh()),
+      player.stream.audioParams.listen((_) => _refresh()),
+      player.stream.track.listen((_) => _refresh()),
+      player.stream.tracks.listen((_) => _refresh()),
     ]);
     _updateSkipPrompt();
     _armHide();
@@ -693,28 +700,17 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     String label,
     IconData? icon,
     Future<void> Function()? action, {
-    bool grouped = true,
     bool selected = false,
     String? value,
     VoidCallback? onLongPress,
   }) {
-    final transparent = session._data.transparentControls;
-    final fg = selected ? colors.onPrimaryContainer : Colors.white;
-    final shape = grouped
-        ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))
-        : const CircleBorder();
+    final fg = selected ? _chromeAccent : Colors.white;
+    final shape = value == null ? const CircleBorder() : const StadiumBorder();
     return Tooltip(
       message: label,
-      child: Material(
-        color: selected
-            ? colors.primaryContainer
-            : transparent
-            ? Colors.transparent
-            : grouped
-            ? Colors.white.withValues(alpha: .07)
-            : const Color(0xD91B1920),
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
+      child: _glassControl(
+        shape,
+        accent: selected,
         child: InkWell(
           customBorder: shape,
           onTap: action == null ? null : () => unawaited(_perform(action)),
@@ -758,6 +754,168 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     );
   }
 
+  Widget _glassControl(
+    OutlinedBorder shape, {
+    required Widget child,
+    bool accent = false,
+  }) {
+    final transparent = session._data.transparentControls;
+    return Material(
+      type: MaterialType.transparency,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: transparent
+          ? child
+          : Ink(
+              decoration: ShapeDecoration(
+                shape: shape.copyWith(
+                  side: BorderSide(
+                    color: _chromeAccent.withValues(alpha: accent ? .48 : .28),
+                  ),
+                ),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color.alphaBlend(
+                      colors.primary.withValues(alpha: accent ? .30 : .08),
+                      const Color(0xEB514B59),
+                    ),
+                    accent ? const Color(0xE530293E) : const Color(0xD9222028),
+                    const Color(0xEB17151E),
+                  ],
+                  stops: const [0, .46, 1],
+                ),
+              ),
+              child: child,
+            ),
+    );
+  }
+
+  Widget? _mediaDetails() {
+    final source = session._source;
+    final file = source.telegram;
+    final filename =
+        file?.originalFilename ?? source.uri?.pathSegments.lastOrNull;
+    final extension = _containerExtension.firstMatch(filename ?? '')?.group(1);
+    final container =
+        extension?.toUpperCase() ??
+        switch (file?.mime) {
+          'video/mp4' => 'MP4',
+          'video/webm' => 'WEBM',
+          'video/x-matroska' => 'MKV',
+          'video/quicktime' => 'MOV',
+          _ => null,
+        };
+    final state = player.state;
+    final ready = session._acceptVideoParams && !session._opening;
+    final width =
+        (ready ? state.videoParams.w ?? state.width : null) ?? file?.videoWidth;
+    final height =
+        (ready ? state.videoParams.h ?? state.height : null) ??
+        file?.videoHeight;
+    final resolution = height == null || height <= 0
+        ? null
+        : width != null && width > 0
+        ? math.min(width, height)
+        : height;
+
+    String? codecLabel(String? codec) => switch (codec?.toLowerCase()) {
+      'h264' => 'H.264',
+      'h265' || 'hevc' => 'HEVC',
+      'eac3' => 'E-AC-3',
+      'ac3' => 'AC-3',
+      'unknown' => null,
+      final String label when label.isNotEmpty && label.length <= 12 =>
+        label.toUpperCase(),
+      _ => null,
+    };
+
+    final video = state.track.video;
+    final audio = state.track.audio;
+    final videoCodec = ready && video.id != 'no'
+        ? codecLabel(
+            video.codec ??
+                state.tracks.video
+                    .where(
+                      (track) => video.id == 'auto'
+                          ? track.id != 'auto' &&
+                                track.id != 'no' &&
+                                track.image != true &&
+                                track.albumart != true
+                          : track.id == video.id,
+                    )
+                    .singleOrNull
+                    ?.codec,
+          )
+        : null;
+    final hasAudio = ready && audio.id != 'no';
+    final audioCodec = hasAudio
+        ? codecLabel(
+            audio.codec ??
+                state.tracks.audio
+                    .where(
+                      (track) => audio.id == 'auto'
+                          ? track.id != 'auto' && track.id != 'no'
+                          : track.id == audio.id,
+                    )
+                    .singleOrNull
+                    ?.codec,
+          )
+        : null;
+    final audioLayout = hasAudio ? state.audioParams.channels : null;
+    final channels = switch (audioLayout) {
+      'mono' => 'Mono',
+      'stereo' => '2.0',
+      final String layout when layout.startsWith('5.1') => '5.1',
+      final String layout when layout.startsWith('7.1') => '7.1',
+      _ => switch (hasAudio ? state.audioParams.channelCount : null) {
+        final int count when count > 0 => '$count ch',
+        _ => null,
+      },
+    };
+    final details = <(IconData?, String)>[
+      if (container != null) (Icons.movie_outlined, container),
+      if (resolution != null) (null, '${resolution}p'),
+      if (videoCodec != null) (null, videoCodec),
+      if (audioCodec != null || channels != null)
+        (Icons.volume_up_rounded, [?audioCodec, ?channels].join(' · ')),
+    ];
+    if (details.isEmpty) return null;
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: _chromeAccent,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [ui.FontFeature.tabularFigures()],
+    );
+    return IgnorePointer(
+      child: _glassControl(
+        const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(12)),
+        ),
+        child: Padding(
+          key: const ValueKey('video-media-details'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Wrap(
+            spacing: 11,
+            runSpacing: 4,
+            children: [
+              for (final (icon, label) in details)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    if (icon != null)
+                      Icon(icon, size: 14, color: _chromeAccent),
+                    Text(label, style: style),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _chrome(
     Key key,
     Widget child, {
@@ -773,19 +931,14 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
 
   Widget _titleButton() {
     final theme = Theme.of(context).textTheme;
-    final transparent = session._data.transparentControls;
-    final radius = BorderRadius.circular(12);
+    const shape = StadiumBorder();
     return Tooltip(
       message: 'Chapters and bookmarks',
       triggerMode: TooltipTriggerMode.manual,
-      child: Material(
-        color: transparent
-            ? Colors.transparent
-            : Colors.white.withValues(alpha: .10),
-        borderRadius: radius,
-        clipBehavior: Clip.antiAlias,
+      child: _glassControl(
+        shape,
         child: InkWell(
-          borderRadius: radius,
+          customBorder: shape,
           onTap: () =>
               unawaited(_perform(() => session._chaptersPanel(context))),
           onLongPress: () =>
@@ -793,11 +946,16 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: 8,
                 children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 18,
+                    color: _chromeAccent,
+                  ),
                   Flexible(
                     child: Text(
                       session._displayTitle(session._source),
@@ -806,7 +964,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                       overflow: TextOverflow.ellipsis,
                       style: theme.titleSmall?.copyWith(
                         color: Colors.white,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -814,35 +972,14 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                     label:
                         'Video ${session._index + 1} of ${session._queue.length}',
                     excludeSemantics: true,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: transparent
-                            ? Colors.transparent
-                            : Colors.white12,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          '${session._index + 1}/${session._queue.length}',
-                          key: const ValueKey('video-player-queue-position'),
-                          style: theme.labelSmall?.copyWith(
-                            color: Colors.white70,
-                            fontFeatures: const [
-                              ui.FontFeature.tabularFigures(),
-                            ],
-                          ),
-                        ),
+                    child: Text(
+                      '${session._index + 1}/${session._queue.length}',
+                      key: const ValueKey('video-player-queue-position'),
+                      style: theme.labelSmall?.copyWith(
+                        color: Colors.white70,
+                        fontFeatures: const [ui.FontFeature.tabularFigures()],
                       ),
                     ),
-                  ),
-                  const Icon(
-                    Icons.bookmarks_outlined,
-                    size: 17,
-                    color: Colors.white70,
                   ),
                 ],
               ),
@@ -853,12 +990,13 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     );
   }
 
-  Widget _top(bool wide) {
+  Widget _top(bool wide, {required bool short}) {
     final start = _zone(VideoControlZone.topStart, wide);
     final end = _zone(VideoControlZone.topEnd, wide);
+    final details = wide || !short ? _mediaDetails() : null;
     final more = _button(
       'More player controls',
-      Icons.more_horiz_rounded,
+      Icons.more_vert_rounded,
       () => session._morePanel(context, widget.video),
     );
     return Padding(
@@ -867,10 +1005,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
-        spacing: 4,
+        spacing: 6,
         children: [
           Row(
-            spacing: 4,
+            spacing: 6,
             children: [
               _button('Back to videos', Icons.arrow_back_rounded, _back),
               if (wide) ...start,
@@ -883,11 +1021,13 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
               if (wide) ...[...end, more],
             ],
           ),
+          if (details != null)
+            Align(alignment: AlignmentDirectional.centerStart, child: details),
           if (!wide)
             Wrap(
               alignment: WrapAlignment.end,
-              spacing: 4,
-              runSpacing: 4,
+              spacing: 6,
+              runSpacing: 6,
               children: [...start, ...end, more],
             ),
         ],
@@ -899,7 +1039,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     const ValueKey('video-drawer-launcher'),
     _button(
       'Open controls drawer',
-      Icons.tune_rounded,
+      Icons.chevron_left_rounded,
       () => session._controlsDrawer(context, widget.video),
       value: showLabel ? 'Controls' : null,
     ),
@@ -907,75 +1047,61 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   );
 
   Widget _transport() {
-    Widget stepButton(String label, IconData icon, int step, bool enabled) =>
-        IconButton.filledTonal(
-          tooltip: label,
-          onPressed: enabled
-              ? () => unawaited(_perform(() => session._step(step)))
-              : null,
-          style: IconButton.styleFrom(
-            foregroundColor: Colors.white,
-            backgroundColor: const Color(0xFF34303B),
-            disabledForegroundColor: const Color(0xFFA9A4AF),
-            disabledBackgroundColor: const Color(0xFF26232C),
-            side: const BorderSide(color: Color(0xFF696371)),
-            fixedSize: const Size.square(_skipButtonSize),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.standard,
-          ),
-          icon: Icon(icon, size: 24),
-        );
-    final transparent = session._data.transparentControls;
+    Widget control(
+      String label,
+      IconData? icon,
+      Future<void> Function()? action, {
+      bool primary = false,
+    }) => _glassControl(
+      const CircleBorder(),
+      accent: primary,
+      child: IconButton(
+        tooltip: label,
+        onPressed: action == null ? null : () => unawaited(_perform(action)),
+        style: IconButton.styleFrom(
+          foregroundColor: Colors.white,
+          disabledForegroundColor: Colors.white38,
+          fixedSize: Size.square(primary ? _playButtonSize : _skipButtonSize),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.standard,
+        ),
+        icon: icon == null
+            ? const SizedBox.shrink()
+            : Icon(icon, size: primary ? 37 : 26),
+      ),
+    );
     final canGoNext =
         session._index + 1 < session._queue.length ||
         (session._shuffle && session._queue.length > 1);
-    const key = ValueKey('video-transport');
-    const padding = EdgeInsets.symmetric(
-      horizontal: 8,
-      vertical: _transportPadding,
-    );
-    final controls = Row(
+    return Row(
+      key: const ValueKey('video-transport'),
       mainAxisSize: MainAxisSize.min,
-      spacing: 4,
+      spacing: 10,
       children: [
-        stepButton(
+        control(
           'Previous video',
           Icons.skip_previous_rounded,
-          -1,
-          session._index > 0,
+          session._index > 0 ? () => session._step(-1) : null,
         ),
-        IconButton.filled(
-          tooltip: _playing ? 'Pause video' : 'Play video',
-          onPressed: session._loading || session._error != null
+        control(
+          _playing ? 'Pause video' : 'Play video',
+          _buffering
               ? null
-              : () => unawaited(_perform(session._togglePlayback)),
-          style: IconButton.styleFrom(
-            backgroundColor: colors.primary,
-            disabledBackgroundColor: colors.primary,
-            foregroundColor: colors.onPrimary,
-            fixedSize: const Size.square(_playButtonSize),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.standard,
-          ),
-          icon: _buffering
-              ? const SizedBox.shrink()
-              : Icon(
-                  _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  size: 32,
-                ),
+              : _playing
+              ? Icons.pause_rounded
+              : Icons.play_arrow_rounded,
+          session._loading || session._error != null
+              ? null
+              : session._togglePlayback,
+          primary: true,
         ),
-        stepButton('Next video', Icons.skip_next_rounded, 1, canGoNext),
+        control(
+          'Next video',
+          Icons.skip_next_rounded,
+          canGoNext ? () => session._step(1) : null,
+        ),
       ],
     );
-    return transparent
-        ? Padding(key: key, padding: padding, child: controls)
-        : AuralisOverlayCard(
-            key: key,
-            padding: padding,
-            radius: 48,
-            video: true,
-            child: controls,
-          );
   }
 
   List<Widget> _zone(VideoControlZone zone, bool wide) => [
@@ -1035,7 +1161,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     ),
     VideoControl.zoom => _button(
       control.label,
-      Icons.zoom_in_rounded,
+      Icons.fit_screen_rounded,
       () => session._zoomPanel(context, widget.video),
     ),
     VideoControl.screenshot => _button(
@@ -1087,8 +1213,8 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     final end = _zone(VideoControlZone.bottomEnd, wide);
     Widget group(List<Widget> actions, WrapAlignment alignment) => Wrap(
       alignment: alignment,
-      spacing: 4,
-      runSpacing: 4,
+      spacing: 7,
+      runSpacing: 6,
       children: actions,
     );
     return Padding(
@@ -1106,27 +1232,15 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
             ),
           ),
           if (start.isNotEmpty || end.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            if (wide)
-              Row(
-                children: [
-                  Expanded(child: group(start, WrapAlignment.start)),
-                  Expanded(child: group(end, WrapAlignment.end)),
-                ],
-              )
-            else
-              SizedBox(
-                width: double.infinity,
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    if (start.isNotEmpty) group(start, WrapAlignment.start),
-                    if (end.isNotEmpty) group(end, WrapAlignment.end),
-                  ],
-                ),
-              ),
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              spacing: 8,
+              children: [
+                Expanded(child: group(start, WrapAlignment.start)),
+                Expanded(child: group(end, WrapAlignment.end)),
+              ],
+            ),
           ],
         ],
       ),
@@ -1146,6 +1260,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     final shownTime = _remaining && position < duration
         ? '−${clockText(Duration(milliseconds: ((duration - position).inMilliseconds / player.state.rate).round()))}'
         : clockText(duration);
+    final accent = _chromeAccent;
     final style = Theme.of(context).textTheme.labelMedium?.copyWith(
       color: Colors.white,
       fontWeight: FontWeight.w600,
@@ -1163,11 +1278,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
             children: [
               SliderTheme(
                 data: SliderTheme.of(context).copyWith(
-                  trackHeight: 4,
+                  trackHeight: 8,
                   trackShape: const RoundedRectSliderTrackShape(),
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 6,
-                  ),
+                  thumbShape: const HandleThumbShape(),
+                  thumbSize: const WidgetStatePropertyAll(Size(6, 16)),
                   overlayShape: const RoundSliderOverlayShape(
                     overlayRadius: _seekTrackInset,
                   ),
@@ -1176,8 +1290,9 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                   key: const ValueKey('video-seek'),
                   value: value,
                   secondaryTrackValue: math.max(value, buffer),
-                  activeColor: colors.primary,
-                  inactiveColor: Colors.white24,
+                  activeColor: accent,
+                  secondaryActiveColor: accent.withValues(alpha: .38),
+                  inactiveColor: accent.withValues(alpha: .20),
                   semanticFormatterCallback: (value) => clockText(
                     Duration(milliseconds: (value * length).round()),
                   ),
@@ -1296,7 +1411,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     final top = math.max(64.0, MediaQuery.paddingOf(context).top + 54);
     // The band above the central controls also leaves the drawer and skip
     // prompt clear. Fit the meter into that band on short landscape screens.
-    final height = viewport.height / 2 - top - _transportHeight / 2 - 6;
+    final height = viewport.height / 2 - top - _playButtonSize / 2 - 6;
     if (height < 28) return const SizedBox.shrink();
     final duration = AuralisMotion.disabledOf(context)
         ? Duration.zero
@@ -1491,7 +1606,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                     ),
                     child: Align(
                       alignment: Alignment.topCenter,
-                      child: _top(wide),
+                      child: _top(wide, short: short),
                     ),
                   ),
                   Center(child: _transport()),
@@ -1679,7 +1794,6 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                         'Show controls',
                         Icons.touch_app_rounded,
                         () async => _show(fromTap: true),
-                        grouped: false,
                       ),
                     ),
                   ),
@@ -1696,7 +1810,6 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                           session._changed();
                           _show();
                         },
-                        grouped: false,
                       ),
                     ),
                   ),
@@ -1707,7 +1820,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                         dimension: 28,
                         child: CircularProgressIndicator(
                           color: _visible && !session._locked
-                              ? colors.onPrimary
+                              ? Colors.white
                               : null,
                           strokeWidth: 3,
                           semanticsLabel: 'Loading video',
@@ -1727,7 +1840,6 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                             'Back to videos',
                             Icons.arrow_back_rounded,
                             _back,
-                            grouped: false,
                           ),
                         ],
                       ),
