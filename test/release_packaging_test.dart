@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'powershell_support.dart';
 
 void main() {
+  test('Worker config and bundled manifest match the app version', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final version = RegExp(
+      r'^version:\s*(\d+\.\d+\.\d+)\+\d+',
+      multiLine: true,
+    ).firstMatch(pubspec)!.group(1);
+    final config = File('cloud/worker/wrangler.toml').readAsStringSync();
+    final workerVersion = RegExp(
+      r'^AURALIS_WORKER_VERSION = "([^"]+)"',
+      multiLine: true,
+    ).firstMatch(config)?.group(1);
+    final manifest = jsonDecode(
+      File('assets/worker/manifest.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(workerVersion, version);
+    expect(manifest['version'], version);
+  });
+
   test(
     'release packaging uses pubspec version and rejects mismatched tags',
     () async {
