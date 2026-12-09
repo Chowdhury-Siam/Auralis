@@ -8,6 +8,7 @@ import 'package:auralis/channel_metadata_view.dart';
 import 'package:auralis/library_content.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
+import 'package:auralis/telegram/td_transport.dart' show Json;
 import 'package:auralis/telegram/telegram_service.dart';
 import 'package:auralis/telegram_video_view.dart';
 import 'package:auralis/player.dart';
@@ -194,6 +195,101 @@ class _QueuedCatalogueMetadata extends ChannelMetadataRepository {
 }
 
 void main() {
+  testWidgets('Mixed Media remains interactive during a paged reload', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('auralis-video-reload');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final metadata = _CatalogueMetadata(root);
+    final first = post(61, 'Starlight Academy S01E01.mkv');
+    final sequel = post(62, 'Starlight Academy Night Shift - Episode 01.mkv');
+    final nextPage = Completer<Json>();
+    var reloading = false;
+    var requestedNextPage = false;
+    final transport = FakeTd()
+      ..onRequest = (request) async {
+        if (request['@type'] != 'searchChatMessages') return null;
+        if (request['filter']?['@type'] != 'searchMessagesFilterVideo') {
+          return {'messages': [], 'next_from_message_id': 0};
+        }
+        if (request['from_message_id'] == 60) {
+          requestedNextPage = true;
+          return nextPage.future;
+        }
+        return {
+          'messages': [first, if (!reloading) sequel],
+          'next_from_message_id': reloading ? 60 : 0,
+        };
+      };
+    final telegram = TelegramService(root, MemoryVault(), transport: transport)
+      ..state = 'authorizationStateReady';
+    final settings = MemorySettings()
+      ..reducedMotion = true
+      ..selectedChannels = [channel]
+      ..videoChannelId = channel.id;
+    VideoCatalogueEdits(
+      PortableContent(settings),
+      channel.id,
+    ).setMode(VideoChannelMode.mixedMedia);
+    final player = PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy(telegram.request),
+      settings,
+    );
+    final proxy = createFakeVideoStreamProxy();
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TelegramVideoView(
+            telegram: telegram,
+            music: player,
+            channelMetadata: metadata,
+            createStreamProxy: () => proxy,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Library'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 episodes'), findsOneWidget);
+
+      reloading = true;
+      final refresh = tester.state<RefreshIndicatorState>(
+        find.byType(RefreshIndicator),
+      );
+      unawaited(refresh.show());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(requestedNextPage, isTrue);
+      expect(nextPage.isCompleted, isFalse);
+
+      await tester.tap(find.text('All Videos'));
+      await tester.pump();
+      expect(find.byTooltip('Back to catalogue'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to catalogue'));
+      await tester.pump();
+      expect(find.byType(SliverGrid), findsOneWidget);
+
+      nextPage.complete({
+        'messages': [first, sequel],
+        'next_from_message_id': 0,
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('2 episodes'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      if (!nextPage.isCompleted) nextPage.complete({'messages': []});
+      final closed = proxy.errors.drain<void>();
+      await tester.pumpWidget(const SizedBox.shrink());
+      metadata.close();
+      await drainVideoWork(tester, closed);
+      await drainVideoWork(tester, player.shutdown());
+      await drainVideoWork(tester, telegram.shutdown());
+      telegram.dispose();
+    }
+  });
+
   testWidgets(
     'Mixed Media folds a subtitled sequel into one card and keeps its artwork and queue',
     (tester) async {
