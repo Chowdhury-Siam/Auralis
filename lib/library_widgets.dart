@@ -811,7 +811,7 @@ class _LibraryTitle extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (constraints.maxWidth >= 170) ...[
+            if (constraints.maxWidth >= 144) ...[
               Container(
                 width: 36,
                 height: 36,
