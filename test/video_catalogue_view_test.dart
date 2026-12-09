@@ -16,6 +16,7 @@ import 'package:auralis/video_library.dart';
 import 'package:auralis/video_playback.dart';
 import 'package:auralis/video_playback_data.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -336,7 +337,7 @@ void main() {
   );
 
   testWidgets(
-    'catalogue matches keep running and wait to reorder while scrolling',
+    'catalogue updates wait for both dragging and mouse-wheel scrolling',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
@@ -415,6 +416,23 @@ void main() {
         expect(find.text('Bravo Official'), findsNothing);
 
         await gesture.up();
+        await tester.pump(const Duration(milliseconds: 80));
+        final scrollView = find.byType(CustomScrollView);
+        final position = Scrollable.of(tester.element(grid)).position;
+        final offset = position.pixels;
+        await tester.sendEventToBinding(
+          PointerScrollEvent(
+            kind: PointerDeviceKind.mouse,
+            position: tester.getCenter(scrollView),
+            scrollDelta: const Offset(0, 48),
+          ),
+        );
+        expect(position.pixels, greaterThan(offset));
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(tester.widget<SliverGrid>(grid).delegate, same(delegate));
+        expect(find.text('Bravo Official'), findsNothing);
+
+        await tester.pump(const Duration(milliseconds: 140));
         await tester.pumpAndSettle();
         expect(find.text('Bravo Official'), findsOneWidget);
         expect(metadata.artwork.isCompleted, isFalse);
