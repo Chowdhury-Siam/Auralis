@@ -25,6 +25,39 @@ Track _track(int id, String filename, {String? caption, int minutes = 0}) =>
     );
 
 void main() {
+  test(
+    'worker parsing and reconcile preserve keys and portable assignments',
+    () async {
+      final tracks = [
+        for (var index = 1; index <= 40; index++)
+          _track(index, 'Archive Drama S01E$index [1080p BluRay HEVC].mkv'),
+      ];
+      final edits = VideoCatalogueEdits(
+        PortableContent(MemorySettings()),
+        _channel,
+      );
+      final split = VideoCatalogueEdits.newCollectionId();
+      edits.assign(tracks.last.id, split);
+      final syncIndex = VideoCatalogueIndex(edits)..addAll(tracks);
+      final asyncIndex = VideoCatalogueIndex(edits)
+        ..addPrepared(await PreparedVideoCatalogueBatch.parse(tracks));
+      expect(
+        tracks.map((track) => asyncIndex.groupId(track.id)),
+        tracks.map((track) => syncIndex.groupId(track.id)),
+      );
+      final updated = _track(2, 'A Different Story S02E02.mkv');
+      final reconciled = asyncIndex.reconcile([
+        tracks.first,
+        updated,
+        ...tracks.skip(3),
+      ], await PreparedVideoCatalogueBatch.parse([updated]));
+      expect(reconciled.groupId(tracks.last.id), split);
+      expect(reconciled.entry(updated.id)?.name, 'A Different Story');
+      expect(reconciled.entry(tracks[2].id), isNull);
+      expect(edits.assignment(tracks.last.id), split);
+    },
+  );
+
   test('Mixed Media hides release tags in fallback episode titles', () {
     final track = _track(11, 'Bakemonogatari 01 [1080p BDRip].mkv');
     final entry = catalogueVideo(track);
@@ -262,8 +295,10 @@ void main() {
     final unnamed = _track(353, 'S02E12-Summer Festival [B1BF6F63].mkv');
     final oneOff = _track(354, 'District 9.mkv', minutes: 25);
     final manual = _track(355, 'Dragon Ball 04 Oolong the Terrible.mkv');
-    final manualId = catalogueVideo(manual).autoKey;
-    edits.rename(manualId, 'Keep this card separate');
+    final manualId = VideoCatalogueEdits.newCollectionId();
+    edits
+      ..rename(manualId, 'Keep this card separate')
+      ..assign(manual.id, manualId);
     index.addAll([original[0], gt[1], z[0], ronja[0], monster[2], ova, manual]);
     expect(index.groupId(monster[2].id), uncategorizedVideos);
     index.addAll([
@@ -439,10 +474,20 @@ void main() {
     expect(index.entry(special.id)?.section, 'Specials');
     expect(index.groupId(similar.id), isNot(rootId));
     expect(index.groupId(spinoff.id), isNot(rootId));
-    edits.rename(thirdId, 'My separate season');
+    edits.rename(thirdId, 'My catalogue');
+    edits.setTitle(thirdId, s3);
     expect(index.refreshEdits(), isTrue);
-    expect(index.groupId(third.id), thirdId);
-    expect(index.group(thirdId)?.name, 'My separate season');
+    expect(index.groupId(third.id), rootId);
+    expect(index.group(rootId)?.name, 'My catalogue');
+    expect(index.group(rootId)?.pinnedSourceId, thirdId);
+    expect(index.group(rootId)?.pinned, isNotNull);
+    final split = VideoCatalogueEdits.newCollectionId();
+    edits
+      ..rename(split, 'My separate season')
+      ..assign(third.id, split);
+    expect(index.refreshEdits(), isTrue);
+    expect(index.groupId(third.id), split);
+    expect(index.group(split)?.name, 'My separate season');
   });
 
   test('uses known series to group unmarked episodes and SP specials', () {
@@ -549,8 +594,8 @@ void main() {
       expect(index.groupId(edition.id), manual);
       edits.rename(originalAlias, 'Saved title');
       expect(index.refreshEdits(), isTrue);
-      expect(index.groupId(bungou.id), originalAlias);
-      expect(index.group(originalAlias)?.name, 'Saved title');
+      expect(index.groupId(bungou.id), bungoGroup);
+      expect(index.group(bungoGroup)?.name, 'Saved title');
     },
   );
 
@@ -581,33 +626,41 @@ void main() {
     );
   });
 
-  test('saved collection edits and old assignment targets survive removing list numbers', () {
-    final first = _track(1, '01. The Expanse S01E01.mkv');
-    final second = _track(2, '02. The Expanse S01E02.mkv');
-    final extra = _track(3, 'VID_20260101.mkv');
-    final oldFirst = 'auto-${sha256.convert(utf8.encode('01 the expanse'))}';
-    final oldSecond = 'auto-${sha256.convert(utf8.encode('02 the expanse'))}';
-    final edits =
-        VideoCatalogueEdits(PortableContent(MemorySettings()), _channel)
-          ..assign(extra.id, oldFirst)
-          ..rename(oldSecond, '02. Extras')
-          ..setTitle(
-            oldSecond,
-            const ChannelTitle(id: '1', title: 'Bonus film', provider: 'TMDB'),
-          );
-    final index = VideoCatalogueIndex(edits)
-      ..add(extra)
-      ..add(first)
-      ..add(second);
-    expect(index.groupId(extra.id), index.groupId(first.id));
-    expect(index.groupId(first.id), isNot(oldFirst));
-    expect(index.groupId(second.id), oldSecond);
-    expect(index.group(oldSecond)?.name, 'Extras');
-    expect(index.group(oldSecond)?.pinned?.id, '1');
-    edits.merge(oldSecond, oldFirst);
-    expect(index.refreshEdits(), isTrue);
-    expect(index.groups.single.entries, hasLength(3));
-  });
+  test(
+    'saved collection edits and old assignment targets survive removing list numbers',
+    () {
+      final first = _track(1, '01. The Expanse S01E01.mkv');
+      final second = _track(2, '02. The Expanse S01E02.mkv');
+      final extra = _track(3, 'VID_20260101.mkv');
+      final oldFirst = 'auto-${sha256.convert(utf8.encode('01 the expanse'))}';
+      final oldSecond = 'auto-${sha256.convert(utf8.encode('02 the expanse'))}';
+      final edits =
+          VideoCatalogueEdits(PortableContent(MemorySettings()), _channel)
+            ..assign(extra.id, oldFirst)
+            ..rename(oldSecond, '02. Extras')
+            ..setTitle(
+              oldSecond,
+              const ChannelTitle(
+                id: '1',
+                title: 'Bonus film',
+                provider: 'TMDB',
+              ),
+            );
+      final index = VideoCatalogueIndex(edits)
+        ..add(extra)
+        ..add(first)
+        ..add(second);
+      expect(index.groupId(extra.id), index.groupId(first.id));
+      expect(index.groupId(first.id), isNot(oldFirst));
+      expect(index.groupId(second.id), index.groupId(first.id));
+      expect(index.groups.single.name, 'Extras');
+      expect(index.groups.single.pinned?.id, '1');
+      expect(index.groups.single.pinnedSourceId, oldSecond);
+      edits.merge(oldSecond, oldFirst);
+      expect(index.refreshEdits(), isTrue);
+      expect(index.groups.single.entries, hasLength(3));
+    },
+  );
 
   test('a named cut with a release year joins its original film', () {
     final original = catalogueVideo(_track(20, 'Blade Runner (1982).mkv'));
