@@ -25,6 +25,122 @@ Track _track(int id, String filename, {String? caption, int minutes = 0}) =>
     );
 
 void main() {
+  test('groups numbered and compact filenames across Telegram pages', () {
+    final edits = VideoCatalogueEdits(
+      PortableContent(MemorySettings()),
+      _channel,
+    );
+    final index = VideoCatalogueIndex(edits);
+    final original = [
+      _track(301, 'Dragon Ball 131 Walking Their Own Ways.mkv', minutes: 24),
+      _track(302, 'Dragon Ball 132 Hotter Than Lava.mkv', minutes: 24),
+      _track(303, 'Dragon Ball 133 Changes.mkv', minutes: 24),
+      _track(304, 'Dragon Ball 02 The Emperor’s Quest.mkv', minutes: 24),
+    ];
+    final gt = [
+      _track(311, 'Dragon Ball GT - 01 devastating wish.mkv', minutes: 24),
+      _track(312, 'Dragon Ball GT - 02 pan blasts off.mkv', minutes: 24),
+      _track(313, 'Dragon Ball GT - 03 terror on imecka.mkv', minutes: 24),
+    ];
+    final z = [
+      _track(321, 'Dragon Ball Z 27 Nimbus Speed.mkv', minutes: 24),
+      _track(322, 'Dragon Ball Z 28 Goku’s Arrival.mkv', minutes: 24),
+      _track(323, 'Dragon Ball Z 29 Battle Begins.mkv', minutes: 24),
+    ];
+    final ronja = [
+      _track(331, "Ronja, the Robber's DaughterS01E02.mkv"),
+      _track(332, "Ronja, the Robber's DaughterS01E03.mkv"),
+    ];
+    final monster = [
+      for (var episode = 72; episode <= 74; episode++)
+        _track(340 + episode, '[Monster] 720p - S01E$episode.mkv'),
+    ];
+    final ova = _track(351, 'One Punch Man - S01OVA01.mkv');
+    final main = _track(352, 'One-Punch Man S01E04.mkv');
+    final unnamed = _track(353, 'S02E12-Summer Festival [B1BF6F63].mkv');
+    final oneOff = _track(354, 'District 9.mkv', minutes: 25);
+    final manual = _track(355, 'Dragon Ball 04 Oolong the Terrible.mkv');
+    final manualId = catalogueVideo(manual).autoKey;
+    edits.rename(manualId, 'Keep this card separate');
+    index.addAll([original[0], gt[1], z[0], ronja[0], monster[2], ova, manual]);
+    expect(index.groupId(monster[2].id), uncategorizedVideos);
+    index.addAll([
+      ...original.skip(1),
+      gt[0],
+      gt[2],
+      ...z.skip(1),
+      ronja[1],
+      ...monster.take(2),
+      main,
+      unnamed,
+      oneOff,
+    ]);
+
+    void expectSeries(List<Track> tracks, String label, List<int> episodes) {
+      final ids = tracks.map((track) => index.groupId(track.id)).toSet();
+      expect(ids, hasLength(1), reason: label);
+      final group = index.group(ids.single!)!;
+      expect(group.name, label);
+      expect(
+        group.entries.map((entry) => entry.episode),
+        unorderedEquals(episodes),
+      );
+    }
+
+    expectSeries(original, 'Dragon Ball', [2, 131, 132, 133]);
+    expectSeries(gt, 'Dragon Ball GT', [1, 2, 3]);
+    expectSeries(z, 'Dragon Ball Z', [27, 28, 29]);
+    expectSeries(ronja, "Ronja, the Robber's Daughter", [2, 3]);
+    expectSeries(monster, 'Monster', [72, 73, 74]);
+    expect(index.groupId(ova.id), index.groupId(main.id));
+    expect(index.entry(ova.id)?.section, 'Specials');
+    expect(index.entry(ova.id)?.season, 1);
+    expect(index.entry(ova.id)?.episode, 1);
+    expect(index.groupId(unnamed.id), uncategorizedVideos);
+    expect(index.entry(oneOff.id)?.episode, isNull);
+    expect(index.groupId(manual.id), manualId);
+    expect(index.group(manualId)?.name, 'Keep this card separate');
+  });
+
+  test(
+    'keeps numbered films individually selectable under a verified series',
+    () {
+      final index = VideoCatalogueIndex(
+        VideoCatalogueEdits(PortableContent(MemorySettings()), _channel),
+      );
+      final main = _track(361, 'Naruto S01E12.mkv', minutes: 24);
+      final first = _track(
+        362,
+        'Naruto Shippuden Movie 01~ @Uploader Name.mkv',
+        minutes: 90,
+      );
+      final second = _track(
+        363,
+        'Naruto Shippuden Movie 02 Bonds~ @Uploader Name.mkv',
+        minutes: 90,
+      );
+      index.addAll([first, second, main]);
+      final id = index.groupId(main.id)!;
+      expect(index.groupId(first.id), isNot(id));
+      index.acceptAnimeMatches({
+        id: const ChannelTitle(
+          id: '360',
+          provider: 'AniList',
+          title: 'Naruto',
+          aliases: ['Naruto: Shippuden'],
+          format: 'TV',
+        ),
+      });
+      expect(index.groupId(first.id), id);
+      expect(index.groupId(second.id), id);
+      final one = index.entry(first.id)!.numberedFilm!;
+      final two = index.entry(second.id)!.numberedFilm!;
+      expect(one.label, 'Movie 01');
+      expect(two.label, 'Movie 02 Bonds');
+      expect(one.key, isNot(two.key));
+    },
+  );
+
   test('one anime card retains individual seasons, films and specials', () {
     final edits = VideoCatalogueEdits(
       PortableContent(MemorySettings()),
