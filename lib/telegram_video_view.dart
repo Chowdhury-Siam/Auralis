@@ -76,6 +76,7 @@ class _VideoResults {
   final cataloguePending = <String>{};
   final catalogueArtworkPending = <String>{};
   final catalogueArtworkAttempted = <String>{};
+  final catalogueFamilyArtwork = <String>{};
   final catalogueArtworkQueue = <String, (ChannelTitle?, Track?)>{};
   final catalogueRetryPending = <String>{};
   final catalogueRetried = <String>{};
@@ -91,6 +92,7 @@ class _VideoResults {
   bool catalogueUpdateScheduled = false;
   bool mixedDuringRefresh = false;
   String? cataloguePage;
+  Set<String>? catalogueSelection;
   bool catalogueSearchOpen = false;
   CatalogueType? catalogueFilter;
   _CatalogueSort catalogueSort = _CatalogueSort.title;
@@ -391,6 +393,12 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       results.catalogueSort = _library?.catalogueSort ?? _CatalogueSort.title;
       results.catalogueSearchOpen = _library!.catalogueSearchOpen;
       results.catalogueTitles.addAll(_library!.catalogueTitles);
+      results.catalogueRelationUpdates.addAll(
+        _library!.catalogue.animeRelations,
+      );
+      results.catalogueRelationSeen.addAll(
+        results.catalogueRelationUpdates.keys,
+      );
       results.catalogueEditionAnchors.addAll(_library!.catalogueEditionAnchors);
     } else {
       _catalogueSearchFocus.unfocus();
