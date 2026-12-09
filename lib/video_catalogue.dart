@@ -99,6 +99,11 @@ class VideoCatalogueEdits {
     orElse: () => VideoChannelMode.automatic,
   );
 
+  MetadataSources get metadataSources => MetadataSources.values.firstWhere(
+    (sources) => sources.name == _read('sources', '$channel'),
+    orElse: () => MetadataSources.all,
+  );
+
   String? assignment(String id) {
     final value = _read('video', id);
     return value is String && _catalogueId.hasMatch(value) ? value : null;
@@ -126,6 +131,8 @@ class VideoCatalogueEdits {
   }
 
   void setMode(VideoChannelMode mode) => _stage('mode', '$channel', mode.name);
+  void setMetadataSources(MetadataSources sources) =>
+      _stage('sources', '$channel', sources.name);
   void assign(String video, String? group) => _stage('video', video, group);
   void rename(String id, String label) => _stage('name', '$channel:$id', label);
   void merge(String from, String into) =>
@@ -297,9 +304,13 @@ class VideoCatalogueEntry {
           .toLowerCase();
 
   String get displayTitle {
-    final stem = stripVideoListNumber(videoFilenameStem(track.title));
-    if (!_generic.hasMatch(stem) || name == null) return stem;
-    return episode == null ? name! : 'Episode $episode';
+    final stem = stripVideoListNumber(cleanVideoReleaseTitle(track.title))
+        .replaceAll(_editionSpaces, ' ')
+        .trim();
+    if (name != null && (stem.isEmpty || _generic.hasMatch(stem))) {
+      return episode == null ? name! : 'Episode $episode';
+    }
+    return stem.isEmpty ? 'Video' : stem;
   }
 
   String get section {
@@ -1427,7 +1438,8 @@ class VideoCatalogueIndex {
     if (members == null || members.isEmpty) return null;
     return _groupViews.putIfAbsent(id, () {
       final seed = _names[id] ?? members.first;
-      final pinned = edits.title(id);
+      final saved = edits.title(id);
+      final pinned = edits.metadataSources.allows(saved) ? saved : null;
       return VideoCatalogueGroup(
         id,
         id == uncategorizedVideos
