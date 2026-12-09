@@ -325,10 +325,13 @@ Future<void> drainVideoWork(WidgetTester tester, Future<void> work) async {
       finished = true;
     },
   );
-  // Video release can span widget frames and real I/O. Drain both before the
-  // test binding shuts down.
-  for (var frame = 0; frame < 30 && !finished; frame++) {
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  // Widget time can advance much faster than the socket and file cleanup on
+  // a busy CI runner. Give both event loops time to make progress.
+  final elapsed = Stopwatch()..start();
+  while (!finished && elapsed.elapsed < const Duration(seconds: 5)) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
     tester.binding.scheduleFrame();
     await tester.pump(const Duration(milliseconds: 16));
   }
@@ -369,15 +372,17 @@ class _DelayedMusicResume extends FakeAudio {
 }
 
 VideoSource _telegramFixtureVideo(int id, String title, {int channel = -100}) =>
-    VideoSource.telegram(Track(
-      id: '$channel:$id',
-      title: title,
-      artist: '',
-      source: 'Videos',
-      fileId: id,
-      size: 100,
-      duration: const Duration(minutes: 2),
-    ));
+    VideoSource.telegram(
+      Track(
+        id: '$channel:$id',
+        title: title,
+        artist: '',
+        source: 'Videos',
+        fileId: id,
+        size: 100,
+        duration: const Duration(minutes: 2),
+      ),
+    );
 
 class _SkipVideoFixture {
   _SkipVideoFixture({Directory? telegramDirectory, bool connected = true})
@@ -475,7 +480,9 @@ void _expectVideoControls(Matcher matcher) {
 }
 
 void main() {
-  testWidgets('saved local video references cannot open a player', (tester) async {
+  testWidgets('saved local video references cannot open a player', (
+    tester,
+  ) async {
     final fixture = _SkipVideoFixture();
     final source = VideoSource.file(Uri.file('/movies/private.mp4'), 'Private');
     try {
@@ -488,7 +495,9 @@ void main() {
     }
   });
 
-  testWidgets('closing during a Telegram source lookup releases the player', (tester) async {
+  testWidgets('closing during a Telegram source lookup releases the player', (
+    tester,
+  ) async {
     final fixture = _SkipVideoFixture();
     final lookup = Completer<Json?>();
     var started = false;
@@ -499,7 +508,12 @@ void main() {
       return lookup.future;
     };
     const reference = VideoSource.telegram(
-      Track(id: '-100:17', title: 'Saved episode', artist: '', source: 'Videos'),
+      Track(
+        id: '-100:17',
+        title: 'Saved episode',
+        artist: '',
+        source: 'Videos',
+      ),
     );
     try {
       await fixture.mount(tester, videoSource: reference, settle: false);
@@ -1092,27 +1106,26 @@ void main() {
     },
   );
 
-  testWidgets(
-    'the video preload preference leaves playback available',
-    (tester) async {
-      final fixture = _SkipVideoFixture();
-      fixture.telegram.state = 'authorizationStateReady';
-      fixture.settings.preloadNextVideo = false;
-      final next = _telegramFixtureVideo(2, 'Next');
-      try {
-        await fixture.mount(tester, next: [next]);
-        await _tapVideoSurface(tester);
-        expect(fixture.native.state.playing, isTrue);
-        expect(fixture.proxy.preloads, isEmpty);
-        fixture.settings.preloadNextVideo = true;
-        await fixture.native.seek(const Duration(seconds: 2));
-        await tester.pumpAndSettle();
-        expect(fixture.proxy.preloads, hasLength(1));
-      } finally {
-        await fixture.close(tester);
-      }
-    },
-  );
+  testWidgets('the video preload preference leaves playback available', (
+    tester,
+  ) async {
+    final fixture = _SkipVideoFixture();
+    fixture.telegram.state = 'authorizationStateReady';
+    fixture.settings.preloadNextVideo = false;
+    final next = _telegramFixtureVideo(2, 'Next');
+    try {
+      await fixture.mount(tester, next: [next]);
+      await _tapVideoSurface(tester);
+      expect(fixture.native.state.playing, isTrue);
+      expect(fixture.proxy.preloads, isEmpty);
+      fixture.settings.preloadNextVideo = true;
+      await fixture.native.seek(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(fixture.proxy.preloads, hasLength(1));
+    } finally {
+      await fixture.close(tester);
+    }
+  });
 
   testWidgets(
     'manual episode selection reuses the controller and saves exact progress',
@@ -1219,7 +1232,10 @@ void main() {
       final root = (await tester.runAsync(
         () => Directory.systemTemp.createTemp('auralis-offline-video-'),
       ))!;
-      final fixture = _SkipVideoFixture(telegramDirectory: root, connected: false);
+      final fixture = _SkipVideoFixture(
+        telegramDirectory: root,
+        connected: false,
+      );
       const source = VideoSource.telegram(
         Track(
           id: '-100:22',
