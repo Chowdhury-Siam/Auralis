@@ -208,7 +208,7 @@ void main() {
       addTearDown(() => root.deleteSync(recursive: true));
       final posts = [
         post(70, 'Starlight Academy S01E01.mkv'),
-        post(71, 'S01E02-After the Rain.mkv'),
+        post(71, 'S01E02-After the Rain [1080p BDRip].mkv'),
         post(72, 'S01E03-The Visitor.mkv'),
         post(73, 'S02E01-First Flight.mkv'),
         post(74, 'S02E02-The Arrival.mkv'),
@@ -271,6 +271,8 @@ void main() {
         await tester.pumpAndSettle();
         await tap(find.byTooltip('Library'));
         await tap(find.text('Uncategorized'));
+        expect(find.text('S01E02-After the Rain'), findsOneWidget);
+        expect(find.textContaining('[1080p BDRip]'), findsNothing);
         await tap(find.byTooltip('Select episodes'));
         await tap(row(71));
         await tap(
@@ -1151,10 +1153,14 @@ void main() {
       expect(find.text('Picked film'), findsOneWidget);
 
       await tap(find.byTooltip('Channel organization'));
+      await tap(find.byTooltip('Channel organization: Automatic'));
       await tap(find.text('Single Series'));
+      await tap(find.text('Save'));
       expect(find.text('All Videos'), findsNothing);
       await tap(find.byTooltip('Channel organization'));
+      await tap(find.byTooltip('Channel organization: Single Series'));
       await tap(find.text('Mixed Media'));
+      await tap(find.text('Save'));
       if (find.byTooltip('Back to catalogue').evaluate().isNotEmpty) {
         await tap(find.byTooltip('Back to catalogue'));
       }
