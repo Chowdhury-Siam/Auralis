@@ -130,7 +130,7 @@ String _seasonLabel(int season, int? cour) =>
     'Season $season${cour == null ? '' : ' · Part $cour'}';
 
 /// Use directed, unambiguous catalogue links for TV sequels with subtitles.
-Map<String, int> _seasonNumbers(
+Map<String, int> animeEditionSeasonNumbers(
   Map<String, ChannelTitle> titles,
   Map<String, AnimeEditions> relations,
 ) {
@@ -207,7 +207,10 @@ Future<Map<String, AnimeEditions>> loadVideoChannelEditions(
     for (final entry in related.related) {
       titles.putIfAbsent(entry.id, () => entry);
     }
-    final haveSeasons = _seasonNumbers(titles, results).values.toSet();
+    final haveSeasons = animeEditionSeasonNumbers(
+      titles,
+      results,
+    ).values.toSet();
     if (haveSeasons.containsAll(seasons) &&
         (namedEditions.isEmpty ||
             groupVideoChannelEditions(
@@ -283,7 +286,7 @@ VideoEditionGroups groupVideoChannelEditions(
       for (final title in result.related)
         if (title.id != base?.id) title.id: title,
   };
-  final seasons = _seasonNumbers(titles, relations);
+  final seasons = animeEditionSeasonNumbers(titles, relations);
   final catalogueNames = {
     for (final title in titles.values)
       title.id: animeCatalogueAliases(title).expand(_editionNames).toSet(),
