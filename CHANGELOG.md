@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.421
+
+- Keep the Mixed Media Library poster grid steady while dragging or using the mouse wheel. Apply catalogue updates after scrolling settles and size poster decoding for the display.
+
 ## 0.1.420
 
 - Group an anime's seasons and identifiable films and specials under one card in Mixed Media. Keep the seasons and editions selectable inside the card, and preserve unrelated titles and manual collections.
