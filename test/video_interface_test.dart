@@ -25,7 +25,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
 import 'telegram_video_test.dart' show channel, post;
-import 'video_playback_test.dart' show createFakeVideoController, drainVideoWork;
+import 'video_playback_test.dart'
+    show createFakeVideoController, drainVideoWork;
 
 final _editionSelector = find.byKey(const ValueKey('channel-edition-select'));
 
@@ -113,8 +114,8 @@ class _BrowseMetadata extends ChannelMetadataRepository {
 }
 
 class _ThumbnailTelegram extends TelegramService {
-  _ThumbnailTelegram(FakeTd transport, this.fullThumbnail)
-    : super(Directory('unused'), MemoryVault(), transport: transport);
+  _ThumbnailTelegram(FakeTd transport, this.fullThumbnail, {Directory? root})
+    : super(root ?? Directory('unused'), MemoryVault(), transport: transport);
 
   final Future<Uint8List?> fullThumbnail;
   final _missingThumbnail = Future<Uint8List?>.value();
@@ -1042,7 +1043,9 @@ void main() {
                 'next_from_message_id': 0,
               }
             : null;
-      final telegram = _ThumbnailTelegram(td, Future.value(null))
+      final root = Directory.systemTemp.createTempSync('auralis-edition-test-');
+      addTearDown(() => root.delete(recursive: true));
+      final telegram = _ThumbnailTelegram(td, Future.value(null), root: root)
         ..state = 'authorizationStateReady';
       final settings = MemorySettings()
         ..reducedMotion = true
@@ -1055,89 +1058,96 @@ void main() {
         settings,
       );
       addTearDown(metadata.close);
-      addTearDown(telegram.shutdown);
-      addTearDown(player.shutdown);
-      await tester.pumpWidget(
-        AuralisApp(
-          player: player,
-          telegram: telegram,
-          channelMetadata: metadata,
-          createVideoController: createFakeVideoController,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Library'));
-      await tester.pumpAndSettle();
-
-      Finder row(int id) => find.byKey(ValueKey('${channel.id}:$id'));
-      expect(
-        find.descendant(of: _editionSelector, matching: find.text('Season 1')),
-        findsOneWidget,
-      );
-      expect(find.text(first.description), findsOneWidget);
-      expect(row(31), findsOneWidget);
-      expect(row(32), findsNothing);
-      expect(row(35), findsNothing);
-      await _pickEdition(tester, 'Season 2');
-      expect(find.text(second.description), findsOneWidget);
-      expect(find.text(first.description), findsNothing);
-      expect(row(31), findsNothing);
-      expect(row(32), findsOneWidget);
-      expect(row(33), findsOneWidget);
-      expect(row(34), findsNothing);
-      expect(
-        find.descendant(
-          of: row(32),
-          matching: find.byWidgetPredicate(
-            (widget) => widget is MetadataArtwork && widget.url == second.cover,
-          ),
-        ),
-        findsOneWidget,
-      );
-
-      await _pickEdition(tester, 'Movie');
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('channel-metadata-title')))
-            .data,
-        movie.title,
-      );
-      expect(find.text(movie.description), findsOneWidget);
-      expect(find.text('96 min'), findsOneWidget);
-      expect(row(34), findsOneWidget);
-      expect(row(32), findsNothing);
-      await _pickEdition(tester, 'Special');
-      expect(find.text(special.description), findsOneWidget);
-      expect(row(36), findsOneWidget);
-      expect(row(34), findsNothing);
-      await _pickEdition(tester, 'Other videos');
-      expect(row(35), findsOneWidget);
-      expect(row(34), findsNothing);
-      expect(
-        find.descendant(of: row(35), matching: find.text('Behind the scenes')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: row(35),
-          matching: find.byType(VideoEpisodePlaceholder),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('channel-metadata-poster')),
-          matching: find.byType(VideoEpisodePlaceholder),
-        ),
-        findsOneWidget,
-      );
-      await _pickEdition(tester, 'Season 1');
-      expect(row(31), findsOneWidget);
-      expect(find.text(first.description), findsOneWidget);
-
-      await _pickEdition(tester, 'Season 2');
       final playbackFinder = find.byType(VideoPlayback);
       try {
+        await tester.pumpWidget(
+          AuralisApp(
+            player: player,
+            telegram: telegram,
+            channelMetadata: metadata,
+            createVideoController: createFakeVideoController,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Library'));
+        await tester.pumpAndSettle();
+
+        Finder row(int id) => find.byKey(ValueKey('${channel.id}:$id'));
+        expect(
+          find.descendant(
+            of: _editionSelector,
+            matching: find.text('Season 1'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(first.description), findsOneWidget);
+        expect(row(31), findsOneWidget);
+        expect(row(32), findsNothing);
+        expect(row(35), findsNothing);
+        await _pickEdition(tester, 'Season 2');
+        expect(find.text(second.description), findsOneWidget);
+        expect(find.text(first.description), findsNothing);
+        expect(row(31), findsNothing);
+        expect(row(32), findsOneWidget);
+        expect(row(33), findsOneWidget);
+        expect(row(34), findsNothing);
+        expect(
+          find.descendant(
+            of: row(32),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is MetadataArtwork && widget.url == second.cover,
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        await _pickEdition(tester, 'Movie');
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(const ValueKey('channel-metadata-title')),
+              )
+              .data,
+          movie.title,
+        );
+        expect(find.text(movie.description), findsOneWidget);
+        expect(find.text('96 min'), findsOneWidget);
+        expect(row(34), findsOneWidget);
+        expect(row(32), findsNothing);
+        await _pickEdition(tester, 'Special');
+        expect(find.text(special.description), findsOneWidget);
+        expect(row(36), findsOneWidget);
+        expect(row(34), findsNothing);
+        await _pickEdition(tester, 'Other videos');
+        expect(row(35), findsOneWidget);
+        expect(row(34), findsNothing);
+        expect(
+          find.descendant(
+            of: row(35),
+            matching: find.text('Behind the scenes'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: row(35),
+            matching: find.byType(VideoEpisodePlaceholder),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('channel-metadata-poster')),
+            matching: find.byType(VideoEpisodePlaceholder),
+          ),
+          findsOneWidget,
+        );
+        await _pickEdition(tester, 'Season 1');
+        expect(row(31), findsOneWidget);
+        expect(find.text(first.description), findsOneWidget);
+
+        await _pickEdition(tester, 'Season 2');
         await tester.tap(find.byKey(const ValueKey('channel-metadata-play')));
         await tester.pump();
         await tester.pump();
@@ -1155,7 +1165,17 @@ void main() {
             .singleOrNull;
         final closed = playback?.proxy.errors.drain<void>();
         await tester.pumpWidget(const SizedBox.shrink());
-        if (closed != null) await drainVideoWork(tester, closed);
+        // Drain while the widget test clock is still alive, including when an
+        // assertion fails. Player shutdown can depend on the in-flight release.
+        try {
+          if (closed != null) await drainVideoWork(tester, closed);
+        } finally {
+          try {
+            await drainVideoWork(tester, player.shutdown());
+          } finally {
+            await drainVideoWork(tester, telegram.shutdown());
+          }
+        }
       }
     },
   );
