@@ -802,15 +802,13 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                 documents: documents,
               );
               if (!current()) return;
-              setState(() {
-                _addVideos(results, page.tracks);
-                final next = page.nextMessageId;
-                if (next == 0 || (before != 0 && next >= before)) {
-                  results.cursors.remove(documents);
-                } else {
-                  results.cursors[documents] = next;
-                }
-              });
+              if (_addVideos(results, page.tracks)) setState(() {});
+              final next = page.nextMessageId;
+              if (next == 0 || (before != 0 && next >= before)) {
+                results.cursors.remove(documents);
+              } else {
+                results.cursors[documents] = next;
+              }
               // Yield between pages so scrolling and a new channel selection
               // can run even when TDLib serves pages from its local cache.
               if (results.cursors.containsKey(documents)) {
@@ -829,11 +827,18 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
           _videoCounts[results.channel.id] = results.videos.length;
         }
       });
+      // All raw keys are now present. Reconcile cached matches and relations
+      // together instead of rebuilding the catalogue against every page.
+      for (final title in results.catalogueTitles.entries) {
+        results.catalogueTitleUpdates.putIfAbsent(title.key, () => title.value);
+      }
+      _publishCatalogueTitles(results);
+      _startCatalogueRelations(results);
       _reloadActiveCatalogue(results);
     }
   }
 
-  void _addVideos(_VideoResults results, Iterable<Track> videos) {
+  bool _addVideos(_VideoResults results, Iterable<Track> videos) {
     final incoming = <Track>[];
     for (final video in videos) {
       if (results.videos.containsKey(video.id)) continue;
@@ -845,23 +850,25 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       results.sorted = null;
       results.editionGroups = null;
     }
+    if (incoming.isEmpty) return false;
     _updateCatalogueGroups(results, () {
       results.catalogue.addAll(incoming);
-      results.catalogue.acceptAnimeMatches(results.catalogueTitles);
+      if (!results.loading) {
+        results.catalogue.acceptAnimeMatches(results.catalogueTitles);
+      }
     });
     if (_videoCounts.containsKey(results.channel.id) && !results.hasMore) {
       _videoCounts[results.channel.id] = results.videos.length;
     }
+    return true;
   }
 
   Future<void> _loadRecent(_VideoResults results) async {
     try {
       final videos = await _telegram.recentVideos(results.channel);
       if (!mounted || !_ready || !identical(results, _library)) return;
-      setState(() {
-        results.recentPending = false;
-        _addVideos(results, videos);
-      });
+      results.recentPending = false;
+      if (_addVideos(results, videos)) setState(() {});
     } catch (_) {
       if (mounted && identical(results, _library)) {
         results.failed = true;
