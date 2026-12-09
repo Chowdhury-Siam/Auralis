@@ -80,21 +80,39 @@ const _technical =
     '$_audio(?:[ .-]?$_audioChannels)?|$_depth|$_range)';
 const _technicalTail =
     '(?:$_technical|$_audioChannels|$_releaseFlag|$_shortTag|$_namedGroup)';
-const _techSeparator = r'[\s._,;|+/·–—-]+';
+const _techDelimiter = r'[\s._,;|+/·–—-]';
+const _techSeparator = '$_techDelimiter+(?!$_techDelimiter)';
 const _bracketTag = '(?:$_technicalTail|db)';
+
+// Commit to a complete tag before looking for the next one. For example,
+// "Dual Audio" can also match as two separate tags. Backtracking through
+// every combination can block the UI while loading Telegram filenames.
+String _completeTag(String name, String pattern, String boundary) =>
+    '(?=(?<$name>$pattern)$boundary)\\k<$name>';
+
+const _tagEnd = '(?=\$|$_techDelimiter)';
+const _inlineEnd = r'(?![\p{L}\p{N}])';
+final _bracketToken = _completeTag('bracket', _bracketTag, _tagEnd);
+final _tailToken = _completeTag('tail', _technicalTail, _tagEnd);
+final _firstToken = _completeTag(
+  'first',
+  '(?:$_technical|$_namedGroup)',
+  _tagEnd,
+);
 final _technicalGroup = RegExp(
-  '^$_bracketTag(?:$_techSeparator$_bracketTag)*\$',
+  '^${_completeTag('first', _bracketTag, _tagEnd)}'
+  '(?:$_techSeparator$_bracketToken)*\$',
   caseSensitive: false,
 );
 final _technicalSuffix = RegExp(
-  '(?:$_techSeparator(?:$_technical|$_namedGroup)|'
+  '(?:$_techSeparator$_firstToken|'
   '(?<=[\\p{L})\\]])$_resolution)'
-  '(?:$_techSeparator$_technicalTail)*\$',
+  '(?:$_techSeparator$_tailToken)*\$',
   caseSensitive: false,
   unicode: true,
 );
 final _onlyRelease = RegExp(
-  '^(?:$_technical|$_namedGroup)(?:$_techSeparator$_technicalTail)*\$',
+  '^$_firstToken(?:$_techSeparator$_tailToken)*\$',
   caseSensitive: false,
 );
 final _shortReleaseSuffix = RegExp(
@@ -104,12 +122,14 @@ final _shortReleaseSuffix = RegExp(
 );
 // A resolution, source or track label anchors technical metadata inside a name.
 // Short tags can also be title words when they stand on their own.
+const _inlineAnchor = '(?:$_source?$_resolution|$_releaseSource|$_trackLabel)';
+final _inlineBefore = _completeTag('prefix', _technicalTail, _tagEnd);
+final _inlineFirst = _completeTag('anchor', _inlineAnchor, _inlineEnd);
+final _inlineAfter = _completeTag('suffix', _technicalTail, _inlineEnd);
 final _inlineRelease = RegExp(
   r'[._]*(?<![\p{L}\p{N}])'
-  '(?:$_technicalTail$_techSeparator)*'
-  '(?:$_source?$_resolution|$_releaseSource|$_trackLabel)'
-  '(?:$_techSeparator$_technicalTail)*'
-  r'(?![\p{L}\p{N}])[._]*',
+  '(?:(?!$_inlineAnchor$_inlineEnd)$_inlineBefore$_techSeparator)*'
+  '$_inlineFirst(?:$_techSeparator$_inlineAfter)*[._]*',
   caseSensitive: false,
   unicode: true,
 );
