@@ -1,6 +1,12 @@
 {
-  "current": "0.1.422",
+  "current": "0.1.423",
   "releases": [
+    {
+      "version": "0.1.423",
+      "changes": [
+        "Group numbered episodes, compact season labels, and OVAs into their series in Mixed Media. Recognize bracketed series names when consecutive episodes confirm them, and keep numbered films individually selectable under their parent collection."
+      ]
+    },
     {
       "version": "0.1.422",
       "changes": [
