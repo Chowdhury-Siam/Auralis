@@ -42,7 +42,6 @@ enum CatalogueType {
   }
 }
 
-const allCatalogueVideos = 'all';
 const uncategorizedVideos = 'uncategorized';
 
 final _catalogueId = RegExp(
