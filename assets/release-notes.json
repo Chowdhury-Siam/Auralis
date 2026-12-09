@@ -1,6 +1,12 @@
 {
-  "current": "0.1.426",
+  "current": "0.1.427",
   "releases": [
+    {
+      "version": "0.1.427",
+      "changes": [
+        "Simplify the Mixed Media Library header and open Uncategorized directly from the toolbar."
+      ]
+    },
     {
       "version": "0.1.426",
       "changes": [
