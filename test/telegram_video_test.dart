@@ -3,12 +3,15 @@ import 'dart:io';
 
 import 'package:auralis/app.dart';
 import 'package:auralis/app_navigation.dart';
+import 'package:auralis/channel_metadata.dart';
+import 'package:auralis/library_content.dart';
 import 'package:auralis/models.dart';
 import 'package:auralis/player.dart';
 import 'package:auralis/stats_view.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/td_transport.dart';
 import 'package:auralis/telegram/telegram_service.dart';
+import 'package:auralis/video_catalogue.dart';
 import 'package:auralis/video_playback_data.dart';
 import 'package:auralis/video_library.dart';
 import 'package:flutter/material.dart';
@@ -306,6 +309,9 @@ void main() {
       await tester.tap(find.text(channel.title));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Select channel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Browse channels'), findsOneWidget);
       expect(find.text('Selected in Library'), findsOneWidget);
       expect(find.text('New episode'), findsNothing);
@@ -499,6 +505,29 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(channel.title));
       await tester.pumpAndSettle();
+      expect(find.text('Set up video channel'), findsOneWidget);
+      expect(player.settings.videoChannelId, isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(player.settings.videoChannelId, isNull);
+      await tester.tap(find.text(channel.title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Metadata sources: All sources'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('AniList only'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Channel organization: Automatic'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Single Series'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select channel'));
+      await tester.pumpAndSettle();
+      final edits = VideoCatalogueEdits(
+        PortableContent(player.settings),
+        channel.id,
+      );
+      expect(edits.metadataSources, MetadataSources.aniList);
+      expect(edits.mode, VideoChannelMode.singleSeries);
       expect(find.text('Browse channels'), findsOneWidget);
       expect(find.text('2 videos'), findsOneWidget);
       expect(find.text('New release'), findsNothing);
@@ -509,6 +538,15 @@ void main() {
       expect(find.text('Older film'), findsOneWidget);
       expect(find.text('Load older videos'), findsNothing);
       expect(musicShortcut, findsNothing);
+      await tester.tap(find.byTooltip('Channel organization'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Metadata sources: AniList only'), findsOneWidget);
+      expect(
+        find.byTooltip('Channel organization: Single Series'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
 
       await tester.tap(find.byTooltip('Browse'));
       await tester.pumpAndSettle();
