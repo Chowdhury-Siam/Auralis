@@ -1,6 +1,12 @@
 {
-  "current": "0.1.421",
+  "current": "0.1.422",
   "releases": [
+    {
+      "version": "0.1.422",
+      "changes": [
+        "Keep the Video Library responsive during reload. Prevent long release tags from stalling title parsing and group related titles after all Telegram pages arrive."
+      ]
+    },
     {
       "version": "0.1.421",
       "changes": [
