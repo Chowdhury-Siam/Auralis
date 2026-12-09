@@ -270,7 +270,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tap(find.byTooltip('Library'));
-        await tap(find.text('Uncategorized'));
+        await tap(find.byTooltip('Uncategorized'));
         expect(find.text('S01E02-After the Rain'), findsOneWidget);
         expect(find.textContaining('[1080p BDRip]'), findsNothing);
         await tap(find.byTooltip('Select episodes'));
@@ -388,7 +388,7 @@ void main() {
       expect(requestedNextPage, isTrue);
       expect(nextPage.isCompleted, isFalse);
 
-      await tester.tap(find.text('All Videos'));
+      await tester.tap(find.byTooltip('Uncategorized'));
       await tester.pump();
       expect(find.byTooltip('Back to catalogue'), findsOneWidget);
       await tester.tap(find.byTooltip('Back to catalogue'));
@@ -887,6 +887,7 @@ void main() {
             channelMetadata: metadata,
             createVideoController: createFakeVideoController,
             createStreamProxy: () => proxy,
+            onSettings: () {},
           ),
         ),
       );
@@ -895,14 +896,30 @@ void main() {
       final panel = find.byKey(const ValueKey(('video-library-panel', 0)));
       final search = find.widgetWithText(TextField, 'Search titles or videos');
       final searchButton = find.byTooltip('Search Library');
+      final uncategorizedButton = find.byTooltip('Uncategorized');
       expect(search, findsNothing);
+      expect(find.text(channel.title), findsNothing);
+      expect(find.text('All Videos'), findsNothing);
+      expect(find.text('Uncategorized'), findsNothing);
+      final organization = find.byTooltip('Channel organization');
+      final folderCenter = tester.getCenter(uncategorizedButton);
+      final searchCenter = tester.getCenter(searchButton);
+      expect(folderCenter.dy, searchCenter.dy);
+      expect(
+        folderCenter.dx,
+        inExclusiveRange(tester.getCenter(organization).dx, searchCenter.dx),
+      );
+      if (size.width == 390) {
+        expect(
+          tester.getCenter(find.byTooltip('Settings')).dx,
+          greaterThan(searchCenter.dx),
+        );
+      }
       final mediaType = find.byTooltip('Media type: All types');
       final sort = find.byTooltip('Sort collections: Title (A–Z)');
       for (final control in [
-        find.text(channel.title),
         searchButton,
-        find.text('All Videos'),
-        find.text('Uncategorized'),
+        uncategorizedButton,
         mediaType,
         sort,
       ]) {
@@ -961,7 +978,8 @@ void main() {
       tester.view.viewInsets = const FakeViewPadding(bottom: 280);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Show History'), findsNothing);
-      expect(find.text('All Videos'), findsNothing);
+      expect(uncategorizedButton, findsNothing);
+      expect(mediaType, findsNothing);
       final editor = find.descendant(
         of: search,
         matching: find.byType(EditableText),
@@ -975,7 +993,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<EditableText>(editor).controller.text, '02. ne zha');
       expect(find.byTooltip('Show History'), findsNothing);
-      expect(find.text('All Videos'), findsOneWidget);
+      expect(uncategorizedButton, findsNothing);
+      expect(mediaType, findsOneWidget);
       await tap(find.byTooltip('Clear Library search'));
       expect(tester.widget<EditableText>(editor).controller.text, isEmpty);
       expect(find.text('The Expanse'), findsOneWidget);
@@ -1074,7 +1093,8 @@ void main() {
       await tap(find.widgetWithText(ListTile, 'The Expanse'));
 
       await tap(find.byTooltip('Back to catalogue'));
-      await tap(find.text('Uncategorized'));
+      await tap(uncategorizedButton);
+      expect(find.text('Uncategorized'), findsOneWidget);
       final unknown = find.byKey(ValueKey('${channel.id}:1004'));
       expect(unknown, findsOneWidget);
       expect(videoSearch, findsNothing);
@@ -1156,7 +1176,7 @@ void main() {
       await tap(find.byTooltip('Channel organization: Automatic'));
       await tap(find.text('Single Series'));
       await tap(find.text('Save'));
-      expect(find.text('All Videos'), findsNothing);
+      expect(uncategorizedButton, findsNothing);
       await tap(find.byTooltip('Channel organization'));
       await tap(find.byTooltip('Channel organization: Single Series'));
       await tap(find.text('Mixed Media'));
@@ -1164,7 +1184,13 @@ void main() {
       if (find.byTooltip('Back to catalogue').evaluate().isNotEmpty) {
         await tap(find.byTooltip('Back to catalogue'));
       }
-      await tap(find.text('All Videos'));
+      expect(uncategorizedButton, findsOneWidget);
+      await tap(find.text('The Expanse'));
+      final secondSeason = find.byTooltip('Select edition · Season 2');
+      if (secondSeason.evaluate().isNotEmpty) {
+        await tap(secondSeason);
+        await tap(find.text('Season 1'));
+      }
       final first = find.byKey(ValueKey('${channel.id}:1001'));
       await tester.ensureVisible(first);
       await tester.tap(first);
@@ -1176,7 +1202,6 @@ void main() {
         );
         expect(playback.sources.map((source) => source.id), [
           'telegram:${channel.id}:1001',
-          'telegram:${channel.id}:1002',
         ]);
         expect(player.releaseVideo, isNotNull);
         expect(tester.takeException(), isNull);
