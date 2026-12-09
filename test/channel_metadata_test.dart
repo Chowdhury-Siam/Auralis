@@ -79,6 +79,67 @@ MemoryVault _tmdbVault() =>
     MemoryVault()..data = {'token': 'fake.header.signature'};
 
 void main() {
+  test('video metadata sources independently limit channel lookups and preserve manual choices', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'auralis-channel-sources',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final requests = <String>[];
+    final repository = ChannelMetadataRepository(
+      directory,
+      tmdbVault: _tmdbVault(),
+      fetch: (uri, _) async {
+        requests.add(uri.host);
+        if (uri.host == 'graphql.anilist.co') {
+          return animeResponse([anime('Interstellar')]);
+        }
+        return switch (uri.path) {
+          '/3/search/movie' => {
+            'results': [film],
+          },
+          '/3/search/tv' => {'results': []},
+          '/3/movie/157336' => film,
+          _ => throw StateError('Unexpected metadata request'),
+        };
+      },
+    );
+    addTearDown(repository.close);
+    await repository.loadTmdbToken();
+
+    const channel = -451;
+    final animeTitle = (await repository.identifyFromSources(
+      channel,
+      'Interstellar',
+      MetadataSources.aniList,
+    )).selected;
+    expect(animeTitle?.provider, 'AniList');
+    expect(requests.toSet(), {'graphql.anilist.co'});
+    await repository.select(channel, 'Interstellar', animeTitle!);
+    requests.clear();
+    final movie = await repository.identifyFromSources(
+      channel,
+      'Interstellar',
+      MetadataSources.tmdb,
+    );
+    expect(movie.selected?.provider, 'TMDB');
+    expect(movie.manual, isFalse);
+    expect(requests.toSet(), {'api.themoviedb.org'});
+    expect(
+      (await repository.identifySavedFromSources(
+        channel,
+        MetadataSources.tmdb,
+      )).selected?.key,
+      movie.selected?.key,
+    );
+    final saved = await repository.identifyFromSources(
+      channel,
+      'Interstellar',
+      MetadataSources.all,
+    );
+    expect(saved.selected?.key, animeTitle.key);
+    expect(saved.manual, isTrue);
+  });
+
   test('AniList keeps franchise edge types in the offline cache', () async {
     final root = await Directory.systemTemp.createTemp(
       'auralis-anime-relations',
