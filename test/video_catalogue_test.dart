@@ -25,6 +25,14 @@ Track _track(int id, String filename, {String? caption, int minutes = 0}) =>
     );
 
 void main() {
+  test('Mixed Media hides release tags in fallback episode titles', () {
+    final track = _track(11, 'Bakemonogatari 01 [1080p BDRip].mkv');
+    final entry = catalogueVideo(track);
+    expect(entry.displayTitle, 'Bakemonogatari 01');
+    expect(entry.searchable, contains('1080p bdrip'));
+    expect(entry.track.originalFilename, 'Bakemonogatari 01 [1080p BDRip].mkv');
+  });
+
   test('official franchise links join editions without joining a crossover’s parents', () {
     final edits = VideoCatalogueEdits(
       PortableContent(MemorySettings()),
