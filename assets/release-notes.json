@@ -1,6 +1,26 @@
 {
-  "current": "0.1.427",
+  "current": "0.1.430",
   "releases": [
+    {
+      "version": "0.1.430",
+      "changes": [
+        "Follow indirect AniList franchise relationships and retry transient lookup failures while retaining cached metadata.",
+        "Keep renamed collections and custom artwork eligible for franchise grouping while respecting explicit splits and assignments.",
+        "Keep the Video Library open during refresh, parse larger Telegram batches off the UI isolate, and reuse catalogue ordering and artwork."
+      ]
+    },
+    {
+      "version": "0.1.429",
+      "changes": [
+        "Restyle video controls with separate translucent transport buttons, a media details strip, and a more visible seek bar."
+      ]
+    },
+    {
+      "version": "0.1.428",
+      "changes": [
+        "Minimize the Mixed Media Library header as you scroll down and reopen it from the top-right menu."
+      ]
+    },
     {
       "version": "0.1.427",
       "changes": [
