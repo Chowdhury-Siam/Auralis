@@ -25,6 +25,108 @@ Track _track(int id, String filename, {String? caption, int minutes = 0}) =>
     );
 
 void main() {
+  test('one anime card retains individual seasons, films and specials', () {
+    final edits = VideoCatalogueEdits(
+      PortableContent(MemorySettings()),
+      _channel,
+    );
+    final index = VideoCatalogueIndex(edits);
+    final root = _track(120, 'Classroom of the Elite S01E01.mkv');
+    final second = _track(
+      121,
+      'Classroom of the Elite Second Year - Episode 1.mkv',
+    );
+    final third = _track(122, 'Youkoso Elite Third Year - Episode 1.mkv');
+    final movie = _track(
+      123,
+      'Classroom of the Elite: The Motion Picture.mkv',
+      minutes: 90,
+    );
+    final special = _track(124, 'Classroom of the Elite - Quieter Days.mkv');
+    final similar = _track(125, 'Classroom for Heroes S01E01.mkv');
+    final spinoff = _track(126, 'Classroom of the Elite Reimagined S01E01.mkv');
+    index.addAll([movie, special, third, second, root, similar, spinoff]);
+    final rootId = index.groupId(root.id)!;
+    final secondId = index.groupId(second.id)!;
+    final thirdId = index.groupId(third.id)!;
+    final specialId = index.groupId(special.id)!;
+    expect(secondId, isNot(rootId));
+    expect(index.groupId(movie.id), rootId);
+    expect(index.entry(movie.id)?.section, 'Films');
+
+    const main = ChannelTitle(
+      id: '21',
+      provider: 'AniList',
+      title: 'Classroom of the Elite',
+      format: 'TV',
+      year: 2017,
+    );
+    const s2 = ChannelTitle(
+      id: '22',
+      provider: 'AniList',
+      title: 'Classroom of the Elite Season 2',
+      format: 'TV',
+      year: 2022,
+    );
+    const s3 = ChannelTitle(
+      id: '23',
+      provider: 'AniList',
+      title: 'Youkoso Elite Third Year',
+      format: 'TV',
+      year: 2024,
+    );
+    const extra = ChannelTitle(
+      id: '24',
+      provider: 'AniList',
+      title: 'Classroom of the Elite Quieter Days',
+      format: 'SPECIAL',
+    );
+    const alternate = ChannelTitle(
+      id: '25',
+      provider: 'AniList',
+      title: 'Classroom of the Elite Reimagined',
+      format: 'TV',
+      year: 2025,
+    );
+    index.acceptAnimeMatches({
+      secondId: s2,
+      rootId: main,
+      thirdId: s3,
+      specialId: extra,
+    });
+    expect(index.groupId(second.id), rootId);
+    expect(index.entry(second.id)?.season, 2);
+    expect(index.groupId(third.id), isNot(rootId));
+
+    index.acceptAnimeRelations(const {
+      '21': AnimeEditions(
+        hasPrequel: false,
+        related: [s2, extra, alternate],
+        sequels: ['22'],
+      ),
+      '22': AnimeEditions(
+        hasPrequel: true,
+        related: [main, s3],
+        prequels: ['21'],
+        sequels: ['23'],
+      ),
+    });
+    expect(index.recognizedTitle(rootId), main);
+    expect(
+      index.group(rootId)!.entries.map((e) => e.track.id),
+      unorderedEquals([root.id, second.id, third.id, movie.id, special.id]),
+    );
+    expect(index.entry(third.id)?.section, 'Season 3');
+    expect(index.familyEdition(third.id), s3);
+    expect(index.entry(special.id)?.section, 'Specials');
+    expect(index.groupId(similar.id), isNot(rootId));
+    expect(index.groupId(spinoff.id), isNot(rootId));
+    edits.rename(thirdId, 'My separate season');
+    expect(index.refreshEdits(), isTrue);
+    expect(index.groupId(third.id), thirdId);
+    expect(index.group(thirdId)?.name, 'My separate season');
+  });
+
   test('uses known series to group unmarked episodes and SP specials', () {
     final index = VideoCatalogueIndex(
       VideoCatalogueEdits(PortableContent(MemorySettings()), _channel),
