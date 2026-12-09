@@ -59,12 +59,12 @@ class TelegramVideoView extends StatefulWidget {
 }
 
 class _VideoResults {
-  _VideoResults(this.channel, this.metadata, PortableContent portable)
-    : catalogue = VideoCatalogueIndex(
-        VideoCatalogueEdits(portable, channel.id),
-      );
+  _VideoResults(this.channel, this.metadata, VideoCatalogueEdits edits)
+    : metadataSources = edits.metadataSources,
+      catalogue = VideoCatalogueIndex(edits);
 
   final MusicChat channel;
+  final MetadataSources metadataSources;
   final VideoCatalogueIndex catalogue;
   final cataloguePreviews = <String, Future<ChannelTitle?>>{};
   final catalogueTitles = <String, ChannelTitle>{};
@@ -214,6 +214,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   late final StreamSubscription<({int chatId, Track video})> _postSubscription;
   _VideoResults? _library;
   bool _showSearchChannel = false;
+  bool _channelSetupOpen = false;
   bool _deletingBrowseChannel = false;
   int? _browseFolderId;
   Future<bool>? _browseFolderLoad;
@@ -305,9 +306,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       _setEditionMatch(results, null);
       results.metadata = _readVideoMetadata(
         results.channel.id,
-        widget.channelMetadata?.identify(
+        widget.channelMetadata?.identifyFromSources(
           results.channel.id,
           results.channel.title,
+          results.metadataSources,
         ),
       );
     }
@@ -377,29 +379,48 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
     if (_library != null && _library!.channel.id != channel.id) {
       unawaited(_proxy.preload(null));
     }
+    final edits = VideoCatalogueEdits(PortableContent(settings), channel.id);
+    final sources = edits.metadataSources;
+    final previous = _library;
+    if (previous?.channel.id == channel.id &&
+        previous?.metadataSources != sources) {
+      _videoMetadata.remove(channel.id);
+      _resetEpisodeEditions();
+    }
     final results = _VideoResults(
       channel,
       _readVideoMetadata(
         channel.id,
-        widget.channelMetadata?.identify(channel.id, channel.title),
+        widget.channelMetadata?.identifyFromSources(
+          channel.id,
+          channel.title,
+          sources,
+        ),
       ),
-      PortableContent(settings),
+      edits,
     );
     if (_library?.channel.id == channel.id) {
       results.editionAnchor = _library?.editionAnchor;
       results.mixedDuringRefresh = _library!.mixed;
-      results.cataloguePage = _library?.cataloguePage;
       results.catalogueFilter = _library?.catalogueFilter;
       results.catalogueSort = _library?.catalogueSort ?? _CatalogueSort.title;
-      results.catalogueSearchOpen = _library!.catalogueSearchOpen;
-      results.catalogueTitles.addAll(_library!.catalogueTitles);
-      results.catalogueRelationUpdates.addAll(
-        _library!.catalogue.animeRelations,
-      );
-      results.catalogueRelationSeen.addAll(
-        results.catalogueRelationUpdates.keys,
-      );
-      results.catalogueEditionAnchors.addAll(_library!.catalogueEditionAnchors);
+      if (_library!.metadataSources == sources) {
+        results.cataloguePage = _library?.cataloguePage;
+        results.catalogueSearchOpen = _library!.catalogueSearchOpen;
+        results.catalogueTitles.addAll(_library!.catalogueTitles);
+        results.catalogueRelationUpdates.addAll(
+          _library!.catalogue.animeRelations,
+        );
+        results.catalogueRelationSeen.addAll(
+          results.catalogueRelationUpdates.keys,
+        );
+        results.catalogueEditionAnchors.addAll(
+          _library!.catalogueEditionAnchors,
+        );
+      } else {
+        _catalogueSearchFocus.unfocus();
+        _catalogueSearchController.clear();
+      }
     } else {
       _catalogueSearchFocus.unfocus();
       _catalogueSearchController.clear();
@@ -409,15 +430,16 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       _library?.catalogueScrollIdle?.cancel();
       _library = results;
     });
-    if (settings.videoChannelId != channel.id) {
-      settings.videoChannelId = channel.id;
-      unawaited(
-        settings.save().catchError((Object _) {
-          if (mounted) _notice('Could not save the video channel.');
-        }),
-      );
-    }
     return _load(results);
+  }
+
+  MetadataSources _metadataSourcesFor(int channel) {
+    final library = _library;
+    if (library?.channel.id == channel) return library!.metadataSources;
+    return VideoCatalogueEdits(
+      PortableContent(widget.music.settings),
+      channel,
+    ).metadataSources;
   }
 
   Future<MetadataMatch>? _readVideoMetadata(
@@ -473,17 +495,19 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   void _savedVideoMetadata(int channel, String? channelName) {
     final repository = widget.channelMetadata;
     if (repository == null || _videoMetadata.containsKey(channel)) return;
-    final saved = repository.identifySaved(channel).then<MetadataMatch>((
-      match,
-    ) {
-      if (match.selected != null ||
-          !mounted ||
-          repository != widget.channelMetadata ||
-          animeChannelName(channelName) == null) {
-        return match;
-      }
-      return repository.identify(channel, channelName!);
-    });
+    final sources = _metadataSourcesFor(channel);
+    final saved = repository
+        .identifySavedFromSources(channel, sources)
+        .then<MetadataMatch>((match) {
+          if (match.selected != null ||
+              !mounted ||
+              repository != widget.channelMetadata ||
+              animeChannelName(channelName) == null ||
+              _metadataSourcesFor(channel) != sources) {
+            return match;
+          }
+          return repository.identifyFromSources(channel, channelName!, sources);
+        });
     _readVideoMetadata(channel, saved);
   }
 
@@ -515,7 +539,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   ) {
     final repository = widget.channelMetadata;
     final match = results.editionMatch;
-    if (repository == null || match == null || results.loading) {
+    if (repository == null ||
+        match == null ||
+        results.loading ||
+        results.metadataSources == MetadataSources.tmdb) {
       return;
     }
     if (groups == results.checkedEditions) return;
@@ -623,6 +650,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
       );
     }
     final channel = int.tryParse(source.channelId ?? '');
+    if (channel != null &&
+        _metadataSourcesFor(channel) == MetadataSources.tmdb) {
+      return (title: source.displayTitle(), cover: grouped?.title?.cover);
+    }
     final episode =
         parsed ??
         (channel == null
@@ -1237,12 +1268,6 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
         : _telegram.loadChatFolder(id).then((_) => true, onError: (_) => false);
   });
 
-  void _chooseChannel(MusicChat channel) {
-    FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _showSearchChannel = _search.text.trim().isNotEmpty);
-    if (_library?.channel.id != channel.id) unawaited(_browseChannel(channel));
-  }
-
   Future<void> _setVideoSort(LibrarySort sort) async {
     final settings = widget.music.settings;
     if (!mounted || sort == settings.videoPlayback.librarySort) return;
@@ -1515,10 +1540,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
   }) => LibraryContentPanel(panelKey: panelKey, loading: loading, body: list);
 
   void _openHomeChannel(MusicChat channel) {
-    _showSearchChannel = false;
-    _libraryCollection = 0;
-    if (_library?.channel.id != channel.id) unawaited(_browseChannel(channel));
-    _selectTab(2);
+    unawaited(_chooseChannel(channel, openLibrary: true));
   }
 
   Widget _emptyState({
@@ -1619,6 +1641,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                     channelName: results.channel.title,
                     repository: repository,
                     match: results.metadata,
+                    metadataSources: results.metadataSources,
                     editions: showOptions ? options : const [],
                     edition: selectedEdition,
                     videoDetails: film == null
@@ -1646,7 +1669,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView> {
                       results.editionAnchor = null;
                       results.metadata = _readVideoMetadata(
                         results.channel.id,
-                        repository.identifySaved(results.channel.id),
+                        repository.identifySavedFromSources(
+                          results.channel.id,
+                          results.metadataSources,
+                        ),
                       );
                     }),
                     onPlay: videos.isEmpty
