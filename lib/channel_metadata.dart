@@ -293,11 +293,14 @@ class AnimeEditions {
     this.related = const [],
     this.prequels = const [],
     this.sequels = const [],
+    this.relationTypes,
   });
 
   final bool hasPrequel;
   final List<ChannelTitle> related;
   final List<String> prequels, sequels;
+  // A missing map denotes an older cache with untyped related titles.
+  final Map<String, String>? relationTypes;
 }
 
 typedef TmdbCredential = ({String? token, int updatedAt});
@@ -331,8 +334,9 @@ class ChannelMetadataRepository {
   final DateTime Function() _now;
   final HttpClient Function() _createHttpClient;
   HttpClient? _httpClient;
-  HttpClient get _client => _httpClient ??=
-      _createHttpClient()..connectionTimeout = const Duration(seconds: 8);
+  HttpClient get _client =>
+      _httpClient ??= _createHttpClient()
+        ..connectionTimeout = const Duration(seconds: 8);
   final _identifying = <(int, String, int), Future<MetadataMatch>>{};
   final _searching = <String, Future<List<ChannelTitle>>>{};
   final _images = <String, Future<File?>>{};
@@ -929,13 +933,14 @@ class ChannelMetadataRepository {
       ],
       prequels: _strings(data['prequels']),
       sequels: _strings(data['sequels']),
+      relationTypes: (data['relationTypes'] as Map?)?.cast<String, String>(),
     );
     AnimeEditions? previous;
     if (cached != null) {
       try {
         previous = parse(cached);
         final stamp = DateTime.parse(cached['at'] as String);
-        if (cached.containsKey('sequels') &&
+        if (previous.relationTypes != null &&
             _now().difference(stamp) < const Duration(days: 7)) {
           return previous;
         }
@@ -950,11 +955,16 @@ class ChannelMetadataRepository {
       if (response['errors'] != null || edges == null) return previous;
       final related = <ChannelTitle>[];
       final prequels = <String>[], sequels = <String>[];
+      final relationTypes = <String, String>{};
       var hasPrequel = false;
       for (final edge in edges.whereType<Map<String, dynamic>>()) {
         final node = edge['node'];
         final relation = edge['relationType'];
-        if (node is! Map<String, dynamic> || node['type'] != 'ANIME') continue;
+        if (node is! Map<String, dynamic> ||
+            node['type'] != 'ANIME' ||
+            relation is! String) {
+          continue;
+        }
         if (relation == 'PREQUEL' &&
             const ['TV', 'TV_SHORT', 'ONA'].contains(node['format'])) {
           hasPrequel = true;
@@ -966,8 +976,13 @@ class ChannelMetadataRepository {
           'SEQUEL',
           'SIDE_STORY',
           'PARENT',
+          'SPIN_OFF',
           'SUMMARY',
+          'ALTERNATIVE',
+          'COMPILATION',
+          'CONTAINS',
         ].contains(relation)) {
+          relationTypes['${node['id']}'] = relation;
           related.add(_animeTitle(node));
         }
       }
@@ -977,12 +992,14 @@ class ChannelMetadataRepository {
         'related': [for (final title in related) title.toJson()],
         'prequels': prequels,
         'sequels': sequels,
+        'relationTypes': relationTypes,
       });
       return AnimeEditions(
         hasPrequel: hasPrequel,
         related: related,
         prequels: prequels,
         sequels: sequels,
+        relationTypes: relationTypes,
       );
     } catch (_) {
       return previous;
