@@ -252,10 +252,12 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   }
 
   void _publishCatalogueTitles(_VideoResults results) {
+    bool updatesReady() =>
+        results.catalogueTitleUpdates.isNotEmpty ||
+        (!results.loading && results.catalogueRelationUpdates.isNotEmpty);
     if (results.catalogueScrolling ||
         results.catalogueUpdateScheduled ||
-        (results.catalogueTitleUpdates.isEmpty &&
-            results.catalogueRelationUpdates.isEmpty)) {
+        !updatesReady()) {
       return;
     }
     results.catalogueUpdateScheduled = true;
@@ -265,22 +267,23 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       if (!mounted ||
           !identical(results, _library) ||
           results.catalogueScrolling ||
-          (results.catalogueTitleUpdates.isEmpty &&
-              results.catalogueRelationUpdates.isEmpty)) {
+          !updatesReady()) {
         return;
       }
       _updateBrowse(() {
         for (final update in results.catalogueTitleUpdates.entries) {
           results.catalogueTitles.putIfAbsent(update.key, () => update.value);
         }
-        _updateCatalogueGroups(results, () {
-          results.catalogue.acceptAnimeMatches(
-            results.catalogueTitleUpdates,
-            relations: results.catalogueRelationUpdates,
-          );
-        });
+        if (!results.loading) {
+          _updateCatalogueGroups(results, () {
+            results.catalogue.acceptAnimeMatches(
+              results.catalogueTitleUpdates,
+              relations: results.catalogueRelationUpdates,
+            );
+          });
+          results.catalogueRelationUpdates.clear();
+        }
         results.catalogueTitleUpdates.clear();
-        results.catalogueRelationUpdates.clear();
       });
       _episodeChanges.value++;
       _reloadActiveCatalogue(results);
@@ -557,10 +560,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
           }
           if (active() &&
               title?.provider == 'AniList' &&
-              !results.catalogueRelationSeen.contains(title!.id) &&
-              results.catalogue.mayHaveAnimeFamily(group, title) &&
-              results.catalogueRelationSeen.add(title.id)) {
-            results.catalogueRelationQueue[title.id] = title;
+              !results.catalogueRelationSeen.contains(title!.id)) {
+            results.catalogueRelationQueue[id] = title;
             _startCatalogueRelations(results);
           }
           if (!active()) break;
@@ -580,6 +581,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   void _startCatalogueRelations(_VideoResults results) {
     final repository = widget.channelMetadata;
     if (repository == null ||
+        results.loading ||
         results.catalogueRelationsWorking ||
         results.catalogueRelationQueue.isEmpty ||
         !_catalogueWorkActive(results)) {
@@ -595,13 +597,21 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     unawaited(() async {
       try {
         while (current() && _catalogueWorkActive(results)) {
-          final id = results.catalogueRelationQueue.keys.firstOrNull;
-          if (id == null) break;
-          final title = results.catalogueRelationQueue.remove(id)!;
+          final groupId = results.catalogueRelationQueue.keys.firstOrNull;
+          if (groupId == null) break;
+          final title = results.catalogueRelationQueue.remove(groupId)!;
+          final group = results.catalogue.group(groupId);
+          // A later page may contain the first plausible sequel or special.
+          if (group == null ||
+              results.catalogueRelationSeen.contains(title.id) ||
+              !results.catalogue.mayHaveAnimeFamily(group, title)) {
+            continue;
+          }
+          results.catalogueRelationSeen.add(title.id);
           try {
             final related = await repository.animeEditions(title);
             if (current() && related != null) {
-              results.catalogueRelationUpdates[id] = related;
+              results.catalogueRelationUpdates[title.id] = related;
               _publishCatalogueTitles(results);
             }
           } catch (_) {
@@ -1026,7 +1036,10 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
                     results.catalogueArtworkPending.isNotEmpty ||
                     results.cataloguePending.isNotEmpty)) ||
             (!results.catalogueArtworkWorking &&
-                results.catalogueArtworkQueue.isNotEmpty))) {
+                results.catalogueArtworkQueue.isNotEmpty) ||
+            (!results.loading &&
+                !results.catalogueRelationsWorking &&
+                results.catalogueRelationQueue.isNotEmpty))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && identical(results, _library)) {
           _queueCatalogueArtwork(results);
