@@ -1185,15 +1185,20 @@ void main() {
         await tap(find.byTooltip('Back to catalogue'));
       }
       expect(uncategorizedButton, findsOneWidget);
-      await tap(find.text('The Expanse'));
+      await tap(searchButton);
+      await tester.enterText(search, 'The Expanse');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(hero).data, 'The Expanse');
       final secondSeason = find.byTooltip('Select edition · Season 2');
       if (secondSeason.evaluate().isNotEmpty) {
         await tap(secondSeason);
         await tap(find.text('Season 1'));
       }
-      final first = find.byKey(ValueKey('${channel.id}:1001'));
-      await tester.ensureVisible(first);
-      await tester.tap(first);
+      expect(episode, findsOneWidget);
+      await Scrollable.ensureVisible(tester.element(episode), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(episode.hitTestable());
       try {
         await tester.pump();
         await tester.pump();
