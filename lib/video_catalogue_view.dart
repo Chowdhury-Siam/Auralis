@@ -852,14 +852,17 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     final currentExtra = current.edition == null
         ? null
         : index.familyEdition(chosen.id);
+    final numberedFilm = current.numberedFilm;
     final eligible =
         group.entries
             .where(
               (entry) => current.edition != null
                   ? entry.section == current.section &&
-                        (currentExtra == null ||
-                            index.familyEdition(entry.track.id)?.key ==
-                                currentExtra.key)
+                        (currentExtra != null
+                            ? index.familyEdition(entry.track.id)?.key ==
+                                  currentExtra.key
+                            : numberedFilm == null ||
+                                  entry.numberedFilm?.key == numberedFilm.key)
                   : entry.edition == null,
             )
             .toList()
@@ -891,6 +894,13 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
               label: 'Specials',
               isSpecial: true,
             );
+    }
+    if (entry.numberedFilm case final film? when matched?.title == null) {
+      return VideoChannelEdition(
+        key: film.key,
+        label: film.label,
+        isMovie: true,
+      );
     }
     if (matched?.isMovie == true || matched?.isSpecial == true) {
       return matched!;
