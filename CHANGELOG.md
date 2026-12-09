@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.422
+
+- Keep the Video Library responsive during reload. Prevent long release tags from stalling title parsing and group related titles after all Telegram pages arrive.
+
 ## 0.1.421
 
 - Keep the Mixed Media Library poster grid steady while dragging or using the mouse wheel. Apply catalogue updates after scrolling settles and size poster decoding for the display.
