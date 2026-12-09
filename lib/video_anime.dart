@@ -87,6 +87,7 @@ AnimeTitleParts animeCatalogueParts(ChannelTitle title) {
 
 Iterable<String> animeCatalogueAliases(ChannelTitle title) sync* {
   yield* _names(title);
+  if (title.nativeTitle case final native?) yield native;
   final shortName = _verifiedFirstTvSeasons[title.id]?.shortName;
   if (shortName case final alias? when title.provider == 'AniList') {
     yield alias;
