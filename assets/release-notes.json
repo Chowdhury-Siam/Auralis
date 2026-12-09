@@ -1,6 +1,13 @@
 {
-  "current": "0.1.423",
+  "current": "0.1.424",
   "releases": [
+    {
+      "version": "0.1.424",
+      "changes": [
+        "Select multiple episodes in Uncategorized and merge them into an existing or new collection.",
+        "Group anime seasons, films, and specials using AniList titles and relationships, including franchises whose editions have different names."
+      ]
+    },
     {
       "version": "0.1.423",
       "changes": [
