@@ -565,6 +565,7 @@ class VideoCatalogueIndex {
   final _entries = <String, VideoCatalogueEntry>{};
   final _placed = <String, VideoCatalogueEntry>{};
   final _names = <String, VideoCatalogueEntry>{};
+  final _normalizedNames = <String, String>{};
   final _members = <String, List<VideoCatalogueEntry>>{};
   final _groupIds = <String, String>{};
   final _groupViews = <String, VideoCatalogueGroup>{};
@@ -575,6 +576,8 @@ class VideoCatalogueIndex {
   final _seriesKeys = <String>{};
   final _animeMatches = <String, ChannelTitle>{};
   final _animeRelations = <String, AnimeEditions>{};
+  final _normalizedTitleNames = Expando<List<String>>();
+  final _animeRouteKeys = Expando<({String preferred, List<String> aliases})>();
   final _rawKeys = <String>{};
   final _namedExtras = <String, (String, String)>{};
   final _extraParents = <String>{};
@@ -679,8 +682,11 @@ class VideoCatalogueIndex {
   }
 
   /// Aliases and official franchise links join automatic collections only.
-  void acceptAnimeMatches(Map<String, ChannelTitle> matches) {
-    var changed = false;
+  void acceptAnimeMatches(
+    Map<String, ChannelTitle> matches, {
+    Map<String, AnimeEditions> relations = const {},
+  }) {
+    var matchesChanged = false;
     for (final update in matches.entries) {
       final title = update.value;
       if (title.provider != 'AniList' ||
@@ -690,12 +696,17 @@ class VideoCatalogueIndex {
         continue;
       }
       _animeMatches[update.key] = title;
-      changed = true;
+      matchesChanged = true;
     }
-    if (changed) {
-      final aliases = _refreshAnimeRoutes();
-      if (_refreshFamilies() || aliases) _rebuildGroups();
+    var relationsChanged = false;
+    for (final update in relations.entries) {
+      if (identical(_animeRelations[update.key], update.value)) continue;
+      _animeRelations[update.key] = update.value;
+      relationsChanged = true;
     }
+    if (!matchesChanged && !relationsChanged) return;
+    final aliases = matchesChanged && _refreshAnimeRoutes();
+    if (_refreshFamilies() || aliases) _rebuildGroups();
   }
 
   static bool _tv(ChannelTitle title) =>
@@ -708,10 +719,16 @@ class VideoCatalogueIndex {
     'TV_SPECIAL',
   }.contains(title.format);
 
-  static Iterable<String> _titleNames(ChannelTitle title) =>
-      animeCatalogueAliases(title)
+  List<String> _titleNames(ChannelTitle title) =>
+      _normalizedTitleNames[title] ??= animeCatalogueAliases(title)
           .map(cleanChannelTitle)
-          .where((s) => s.isNotEmpty);
+          .where((s) => s.isNotEmpty)
+          .toList();
+
+  String _normalizedName(String key) => _normalizedNames.putIfAbsent(
+    key,
+    () => cleanChannelTitle(_names[key]?.name ?? ''),
+  );
 
   /// Only look up extra relation data when this channel contains a plausible
   /// sibling. API search and playback stay usable while the queue fills in.
@@ -723,21 +740,19 @@ class VideoCatalogueIndex {
           .map((s) => cleanChannelTitle(animeTitleParts(s).name)),
     ].where((s) => s.length >= 5).toSet();
     return _rawKeys.any((key) {
-      if (key == group.id || _hasCollectionDetails(key)) return false;
-      final name = cleanChannelTitle(_names[key]?.name ?? '');
+      if (key == group.id) return false;
+      final name = _normalizedName(key);
       return names.any(
-        (root) =>
-            name.startsWith('$root ') ||
-            (name.length >= 5 && root.startsWith('$name ')),
-      );
+            (root) =>
+                name.startsWith('$root ') ||
+                (name.length >= 5 && root.startsWith('$name ')),
+          ) &&
+          !_hasCollectionDetails(key);
     });
   }
 
-  void acceptAnimeRelations(Map<String, AnimeEditions> relations) {
-    if (relations.isEmpty) return;
-    _animeRelations.addAll(relations);
-    if (_refreshFamilies()) _rebuildGroups();
-  }
+  void acceptAnimeRelations(Map<String, AnimeEditions> relations) =>
+      acceptAnimeMatches(const {}, relations: relations);
 
   bool _refreshFamilies() {
     if (_animeMatches.isEmpty) return false;
@@ -760,7 +775,7 @@ class VideoCatalogueIndex {
       if (_animeMatches[key] case final title?) {
         matched[key] = title;
       } else if (_names[key] case final entry?) {
-        final choices = exact[cleanChannelTitle(entry.name ?? '')];
+        final choices = exact[_normalizedName(key)];
         final eligible = choices
             ?.map((id) => titles[id]!)
             .where(
@@ -935,7 +950,15 @@ class VideoCatalogueIndex {
           edits.redirect(match.key) != null) {
         continue;
       }
-      final preferred = _automaticKey(cleanChannelTitle(title.title));
+      final keys = _animeRouteKeys[title] ??= (
+        preferred: _automaticKey(cleanChannelTitle(title.title)),
+        aliases: [
+          ..._titleNames(title).map(_automaticKey),
+          if (_aniListShortTitles[title.id] case final short?)
+            _automaticKey(cleanChannelTitle(short)),
+        ],
+      );
+      final preferred = keys.preferred;
       final preferredMatch = _animeMatches[preferred];
       final preferredYear = _names[preferred]?.year;
       final target = destinations.putIfAbsent(
@@ -952,14 +975,8 @@ class VideoCatalogueIndex {
             : match.key,
       );
       titles[target] = title;
-      for (final name in [
-        ...animeCatalogueAliases(title),
-        ?_aniListShortTitles[title.id],
-      ]) {
-        final identity = cleanChannelTitle(name);
-        if (identity.isNotEmpty) {
-          aliases.putIfAbsent(_automaticKey(identity), () => {}).add(title.key);
-        }
+      for (final alias in keys.aliases) {
+        aliases.putIfAbsent(alias, () => {}).add(title.key);
       }
       aliases.putIfAbsent(match.key, () => {}).add(title.key);
     }
@@ -1007,6 +1024,7 @@ class VideoCatalogueIndex {
     if (!_names.containsKey(key) ||
         (entry.episode != null && _names[key]?.episode == null)) {
       _names[key] = entry;
+      _normalizedNames.remove(key);
     }
   }
 
