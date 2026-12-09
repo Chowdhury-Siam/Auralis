@@ -1754,9 +1754,33 @@ void main() {
       'video controls span the viewport and safe areas at DPR $pixelRatio',
       (tester) async {
         final fixture = _SkipVideoFixture();
+        fixture.native.availableTracks = const mpv.Tracks(
+          video: [mpv.VideoTrack('1', null, null, codec: 'h264')],
+          audio: [mpv.AudioTrack('1', null, 'ja', codec: 'aac')],
+        );
         try {
-          await fixture.mount(tester);
+          await fixture.mount(
+            tester,
+            videoSource: const VideoSource.telegram(
+              Track(
+                id: '-100:1',
+                title: 'Segment video',
+                artist: '',
+                source: 'Videos',
+                fileId: 1,
+                size: 100,
+                originalFilename: 'clip.mp4',
+                videoWidth: 1280,
+                videoHeight: 720,
+              ),
+            ),
+          );
           await _tapVideoSurface(tester);
+          fixture.native.state = fixture.native.state.copyWith(
+            audioParams: const mpv.AudioParams(channels: 'stereo'),
+          );
+          fixture.native.publishTracks(fixture.native.availableTracks);
+          await tester.pumpAndSettle();
           tester.view.devicePixelRatio = pixelRatio;
           for (final (size, scale, leftSafe, rightSafe, rtl) in [
             (const Size(1600, 720), 1.0, 0.0, 0.0, false),
@@ -1782,6 +1806,25 @@ void main() {
             final top = find.byKey(const ValueKey('video-top-controls'));
             final bottom = find.byKey(const ValueKey('video-bottom-controls'));
             final drawer = find.byKey(const ValueKey('video-drawer-launcher'));
+            final details = find.byKey(const ValueKey('video-media-details'));
+            for (final label in ['MP4', '720p', 'H.264', 'AAC · 2.0']) {
+              expect(
+                find.descendant(of: details, matching: find.text(label)),
+                findsOneWidget,
+              );
+            }
+            expect(
+              tester.getTopLeft(details).dy,
+              greaterThan(
+                tester
+                    .getBottomLeft(find.byTooltip('Chapters and bookmarks'))
+                    .dy,
+              ),
+            );
+            final seek = find.byKey(const ValueKey('video-seek'));
+            final seekTheme = SliderTheme.of(tester.element(seek));
+            expect(seekTheme.trackHeight, 8);
+            expect(seekTheme.thumbShape, isA<HandleThumbShape>());
             Finder backing(Finder area) => find.descendant(
               of: area,
               matchRoot: true,
@@ -1825,7 +1868,7 @@ void main() {
               final current = [
                 tester.getRect(top),
                 tester.getRect(bottom),
-                tester.getRect(find.byKey(const ValueKey('video-seek'))),
+                tester.getRect(seek),
                 tester.getRect(drawer),
               ];
               final drawerRect = current.last;
@@ -2748,19 +2791,36 @@ void main() {
         final next = stepButton('Next video');
         expect(find.byTooltip('Previous video'), findsOneWidget);
         expect(find.byTooltip('Next video'), findsOneWidget);
-        for (final button in [previous, next]) {
-          final style = tester.widget<IconButton>(button).style!;
-          expect(style.backgroundColor!.resolve({})!.a, 1);
-          expect(style.backgroundColor!.resolve({WidgetState.disabled})!.a, 1);
-        }
         for (final button in [previous, pauseButton, next]) {
           expect(
             find.descendant(of: transport, matching: button),
             findsOneWidget,
           );
+          expect(
+            find.ancestor(
+              of: button,
+              matching: find.byWidgetPredicate(
+                (widget) => switch (widget) {
+                  Ink(
+                    decoration: ShapeDecoration(
+                      shape: CircleBorder(),
+                      gradient: LinearGradient(),
+                    ),
+                  ) =>
+                    true,
+                  _ => false,
+                },
+              ),
+            ),
+            findsOneWidget,
+          );
           expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
           expect(tester.getCenter(button).dy, tester.getCenter(transport).dy);
         }
+        expect(
+          tester.getSize(pauseButton).width,
+          greaterThan(tester.getSize(previous).width),
+        );
         expect(tester.getCenter(pauseButton), tester.getCenter(transport));
         final spinner = find.byWidgetPredicate(
           (widget) =>
