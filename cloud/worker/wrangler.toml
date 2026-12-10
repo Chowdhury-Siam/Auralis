@@ -1,0 +1,16 @@
+name = "auralis-sync"
+main = "src/index.ts"
+compatibility_date = "2026-03-10"
+workers_dev = true
+preview_urls = false
+
+[vars]
+AURALIS_WORKER_VERSION = "0.1.442"
+
+[[durable_objects.bindings]]
+name = "SYNC_HUB"
+class_name = "SyncHub"
+
+[[migrations]]
+tag = "v1-realtime-sync-hub"
+new_sqlite_classes = ["SyncHub"]
