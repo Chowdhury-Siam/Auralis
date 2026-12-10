@@ -287,6 +287,11 @@ void main() {
         await tester.testTextInput.receiveAction(TextInputAction.search);
         await tester.pumpAndSettle();
         await tester.tap(find.text('Select channel'));
+        await pumpUntil(
+          tester,
+          () => find.text('Full movie').evaluate().isNotEmpty,
+          reason: 'The selected channel did not display its video catalogue.',
+        );
         await tester.pumpAndSettle();
         expect(tester.widget<AppNavigation>(navigation).selected, 1);
         expect(find.text('Full movie'), findsOneWidget);
