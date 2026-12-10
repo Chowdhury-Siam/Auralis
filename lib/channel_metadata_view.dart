@@ -719,6 +719,7 @@ class MetadataArtwork extends StatefulWidget {
     this.fallback,
     this.loadingFallback,
     this.previewTitle,
+    this.videoCoverKey,
   });
   final ChannelMetadataRepository repository;
   final String? url;
@@ -727,6 +728,7 @@ class MetadataArtwork extends StatefulWidget {
   final BoxFit fit;
   final Widget? fallback, loadingFallback;
   final String? previewTitle;
+  final String? videoCoverKey;
   @override
   State<MetadataArtwork> createState() => _MetadataArtworkState();
 }
@@ -741,13 +743,19 @@ class _MetadataArtworkState extends State<MetadataArtwork> {
 
   void _load() {
     final url = widget.url?.trim();
-    _file = url == null || url.isEmpty ? null : widget.repository.image(url);
+    final key = widget.videoCoverKey;
+    _file = url == null || url.isEmpty
+        ? null
+        : key == null
+        ? widget.repository.image(url)
+        : widget.repository.cacheVideoCover(key, url);
   }
 
   @override
   void didUpdateWidget(MetadataArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url ||
+        oldWidget.videoCoverKey != widget.videoCoverKey ||
         oldWidget.repository != widget.repository) {
       _load();
     }
