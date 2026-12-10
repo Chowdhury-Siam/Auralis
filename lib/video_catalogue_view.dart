@@ -362,8 +362,9 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
                 _reloadActiveCatalogue(results);
               } finally {
                 results.catalogueUpdateScheduled = false;
-                if (_isCurrentCatalogue(results))
+                if (_isCurrentCatalogue(results)) {
                   _publishCatalogueTitles(results);
+                }
               }
             }),
           );
@@ -521,7 +522,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         if (engine != null &&
             library != null &&
             identical(library.catalogue.group(group.id), group)) {
-          return engine.matchTitle(
+          return await engine.matchTitle(
             group.id,
             rows.where(sources.allows).toList(),
             moviesOnly: moviesOnly,
@@ -819,8 +820,9 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       try {
         while (current() && _catalogueWorkActive(results)) {
           final priority = results.cataloguePriorityRelations.firstOrNull;
-          if (priority != null)
+          if (priority != null) {
             results.cataloguePriorityRelations.remove(priority);
+          }
           final id =
               priority ?? results.catalogueRelationQueue.keys.firstOrNull;
           if (id == null) break;
@@ -1567,7 +1569,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
                 key: key,
                 groups: [
                   for (final id in ids)
-                    if (results.catalogue.group(id) case final group?) group,
+                    ?results.catalogue.group(id),
                 ],
               );
             });
