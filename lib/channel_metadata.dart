@@ -386,9 +386,11 @@ class ChannelMetadataRepository {
   int _nextArtworkWorker = 0;
   final _thumbnailBytes = <String, Uint8List>{};
   int _thumbnailByteCount = 0;
+  int _thumbnailMemoryGeneration = 0;
   static const _thumbnailBudget = 8 * 1024 * 1024;
   final _animeEditions = <int, Future<AnimeEditions?>>{};
   final _animeEditionExpiry = <int, DateTime>{};
+  final _animeEditionFailures = <int, ({DateTime until, int attempts})>{};
   final _revisions = <int, int>{};
   final _blocked = <String, DateTime>{};
   final _requests = <String, Future<void>>{};
@@ -1051,6 +1053,7 @@ class ChannelMetadataRepository {
       _animeEditions.remove(id);
       _animeEditionExpiry.remove(id);
     }
+    final attempts = _animeEditionFailures[id]?.attempts ?? 0;
     if (_animeEditionExpiry.length >= 256) {
       final oldest = _animeEditionExpiry.keys.first;
       _animeEditionExpiry.remove(oldest);
@@ -1062,13 +1065,32 @@ class ChannelMetadataRepository {
       request.then((result) {
         if (!identical(_animeEditions[id], request)) return;
         if (result == null || result.stale) {
-          _animeEditions.remove(id);
+          final attempt = attempts < 6 ? attempts + 1 : 6;
+          final backoff = Duration(seconds: 2 << (attempt - 1));
+          final blocked = _blocked['graphql.anilist.co'];
+          final retry = _now().add(backoff);
+          final until = blocked != null && blocked.isAfter(retry)
+              ? blocked
+              : retry;
+          if (_animeEditionFailures.length >= 256) {
+            _animeEditionFailures.remove(_animeEditionFailures.keys.first);
+          }
+          _animeEditionFailures[id] = (until: until, attempts: attempt);
+          _animeEditionExpiry[id] = until;
         } else {
+          _animeEditionFailures.remove(id);
           _animeEditionExpiry[id] = _now().add(const Duration(days: 7));
         }
       }),
     );
     return request;
+  }
+
+  Duration animeRelationshipRetryDelay(String id) {
+    final numeric = int.tryParse(id);
+    final deadline = _animeEditionFailures[numeric]?.until;
+    final delay = deadline?.difference(_now()) ?? Duration.zero;
+    return delay.isNegative ? Duration.zero : delay;
   }
 
   Future<AnimeEditions?> _loadAnimeEditions(int id) async {
@@ -1230,6 +1252,7 @@ class ChannelMetadataRepository {
     Future<Uint8List?> Function()? download,
   ]) async {
     final key = 'telegram-thumbnail:$id';
+    final generation = _thumbnailMemoryGeneration;
     if (_thumbnailBytes.remove(key) case final cached?) {
       _thumbnailBytes[key] = cached;
       return cached;
@@ -1242,7 +1265,8 @@ class ChannelMetadataRepository {
       if (bytes == null ||
           bytes.isEmpty ||
           bytes.length > _thumbnailBudget ||
-          _closed) {
+          _closed ||
+          generation != _thumbnailMemoryGeneration) {
         return bytes;
       }
       if (_thumbnailBytes[key] case final cached?) return cached;
@@ -1259,6 +1283,17 @@ class ChannelMetadataRepository {
     } on FileSystemException {
       return null;
     }
+  }
+
+  Future<File?> cacheVideoThumbnailArtwork(
+    String id,
+    Future<Uint8List?> Function() download,
+  ) => _cachedArtwork('telegram-thumbnail:$id', download);
+
+  void trimVideoArtworkMemory() {
+    _thumbnailMemoryGeneration++;
+    _thumbnailBytes.clear();
+    _thumbnailByteCount = 0;
   }
 
   File _artworkFile(String key) =>
@@ -1284,30 +1319,38 @@ class ChannelMetadataRepository {
       if (info.type == FileSystemEntityType.file && info.size > 0) return file;
       if (_closed) return null;
       final slot = _nextArtworkWorker++ % _artworkWorkers.length;
-      final download = _artworkWorkers[slot].then<Uint8List?>(
-        (_) => _closed ? null : load(),
+      final download = _artworkWorkers[slot].then<File?>(
+        (_) => _writeArtwork(file, load),
       );
       _artworkWorkers[slot] = download.then<void>(
         (_) {},
         onError: (Object _, StackTrace _) {},
       );
-      final bytes = await download;
-      if (bytes == null ||
-          bytes.isEmpty ||
-          bytes.length > 12 * 1024 * 1024 ||
-          _closed) {
-        return null;
-      }
-      await file.parent.create(recursive: true);
-      final temp = File('${file.path}.tmp');
-      try {
-        await temp.writeAsBytes(bytes, flush: true);
-        return await temp.rename(file.path);
-      } finally {
-        if (await temp.exists()) await temp.delete();
-      }
+      return await download;
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<File?> _writeArtwork(
+    File file,
+    Future<Uint8List?> Function() load,
+  ) async {
+    if (_closed) return null;
+    final bytes = await load();
+    if (bytes == null ||
+        bytes.isEmpty ||
+        bytes.length > 12 * 1024 * 1024 ||
+        _closed) {
+      return null;
+    }
+    await file.parent.create(recursive: true);
+    final temp = File('${file.path}.tmp');
+    try {
+      await temp.writeAsBytes(bytes, flush: true);
+      return await temp.rename(file.path);
+    } finally {
+      if (await temp.exists()) await temp.delete();
     }
   }
 
@@ -1337,10 +1380,10 @@ class ChannelMetadataRepository {
   void close() {
     if (_closed) return;
     _closed = true;
-    _thumbnailBytes.clear();
-    _thumbnailByteCount = 0;
+    trimVideoArtworkMemory();
     _animeEditions.clear();
     _animeEditionExpiry.clear();
+    _animeEditionFailures.clear();
     _httpClient?.close(force: true);
     _tmdbChanges.dispose();
   }
