@@ -10,7 +10,7 @@ import 'telegram_service.dart';
 class ChannelLibrary extends ChangeNotifier {
   ChannelLibrary(this.telegram, this.settings) : _ready = telegram.ready {
     telegram.addListener(_authorizationChanged);
-    if (_ready) unawaited(refresh());
+    if (_ready) unawaited(_refresh(restore: true));
   }
 
   final TelegramService telegram;
@@ -24,7 +24,12 @@ class ChannelLibrary extends ChangeNotifier {
   bool _refreshAfterSave = false;
   int _generation = 0;
   int _trackRevision = 0;
-  ({int generation, List<(int, String)> channels, Future<void> done})?
+  ({
+    int generation,
+    List<(int, String)> channels,
+    bool restoring,
+    Future<void> done,
+  })?
   _activeRefresh;
   String? error;
 
@@ -100,7 +105,7 @@ class ChannelLibrary extends ChangeNotifier {
     if (_ready == telegram.ready) return;
     _ready = telegram.ready;
     if (_ready) {
-      unawaited(refresh());
+      unawaited(_refresh(restore: true));
     } else {
       ++_generation;
       loading = false;
@@ -120,7 +125,7 @@ class ChannelLibrary extends ChangeNotifier {
     _trackRevision++;
   }
 
-  Future<void> _refresh({String? selectionError}) {
+  Future<void> _refresh({String? selectionError, bool restore = false}) {
     if (_disposed) return Future<void>.value();
     if (saving) {
       // Reconnect and sync can request a refresh while selection is saving.
@@ -128,6 +133,7 @@ class ChannelLibrary extends ChangeNotifier {
       return Future<void>.value();
     }
     _refreshAfterSave = false;
+    restore = restore && telegram.libraryIndex != null;
     final channels = settings.musicChannels.toList();
     final selection = [
       for (final channel in channels) (channel.id, channel.title),
@@ -135,6 +141,7 @@ class ChannelLibrary extends ChangeNotifier {
     final active = _activeRefresh;
     if (selectionError == null &&
         active != null &&
+        (restore || !active.restoring) &&
         active.generation == _generation &&
         listEquals(active.channels, selection)) {
       return active.done;
@@ -142,11 +149,16 @@ class ChannelLibrary extends ChangeNotifier {
     final generation = ++_generation;
     final done =
         Future<void>.microtask(
-          () => _loadChannels(channels, selectionError, generation),
+          () => _loadChannels(channels, selectionError, generation, restore),
         ).whenComplete(() {
           if (_activeRefresh?.generation == generation) _activeRefresh = null;
         });
-    _activeRefresh = (generation: generation, channels: selection, done: done);
+    _activeRefresh = (
+      generation: generation,
+      channels: selection,
+      restoring: restore,
+      done: done,
+    );
     return done;
   }
 
@@ -154,8 +166,31 @@ class ChannelLibrary extends ChangeNotifier {
     List<MusicChat> channels,
     String? selectionError,
     int generation,
+    bool restore,
   ) async {
     if (_disposed || generation != _generation) return;
+    final disk = telegram.libraryIndex;
+    if (restore && disk != null && channels.isNotEmpty) {
+      final saved = await disk.readMusic(channels);
+      if (_disposed || generation != _generation) return;
+      if (saved != null) {
+        _clearTracks();
+        _tracks.addAll(saved);
+        _tracksById.addEntries(saved.map((track) => MapEntry(track.id, track)));
+        _trackCounts
+          ..clear()
+          ..addEntries(channels.map((channel) => MapEntry(channel.id, 0)));
+        for (final track in saved) {
+          final id = int.tryParse(track.id.split(':').first);
+          if (_trackCounts[id] case final count?) _trackCounts[id!] = count + 1;
+        }
+        _trackRevision++;
+        loading = false;
+        error = null;
+        notifyListeners();
+        return;
+      }
+    }
     _clearTracks();
     _trackCounts.clear();
     error = selectionError;
@@ -206,6 +241,10 @@ class ChannelLibrary extends ChangeNotifier {
       }
     }
     if (!_disposed && generation == _generation) {
+      if (error == null && disk != null) {
+        await disk.writeMusic(channels, List.of(_tracks));
+        if (_disposed || generation != _generation) return;
+      }
       loading = false;
       notifyListeners();
     }
