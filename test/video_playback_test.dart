@@ -778,6 +778,13 @@ void main() {
           await seek.moveBy(const Offset(55, 0));
           await tester.pump();
           expect(find.byType(LinearProgressIndicator), findsNothing);
+          final feedback = find.byKey(const ValueKey('video-gesture-feedback'));
+          final preview = find.descendant(
+            of: feedback,
+            matching: find.textContaining(RegExp(r'^\d+:\d{2}  \+\d+ s$')),
+          );
+          expect(preview, findsOneWidget);
+          expect(tester.getRect(feedback).bottom, lessThan(transport.top));
           await seek.up();
           await tester.pumpAndSettle();
           expect(fixture.native.seeks.last, greaterThan(Duration.zero));
@@ -1556,6 +1563,13 @@ void main() {
         expect(fixture.native.state.rate, 1.25);
         await tester.pump(const Duration(milliseconds: 150));
         expect(fixture.native.state.rate, 1.75);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('video-gesture-feedback')),
+            matching: find.text('1.75×'),
+          ),
+          findsOneWidget,
+        );
         await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
         await tester.pumpAndSettle();
         expect(fixture.native.state.rate, 1.25);
@@ -1838,7 +1852,24 @@ void main() {
               find.descendant(of: bottom, matching: find.byType(Divider)),
               findsNothing,
             );
-            expect(backing(drawer), findsOneWidget);
+            expect(backing(drawer), findsNothing);
+            expect(
+              find.descendant(of: drawer, matching: find.byType(Ink)),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: drawer,
+                matching: find.byIcon(Icons.tune_rounded),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(of: drawer, matching: find.text('Controls')),
+              size.width - leftSafe - rightSafe >= 640 && size.height >= 460
+                  ? findsOneWidget
+                  : findsNothing,
+            );
             final bounds = Rect.fromLTRB(
               leftSafe > 10 ? leftSafe : 10,
               0,
@@ -2791,27 +2822,19 @@ void main() {
         final next = stepButton('Next video');
         expect(find.byTooltip('Previous video'), findsOneWidget);
         expect(find.byTooltip('Next video'), findsOneWidget);
+        final transportSurface = find.descendant(
+          of: transport,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Ink &&
+                widget.decoration is ShapeDecoration &&
+                (widget.decoration as ShapeDecoration).shape is StadiumBorder,
+          ),
+        );
+        expect(transportSurface, findsOneWidget);
         for (final button in [previous, pauseButton, next]) {
           expect(
-            find.descendant(of: transport, matching: button),
-            findsOneWidget,
-          );
-          expect(
-            find.ancestor(
-              of: button,
-              matching: find.byWidgetPredicate(
-                (widget) => switch (widget) {
-                  Ink(
-                    decoration: ShapeDecoration(
-                      shape: CircleBorder(),
-                      gradient: LinearGradient(),
-                    ),
-                  ) =>
-                    true,
-                  _ => false,
-                },
-              ),
-            ),
+            find.descendant(of: transportSurface, matching: button),
             findsOneWidget,
           );
           expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
