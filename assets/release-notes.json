@@ -1,6 +1,13 @@
 {
-  "current": "0.1.441",
+  "current": "0.1.442",
   "releases": [
+    {
+      "version": "0.1.442",
+      "changes": [
+        "Restore backups that include the Library scroll direction and support older backups.",
+        "Verify that signing out isolates the saved Library index and that Library tests wait for disk activity."
+      ]
+    },
     {
       "version": "0.1.441",
       "changes": [
