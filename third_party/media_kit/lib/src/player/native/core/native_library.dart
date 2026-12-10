@@ -58,6 +58,7 @@ abstract class NativeLibrary {
         'libmpv.so.1',
       ],
       'macos': [
+        '${File(Platform.resolvedExecutable).parent.parent.path}/Frameworks/Mpv.framework/Mpv',
         'Mpv.framework/Mpv',
       ],
       'ios': [
