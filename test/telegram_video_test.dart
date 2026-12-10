@@ -329,6 +329,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Next episode'), findsNothing);
       await tester.tap(library);
+      await pumpUntil(
+        tester,
+        () =>
+            find.text('New episode').evaluate().isNotEmpty &&
+            find.text('Next episode').evaluate().isNotEmpty,
+        reason: 'Library did not load recent and live channel videos.',
+      );
       await tester.pumpAndSettle();
       expect(refresh, findsNothing);
       expect(find.text('Next episode'), findsOneWidget);
