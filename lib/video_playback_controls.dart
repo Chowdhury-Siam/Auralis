@@ -5,14 +5,13 @@ enum _DragMode { seek, volume, brightness, zoom }
 enum _BoostInput { pointer, space }
 
 enum _VideoLevel {
-  brightness('Brightness', Icons.brightness_6_rounded, Alignment.bottomRight),
-  volume('Volume', Icons.volume_up_rounded, Alignment.bottomLeft);
+  brightness('Brightness', Icons.brightness_6_rounded),
+  volume('Volume', Icons.volume_up_rounded);
 
-  const _VideoLevel(this.label, this.icon, this.alignment);
+  const _VideoLevel(this.label, this.icon);
 
   final String label;
   final IconData icon;
-  final Alignment alignment;
 }
 
 typedef _LevelFeedback = ({_VideoLevel kind, double value, double max});
@@ -81,6 +80,22 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   static const _playButtonSize = 56.0;
   static const _skipButtonSize = 48.0;
   static const _transportPadding = 4.0;
+  static const _transportSpacing = 2.0;
+  static const _transportHalfWidth =
+      _playButtonSize / 2 +
+      _skipButtonSize +
+      _transportSpacing +
+      _transportPadding;
+  static const _buttonSize = 44.0;
+  static const _buttonLabelInset = 10.0;
+  static const _buttonLabelIconSize = 19.0;
+  static const _buttonLabelSpacing = 6.0;
+  static const _drawerLabel = 'Controls';
+  static const _levelMeterInset = 8.0;
+  static const _levelReadoutWidth = 34.0;
+  static const _skipPromptAlignment = AlignmentDirectional(.95, .4);
+  static const _skipPromptVerticalInset = 12.0;
+  static const _skipPromptMinHeight = 48.0;
   static const _seekTrackInset = 14.0;
   static final _containerExtension = RegExp(
     r'\.([a-z0-9]{2,5})$',
@@ -719,7 +734,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
           onLongPress: onLongPress,
           child: value == null
               ? SizedBox.square(
-                  dimension: 44,
+                  dimension: _buttonSize,
                   child: Icon(
                     icon,
                     size: 21,
@@ -728,24 +743,23 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                 )
               : ConstrainedBox(
                   constraints: const BoxConstraints(
-                    minWidth: 44,
-                    minHeight: 44,
+                    minWidth: _buttonSize,
+                    minHeight: _buttonSize,
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: _buttonLabelInset,
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.center,
-                      spacing: 6,
+                      spacing: _buttonLabelSpacing,
                       children: [
-                        if (icon != null) Icon(icon, size: 19, color: fg),
+                        if (icon != null)
+                          Icon(icon, size: _buttonLabelIconSize, color: fg),
                         Text(
                           value,
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(
-                                color: fg,
-                                fontWeight: FontWeight.w700,
-                              ),
+                          style: _buttonLabelStyle?.copyWith(color: fg),
                         ),
                       ],
                     ),
@@ -755,6 +769,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
       ),
     );
   }
+
+  TextStyle? get _buttonLabelStyle =>
+      Theme.of(context).textTheme.labelMedium
+          ?.copyWith(fontWeight: FontWeight.w700);
 
   Widget _glassControl(
     OutlinedBorder shape, {
@@ -1032,7 +1050,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
       'Open controls drawer',
       Icons.tune_rounded,
       () => session._controlsDrawer(context, widget.video),
-      value: showLabel ? 'Controls' : null,
+      value: showLabel ? _drawerLabel : null,
     ),
   );
 
@@ -1077,7 +1095,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
           padding: const EdgeInsets.all(_transportPadding),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            spacing: 2,
+            spacing: _transportSpacing,
             children: [
               control(
                 'Previous video',
@@ -1437,57 +1455,39 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     );
   }
 
-  Widget _levelOverlay(Size viewport, EdgeInsets insets) {
-    final top = math.max(64.0, MediaQuery.paddingOf(context).top + 54);
-    // Fit the meters above the transport and away from the drawer launcher.
-    final height =
-        viewport.height / 2 - top - _playButtonSize / 2 - _transportPadding - 6;
-    if (height < 28) return const SizedBox.shrink();
+  Widget _levelOverlay(Size viewport, EdgeInsets insets, bool showDrawerLabel) {
+    final safeArea = MediaQuery.paddingOf(context);
+    final verticalInset = math.max(safeArea.top, safeArea.bottom) + 64;
+    if (viewport.height - 2 * verticalInset < 28)
+      return const SizedBox.shrink();
     final duration = AuralisMotion.disabledOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 140);
-    return Align(
-      alignment: Alignment.topCenter,
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: insets.left,
-          right: insets.right,
-          top: top,
-        ),
-        child: SizedBox(
-          width: double.infinity,
-          height: height,
-          child: IgnorePointer(
-            child: RepaintBoundary(
-              child: ValueListenableBuilder<_LevelFeedback?>(
-                valueListenable: _levelFeedback,
-                builder: (context, level, _) => AnimatedSwitcher(
-                  duration: duration,
-                  switchInCurve: Curves.easeOut,
-                  switchOutCurve: Curves.easeIn,
-                  layoutBuilder: (current, previous) => Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      for (final child in previous)
-                        ExcludeSemantics(child: child),
-                      ?current,
-                    ],
-                  ),
-                  child: level == null
-                      ? null
-                      : Align(
-                          key: ValueKey(level.kind),
-                          alignment: level.kind.alignment,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(maxHeight: height),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: _levelIndicator(level),
-                            ),
-                          ),
-                        ),
-                ),
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: verticalInset),
+      child: IgnorePointer(
+        child: RepaintBoundary(
+          child: ValueListenableBuilder<_LevelFeedback?>(
+            valueListenable: _levelFeedback,
+            builder: (context, level, _) => AnimatedSwitcher(
+              duration: duration,
+              switchInCurve: Curves.easeOut,
+              switchOutCurve: Curves.easeIn,
+              layoutBuilder: (current, previous) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  for (final child in previous) ExcludeSemantics(child: child),
+                  ?current,
+                ],
               ),
+              child: level == null
+                  ? null
+                  : _positionLevelMeter(
+                      level,
+                      viewport,
+                      insets,
+                      showDrawerLabel,
+                    ),
             ),
           ),
         ),
@@ -1495,7 +1495,85 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
     );
   }
 
-  Widget _levelIndicator(_LevelFeedback level) {
+  Widget _positionLevelMeter(
+    _LevelFeedback level,
+    Size viewport,
+    EdgeInsets insets,
+    bool showDrawerLabel,
+  ) {
+    const gap = 6.0;
+    const meterWidth = _levelReadoutWidth + 2 * _levelMeterInset;
+    final onLeft = level.kind == _VideoLevel.volume;
+    final direction = Directionality.of(context);
+    final onDrawerSide = onLeft == (direction == TextDirection.rtl);
+    var outerEdge = onLeft ? insets.left : insets.right;
+    if (onDrawerSide) {
+      final drawerWidth = showDrawerLabel
+          ? 2 * _buttonLabelInset +
+                _buttonLabelIconSize +
+                _buttonLabelSpacing +
+                TextPainter.computeWidth(
+                  text: TextSpan(text: _drawerLabel, style: _buttonLabelStyle),
+                  textDirection: direction,
+                  textScaler: MediaQuery.textScalerOf(context),
+                ).ceilToDouble()
+          : _buttonSize;
+      outerEdge += drawerWidth + gap;
+    }
+    final available =
+        viewport.width / 2 - _transportHalfWidth - gap - outerEdge;
+    if (available <= 0) return SizedBox.shrink(key: ValueKey(level.kind));
+    final width = math.min(meterWidth, available);
+    // Prefer the middle of each outer side, leaving room for adjacent buttons.
+    final inset =
+        outerEdge +
+        (viewport.width * .16 - width / 2 - outerEdge).clamp(
+          0.0,
+          available - width,
+        );
+    double? height;
+    if (onDrawerSide && _visibleSkipPrompt != null) {
+      final safeArea = MediaQuery.paddingOf(context);
+      final promptArea = Rect.fromLTRB(
+        0,
+        math.max(safeArea.top, _skipPromptVerticalInset),
+        viewport.width,
+        viewport.height - math.max(safeArea.bottom, _skipPromptVerticalInset),
+      );
+      final promptHeight = math.max(
+        _skipPromptMinHeight,
+        MediaQuery.textScalerOf(context).scale(20) + 16,
+      );
+      final promptTop = _skipPromptAlignment
+          .resolve(direction)
+          .inscribe(Size(0, promptHeight), promptArea)
+          .top;
+      height = math.max(0.0, 2 * (promptTop - viewport.height / 2 - gap));
+    }
+    return Padding(
+      key: ValueKey(level.kind),
+      padding: EdgeInsets.only(
+        left: onLeft ? inset : 0,
+        right: onLeft ? 0 : inset,
+      ),
+      child: Align(
+        alignment: onLeft ? Alignment.centerLeft : Alignment.centerRight,
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _levelIndicator(
+              level,
+              compact: height != null && height < 110,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _levelIndicator(_LevelFeedback level, {required bool compact}) {
     final kind = level.kind;
     final value = '${level.value.round()}%';
     final accent = kind == _VideoLevel.brightness
@@ -1506,16 +1584,20 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
       value: value,
       excludeSemantics: true,
       child: DecoratedBox(
+        key: ValueKey(('video-level-meter', kind.label)),
         decoration: _glassDecoration(
           const RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(18)),
           ),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          padding: EdgeInsets.symmetric(
+            horizontal: _levelMeterInset,
+            vertical: compact ? 6 : 10,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            spacing: 8,
+            spacing: compact ? 4 : 8,
             children: [
               Icon(
                 kind == _VideoLevel.volume && level.value == 0
@@ -1529,7 +1611,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                 child: RotatedBox(
                   quarterTurns: -1,
                   child: SizedBox(
-                    width: 54,
+                    width: compact ? 22 : 54,
                     child: LinearProgressIndicator(
                       value: level.value / level.max,
                       minHeight: 6,
@@ -1543,7 +1625,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                 ),
               ),
               SizedBox(
-                width: 34,
+                width: _levelReadoutWidth,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
@@ -1755,24 +1837,28 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                       left: math.max(inset, padding.left),
                       right: math.max(inset, padding.right),
                     );
+                    final wide = box.maxWidth - insets.horizontal >= 640;
+                    final short = box.maxHeight < 460;
                     return Stack(
                       fit: StackFit.expand,
                       children: [
                         _overlay(
-                          box.maxWidth - insets.horizontal >= 640,
+                          wide,
                           inset,
                           // Keep the labeled launcher out of the swipe area
                           // on short landscape screens.
-                          short: box.maxHeight < 460,
+                          short: short,
                         ),
                         if (_feedback case final feedback?)
                           IgnorePointer(
                             child: Padding(
-                              padding: insets,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: math.max(insets.left, insets.right),
+                              ),
                               child: _feedbackOverlay(feedback, box.biggest),
                             ),
                           ),
-                        _levelOverlay(box.biggest, insets),
+                        _levelOverlay(box.biggest, insets, wide && !short),
                       ],
                     );
                   },
@@ -1783,10 +1869,10 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                   SafeArea(
                     minimum: const EdgeInsets.symmetric(
                       horizontal: 16,
-                      vertical: 12,
+                      vertical: _skipPromptVerticalInset,
                     ),
                     child: Align(
-                      alignment: const AlignmentDirectional(.95, .4),
+                      alignment: _skipPromptAlignment,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
                           maxWidth: math.max(
@@ -1799,7 +1885,7 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
                           child: FilledButton.tonalIcon(
                             key: const ValueKey('video-skip-segment'),
                             style: FilledButton.styleFrom(
-                              minimumSize: const Size(0, 48),
+                              minimumSize: const Size(0, _skipPromptMinHeight),
                             ),
                             onPressed: _skippingSegment
                                 ? null
