@@ -43,6 +43,9 @@ jobs:
               await core.summary.addRaw(reason, true).write();
               if (manual && !result.alreadyStable) core.setFailed(reason);
               else core.info(reason);
+            } else if (result.macos_skip_reason) {
+              await core.summary.addRaw(result.macos_skip_reason, true).write();
+              core.info(result.macos_skip_reason);
             }
       - name: Checkout tested source
         if: steps.runs.outputs.ready == 'true'
