@@ -21,6 +21,7 @@ import '../lyrics.dart';
 import '../storage.dart';
 import 'td_transport.dart';
 import 'embedded_cover.dart';
+import 'library_index_cache.dart';
 import 'mtproto_proxy.dart';
 import 'phone_login.dart';
 import 'synced_profile.dart';
@@ -64,6 +65,20 @@ class TelegramService extends ChangeNotifier {
   )..addListener(notifyListeners);
   String? _mediaCacheKey;
   MediaCache _mediaCache = MediaCache(null);
+  String? _libraryIndexScope;
+  LibraryIndexCache? _libraryIndex;
+
+  LibraryIndexCache? get libraryIndex {
+    final scope = _secrets['libraryIndexScope'] ?? _secrets['databaseKey'];
+    if (scope is! String || scope.isEmpty) return null;
+    if (scope != _libraryIndexScope) {
+      _libraryIndexScope = scope;
+      _libraryIndex = LibraryIndexCache(Directory(p.join(
+        directory.path, 'library-index', sha256.convert(utf8.encode(scope)).toString(),
+      )));
+    }
+    return _libraryIndex;
+  }
 
   MediaCache get mediaCache {
     final key = _secrets['databaseKey'];
@@ -2395,7 +2410,8 @@ class TelegramService extends ChangeNotifier {
     await videoStreamCache.clear();
     _secrets = {..._secrets}
       ..remove('apiId')
-      ..remove('apiHash');
+      ..remove('apiHash')
+      ..['libraryIndexScope'] = SecretVault.newDatabaseKey();
     try {
       // Keep the database key until TDLib finishes closing its encrypted store.
       await vault.write(_secrets);
