@@ -1,6 +1,13 @@
 {
-  "current": "0.1.435",
+  "current": "0.1.436",
   "releases": [
+    {
+      "version": "0.1.436",
+      "changes": [
+        "Group playback buttons in a single player bar, simplify the Controls button, and restyle seek, speed, volume, and brightness indicators.",
+        "Wait for artwork decoding before cleaning up the Video Home widget test on Windows."
+      ]
+    },
     {
       "version": "0.1.435",
       "changes": [
