@@ -1409,13 +1409,19 @@ class TelegramService extends ChangeNotifier {
       _parametersRequest = null;
     }
     _subscription = transport.updates.listen(_onUpdate);
-    final native = Platform.isAndroid
-        ? 'libtdjson.so'
-        : p.join(
+    final native = switch (Platform.operatingSystem) {
+      'android' => 'libtdjson.so',
+      'macos' => p.join(
+        p.dirname(p.dirname(Platform.resolvedExecutable)),
+        'Frameworks',
+        'libtdjson.dylib',
+      ),
+      _ => p.join(
             p.dirname(Platform.resolvedExecutable),
             'native',
             'tdjson.dll',
-          );
+          ),
+    };
     state = 'connecting';
     try {
       final revision = _authorizationRevision;
