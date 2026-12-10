@@ -39,7 +39,7 @@ enum SettingsSection {
     'Accounts & sync',
     Icons.manage_accounts_outlined,
     'Telegram, cloud sync and sign-in',
-    'privacy security logout worker cloudflare turso password device protection deploy',
+    'privacy security logout worker cloudflare turso password device protection deploy proxy mtproto',
   ),
   listenTogether(
     'Listen Together',
