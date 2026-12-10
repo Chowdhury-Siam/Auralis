@@ -21,6 +21,7 @@ import '../lyrics.dart';
 import '../storage.dart';
 import 'td_transport.dart';
 import 'embedded_cover.dart';
+import 'mtproto_proxy.dart';
 import 'phone_login.dart';
 import 'synced_profile.dart';
 import 'video_stream_cache.dart';
@@ -37,12 +38,23 @@ class TelegramService extends ChangeNotifier {
     this.vault, {
     TdTransport? transport,
     TdTransport Function()? createTransport,
+    this._proxyVault,
     this.applicationApiId = const int.fromEnvironment('TELEGRAM_API_ID'),
     this.applicationApiHash = const String.fromEnvironment('TELEGRAM_API_HASH'),
   }) : _createTransport = createTransport ?? TdTransport.new,
        _transport = transport ?? (createTransport ?? TdTransport.new)();
   final Directory directory;
   final SecretVault vault;
+  final SecretVault? _proxyVault;
+  Future<MtprotoProxy?>? _proxyPreference;
+  String? _proxyStartupError;
+  String? get proxyStartupError => _proxyStartupError;
+  bool get supportsMtprotoProxy => _proxyVault != null;
+  bool get canCheckMtprotoProxy =>
+      !_clientClosed &&
+      (ready ||
+          (state.startsWith('authorizationStateWait') &&
+              state != 'authorizationStateWaitTdlibParameters'));
   late final videoStreamCache = VideoStreamCache(
     File(p.join(directory.path, 'video-resume.cache')),
     namespace: () => _secrets['databaseKey']?.toString() ?? '',
@@ -89,6 +101,116 @@ class TelegramService extends ChangeNotifier {
       !ready &&
       (_sessionRecovery != null || state == 'authorizationStateClosing');
   TdTransport get transport => _transport;
+
+  Future<MtprotoProxy?> readMtprotoProxy() => _proxyPreference ??= () async {
+    try {
+      final stored = await _proxyVault?.read();
+      if (stored == null || stored.isEmpty) return null;
+      final proxy = MtprotoProxy.fromStorage(stored);
+      if (proxy == null) throw const FormatException('Invalid saved proxy.');
+      return proxy;
+    } catch (_) {
+      throw const FormatException(
+        'The saved Telegram proxy could not be read. Select a proxy or use a direct connection.',
+      );
+    }
+  }();
+
+  Future<void> _applyMtprotoProxy(
+    TdTransport client,
+    MtprotoProxy? proxy,
+  ) async {
+    final result = await client.request({
+      if (proxy == null)
+        '@type': 'disableProxy'
+      else ...{
+        '@type': 'addProxy',
+        'proxy': proxy.toTdlib(),
+        'enable': true,
+        'comment': 'Auralis',
+      },
+    }, timeout: const Duration(seconds: 8));
+    if (result['@type'] != (proxy == null ? 'ok' : 'addedProxy')) {
+      throw const FormatException('TDLib could not change the Telegram proxy.');
+    }
+  }
+
+  Future<void> setMtprotoProxy(MtprotoProxy? proxy) async {
+    final store = _proxyVault;
+    if (store == null || busy || _disposed) {
+      throw const FormatException(
+        'Telegram proxy settings are unavailable right now.',
+      );
+    }
+    busy = true;
+    notifyListeners();
+    try {
+      final previous = await readMtprotoProxy().onError<FormatException>(
+        (_, _) => null,
+      );
+      final client = canCheckMtprotoProxy ? transport : null;
+      if (client != null) {
+        try {
+          await _applyMtprotoProxy(client, proxy);
+        } catch (_) {
+          throw const FormatException(
+            'TDLib could not change the Telegram proxy.',
+          );
+        }
+      }
+      try {
+        await store.write(proxy?.toStorage() ?? {});
+      } catch (_) {
+        if (client != null && identical(client, transport) && !_clientClosed) {
+          try {
+            await _applyMtprotoProxy(client, previous);
+          } catch (_) {
+            const message =
+                'The previous route could not be restored. Reconnect Telegram to reapply the saved proxy setting.';
+            _proxyStartupError = message;
+            throw const FormatException(message);
+          }
+        }
+        throw const FormatException(
+          'The Telegram proxy setting could not be saved.',
+        );
+      }
+      _proxyPreference = Future.value(proxy);
+      _proxyStartupError = null;
+    } finally {
+      busy = false;
+      if (!_disposed) {
+        if (_clientClosed) unawaited(_reopenClosedSession());
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<Duration> checkMtprotoProxy(MtprotoProxy proxy) async {
+    if (!canCheckMtprotoProxy || busy) {
+      throw const FormatException('Start Telegram before checking a proxy.');
+    }
+    try {
+      final result = await transport.request({
+        '@type': 'pingProxy',
+        'proxy': proxy.toTdlib(),
+      }, timeout: const Duration(seconds: 10));
+      final seconds = result['seconds'];
+      if (result['@type'] == 'seconds' &&
+          seconds is num &&
+          seconds.isFinite &&
+          seconds >= 0 &&
+          seconds <= 60) {
+        return Duration(milliseconds: (seconds * 1000).round());
+      }
+    } catch (_) {
+      // TDLib errors may include part of the supplied proxy link.
+    }
+    throw const FormatException(
+      'This proxy did not reach Telegram from your network.',
+    );
+  }
+
   // Resolve the current client even when the playback proxy keeps this tear-off.
   Future<Json> request(Json json) async {
     final client = transport;
@@ -1339,6 +1461,7 @@ class TelegramService extends ChangeNotifier {
     int? apiId,
     String? apiHash,
     bool preferSavedIdentity = false,
+    bool restoreOnly = false,
   }) async {
     await action(() async {
       if (state != 'disconnected') {
@@ -1360,6 +1483,7 @@ class TelegramService extends ChangeNotifier {
           _secrets['apiHash'] is String &&
           savedKey is String &&
           savedKey.isNotEmpty;
+      if (restoreOnly && !hadSavedSession) return;
       if (preferSavedIdentity &&
           _secrets['apiId'] is int &&
           _secrets['apiHash'] is String) {
@@ -1656,7 +1780,35 @@ class TelegramService extends ChangeNotifier {
     if (state == 'authorizationStateWaitTdlibParameters') {
       // Both the auth update and startup may await the same parameter request.
       // Keep its safe error message on the shared future.
-      await (_parametersRequest ??= transport
+      await (_parametersRequest ??= _setTdlibParameters());
+    } else if (ready) {
+      unawaited(
+        refreshChats(discoverMissing: false).catchError((Object _) {
+          // A failed network refresh cannot invalidate a saved authorization.
+        }),
+      );
+    }
+  }
+
+  Future<Json> _setTdlibParameters() async {
+    final client = transport;
+    Future<void>? proxyRequest;
+    if (supportsMtprotoProxy) {
+      _proxyStartupError = null;
+      try {
+        final proxy = await readMtprotoProxy();
+        // TDLib queues proxy changes until the database opens. Sending the
+        // request first puts it in place before Telegram starts connecting.
+        proxyRequest = _applyMtprotoProxy(client, proxy).onError((_, _) {
+          _proxyStartupError =
+              'Telegram could not apply the saved proxy setting.';
+        });
+      } on FormatException catch (e) {
+        _proxyStartupError = e.message;
+      }
+    }
+    try {
+      return await client
           .request({
             '@type': 'setTdlibParameters',
             'use_test_dc': false,
@@ -1680,13 +1832,9 @@ class TelegramService extends ChangeNotifier {
             throw FormatException(
               'Telegram could not open the saved session (TDLib ${e.code}). Restore a valid account backup or retry connecting.',
             );
-          }));
-    } else if (ready) {
-      unawaited(
-        refreshChats(discoverMissing: false).catchError((Object _) {
-          // A failed network refresh cannot invalidate a saved authorization.
-        }),
-      );
+          });
+    } finally {
+      await proxyRequest;
     }
   }
 
