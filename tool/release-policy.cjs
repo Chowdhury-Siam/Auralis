@@ -107,18 +107,26 @@ async function resolve(github, context, {allowAndroidOnly = false, includeMacos 
     const missing = [!android && 'Android arm64', !windows && 'Windows x64'].filter(Boolean).join(' and ');
     return {ready: false, head_sha: sha, reason: `Missing successful, unexpired ${missing} build artifacts for ${tag} at ${sha}.`};
   }
+  let macosSkipReason = '';
   if (stable) {
     if (publishedAndroid(release, version, 'arm64-v8a', android)) android = undefined;
     if (publishedAndroid(release, version, 'x86_64', x64)) x64 = undefined;
     if (['macos-universal.pkg', 'SHA256SUMS-macos-arm64.txt'].every(
       name => release.assets.some(asset => asset.name === name),
     )) macos = undefined;
+    if (macos) {
+      const {data: taggedCommit} = await github.rest.repos.getCommit({owner, repo, ref: tag});
+      if (taggedCommit.sha !== sha) {
+        macos = undefined;
+        macosSkipReason = `${tag} points to ${taggedCommit.sha}, but the macOS installer was built at ${sha}. Use a new app version for a different commit.`;
+      }
+    }
     if (!android && !x64 && !macos) {
       return {
         ready: false,
         alreadyStable: true,
         head_sha: sha,
-        reason: `${tag} is already stable. No additional platform bundles are available to publish.`,
+        reason: macosSkipReason || `${tag} is already stable. No additional platform bundles are available to publish.`,
       };
     }
   }
@@ -130,6 +138,7 @@ async function resolve(github, context, {allowAndroidOnly = false, includeMacos 
     windows_artifact_id: windows?.artifact.id ?? '',
     macos_run: macos?.run.id ?? '',
     macos_artifact_id: macos?.artifact.id ?? '',
+    macos_skip_reason: macosSkipReason,
     android_run: android?.run.id ?? '',
     android_artifact: android?.artifact.name ?? '',
     android_artifact_id: android?.artifact.id ?? '',
