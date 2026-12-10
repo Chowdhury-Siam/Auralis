@@ -216,6 +216,14 @@ enum AppNavigationStyle {
   final String label;
 }
 
+enum LibraryScrollDirection {
+  vertical('Vertical'),
+  horizontal('Horizontal');
+
+  const LibraryScrollDirection(this.label);
+  final String label;
+}
+
 enum LibrarySort {
   newest('Newest first'),
   oldest('Oldest first'),
