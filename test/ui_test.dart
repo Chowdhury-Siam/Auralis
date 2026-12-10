@@ -130,6 +130,24 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final boundary = GlobalKey();
+      final firstSong = find.byTooltip('Track actions for Song -1');
+      final secondSong = find.byTooltip('Track actions for Song -2');
+      final loadingLibrary = find.byWidgetPredicate(
+        (widget) => widget is LinearProgressIndicator && widget.value == null,
+      );
+      Future<void> openLoadedLibrary({required bool bothChannels}) async {
+        await tester.tap(find.byTooltip('Library'));
+        await pumpUntil(
+          tester,
+          () =>
+              secondSong.evaluate().isNotEmpty &&
+              firstSong.evaluate().isNotEmpty == bothChannels &&
+              loadingLibrary.evaluate().isEmpty,
+          reason: 'Library did not finish loading its selected channels.',
+        );
+        await tester.pumpAndSettle();
+      }
+
       void expectSortPosition() {
         final button = tester.getRect(
           find.byType(PopupMenuButton<LibrarySort>),
@@ -224,10 +242,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1 track'), findsNWidgets(2));
       expect(player.settings.selectedChannels, hasLength(2));
-      await tester.tap(find.byTooltip('Library'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Track actions for Song -1'), findsOneWidget);
-      expect(find.byTooltip('Track actions for Song -2'), findsOneWidget);
+      await openLoadedLibrary(bothChannels: true);
+      expect(firstSong, findsOneWidget);
+      expect(secondSong, findsOneWidget);
       expect(find.text('Choose audio files'), findsNothing);
       expect(find.text('2 tracks · 2 channels'), findsNothing);
       expect(find.byTooltip('Add Song -1 to queue'), findsNothing);
@@ -445,10 +462,9 @@ void main() {
       expect(player.settings.selectedChannels.map((channel) => channel.id), [
         -2,
       ]);
-      await tester.tap(find.byTooltip('Library'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Track actions for Song -1'), findsNothing);
-      expect(find.byTooltip('Track actions for Song -2'), findsOneWidget);
+      await openLoadedLibrary(bothChannels: false);
+      expect(firstSong, findsNothing);
+      expect(secondSong, findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       telegram.clearImageCache();
       // File completions run on the real clock; their Dart continuations must
