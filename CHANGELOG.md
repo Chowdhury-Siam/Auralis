@@ -1,5 +1,12 @@
 # Auralis changes
 
+## 0.1.431
+
+- Move large Video Library catalogue grouping, title matching and ordering to a dedicated isolate.
+- Apply refresh changes to affected catalogue entries while keeping existing collections visible and retaining unaffected collection details.
+- Reuse cached AniList relationships across channels and apply metadata changes in batches.
+- Limit artwork memory use and offscreen decoding while keeping downloaded artwork cached on disk.
+
 ## 0.1.430
 
 - Follow indirect AniList franchise relationships and retry transient lookup failures while retaining cached metadata.
