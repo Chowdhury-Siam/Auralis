@@ -880,7 +880,23 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     final root = Directory.systemTemp.createTempSync('auralis-home-artwork');
-    addTearDown(() => root.deleteSync(recursive: true));
+    addTearDown(() async {
+      final elapsed = Stopwatch()..start();
+      while (true) {
+        try {
+          await root.delete(recursive: true);
+          return;
+        } on FileSystemException catch (error) {
+          // A pending image read can briefly block deletion on Windows.
+          if (!Platform.isWindows ||
+              error.osError?.errorCode != 32 ||
+              elapsed.elapsed >= const Duration(seconds: 2)) {
+            rethrow;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    });
     final filmPost = post(1001, '01 Ne Zha 2 (2025).mkv');
     final otherPost = post(1002, 'VID_20260101.mkv');
     otherPost['content']['video']['minithumbnail'] = {
@@ -939,7 +955,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<void> settleUntil(FutureOr<bool> Function() condition) async {
+    Future<void> settleUntil(Future<bool> Function() condition) async {
       for (var i = 0; i < 80; i++) {
         await tester.pump(const Duration(milliseconds: 50));
         final ready = await tester.runAsync(() async {
@@ -1002,8 +1018,21 @@ void main() {
       ValueKey(('home-recent', other.id)),
       isA<MemoryImage>(),
     );
-    await settleUntil(
-      () => poster.evaluate().isNotEmpty && thumbnail.evaluate().isNotEmpty,
+    bool hasDecodedArtwork(Finder images) {
+      final imageCount = images.evaluate().length;
+      final decoded = find.descendant(
+        of: images,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is RawImage && widget.image != null,
+        ),
+      );
+      return imageCount > 0 && decoded.evaluate().length == imageCount;
+    }
+
+    await pumpUntil(
+      tester,
+      () => hasDecodedArtwork(poster) && hasDecodedArtwork(thumbnail),
+      reason: 'Video Home did not render its saved poster and thumbnail.',
     );
     expect(poster, findsWidgets);
     expect(thumbnail, findsOneWidget);
