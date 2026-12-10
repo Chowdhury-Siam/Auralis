@@ -383,11 +383,12 @@ void main() {
   });
 
   test(
-    'saved selection automatically reloads music on a new Library instance',
+    'a cached empty library stays empty until it is manually refreshed',
     () async {
       await library.select(const MusicChat(-1, 'One'), true);
       final restored = AppSettings(settings.file);
       await restored.load();
+      td.requests.clear();
       final fallback = td.onRequest!;
       td.onRequest = (r) async {
         if (r['@type'] == 'searchChatMessages') {
@@ -405,6 +406,9 @@ void main() {
         if (!reloaded.loading && !complete.isCompleted) complete.complete();
       });
       await complete.future.timeout(const Duration(seconds: 2));
+      expect(reloaded.tracks, isEmpty);
+      expect(td.requests, isEmpty);
+      await reloaded.refresh();
       expect(reloaded.tracks.single.id, '-1:9');
       expect(reloaded.error, isNull);
     },
