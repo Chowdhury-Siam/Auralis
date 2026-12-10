@@ -1,9 +1,12 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import 'app_popups.dart';
+import 'app_motion.dart';
 import 'app_theme.dart';
 import 'models.dart';
 
@@ -40,12 +43,17 @@ Widget libraryRowGroup({
 class LibraryRefresh extends StatefulWidget {
   const LibraryRefresh({
     super.key,
-    required this.onRefresh,
+    this.onRefresh,
     required this.child,
+    this.jumpButton = false,
+    this.horizontal = false,
+    this.bottomInset = 8,
   });
 
-  final Future<void> Function() onRefresh;
+  final Future<void> Function()? onRefresh;
   final Widget child;
+  final bool jumpButton, horizontal;
+  final double bottomInset;
 
   @override
   State<LibraryRefresh> createState() => _LibraryRefreshState();
@@ -54,10 +62,100 @@ class LibraryRefresh extends StatefulWidget {
 class _LibraryRefreshState extends State<LibraryRefresh> {
   ScrollPhysics? _basePhysics;
   late ScrollPhysics _refreshPhysics;
+  ScrollPosition? _position;
+  Timer? _idle;
+  double _distance = 0;
+  bool? _jumpToStart;
+  bool _jumping = false;
+
+  @override
+  void didUpdateWidget(covariant LibraryRefresh oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.horizontal != oldWidget.horizontal) {
+      _position = null;
+      _jumpToStart = null;
+      _distance = 0;
+    }
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        _jumping ||
+        notification is! ScrollUpdateNotification) {
+      return false;
+    }
+    final source = notification.context;
+    final position = source == null
+        ? null
+        : Scrollable.maybeOf(source)?.position;
+    if (position == null || notification.scrollDelta == null) return false;
+    if (!identical(position, _position)) {
+      _position = position;
+      _distance = 0;
+      _jumpToStart = null;
+    }
+    final delta = notification.scrollDelta!;
+    if (delta.sign != _distance.sign) _distance = 0;
+    _distance += delta;
+    _idle?.cancel();
+    _idle = Timer(const Duration(milliseconds: 300), () => _distance = 0);
+    bool? target = _jumpToStart;
+    if (_distance.abs() >=
+        math.max(180, notification.metrics.viewportDimension * .65)) {
+      target = _distance > 0;
+    }
+    if ((target == true && notification.metrics.extentBefore < 40) ||
+        (target == false && notification.metrics.extentAfter < 40)) {
+      target = null;
+    }
+    if (target != _jumpToStart) setState(() => _jumpToStart = target);
+    return false;
+  }
+
+  Future<void> _jump() async {
+    final position = _position;
+    final toStart = _jumpToStart;
+    if (position == null || toStart == null || !position.hasContentDimensions) {
+      return;
+    }
+    setState(() => _jumpToStart = null);
+    _distance = 0;
+    _jumping = true;
+    final target = toStart
+        ? position.minScrollExtent
+        : position.maxScrollExtent;
+    try {
+      if (AuralisMotion.disabledOf(context)) {
+        position.jumpTo(target);
+      } else {
+        await position.animateTo(
+          target,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      if (!toStart &&
+          mounted &&
+          identical(position, _position) &&
+          position.pixels >= target - 1 &&
+          position.extentAfter > 1) {
+        position.jumpTo(position.maxScrollExtent);
+      }
+    } finally {
+      _jumping = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _idle?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final behavior = ScrollConfiguration.of(context);
+    final onRefresh = widget.onRefresh;
     final physics = behavior.getScrollPhysics(context);
     // A different physics instance makes Scrollable replace its position.
     // Keep it stable when rows, dock padding or refresh state change.
@@ -65,21 +163,139 @@ class _LibraryRefreshState extends State<LibraryRefresh> {
       _basePhysics = physics;
       _refreshPhysics = const AlwaysScrollableScrollPhysics().applyTo(physics);
     }
-    return ScrollConfiguration(
+    final scroll = ScrollConfiguration(
       behavior: behavior.copyWith(
         physics: _refreshPhysics,
         dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
       ),
-      child: RefreshIndicator(
-        notificationPredicate: (notification) =>
-            notification.depth == 0 &&
-            notification.metrics.axis == Axis.vertical,
-        onRefresh: widget.onRefresh,
-        child: widget.child,
-      ),
+      child: widget.horizontal || onRefresh == null
+          ? widget.child
+          : RefreshIndicator(
+              notificationPredicate: (notification) =>
+                  notification.depth == 0 &&
+                  notification.metrics.axis == Axis.vertical,
+              onRefresh: onRefresh,
+              child: widget.child,
+            ),
+    );
+    if (!widget.jumpButton) return scroll;
+    final toStart = _jumpToStart;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: scroll,
+        ),
+        if (toStart != null)
+          PositionedDirectional(
+            end: 8,
+            bottom: widget.bottomInset,
+            child: Material(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              elevation: 3,
+              shape: const CircleBorder(),
+              child: IconButton(
+                tooltip: widget.horizontal
+                    ? (toStart ? 'Jump to start' : 'Jump to end')
+                    : (toStart ? 'Jump to top' : 'Jump to bottom'),
+                icon: Icon(
+                  widget.horizontal
+                      ? (toStart != rtl
+                            ? Icons.arrow_back_rounded
+                            : Icons.arrow_forward_rounded)
+                      : (toStart
+                            ? Icons.arrow_upward_rounded
+                            : Icons.arrow_downward_rounded),
+                ),
+                onPressed: _jump,
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
+
+/// Existing row widgets stay readable in horizontally scrolling columns.
+Widget libraryHorizontalRows({
+  required int itemCount,
+  required double width,
+  required IndexedWidgetBuilder itemBuilder,
+  double estimatedRowHeight = 90,
+}) => SliverLayoutBuilder(
+  builder: (context, box) {
+    final extra = math.max(
+      0.0,
+      MediaQuery.textScalerOf(context).scale(16) - 16,
+    );
+    final rows = math.max(
+      1,
+      (box.crossAxisExtent / (estimatedRowHeight + extra * 3)).floor(),
+    );
+    return SliverList.separated(
+      itemCount: (itemCount + rows - 1) ~/ rows,
+      separatorBuilder: (_, _) => const SizedBox(width: 10),
+      itemBuilder: (context, column) => SizedBox(
+        width: width.clamp(220, 380).toDouble(),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              for (
+                var index = column * rows;
+                index < math.min((column + 1) * rows, itemCount);
+                index++
+              )
+                itemBuilder(context, index),
+            ],
+          ),
+        ),
+      ),
+    );
+  },
+);
+
+Widget librarySection(
+  Widget child, {
+  required bool horizontal,
+  required double width,
+}) => SliverToBoxAdapter(
+  child: horizontal
+      ? SizedBox(
+          width: width,
+          child: SingleChildScrollView(child: child),
+        )
+      : child,
+);
+
+Widget libraryDirectionalRows({
+  required bool horizontal,
+  required double width,
+  required int columns,
+  required int itemCount,
+  required IndexedWidgetBuilder itemBuilder,
+  double spacing = 8,
+}) => horizontal
+    ? libraryHorizontalRows(
+        itemCount: itemCount,
+        width: width - 22,
+        itemBuilder: itemBuilder,
+      )
+    : SliverList.separated(
+        itemCount: (itemCount + columns - 1) ~/ columns,
+        separatorBuilder: (_, _) => SizedBox(height: spacing),
+        itemBuilder: (context, row) => libraryRowGroup(
+          row: row,
+          columns: columns,
+          itemCount: itemCount,
+          itemBuilder: (index) => itemBuilder(context, index),
+        ),
+      );
 
 class LibraryLayout extends StatefulWidget {
   const LibraryLayout({
@@ -89,6 +305,7 @@ class LibraryLayout extends StatefulWidget {
     required this.onSelected,
     required this.body,
     this.collectionAction,
+    this.refreshButton,
     this.searchButton,
     this.headerContent,
     this.inlineSearch,
@@ -105,7 +322,7 @@ class LibraryLayout extends StatefulWidget {
   final int index;
   final ValueChanged<int> onSelected;
   final Widget body;
-  final Widget? collectionAction, searchButton, headerContent;
+  final Widget? collectionAction, searchButton, headerContent, refreshButton;
   final Widget? inlineSearch;
   final VoidCallback? onSettings;
   final Key? titleKey, indicatorKey;
@@ -170,6 +387,7 @@ class _LibraryLayoutState extends State<LibraryLayout> {
       title: _LibraryTitle(title: label, icon: icon, titleKey: widget.titleKey),
       actions: [
         ?widget.collectionAction,
+        ?widget.refreshButton,
         ?widget.searchButton,
         if (widget.onSettings != null)
           IconButton(
@@ -762,12 +980,14 @@ class LibraryCollectionPager extends StatefulWidget {
     required this.onChanged,
     required this.itemBuilder,
     this.reducedMotion = false,
+    this.swipeEnabled = true,
   });
 
   final int index, count;
   final ValueChanged<int> onChanged;
   final IndexedWidgetBuilder itemBuilder;
   final bool reducedMotion;
+  final bool swipeEnabled;
 
   @override
   State<LibraryCollectionPager> createState() => _LibraryCollectionPagerState();
@@ -834,6 +1054,9 @@ class _LibraryCollectionPagerState extends State<LibraryCollectionPager> {
           ),
           child: PageView.builder(
             controller: _controller,
+            physics: widget.swipeEnabled
+                ? null
+                : const NeverScrollableScrollPhysics(),
             itemCount: widget.count,
             onPageChanged: (index) {
               if (_target != null) {
