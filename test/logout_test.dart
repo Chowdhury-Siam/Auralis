@@ -116,19 +116,35 @@ void main() {
     await file.writeAsString(
       'App must not recursively delete session folders.',
     );
+    const channel = MusicChat(-1, 'Previous channel');
+    final previousIndex = service.libraryIndex!;
+    await previousIndex.writeVideo(channel, []);
+    expect(await previousIndex.readVideo(channel.id), isNotNull);
     await service.logout();
     expect(service.state, 'authorizationStateLoggingOut');
-    expect(vault.data, {'databaseKey': key});
+    final indexScope = vault.data['libraryIndexScope'];
+    expect(indexScope, isA<String>());
+    expect(indexScope, isNot(key));
+    final signedOutVault = {
+      'databaseKey': key,
+      'libraryIndexScope': indexScope,
+    };
+    expect(vault.data, signedOutVault);
     expect(next.starts, 0);
     await service.start(apiId: 99999, apiHash: newHash);
     expect(service.error, contains('Finish signing out'));
-    expect(vault.data, {'databaseKey': key});
+    expect(vault.data, signedOutVault);
     first.auth('authorizationStateClosed');
     expect(service.state, 'disconnected');
     await service.start(apiId: 99999, apiHash: newHash);
     expect(service.error, isNull);
     expect(first.closes, 1);
     expect(next.starts, 1);
+    expect(
+      service.libraryIndex!.directory.path,
+      isNot(previousIndex.directory.path),
+    );
+    expect(await service.libraryIndex!.readVideo(channel.id), isNull);
     final parameters = next.requests.singleWhere(
       (r) => r['@type'] == 'setTdlibParameters',
     );
@@ -144,11 +160,7 @@ void main() {
     await service.submit('54321');
     next.auth('authorizationStateWaitPassword');
     await service.submit('new sample password');
-    expect(vault.data, {
-      'databaseKey': key,
-      'apiId': 99999,
-      'apiHash': newHash,
-    });
+    expect(vault.data, {...signedOutVault, 'apiId': 99999, 'apiHash': newHash});
     expect(await file.exists(), isTrue);
   });
 
@@ -316,7 +328,10 @@ void main() {
       )) {
         expect(field.controller!.text, isEmpty);
       }
-      expect(vault.data.keys, ['databaseKey']);
+      expect(
+        vault.data.keys,
+        unorderedEquals(['databaseKey', 'libraryIndexScope']),
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
