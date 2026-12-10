@@ -79,6 +79,7 @@ Future<void> main() async {
     final telegram = TelegramService(
       Directory(p.join(root.path, 'telegram')),
       vault,
+      proxyVault: vaultFor('telegram-proxy', AndroidSecretVault.telegramProxy),
     );
     final deepL = DeepLApi(vaultFor('deepl', AndroidSecretVault.deepL));
     final translationUsage = TranslationUsage(
@@ -283,8 +284,8 @@ Future<void> main() async {
     updater?.start();
     unawaited(onlineSync.restore());
     unawaited(workerUpdates.restore());
-    if (telegram.hasApplicationCredentials || await vault.file.exists()) {
-      unawaited(telegram.start());
+    if (await vault.file.exists()) {
+      unawaited(telegram.start(restoreOnly: true));
     }
   } catch (_) {
     await lock?.close();
