@@ -30,6 +30,18 @@ import 'video_playback_test.dart'
 
 final _editionSelector = find.byKey(const ValueKey('channel-edition-select'));
 
+Future<void> _settleVideoChannel(WidgetTester tester, Finder video) async {
+  final loading = find.byWidgetPredicate(
+    (widget) => widget is LinearProgressIndicator && widget.value == null,
+  );
+  await pumpUntil(
+    tester,
+    () => video.evaluate().isNotEmpty && loading.evaluate().isEmpty,
+    reason: 'The selected channel did not finish loading.',
+  );
+  await tester.pumpAndSettle();
+}
+
 Future<void> _pickEdition(WidgetTester tester, String label) async {
   await tester.ensureVisible(_editionSelector);
   await tester.tap(_editionSelector);
@@ -620,9 +632,10 @@ void main() {
     await tester.tap(card(channels.last));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select channel'));
-    await tester.pumpAndSettle();
+    final selectedVideo = find.byKey(ValueKey('${channels.last.id}:30'));
+    await _settleVideoChannel(tester, selectedVideo);
     expect(settings.videoChannelId, channels.last.id);
-    expect(find.byKey(ValueKey('${channels.last.id}:30')), findsOneWidget);
+    expect(selectedVideo, findsOneWidget);
 
     await tester.tap(find.byTooltip('Home').first);
     await tester.pumpAndSettle();
@@ -1405,15 +1418,19 @@ void main() {
       );
       await tester.pumpAndSettle();
       final navigation = find.byKey(const ValueKey('video-navigation'));
+      final alpha = find.text('Alpha'), zebra = find.text('Zebra');
       Future<void> openTab(IconData icon) async {
         await tester.tap(
           find.descendant(of: navigation, matching: find.byIcon(icon)),
         );
-        await tester.pumpAndSettle();
+        if (icon == Icons.video_library_rounded) {
+          await _settleVideoChannel(tester, alpha);
+        } else {
+          await tester.pumpAndSettle();
+        }
       }
 
       await openTab(Icons.video_library_rounded);
-      final alpha = find.text('Alpha'), zebra = find.text('Zebra');
       await tester.tap(find.byTooltip('Video actions for Alpha'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('media-item-sheet')), findsOneWidget);
@@ -1465,6 +1482,10 @@ void main() {
       expect(find.byTooltip('Show grid'), findsNothing);
       final grid = find.byType(GridView);
       expect(grid, findsOneWidget);
+      final layout =
+          tester.widget<GridView>(grid).gridDelegate
+              as SliverGridDelegateWithFixedCrossAxisCount;
+      expect(layout.crossAxisCount, 3);
       final poster = tester.getSize(channelRow(archive));
       expect(poster.width / poster.height, closeTo(2 / 3, .01));
       final artwork = find.descendant(
@@ -1547,6 +1568,13 @@ void main() {
           .length;
       final refreshesBefore = chatRefreshes();
       await tester.drag(find.text(archive.title), const Offset(0, 320));
+      await pumpUntil(
+        tester,
+        () =>
+            chatRefreshes() > refreshesBefore &&
+            find.byType(RefreshProgressIndicator).evaluate().isEmpty,
+        reason: 'The Browse refresh did not finish saving the Library.',
+      );
       await tester.pumpAndSettle();
       expect(chatRefreshes(), greaterThan(refreshesBefore));
       expect(
@@ -1559,7 +1587,7 @@ void main() {
       await tester.tap(find.text(archive.title));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Select channel'));
-      await tester.pumpAndSettle();
+      await _settleVideoChannel(tester, find.text('Archive series - S02E09'));
       expect(tester.widget<AppNavigation>(navigation).selected, 1);
       expect(find.text('Archive series - S02E09'), findsOneWidget);
       final episodeArtwork = find.descendant(
@@ -1597,7 +1625,7 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Select channel'));
-      await tester.pumpAndSettle();
+      await _settleVideoChannel(tester, alpha);
       expect(settings.videoChannelId, channel.id);
       expect(find.text('Archive series - S02E09'), findsNothing);
       expect(episodeArtwork, findsNothing);
@@ -1901,7 +1929,14 @@ void main() {
       final header = tester.getRect(find.byType(BrowseChannelsHeader));
       expect(header.right, rightEdge);
       expect(tester.getRect(searchButton).right, closeTo(header.right - 14, 4));
-      expect(tester.getRect(find.byType(GridView)).right, rightEdge);
+      final grid = find.byType(GridView);
+      expect(tester.getRect(grid).right, rightEdge);
+      if (size.width == 320) {
+        final layout =
+            tester.widget<GridView>(grid).gridDelegate
+                as SliverGridDelegateWithFixedCrossAxisCount;
+        expect(layout.crossAxisCount, 3);
+      }
       if (size.width == 1920) {
         final poster = find.byKey(ValueKey(channel.id));
         expect(tester.getSize(poster).width, lessThan(200));
