@@ -139,6 +139,21 @@ class _CatalogueMetadata extends ChannelMetadataRepository {
   Future<ChannelTitle> titleDetails(ChannelTitle title) async => title;
 }
 
+class _DiskCatalogueMetadata extends _CatalogueMetadata {
+  _DiskCatalogueMetadata(super.directory);
+
+  @override
+  Future<File> image(String url) async {
+    final hash = sha256.convert(utf8.encode(url));
+    final file = File('${directory.path}/images/$hash.img');
+    await file.parent.create(recursive: true);
+    if (!await file.exists()) {
+      await File('test/fixtures/cover.png').copy(file.path);
+    }
+    return file;
+  }
+}
+
 class _QueuedCatalogueMetadata extends ChannelMetadataRepository {
   _QueuedCatalogueMetadata(super.directory);
 
@@ -856,6 +871,154 @@ void main() {
       }
     },
   );
+
+  testWidgets('Video Home restores Library artwork before indexing', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final root = Directory.systemTemp.createTempSync('auralis-home-artwork');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final filmPost = post(1001, '01 Ne Zha 2 (2025).mkv');
+    final otherPost = post(1002, 'VID_20260101.mkv');
+    otherPost['content']['video']['minithumbnail'] = {
+      'data': base64Encode(File('test/fixtures/cover.png').readAsBytesSync()),
+    };
+    final film = VideoSource.telegram(
+      Track.fromVideoMessage(filmPost, channel.title)!,
+    );
+    final other = VideoSource.telegram(
+      Track.fromVideoMessage(otherPost, channel.title)!,
+    );
+    final history = VideoPlaybackData()
+      ..recordVideo(other)
+      ..recordVideo(film)
+      ..rememberDuration(other, const Duration(minutes: 24))
+      ..remember(film.id, const Duration(seconds: 12), film.duration);
+
+    Future<void> open(
+      ChannelMetadataRepository metadata,
+      FakeTd transport, {
+      required bool loadLibrary,
+    }) async {
+      final telegram = TelegramService(
+        root,
+        MemoryVault(),
+        transport: transport,
+      )..state = 'authorizationStateReady';
+      final settings = MemorySettings()
+        ..reducedMotion = true
+        ..selectedChannels = loadLibrary ? [channel] : []
+        ..videoChannelId = loadLibrary ? channel.id : null
+        ..videoPlayback = VideoPlaybackData.fromJson(history.toJson());
+      VideoCatalogueEdits(
+        PortableContent(settings),
+        channel.id,
+      ).setMode(VideoChannelMode.mixedMedia);
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      addTearDown(() async {
+        await player.shutdown();
+        await telegram.shutdown();
+        metadata.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TelegramVideoView(
+            telegram: telegram,
+            music: player,
+            channelMetadata: metadata,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> settleUntil(FutureOr<bool> Function() condition) async {
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        final ready = await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return condition();
+        });
+        if (ready == true) return;
+      }
+    }
+
+    final original = _DiskCatalogueMetadata(root);
+    final online = FakeTd()
+      ..onRequest = (request) async => switch (request['@type']) {
+        'searchChatMessages' => {
+          'messages': request['filter']?['@type'] == 'searchMessagesFilterVideo'
+              ? [filmPost, otherPost]
+              : [],
+          'next_from_message_id': 0,
+        },
+        'getChatHistory' => {'messages': []},
+        _ => null,
+      };
+    await open(original, online, loadLibrary: true);
+    await tester.tap(find.byTooltip('Library'));
+    final filmKey = '${film.id}:mixedMedia:all:';
+    Future<bool> artworkCached() async =>
+        await original.cachedVideoCover(filmKey) != null &&
+        await original.videoThumbnailArtwork(other.telegram!.id) != null;
+    await settleUntil(artworkCached);
+    expect(await tester.runAsync(artworkCached), isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    original.close();
+
+    final network = Client([]);
+    final metadataRequests = <Uri>[];
+    final offline = FakeTd();
+    await open(
+      ChannelMetadataRepository(
+        root,
+        createHttpClient: () => network,
+        fetch: (uri, _) async {
+          metadataRequests.add(uri);
+          throw const SocketException('Offline');
+        },
+      ),
+      offline,
+      loadLibrary: false,
+    );
+    Finder artwork(Key key, Matcher provider) => find.descendant(
+      of: find.byKey(key),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image is ResizeImage &&
+            provider.matches((widget.image as ResizeImage).imageProvider, {}),
+      ),
+    );
+    final poster = artwork(const ValueKey('video-home-hero'), isA<FileImage>());
+    final thumbnail = artwork(
+      ValueKey(('home-recent', other.id)),
+      isA<MemoryImage>(),
+    );
+    await settleUntil(
+      () => poster.evaluate().isNotEmpty && thumbnail.evaluate().isNotEmpty,
+    );
+    expect(poster, findsWidgets);
+    expect(thumbnail, findsOneWidget);
+    expect(metadataRequests, isEmpty);
+    expect(network.requests, isEmpty);
+    expect(
+      offline.requests.where(
+        (request) =>
+            ['getMessage', 'searchChatMessages'].contains(request['@type']),
+      ),
+      isEmpty,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'Mixed Media History restores saved posters and thumbnails offline',
