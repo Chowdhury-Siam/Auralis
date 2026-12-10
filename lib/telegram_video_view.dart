@@ -22,6 +22,7 @@ import 'player.dart';
 import 'preference_widgets.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
+import 'telegram/library_index_cache.dart';
 import 'telegram_downloads.dart';
 import 'video_playback.dart';
 import 'video_anime.dart';
@@ -280,6 +281,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
   late bool _ready;
   late final StreamSubscription<({int chatId, Track video})> _postSubscription;
   _VideoResults? _library;
+  int? _checkedSavedChannel;
   bool _showSearchChannel = false;
   bool _channelSetupOpen = false;
   bool _deletingBrowseChannel = false;
@@ -390,7 +392,28 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     final channel = _channels
         .where((channel) => channel.id == savedId)
         .firstOrNull;
-    if (channel != null) unawaited(_browseChannel(channel));
+    if (channel != null) {
+      unawaited(_browseChannel(channel));
+    } else if (_telegram.libraryIndex case final disk?
+        when _checkedSavedChannel != savedId &&
+            !widget.music.settings.hiddenVideoChannelIds.contains(savedId)) {
+      _checkedSavedChannel = savedId;
+      unawaited(() async {
+        final snapshot = await disk.readVideo(savedId);
+        if (!mounted ||
+            !_ready ||
+            _library != null ||
+            snapshot == null ||
+            !identical(disk, _telegram.libraryIndex) ||
+            widget.music.settings.videoChannelId != savedId) {
+          return;
+        }
+        await _browseChannel(
+          MusicChat(savedId, snapshot.title),
+          snapshot: snapshot,
+        );
+      }());
+    }
   }
 
   void _authorizationChanged() {
@@ -399,6 +422,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         _ready = _telegram.ready;
         _library?.disposeCatalogue();
         _library = null;
+        _checkedSavedChannel = null;
         _showSearchChannel = false;
         _browseSearchOpen = false;
         _browseFolderId = null;
@@ -445,10 +469,13 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     }
   }
 
-  Future<void> _browseChannel(MusicChat channel) {
+  Future<void> _browseChannel(
+    MusicChat channel, {
+    LibrarySnapshot? snapshot,
+  }) async {
     final settings = widget.music.settings;
     if (settings.hiddenVideoChannelIds.contains(channel.id)) {
-      return Future<void>.value();
+      return;
     }
     if (_library != null && _library!.channel.id != channel.id) {
       unawaited(_proxy.preload(null));
@@ -461,18 +488,24 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       _videoMetadata.remove(channel.id);
       _resetEpisodeEditions();
     }
+    final repository = widget.channelMetadata;
+    final disk = _telegram.libraryIndex;
+    Future<MetadataMatch>? metadata({required bool cachedOnly}) =>
+        _readVideoMetadata(
+          channel.id,
+          cachedOnly
+              ? repository?.identifySavedFromSources(channel.id, sources)
+              : repository?.identifyFromSources(
+                  channel.id,
+                  channel.title,
+                  sources,
+                ),
+        );
     final results = _VideoResults(
       channel,
-      _readVideoMetadata(
-        channel.id,
-        widget.channelMetadata?.identifyFromSources(
-          channel.id,
-          channel.title,
-          sources,
-        ),
-      ),
+      disk == null ? metadata(cachedOnly: false) : null,
       edits,
-    );
+    )..loading = disk != null;
     if (_library?.channel.id == channel.id) {
       results.editionAnchor = _library?.editionAnchor;
       results.mixedDuringRefresh = _library!.mixed;
@@ -505,7 +538,30 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       _library?.disposeCatalogue();
       _library = results;
     });
-    return _load(results);
+    if (disk != null) {
+      final cached = snapshot ?? await disk.readVideo(channel.id);
+      if (!_isCurrentCatalogue(results)) return;
+      results.metadata = metadata(cachedOnly: cached != null);
+      if (cached != null) {
+        results.cursors.clear();
+        results.recentPending = false;
+        try {
+          await _addVideoPage(results, cached.tracks);
+          if (!_isCurrentCatalogue(results)) return;
+          setState(() {
+            results.loading = false;
+            _videoCounts[channel.id] = results.videos.length;
+          });
+          _reloadActiveCatalogue(results);
+          return;
+        } catch (_) {
+          if (!_isCurrentCatalogue(results)) return;
+          return _rescanVideoLibrary(results..loading = false);
+        }
+      }
+      results.loading = false;
+    }
+    await _load(results);
   }
 
   MetadataSources _metadataSourcesFor(int channel) {
@@ -964,6 +1020,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
 
   Future<void> _load(_VideoResults results) async {
     if (!_ready || results.loading) return;
+    final disk = _telegram.libraryIndex;
     bool current() => mounted && _ready && identical(results, _library);
     setState(() {
       results.loading = true;
@@ -1009,6 +1066,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         } catch (_) {
           results.failed = true;
         }
+        if (!current()) return;
+      }
+      if (!results.failed && !results.hasMore) {
+        await disk?.writeVideo(results.channel, results.videos.values.toList());
         if (!current()) return;
       }
       setState(() {
@@ -1882,6 +1943,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
 
   Widget _videoLibrary(BuildContext context, double width, double topPadding) {
     final settings = widget.music.settings;
+    final horizontal =
+        settings.libraryScrollDirection == LibraryScrollDirection.horizontal;
     final results = _library;
     // Scaffold consumes body insets; read them above the Scaffold.
     final keyboardOpen = MediaQuery.viewInsetsOf(this.context).bottom > 0;
@@ -1894,6 +1957,13 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       collections: _collections,
       index: _libraryCollection,
       onSelected: _selectVideoCollection,
+      refreshButton: horizontal && _libraryCollection == 0
+          ? IconButton(
+              tooltip: 'Refresh Library',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: !_ready || results?.loading == true ? null : _refresh,
+            )
+          : null,
       collectionAction: _libraryCollection == 0 && results != null
           ? Row(
               mainAxisSize: MainAxisSize.min,
@@ -1919,7 +1989,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       headerContent: catalogue && !keyboardOpen
           ? _catalogueFilters(results)
           : null,
-      scrollCollapseKey: catalogue && !searchOpen && !keyboardOpen
+      scrollCollapseKey:
+          catalogue && !searchOpen && !keyboardOpen && !horizontal
           ? results.channel.id
           : null,
       onSettings: MediaQuery.sizeOf(context).width < 900
@@ -1932,6 +2003,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         key: const ValueKey('video-library-pager'),
         index: _libraryCollection,
         count: _collections.length,
+        swipeEnabled: !horizontal,
         onChanged: _selectVideoCollection,
         reducedMotion: settings.reducedMotion,
         itemBuilder: (context, index) =>
@@ -1953,6 +2025,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         displayTitle: _displayTitle,
         lookupDuration: _lookupVideoDuration,
         embedded: true,
+        horizontal:
+            settings.libraryScrollDirection ==
+            LibraryScrollDirection.horizontal,
         changes: widget.music.viewChanges,
         bottomPadding: _bottomPadding(context),
         onPlay: (selected) => unawaited(_playLibrarySelection(selected)),
@@ -1998,6 +2073,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
   Widget _browser(BuildContext context, double width) {
     final decodeSize = videoRowDecodeSize(context);
     final searching = _tab == 1;
+    final horizontal =
+        !searching &&
+        widget.music.settings.libraryScrollDirection ==
+            LibraryScrollDirection.horizontal;
     final results = _library;
     if (!searching && results != null && results.mixed) {
       return _mixedLibrary(
@@ -2055,7 +2134,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         : null;
     final failed = results?.failed ?? false;
     final list = LibraryRefresh(
+      key: ValueKey((horizontal, results)),
       onRefresh: _refresh,
+      horizontal: horizontal,
+      jumpButton: !searching,
+      bottomInset: _bottomPadding(context),
       child: LayoutBuilder(
         builder: (context, box) {
           final columns = libraryRowColumns(
@@ -2063,12 +2146,18 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
             box.maxWidth,
             videos.length,
           );
-          return CustomScrollView(
-            key: ValueKey((searching, results)),
+          Widget section(Widget child) => librarySection(
+            child,
+            horizontal: horizontal,
+            width: box.maxWidth,
+          );
+          final scroll = CustomScrollView(
+            key: ValueKey((searching, results, horizontal)),
+            scrollDirection: horizontal ? Axis.horizontal : Axis.vertical,
             slivers: [
               if (!searching && results != null && repository != null)
-                SliverToBoxAdapter(
-                  child: ChannelMetadataHeader(
+                section(
+                  ChannelMetadataHeader(
                     key: ValueKey(('channel-metadata', results.channel.id)),
                     channelId: results.channel.id,
                     channelName: results.channel.title,
@@ -2116,8 +2205,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
                   ),
                 ),
               if (videos.isEmpty && !loading)
-                SliverToBoxAdapter(
-                  child: !_ready
+                section(
+                  !_ready
                       ? _connectState()
                       : results == null
                       ? _emptyState(
@@ -2141,61 +2230,58 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
                         ),
                 ),
               if (film == null)
-                SliverList.separated(
-                  itemCount: (videos.length + columns - 1) ~/ columns,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, row) => libraryRowGroup(
-                    row: row,
-                    columns: columns,
-                    itemCount: videos.length,
-                    itemBuilder: (index) {
-                      final video = videos[index];
-                      final watched = _isWatched(video);
-                      final status = _episodeStatus(video, watched);
-                      final source = VideoSource.telegram(video);
-                      final (:title, :cover) = _episodePresentation(source);
-                      final artwork = _episodeCover(
-                        cover,
-                        track: video,
-                        decodeSize: decodeSize,
-                        videoCoverKey: _videoCoverKey(source),
-                      );
-                      return VideoLibraryRow(
-                        key: ValueKey(video.id),
-                        title: title,
-                        watched: watched,
-                        subtitle: VideoRuntimeLabel(
-                          duration: widget.music.settings.videoPlayback
-                              .durationOf(source),
-                          lookup: _lookupVideoDuration(source),
-                          status: status,
-                        ),
-                        artwork: watched
-                            ? ColorFiltered(
-                                colorFilter: const ColorFilter.mode(
-                                  Colors.grey,
-                                  BlendMode.saturation,
-                                ),
-                                child: artwork,
-                              )
-                            : artwork,
-                        offline: (media: _telegram.offline, id: video.id),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _watchButton(video, watched),
-                            _videoActions(video, title, editionVideos: videos),
-                          ],
-                        ),
-                        onTap: () =>
-                            unawaited(_play(video, editionVideos: videos)),
-                      );
-                    },
-                  ),
+                libraryDirectionalRows(
+                  horizontal: horizontal,
+                  width: box.maxWidth,
+                  columns: columns,
+                  itemCount: videos.length,
+                  itemBuilder: (context, index) {
+                    final video = videos[index];
+                    final watched = _isWatched(video);
+                    final status = _episodeStatus(video, watched);
+                    final source = VideoSource.telegram(video);
+                    final (:title, :cover) = _episodePresentation(source);
+                    final artwork = _episodeCover(
+                      cover,
+                      track: video,
+                      decodeSize: decodeSize,
+                      videoCoverKey: _videoCoverKey(source),
+                    );
+                    return VideoLibraryRow(
+                      key: ValueKey(video.id),
+                      title: title,
+                      watched: watched,
+                      subtitle: VideoRuntimeLabel(
+                        duration: widget.music.settings.videoPlayback
+                            .durationOf(source),
+                        lookup: _lookupVideoDuration(source),
+                        status: status,
+                      ),
+                      artwork: watched
+                          ? ColorFiltered(
+                              colorFilter: const ColorFilter.mode(
+                                Colors.grey,
+                                BlendMode.saturation,
+                              ),
+                              child: artwork,
+                            )
+                          : artwork,
+                      offline: (media: _telegram.offline, id: video.id),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _watchButton(video, watched),
+                          _videoActions(video, title, editionVideos: videos),
+                        ],
+                      ),
+                      onTap: () =>
+                          unawaited(_play(video, editionVideos: videos)),
+                    );
+                  },
                 ),
               if (!searching && !loading && failed)
-                SliverToBoxAdapter(
-                  child: Padding(
+                section(
+                  Padding(
                     padding: const EdgeInsets.all(16),
                     child: Center(
                       child: OutlinedButton.icon(
@@ -2206,11 +2292,18 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
                     ),
                   ),
                 ),
-              SliverToBoxAdapter(
-                child: SizedBox(height: _bottomPadding(context)),
-              ),
+              if (!horizontal)
+                SliverToBoxAdapter(
+                  child: SizedBox(height: _bottomPadding(context)),
+                ),
             ],
           );
+          return horizontal
+              ? Padding(
+                  padding: EdgeInsets.only(bottom: _bottomPadding(context)),
+                  child: scroll,
+                )
+              : scroll;
         },
       ),
     );
