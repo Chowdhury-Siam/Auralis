@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.442
+
+- Restore backups that include the Library scroll direction and support older backups.
+- Verify that signing out isolates the saved Library index and that Library tests wait for disk activity.
+
 ## 0.1.441
 
 - Show three posters per row in Video Library and Browse on phones.
