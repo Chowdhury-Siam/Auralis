@@ -8,6 +8,7 @@ class AndroidSecretVault extends SecretVault {
   AndroidSecretVault.deepL(super.file) : _suffix = 'DeepL';
   AndroidSecretVault.roomBot(super.file) : _suffix = 'RoomBot';
   AndroidSecretVault.tmdb(super.file) : _suffix = 'Tmdb';
+  AndroidSecretVault.telegramProxy(super.file) : _suffix = 'TelegramProxy';
   final String _suffix;
   static const _channel = MethodChannel('app.auralis/platform');
   @override
