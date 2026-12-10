@@ -1,4 +1,4 @@
-const builds = ['android.yml','windows.yml'];
+const builds = ['android.yml','windows.yml','macos.yml'];
 function trusted(run, repository, sha) {
   return run.head_sha === sha && run.head_branch === 'main' && run.head_repository?.full_name === repository && ['push','workflow_dispatch'].includes(run.event);
 }
@@ -15,7 +15,7 @@ function publishedAndroid(release, version, abi, bundle) {
   ].every(name => assets.has(name));
 }
 
-async function resolve(github, context, {allowAndroidOnly = false, testedCommit} = {}) {
+async function resolve(github, context, {allowAndroidOnly = false, includeMacos = false, testedCommit} = {}) {
   const {owner, repo} = context.repo;
   const repository = `${owner}/${repo}`;
   const trigger = context.payload.workflow_run;
@@ -53,14 +53,21 @@ async function resolve(github, context, {allowAndroidOnly = false, testedCommit}
     return {ready: false, head_sha: sha, reason: `${tag} is already stable.`};
   }
 
-  let android, x64, windows;
+  let android, x64, windows, macos;
   for (const workflow_id of builds) {
     // The Windows bundle has already been published for a stable release.
     if (stable && workflow_id === 'windows.yml') continue;
+    if (workflow_id === 'macos.yml' && !includeMacos) continue;
     // GitHub's status filter can omit completed runs still returned by head_sha.
-    const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
-      owner, repo, workflow_id, head_sha: sha, per_page: 100,
-    });
+    let runs;
+    try {
+      runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+        owner, repo, workflow_id, head_sha: sha, per_page: 100,
+      });
+    } catch (error) {
+      if (workflow_id === 'macos.yml' && error.status === 404) continue;
+      throw error;
+    }
     const matching = runs.filter(r => trusted(r, repository, sha) && r.status === 'completed' && r.conclusion === 'success')
       .sort((a, b) => b.id - a.id);
     for (const run of matching) {
@@ -80,6 +87,12 @@ async function resolve(github, context, {allowAndroidOnly = false, testedCommit}
           windows = {run, artifact};
           break;
         }
+      } else if (workflow_id === 'macos.yml') {
+        const artifact = available.find(a => a.name === 'auralis-macos-arm64');
+        if (artifact) {
+          macos = {run, artifact};
+          break;
+        }
       } else {
         const arm64 = available.find(a => /^auralis-android-arm64-v8a-(release|development)$/.test(a.name));
         const optional = available.find(a => /^auralis-android-x86_64-(release|development)$/.test(a.name));
@@ -97,21 +110,26 @@ async function resolve(github, context, {allowAndroidOnly = false, testedCommit}
   if (stable) {
     if (publishedAndroid(release, version, 'arm64-v8a', android)) android = undefined;
     if (publishedAndroid(release, version, 'x86_64', x64)) x64 = undefined;
-    if (!android && !x64) {
+    if (['macos-universal.pkg', 'SHA256SUMS-macos-arm64.txt'].every(
+      name => release.assets.some(asset => asset.name === name),
+    )) macos = undefined;
+    if (!android && !x64 && !macos) {
       return {
         ready: false,
         alreadyStable: true,
         head_sha: sha,
-        reason: `${tag} is already stable. No additional Android bundles are available to publish.`,
+        reason: `${tag} is already stable. No additional platform bundles are available to publish.`,
       };
     }
   }
-  const receipt = `published-${sha}-${android?.run.id ?? 0}-${windows?.run.id ?? 0}${x64 ? '-' + x64.run.id : ''}`;
+  const receipt = `published-${sha}-${android?.run.id ?? 0}-${windows?.run.id ?? 0}${x64 ? '-' + x64.run.id : ''}${macos ? '-macos-' + macos.run.id : ''}`;
   return {
     ready: true,
     head_sha: sha,
     windows_run: windows?.run.id ?? '',
     windows_artifact_id: windows?.artifact.id ?? '',
+    macos_run: macos?.run.id ?? '',
+    macos_artifact_id: macos?.artifact.id ?? '',
     android_run: android?.run.id ?? '',
     android_artifact: android?.artifact.name ?? '',
     android_artifact_id: android?.artifact.id ?? '',
