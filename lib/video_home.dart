@@ -1,12 +1,11 @@
 part of 'telegram_video_view.dart';
 
 extension _VideoHome on _TelegramVideoViewState {
-  Widget _home(BuildContext context) {
-    final data = widget.music.settings.videoPlayback;
+  (VideoHistoryEntry?, Iterable<VideoSource>) _homeHistory(
+    VideoPlaybackData data,
+  ) {
     final recent =
-        data.history.values
-            .where((entry) => _available(entry.source))
-            .toList()
+        data.history.values.where((entry) => _available(entry.source)).toList()
           ..sort((a, b) => b.playedAt.compareTo(a.playedAt));
     final resume = recent.where((entry) {
       final position = data.positions[entry.source.id];
@@ -15,16 +14,51 @@ extension _VideoHome on _TelegramVideoViewState {
       return runtime == Duration.zero ||
           runtime - position > const Duration(seconds: 1);
     }).firstOrNull;
-    final library = _library;
-    final latest = library?.latest;
-    final featured =
-        resume?.source ??
-        (latest == null ? null : VideoSource.telegram(latest));
-    final resumeAt = resume == null ? null : data.positions[resume.source.id];
     final recentSources = recent
         .where((entry) => entry.source.id != resume?.source.id)
         .take(5)
         .map((entry) => entry.source);
+    return (resume, recentSources);
+  }
+
+  void _cacheLibraryHomeArtwork(_VideoResults results) {
+    final repository = widget.channelMetadata;
+    if (repository == null ||
+        _tab != 2 ||
+        results.loading ||
+        !identical(results, _library)) {
+      return;
+    }
+    final (resume, recent) = _homeHistory(widget.music.settings.videoPlayback);
+    for (final source in [?resume?.source, ...recent]) {
+      final track = results.videos[source.telegram?.id];
+      if (track == null) continue;
+      final current = VideoSource.telegram(track);
+      final cover = _episodePresentation(current, lookup: false).cover?.trim();
+      if (cover != null && cover.isNotEmpty) {
+        final key = _videoCoverKey(current);
+        if (key != null) unawaited(repository.cacheVideoCover(key, cover));
+      } else if (track.coverFileId != null || track.coverPreview != null) {
+        unawaited(
+          _loadTelegramVideoThumbnail(
+            _telegram,
+            repository,
+            track,
+            persistOnly: true,
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _home(BuildContext context) {
+    final data = widget.music.settings.videoPlayback;
+    final (resume, recentSources) = _homeHistory(data);
+    final latest = _library?.latest;
+    final featured =
+        resume?.source ??
+        (latest == null ? null : VideoSource.telegram(latest));
+    final resumeAt = resume == null ? null : data.positions[resume.source.id];
     final channels = _matchingChannels('').channels;
 
     final spotlight = _VideoSpotlight(
@@ -88,8 +122,10 @@ extension _VideoHome on _TelegramVideoViewState {
             TelegramDownloads(
               downloads: _telegram.offline,
               video: true,
-              onPlay: (tracks, index) =>
-                  _launchPlayer(tracks.map(VideoSource.telegram).toList(), index),
+              onPlay: (tracks, index) => _launchPlayer(
+                tracks.map(VideoSource.telegram).toList(),
+                index,
+              ),
             ),
             if (recentSources.isNotEmpty) ...[
               const SizedBox(height: 26),
@@ -130,7 +166,7 @@ extension _VideoHome on _TelegramVideoViewState {
       alignment: Alignment(.35, -.35),
       excludeFromSemantics: true,
     );
-    return source == null ? cinema : _episodeArtwork(source, decodeSize: 640);
+    return source == null ? cinema : _historyArtwork(source, 640, home: true);
   }
 
   Future<void> _playHomeSource(VideoSource source) async {
@@ -251,7 +287,7 @@ extension _VideoHome on _TelegramVideoViewState {
     final video = source.telegram;
     final title = _displayTitle(source);
     final watched = data.isWatched(source);
-    final artwork = _episodeArtwork(source, decodeSize: 480);
+    final artwork = _historyArtwork(source, 480, home: true);
     return Builder(
       key: ValueKey(('home-recent', source.id)),
       builder: (context) {
