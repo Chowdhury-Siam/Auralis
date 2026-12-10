@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' show Timeline;
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 
@@ -8,9 +10,12 @@ import 'package:crypto/crypto.dart';
 import 'channel_metadata.dart';
 import 'library_content.dart';
 import 'models.dart';
+import 'storage.dart' show AppSettings;
 import 'video_anime.dart' show animeCatalogueAliases, animeCatalogueParts;
 import 'video_channel_editions.dart' show animeEditionSeasonNumbers;
 import 'video_episode_title.dart';
+
+part 'video_catalogue_engine.dart';
 
 enum VideoChannelMode {
   automatic('Automatic'),
@@ -205,6 +210,7 @@ class VideoCatalogueEdits {
       _key(kind, id),
       value == null ? null : utf8.encode(jsonEncode(value)),
     );
+    content.settings.catalogueEditsRevision++;
   }
 
   static String _key(String kind, String id) =>
@@ -306,6 +312,18 @@ class VideoCatalogueEntry {
   final CatalogueType type;
   final bool strong;
   final int? year, season, episode, part;
+  VideoCatalogueEntry _withTrack(Track video) => VideoCatalogueEntry(
+    track: video,
+    name: name,
+    autoKey: autoKey,
+    type: type,
+    strong: strong,
+    year: year,
+    season: season,
+    episode: episode,
+    part: part,
+    edition: edition,
+  );
   static final _searchTexts = Expando<String>();
   String get searchable => _searchTexts[this] ??=
       '${track.originalFilename ?? track.title} ${name ?? ''} ${year ?? ''}'
@@ -707,6 +725,20 @@ class VideoCatalogueGroup {
   final String sourceName;
   final CatalogueType sourceType;
   final int? sourceYear;
+  VideoCatalogueGroup _withEntries(List<VideoCatalogueEntry> entries) =>
+      VideoCatalogueGroup(
+        id,
+        name,
+        entries,
+        type,
+        year,
+        pinned,
+        manualName: manualName,
+        pinnedSourceId: pinnedSourceId,
+        sourceName: sourceName,
+        sourceType: sourceType,
+        sourceYear: sourceYear,
+      );
   String get query =>
       sourceYear == null ? sourceName : '$sourceName $sourceYear';
   Track? get thumbnailTrack => entries
@@ -794,6 +826,9 @@ class VideoCatalogueIndex {
   final _members = <String, List<VideoCatalogueEntry>>{};
   final _groupIds = <String, String>{};
   final _groupViews = <String, VideoCatalogueGroup>{};
+  final _workerEpisodeOrder = <String, List<VideoCatalogueEntry>>{};
+  Map<String, ChannelTitle>? _workerFamilyByVideo;
+  bool? _workerMixed;
   final _groupAliases = <String, Set<String>>{};
   final _previousKeys = <String, String>{};
   final _renumberedKeys = <String, String>{};
@@ -819,7 +854,12 @@ class VideoCatalogueIndex {
   Iterable<VideoCatalogueEntry> get entries => _placed.values;
   VideoCatalogueEntry? entry(String id) => _placed[id];
 
+  List<VideoCatalogueEntry> orderedEpisodes(VideoCatalogueGroup group) =>
+      _workerEpisodeOrder[group.id] ??
+      (group.entries.toList()..sort(compareCatalogueEpisodes));
+
   ChannelTitle? familyEdition(String id) {
+    if (_workerFamilyByVideo case final families?) return families[id];
     final placed = _placed[id];
     if (placed == null) return null;
     final family = _families[placed.autoKey];
@@ -835,7 +875,8 @@ class VideoCatalogueIndex {
       _familyTitles[group] ?? _recognizedTitles[group];
   VideoChannelMode get mode => edits.mode;
   bool get mixed => switch (mode) {
-    VideoChannelMode.automatic => _automatic ??= _detectMixed(),
+    VideoChannelMode.automatic =>
+      _workerMixed ?? (_automatic ??= _detectMixed()),
     VideoChannelMode.singleSeries => false,
     VideoChannelMode.mixedMedia => true,
   };
@@ -1022,7 +1063,10 @@ class VideoCatalogueIndex {
   Map<String, AnimeEditions> get animeRelations =>
       Map.unmodifiable(_animeRelations);
   Iterable<ChannelTitle> get familyEditions =>
+      _workerFamilyByVideo?.values ??
       _families.values.map((family) => family.$2);
+
+  Map<String, ChannelTitle> get animeMatches => Map.unmodifiable(_animeMatches);
 
   void acceptAnimeRelations(Map<String, AnimeEditions> relations) =>
       acceptAnimeMatches(const {}, relations: relations);
@@ -1559,6 +1603,7 @@ class VideoCatalogueIndex {
       .map((id) => group(id)!);
 
   VideoCatalogueGroup? group(String id) {
+    if (_workerMixed != null) return _groupViews[id];
     final members = _members[id];
     if (members == null || members.isEmpty) return null;
     return _groupViews.putIfAbsent(id, () {
