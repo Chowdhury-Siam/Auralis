@@ -1,0 +1,1087 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, compute, defaultTargetPlatform;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:qr/qr.dart';
+import 'package:zxing2/qrcode.dart' as zxing;
+
+import '../account_sync_page.dart';
+import '../app_popups.dart';
+import '../qr_code_painter.dart';
+import '../data_files.dart';
+import '../preference_widgets.dart';
+import '../settings_view.dart';
+import 'listen_together.dart';
+import 'room_bot_settings_view.dart';
+import 'room_protocol.dart';
+
+class ListenTogetherPage extends StatefulWidget {
+  const ListenTogetherPage({
+    super.key,
+    required this.rooms,
+    required this.files,
+    required this.onOpenLibrary,
+    this.onConnectTelegram,
+  });
+  final ListenTogether rooms;
+  final DataFiles files;
+  final VoidCallback onOpenLibrary;
+  final VoidCallback? onConnectTelegram;
+
+  @override
+  State<ListenTogetherPage> createState() => _ListenTogetherPageState();
+}
+
+class _ListenTogetherPageState extends State<ListenTogetherPage> {
+  final _invite = TextEditingController();
+  final _name = TextEditingController();
+  static const _platform = MethodChannel('app.auralis/platform');
+  bool _creating = false, _readingQr = false;
+  String? _error;
+  ListenTogether get rooms => widget.rooms;
+
+  @override
+  void initState() {
+    super.initState();
+    _name.text = rooms.sync.username ?? '';
+  }
+
+  @override
+  void dispose() {
+    _invite.dispose();
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
+    setState(() => _error = null);
+    try {
+      if (_creating) {
+        await rooms.create(_name.text);
+      } else {
+        await rooms.join(_parseInvite(_invite.text), _name.text);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = ListenTogether.describe(error));
+    }
+  }
+
+  Future<void> _openDeliverySettings() async {
+    final settings = rooms.botSettings;
+    if (settings == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SettingsScaffold(
+          title: 'Listen Together',
+          body: ListView(
+            children: [
+              ListenTogetherSettingsPanel(
+                settings: settings,
+                telegram: rooms.telegram,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _clearError(String _) {
+    if (_error != null) setState(() => _error = null);
+  }
+
+  Future<void> _paste() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (mounted && text != null) _setInvite(text.trim());
+  }
+
+  RoomInvite _parseInvite(String value) =>
+      RoomInvite.parse(value, defaultBackend: rooms.sync.url);
+
+  Uri? get _invitedWorker {
+    try {
+      return _parseInvite(_invite.text).backend;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  void _setInvite(String value) {
+    _invite.text = value;
+    setState(() => _error = null);
+  }
+
+  Future<void> _scanQr() => _importQr(
+    () => _platform.invokeMethod<String>('scanRoomQr'),
+    failure: 'Couldn’t scan a room QR code. Try opening a QR image.',
+  );
+
+  Future<void> _importQr(
+    Future<String?> Function() read, {
+    required String failure,
+  }) async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _readingQr = true;
+      _error = null;
+    });
+    try {
+      final value = await read();
+      if (!mounted || value == null) return;
+      try {
+        _setInvite(_parseInvite(value).link.toString());
+      } on FormatException {
+        throw const FormatException(
+          'This QR code is not an Auralis room invitation.',
+        );
+      }
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _error = error.message ?? failure);
+    } catch (_) {
+      if (mounted) setState(() => _error = failure);
+    } finally {
+      if (mounted) setState(() => _readingQr = false);
+    }
+  }
+
+  Future<void> _readQr() => _importQr(
+    _readQrImage,
+    failure: 'Couldn’t find an Auralis room QR code in that image.',
+  );
+
+  Future<String?> _readQrImage() async {
+    final picked = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'QR code image',
+          extensions: ['png', 'jpg', 'jpeg', 'webp'],
+          mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+        ),
+      ],
+    );
+    if (picked == null) return null;
+    if (await picked.length() > 12 * 1024 * 1024) {
+      throw const FormatException('Choose a QR image under 12 MiB.');
+    }
+    final buffer = await ui.ImmutableBuffer.fromUint8List(
+      await picked.readAsBytes(),
+    );
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        final factor = math.min(
+          1.0,
+          1000 / math.max(descriptor.width, descriptor.height),
+        );
+        final codec = await descriptor.instantiateCodec(
+          targetWidth: math.max(1, (descriptor.width * factor).round()),
+          targetHeight: math.max(1, (descriptor.height * factor).round()),
+        );
+        try {
+          final frame = await codec.getNextFrame();
+          final image = frame.image;
+          try {
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            );
+            if (bytes == null) {
+              throw const FormatException('Could not read this QR image.');
+            }
+            return await compute(_decodeQr, (
+              width: image.width,
+              height: image.height,
+              pixels: bytes.buffer.asInt32List(
+                bytes.offsetInBytes,
+                bytes.lengthInBytes ~/ 4,
+              ),
+            ));
+          } finally {
+            image.dispose();
+          }
+        } finally {
+          codec.dispose();
+        }
+      } finally {
+        descriptor.dispose();
+      }
+    } finally {
+      buffer.dispose();
+    }
+  }
+
+  Future<void> _account(Uri? worker) async {
+    final previousName = rooms.sync.username;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            AccountSyncPage(onlineSync: rooms.sync, initialWorker: worker),
+      ),
+    );
+    if (mounted && (_name.text.isEmpty || _name.text == previousName)) {
+      _name.text = rooms.sync.username ?? '';
+    }
+  }
+
+  Future<void> _showInvite() async {
+    final invite = rooms.invite;
+    if (invite == null) return;
+    final qr = QrImage(
+      QrCode(payload: QrPayload.fromString(invite.link.toString())),
+    );
+    await showAuralisDialog<void>(
+      context: context,
+      builder: (context) {
+        Future<void> copy(String value, String feedback) async {
+          await Clipboard.setData(ClipboardData(text: value));
+          if (context.mounted) {
+            showAuralisNotice(context, feedback, replace: true);
+          }
+        }
+
+        return AuralisDialog(
+          icon: Icons.qr_code_2_rounded,
+          title: const Text('Invite friends'),
+          content: Column(
+            spacing: 12,
+            children: [
+              Semantics(
+                label: 'Room invitation QR code',
+                image: true,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: CustomPaint(
+                    painter: QrCodePainter(qr),
+                    size: const Size.square(192),
+                  ),
+                ),
+              ),
+              SelectableText(
+                invite.shareCode,
+                textAlign: TextAlign.center,
+                contextMenuBuilder: auralisTextContextMenu,
+              ),
+              const Text(
+                'Share this QR or the full code with people signed in on this Worker.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => _saveQr(context, qr),
+              child: const Text('Save QR'),
+            ),
+            OutlinedButton(
+              onPressed: () => copy(invite.shareCode, 'Room code copied.'),
+              child: const Text('Copy code'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  copy(invite.link.toString(), 'Invitation copied.'),
+              child: const Text('Copy link'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _saveQr(BuildContext context, QrImage qr) async {
+    try {
+      final path = await widget.files.savePngPath('Auralis-room.png');
+      if (path == null) return;
+      final recorder = ui.PictureRecorder();
+      QrCodePainter(qr).paint(Canvas(recorder), const Size.square(640));
+      final picture = recorder.endRecording();
+      try {
+        final image = await picture.toImage(640, 640);
+        try {
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          if (bytes == null) throw StateError('QR image encoding failed.');
+          await widget.files.writeBytes(
+            path,
+            bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+          );
+        } finally {
+          image.dispose();
+        }
+      } finally {
+        picture.dispose();
+      }
+      if (context.mounted) showAuralisNotice(context, 'QR image saved.');
+    } catch (_) {
+      if (context.mounted) {
+        showAuralisNotice(context, 'Could not save the QR image.');
+      }
+    }
+  }
+
+  Future<void> _showQueue() async {
+    final state = rooms.snapshot;
+    if (state == null) return;
+    final id = await showAuralisDialog<String>(
+      context: context,
+      builder: (context) => AuralisDialog(
+        icon: Icons.queue_music_rounded,
+        title: const Text('Playback queue'),
+        content: Column(
+          children: [
+            for (final song in state.songs)
+              ListTile(
+                selected: song == state.current,
+                leading: Icon(
+                  song == state.current
+                      ? Icons.equalizer_rounded
+                      : Icons.music_note_rounded,
+                ),
+                title: Text(
+                  song.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: song.artist.isEmpty
+                    ? null
+                    : Text(
+                        song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                onTap:
+                    song != state.current && rooms.allows(RoomPermission.skip)
+                    ? () => Navigator.of(context).pop(song.id)
+                    : null,
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (id != null && mounted && rooms.current?.id == state.current?.id) {
+      await rooms.command('skip', target: id);
+    }
+  }
+
+  Future<void> _permissions(RoomMember member) async {
+    final selected = {...member.permissions};
+    final action = await showAuralisDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => AuralisDialog(
+          icon: Icons.manage_accounts_outlined,
+          title: Text(member.name),
+          content: Column(
+            children: [
+              for (final permission in RoomPermission.values)
+                SwitchListTile(
+                  title: Text(permission.label),
+                  value: selected.contains(permission),
+                  onChanged: (allowed) => refresh(() {
+                    if (allowed) {
+                      selected.add(permission);
+                    } else {
+                      selected.remove(permission);
+                    }
+                  }),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'remove'),
+              child: const Text('Remove'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'save'),
+              child: const Text('Save permissions'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'save') {
+      await rooms.changePermissions(member, selected);
+    } else if (action == 'remove') {
+      final approved = await confirmAuralisAction(
+        context,
+        title: 'Remove ${member.name}?',
+        message: 'Their playback access will end and the room will get a new invitation code.',
+        confirmLabel: 'Remove',
+        destructive: true,
+      );
+      if (approved == true && mounted) await rooms.remove(member);
+    }
+  }
+
+  Future<void> _leave() async {
+    if (rooms.isHost) {
+      final confirmed = await confirmAuralisAction(
+        context,
+        title: 'End this room?',
+        message: 'Everyone will be disconnected and Auralis will clean up temporary Telegram channel access.',
+        confirmLabel: 'End room',
+        destructive: true,
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    await rooms.leave();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: rooms,
+    builder: (context, _) => SettingsScaffold(
+      title: 'Listen Together',
+      parent: 'Music',
+      maxWidth: 880,
+      body: rooms.active ? _room(context) : _lobby(context),
+      actions: [
+        if (rooms.active)
+          if (MediaQuery.sizeOf(context).width >= 700 &&
+              MediaQuery.textScalerOf(context).scale(16) < 22)
+            Tooltip(
+              message: 'Invite friends',
+              child: FilledButton.tonalIcon(
+                onPressed: _showInvite,
+                icon: const Icon(Icons.qr_code_2_rounded),
+                label: const Text('Invite friends'),
+              ),
+            )
+          else
+            IconButton.filledTonal(
+              tooltip: 'Invite friends',
+              onPressed: _showInvite,
+              icon: const Icon(Icons.qr_code_2_rounded),
+            ),
+      ],
+    ),
+  );
+
+  Widget _lobby(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final worker = _creating ? null : _invitedWorker;
+    final accountWorker = rooms.sync.url;
+    final signedIn =
+        accountWorker != null && (worker == null || worker == accountWorker);
+    final busy = rooms.busy || _readingQr;
+    final telegramReady = rooms.telegram.ready;
+    final setupRequirement = signedIn && telegramReady
+        ? rooms.roomSetupRequirement(hosting: _creating)
+        : null;
+    return ListView(
+      children: [
+        _RoomCard(
+          color: colors.secondaryContainer,
+          foreground: colors.onSecondaryContainer,
+          child: Row(
+            spacing: 16,
+            children: [
+              _RoomGlyph(
+                icon: Icons.spatial_audio_off_rounded,
+                background: colors.secondary,
+                foreground: colors.onSecondary,
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      'Play music with friends',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(
+                            color: colors.onSecondaryContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    const Text('Host a room or join with an invitation.'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ChoiceChip(
+              avatar: const Icon(Icons.login_rounded),
+              showCheckmark: false,
+              label: const Text('Join a room'),
+              selected: !_creating,
+              onSelected: busy
+                  ? null
+                  : (_) => setState(() {
+                      _creating = false;
+                      _error = null;
+                    }),
+            ),
+            ChoiceChip(
+              avatar: const Icon(Icons.add_rounded),
+              showCheckmark: false,
+              label: const Text('Create a room'),
+              selected: _creating,
+              onSelected: busy
+                  ? null
+                  : (_) => setState(() {
+                      _creating = true;
+                      _error = null;
+                    }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _RoomCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              if (!_creating) ...[
+                TextField(
+                  contextMenuBuilder: auralisTextContextMenu,
+                  controller: _invite,
+                  onChanged: (_) => setState(() => _error = null),
+                  enabled: !busy,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Room code or invitation link',
+                  ),
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    TextButton.icon(
+                      onPressed: busy ? null : _paste,
+                      icon: const Icon(Icons.content_paste_rounded),
+                      label: const Text('Paste invite'),
+                    ),
+                    if (defaultTargetPlatform == TargetPlatform.android)
+                      FilledButton.tonalIcon(
+                        onPressed: busy ? null : _scanQr,
+                        icon: const Icon(Icons.qr_code_scanner_rounded),
+                        label: const Text('Scan QR code'),
+                      ),
+                    TextButton.icon(
+                      onPressed: busy ? null : _readQr,
+                      icon: const Icon(Icons.image_outlined),
+                      label: const Text('Open QR image'),
+                    ),
+                  ],
+                ),
+              ],
+              if (signedIn && telegramReady)
+                TextField(
+                  contextMenuBuilder: auralisTextContextMenu,
+                  controller: _name,
+                  onChanged: _clearError,
+                  enabled: !busy,
+                  maxLength: 40,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: busy || setupRequirement != null
+                      ? null
+                      : (_) => _submit(),
+                  decoration: const InputDecoration(
+                    labelText: 'Display name',
+                    counterText: '',
+                  ),
+                ),
+              if (!signedIn)
+                Text(
+                  worker == null
+                      ? 'Sign in to your Auralis account to host or join a room.'
+                      : 'Sign in to an Auralis account on ${worker.host} to join this room.',
+                ),
+              if (signedIn && !telegramReady)
+                const Text(
+                  'Connect your Telegram account to use Listen Together.',
+                ),
+              if (setupRequirement != null) ...[
+                Text(setupRequirement),
+                if (rooms.botSettings != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FilledButton.tonalIcon(
+                      onPressed: busy ? null : _openDeliverySettings,
+                      icon: const Icon(Icons.settings_outlined),
+                      label: const Text('Open Listen Together settings'),
+                    ),
+                  ),
+              ],
+              if (_error ?? rooms.notice case final String message)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(message, style: TextStyle(color: colors.error)),
+                ),
+              if (busy) const LinearProgressIndicator(),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FilledButton.icon(
+                  onPressed: busy || setupRequirement != null
+                      ? null
+                      : (!signedIn
+                            ? () => _account(worker)
+                            : (telegramReady
+                                  ? _submit
+                                  : widget.onConnectTelegram)),
+                  icon: Icon(
+                    _creating && signedIn
+                        ? Icons.add_rounded
+                        : Icons.login_rounded,
+                  ),
+                  label: Text(
+                    signedIn
+                        ? (!telegramReady
+                              ? 'Connect Telegram'
+                              : (_creating ? 'Create room' : 'Join room'))
+                        : (accountWorker == null
+                              ? 'Sign in'
+                              : 'Account & sync'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _room(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final state = rooms.snapshot!;
+    final songs = state.songs;
+    final current = state.current;
+    final host = rooms.isHost;
+    final ready = rooms.connected && !rooms.commandPending;
+    final playing = state.playback.playing;
+    final connectedCount = state.members
+        .where((member) => member.connected)
+        .length;
+    final transport = _RoomCard(
+      color: colors.primaryContainer,
+      foreground: colors.onPrimaryContainer,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 14,
+        children: [
+          Row(
+            spacing: 10,
+            children: [
+              Expanded(
+                child: Text(
+                  current == null
+                      ? 'Room playback'
+                      : (playing ? 'Now playing' : 'Paused'),
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: colors.onPrimaryContainer,
+                  ),
+                ),
+              ),
+              if (rooms.connected)
+                Icon(
+                  Icons.graphic_eq_rounded,
+                  color: colors.onPrimaryContainer,
+                  size: 19,
+                )
+              else
+                FilledButton.tonalIcon(
+                  onPressed: rooms.reconnect,
+                  icon: const Icon(Icons.cloud_off_rounded, size: 17),
+                  label: const Text('Reconnect'),
+                ),
+            ],
+          ),
+          Row(
+            spacing: 14,
+            children: [
+              _RoomGlyph(
+                icon: current == null
+                    ? Icons.library_music_rounded
+                    : Icons.music_note_rounded,
+                background: colors.primary,
+                foreground: colors.onPrimary,
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      current?.title ?? 'Ready to listen',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        color: colors.onPrimaryContainer,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (current == null)
+                      Text(
+                        rooms.mayChooseLibrarySong
+                            ? (rooms.locallyPaused
+                                  ? 'Unmute here to play songs for the room from your Library.'
+                                  : 'Play a Telegram song from your Library to get started.')
+                            : 'Waiting for someone to play a song.',
+                      )
+                    else if (current.artist.isNotEmpty)
+                      Text(
+                        current.artist,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (rooms.botNotice case final botNotice?)
+            Semantics(liveRegion: true, child: Text(botNotice)),
+          if (rooms.addingSong) ...[
+            const Text('Preparing the Telegram source…'),
+            const LinearProgressIndicator(),
+          ],
+          if (current != null) ...[
+            _Timeline(
+              key: ValueKey(current.id),
+              rooms: rooms,
+              canSeek: ready && rooms.allows(RoomPermission.seek),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                IconButton.filled(
+                  tooltip: playing ? 'Pause room' : 'Play room',
+                  onPressed:
+                      ready &&
+                          rooms.allows(
+                            playing
+                                ? RoomPermission.pause
+                                : RoomPermission.play,
+                          )
+                      ? () => rooms.command(playing ? 'pause' : 'play')
+                      : null,
+                  icon: Icon(
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  ),
+                ),
+                IconButton.filledTonal(
+                  tooltip: 'Skip song',
+                  onPressed:
+                      ready &&
+                          rooms.allows(RoomPermission.skip) &&
+                          songs.indexOf(current) + 1 < songs.length
+                      ? () => rooms.command('skip')
+                      : null,
+                  icon: const Icon(Icons.skip_next_rounded),
+                ),
+                if (songs.length > 1)
+                  IconButton.filledTonal(
+                    tooltip: 'Playback queue',
+                    onPressed: _showQueue,
+                    icon: const Icon(Icons.queue_music_rounded),
+                  ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.onPrimaryContainer,
+                  ),
+                  onPressed: rooms.locallyPaused
+                      ? rooms.resumeHere
+                      : rooms.pauseHere,
+                  icon: Icon(
+                    rooms.locallyPaused
+                        ? Icons.volume_up_rounded
+                        : Icons.volume_off_rounded,
+                  ),
+                  label: Text(
+                    rooms.locallyPaused ? 'Unmute here' : 'Mute here',
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (current == null && rooms.locallyPaused)
+            TextButton.icon(
+              onPressed: rooms.resumeHere,
+              icon: const Icon(Icons.volume_up_rounded),
+              label: const Text('Unmute here'),
+            ),
+          if (rooms.mayChooseLibrarySong ||
+              rooms.self?.permissions.contains(RoomPermission.queue) == true)
+            FilledButton.icon(
+              onPressed: widget.onOpenLibrary,
+              icon: const Icon(Icons.library_music_outlined),
+              label: const Text('Open Library'),
+            ),
+        ],
+      ),
+    );
+
+    final people = _RoomCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          Row(
+            spacing: 8,
+            children: [
+              Icon(Icons.group_outlined, color: colors.primary),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Participants',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              Text(
+                '$connectedCount online',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          for (final member in state.members)
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+              leading: CircleAvatar(
+                backgroundColor: member.host
+                    ? colors.primaryContainer
+                    : colors.tertiaryContainer,
+                foregroundColor: member.host
+                    ? colors.onPrimaryContainer
+                    : colors.onTertiaryContainer,
+                child: Text(member.name.characters.first.toUpperCase()),
+              ),
+              title: Text(
+                member.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                [
+                  if (member.host) 'Host',
+                  if (member.id == rooms.self?.id) 'You',
+                  if (!member.connected) 'Offline',
+                  if (!member.host)
+                    member.permissions.isEmpty
+                        ? 'Listen only'
+                        : member.permissions
+                              .map((permission) => permission.label)
+                              .join(' · '),
+                ].join(' · '),
+              ),
+              trailing: host && !member.host
+                  ? IconButton(
+                      tooltip: 'Manage ${member.name}',
+                      onPressed: ready ? () => _permissions(member) : null,
+                      icon: const Icon(Icons.tune_rounded),
+                    )
+                  : null,
+            ),
+        ],
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) => ListView(
+        children: [
+          if (constraints.maxWidth >= 700 &&
+              MediaQuery.textScalerOf(context).scale(16) < 22)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 12,
+              children: [
+                Expanded(flex: 3, child: transport),
+                Expanded(flex: 2, child: people),
+              ],
+            )
+          else ...[
+            transport,
+            const SizedBox(height: 12),
+            people,
+          ],
+          if (rooms.notice case final String message)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(message, style: TextStyle(color: colors.error)),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: rooms.busy ? null : _leave,
+              style: TextButton.styleFrom(foregroundColor: colors.error),
+              icon: const Icon(Icons.logout_rounded),
+              label: Text(host ? 'End room' : 'Leave room'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoomGlyph extends StatelessWidget {
+  const _RoomGlyph({
+    required this.icon,
+    required this.background,
+    required this.foreground,
+  });
+  final IconData icon;
+  final Color background;
+  final Color foreground;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 52,
+    height: 52,
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(18),
+    ),
+    child: Icon(icon, color: foreground, size: 26),
+  );
+}
+
+class _RoomCard extends StatelessWidget {
+  const _RoomCard({required this.child, this.color, this.foreground});
+  final Widget child;
+  final Color? color, foreground;
+  @override
+  Widget build(BuildContext context) {
+    if (color == null) return PreferenceCard(child: child);
+    return Material(
+      color: color,
+      borderRadius: BorderRadius.circular(26),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: IconTheme.merge(
+          data: IconThemeData(color: foreground),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: foreground),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Timeline extends StatefulWidget {
+  const _Timeline({super.key, required this.rooms, required this.canSeek});
+  final ListenTogether rooms;
+  final bool canSeek;
+  @override
+  State<_Timeline> createState() => _TimelineState();
+}
+
+class _TimelineState extends State<_Timeline> {
+  double? _drag;
+  String _time(Duration time) {
+    final minutes = time.inMinutes;
+    final seconds = time.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  @override
+  void didUpdateWidget(covariant _Timeline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.canSeek) _drag = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Duration>(
+    valueListenable: widget.rooms.progress,
+    builder: (context, position, _) {
+      final duration = widget.rooms.duration;
+      final max = math.max(1.0, duration.inMilliseconds.toDouble());
+      final value = (_drag ?? position.inMilliseconds.toDouble()).clamp(
+        0.0,
+        max,
+      );
+      return Column(
+        children: [
+          if (duration > Duration.zero)
+            Slider(
+              value: value,
+              max: max,
+              semanticFormatterCallback: (value) =>
+                  _time(Duration(milliseconds: value.round())),
+              onChanged: widget.canSeek
+                  ? (value) => setState(() => _drag = value)
+                  : null,
+              onChangeEnd: widget.canSeek
+                  ? (value) {
+                      setState(() => _drag = null);
+                      final serverLimit =
+                          widget.rooms.current?.duration.inMilliseconds ?? 0;
+                      unawaited(
+                        widget.rooms.command(
+                          'seek',
+                          position: serverLimit > 0
+                              ? math.min(serverLimit, value.round())
+                              : value.round(),
+                        ),
+                      );
+                    }
+                  : null,
+            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _time(
+                  _drag == null
+                      ? position
+                      : Duration(milliseconds: value.round()),
+                ),
+              ),
+              if (duration > Duration.zero) Text(_time(duration)),
+            ],
+          ),
+        ],
+      );
+    },
+  );
+}
+
+String _decodeQr(({int width, int height, Int32List pixels}) image) {
+  final source = zxing.RGBLuminanceSource(
+    image.width,
+    image.height,
+    image.pixels,
+  );
+  return zxing.QRCodeReader()
+      .decode(zxing.BinaryBitmap(zxing.HybridBinarizer(source)))
+      .text;
+}
