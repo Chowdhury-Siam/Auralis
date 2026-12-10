@@ -17,6 +17,7 @@ import 'app_popups.dart';
 import 'app.dart';
 import 'channel_metadata.dart';
 import 'library_content.dart';
+import 'macos_storage.dart';
 import 'app_theme.dart';
 import 'android_audio.dart';
 import 'android_updater.dart';
@@ -60,18 +61,26 @@ Future<void> main() async {
       warning = 'Settings could not be read. Defaults are active; select your Telegram channels again.';
     }
     final showSetup = !settings.setupComplete && warning == null;
-    final vault = Platform.isAndroid
-        ? AndroidSecretVault(File(p.join(root.path, 'credentials.aesgcm')))
-        : SecretVault(File(p.join(root.path, 'credentials.dpapi')));
+    SecretVault vaultFor(
+      String name, [
+      AndroidSecretVault Function(File)? android,
+    ]) {
+      if (Platform.isAndroid) {
+        return (android ?? AndroidSecretVault.new)(
+          File(p.join(root.path, '$name.aesgcm')),
+        );
+      }
+      if (Platform.isMacOS) {
+        return MacosSecretVault(File(p.join(root.path, '$name.aesgcm')), name);
+      }
+      return SecretVault(File(p.join(root.path, '$name.dpapi')));
+    }
+    final vault = vaultFor('credentials');
     final telegram = TelegramService(
       Directory(p.join(root.path, 'telegram')),
       vault,
     );
-    final deepL = DeepLApi(
-      Platform.isAndroid
-          ? AndroidSecretVault.deepL(File(p.join(root.path, 'deepl.aesgcm')))
-          : SecretVault(File(p.join(root.path, 'deepl.dpapi'))),
-    );
+    final deepL = DeepLApi(vaultFor('deepl', AndroidSecretVault.deepL));
     final translationUsage = TranslationUsage(
       File(p.join(root.path, 'translation-usage.json')),
     );
@@ -108,32 +117,24 @@ Future<void> main() async {
           )
         : null;
     final roomBot = RoomBotSettings(
-      Platform.isAndroid
-          ? AndroidSecretVault.roomBot(File(p.join(root.path, 'room-bot.aesgcm')))
-          : SecretVault(File(p.join(root.path, 'room-bot.dpapi'))),
+      vaultFor('room-bot', AndroidSecretVault.roomBot),
     );
     final channelMetadata = ChannelMetadataRepository(
       Directory(p.join(root.path, 'channel-metadata')),
       portable: PortableContent(settings),
-      tmdbVault: Platform.isAndroid
-          ? AndroidSecretVault.tmdb(File(p.join(root.path, 'tmdb.aesgcm')))
-          : SecretVault(File(p.join(root.path, 'tmdb.dpapi'))),
+      tmdbVault: vaultFor('tmdb', AndroidSecretVault.tmdb),
     );
     await channelMetadata.loadTmdbToken().catchError((Object _) {
       // Allow the app to open if the device cannot read the saved token.
     });
     double syncedVolume = settings.volume;
     final workerUpdates = WorkerUpdates(
-      vault: Platform.isAndroid
-          ? AndroidSecretVault(File(p.join(root.path, 'worker-updates.aesgcm')))
-          : SecretVault(File(p.join(root.path, 'worker-updates.dpapi'))),
+      vault: vaultFor('worker-updates'),
       appVersion: package.version,
     );
     final onlineSync = OnlineSync(
       settings,
-      Platform.isAndroid
-          ? AndroidSecretVault(File(p.join(root.path, 'online-sync.aesgcm')))
-          : SecretVault(File(p.join(root.path, 'online-sync.dpapi'))),
+      vaultFor('online-sync'),
       deepL: deepL,
       telegram: telegram,
       channelMetadata: channelMetadata,
