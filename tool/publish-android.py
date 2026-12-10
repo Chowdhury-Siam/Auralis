@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Append verified Android assets; Windows remains the shared release publisher."""
+import argparse
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ import zipfile
 
 def gh(*args):
     result = subprocess.run(["gh", *args], check=True, capture_output=True, text=True)
-    if args[0] == "api" or args[:2] == ("release", "view"):
+    if args[0] == "api":
         return json.loads(result.stdout)
 
 
@@ -24,6 +25,14 @@ def git(root, *args):
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def find_release(repo, tag):
+    pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
+    releases = [release for page in pages for release in page if release["tag_name"] == tag]
+    if len(releases) > 1 or (releases and releases[0]["prerelease"]):
+        raise ValueError("Expected one stable release or draft for this version.")
+    return releases[0] if releases else None
 
 
 def publish(root, env):
@@ -72,11 +81,7 @@ def publish(root, env):
     sums.write_text("".join(f"{digest(path)}  {path.name}\n" for path in (apk, provenance)))
     files = [apk, provenance, sums]
 
-    pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
-    releases = [release for page in pages for release in page if release["tag_name"] == tag]
-    if len(releases) > 1 or (releases and releases[0]["prerelease"]):
-        raise ValueError("Expected one stable release or draft for this version.")
-    existing = releases[0] if releases else None
+    existing = find_release(repo, tag)
     # Same-version reruns preserve the already published Android downloads.
     if existing and not existing["draft"]:
         names = [asset["name"] for asset in existing.get("assets", [])]
@@ -111,10 +116,23 @@ def publish(root, env):
     else:
         gh("api", "--method", "POST", f"repos/{repo}/git/refs",
            "-f", f"ref=refs/tags/{tag}", "-f", f"sha={commit}")
+        tagged = commit
     if not existing:
-        gh("release", "create", tag, "--repo", repo, "--verify-tag", "--draft",
-           "--prerelease=false", "--title", f"Auralis {version}", "--generate-notes")
-    release_id = gh("release", "view", tag, "--repo", repo, "--json", "databaseId")["databaseId"]
+        # The Windows publisher applies the checked release notes on publication.
+        try:
+            existing = gh("api", "--method", "POST", f"repos/{repo}/releases",
+                          "-f", f"tag_name={tag}", "-f", f"target_commitish={tagged}",
+                          "-f", f"name=Auralis {version}",
+                          "-F", "draft=true", "-F", "prerelease=false")
+        except subprocess.CalledProcessError as create_error:
+            # GitHub may have created the draft before its response failed.
+            try:
+                existing = find_release(repo, tag)
+            except subprocess.CalledProcessError:
+                raise create_error from None
+            if existing is None:
+                raise
+    release_id = existing.get("id") if isinstance(existing, dict) else None
     if type(release_id) is not int or release_id < 1:
         raise ValueError("GitHub returned an invalid release ID.")
     endpoint = f"repos/{repo}/releases/{release_id}"
@@ -161,9 +179,25 @@ def publish(root, env):
            else "Added to the existing stable release."))
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project-root", type=Path, default=Path(__file__).resolve().parents[1])
+    args = parser.parse_args()
     try:
-        publish(Path(__file__).resolve().parents[1], os.environ)
+        publish(args.project_root.resolve(), os.environ)
+        return 0
     except ValueError as error:
-        print(f"::error::Android publishing stopped: {error}", file=sys.stderr)
-        sys.exit(1)
+        message = str(error)
+    except subprocess.CalledProcessError as error:
+        output = (error.stderr or error.stdout or "").strip()
+        command = Path(error.cmd[0]).name
+        message = f"{command} exited with status {error.returncode}"
+        if output:
+            message += f": {output}"
+    annotation = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error::Android publishing stopped: {annotation}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
