@@ -96,6 +96,7 @@ class LibraryLayout extends StatefulWidget {
     this.titleKey,
     this.indicatorKey,
     this.scrollCollapseKey,
+    this.topPadding = 0,
     this.reducedMotion = false,
     this.keyboardOpen = false,
   });
@@ -109,6 +110,7 @@ class LibraryLayout extends StatefulWidget {
   final VoidCallback? onSettings;
   final Key? titleKey, indicatorKey;
   final Object? scrollCollapseKey;
+  final double topPadding;
   final bool reducedMotion, keyboardOpen;
 
   @override
@@ -162,6 +164,8 @@ class _LibraryLayoutState extends State<LibraryLayout> {
         inlineSearch == null &&
         !widget.keyboardOpen &&
         MediaQuery.viewInsetsOf(context).bottom == 0;
+    final collapsible = showToolbar && widget.scrollCollapseKey != null;
+    final minimized = collapsible && _minimized;
     final header = _LibraryHeader(
       title: _LibraryTitle(title: label, icon: icon, titleKey: widget.titleKey),
       actions: [
@@ -193,121 +197,117 @@ class _LibraryLayoutState extends State<LibraryLayout> {
                 constraints: BoxConstraints(maxHeight: box.maxHeight * .7),
                 child: header,
               );
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (inlineSearch case final search?) ...[
-              search,
-              const SizedBox(height: 8),
-            ],
-            if (showToolbar || headerContent != null) ...[
-              if (showToolbar && widget.scrollCollapseKey != null)
-                _CollapsibleLibraryHeader(
-                  minimized: _minimized,
-                  reducedMotion: widget.reducedMotion,
-                  onExpand: _expandHeader,
-                  child: controls,
-                )
-              else
-                controls,
-              const SizedBox(height: 8),
-            ],
-            Expanded(
-              child: NotificationListener<ScrollNotification>(
-                onNotification: _onBodyScroll,
-                child: widget.body,
+        final progress = minimized ? 0.0 : 1.0;
+        final animatedControls = ExcludeFocus(
+          excluding: minimized,
+          child: ExcludeSemantics(
+            excluding: minimized,
+            child: IgnorePointer(ignoring: minimized, child: controls),
+          ),
+        );
+        return TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: progress, end: progress),
+          duration:
+              !collapsible ||
+                  widget.reducedMotion ||
+                  MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 360),
+          curve: Curves.easeInOutCubicEmphasized,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _onBodyScroll,
+            child: widget.body,
+          ),
+          builder: (context, expansion, body) => Stack(
+            fit: StackFit.expand,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(top: widget.topPadding * expansion),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (inlineSearch case final search?) ...[
+                      search,
+                      const SizedBox(height: 8),
+                    ],
+                    if ((showToolbar || headerContent != null) &&
+                        expansion > 0) ...[
+                      if (collapsible)
+                        ClipRect(
+                          child: Align(
+                            alignment: AlignmentDirectional.topEnd,
+                            heightFactor: expansion,
+                            child: Opacity(
+                              opacity: expansion,
+                              child: Transform.scale(
+                                scale: .84 + .16 * expansion,
+                                alignment: AlignmentDirectional.topEnd,
+                                child: animatedControls,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        controls,
+                      SizedBox(height: 8 * expansion),
+                    ],
+                    Expanded(child: body!),
+                  ],
+                ),
               ),
-            ),
-          ],
+              if (collapsible && expansion < .625)
+                PositionedDirectional(
+                  top: 10,
+                  end: 8,
+                  child: _FloatingLibraryMenu(
+                    expansion: expansion,
+                    onPressed: minimized ? _expandHeader : null,
+                  ),
+                ),
+            ],
+          ),
         );
       },
     );
   }
 }
 
-class _CollapsibleLibraryHeader extends StatelessWidget {
-  const _CollapsibleLibraryHeader({
-    required this.minimized,
-    required this.reducedMotion,
-    required this.onExpand,
-    required this.child,
-  });
+class _FloatingLibraryMenu extends StatelessWidget {
+  const _FloatingLibraryMenu({required this.expansion, this.onPressed});
 
-  final bool minimized, reducedMotion;
-  final VoidCallback onExpand;
-  final Widget child;
+  final double expansion;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final progress = minimized ? 0.0 : 1.0;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: progress, end: progress),
-      duration: reducedMotion || MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 360),
-      curve: Curves.easeInOutCubicEmphasized,
-      child: ExcludeFocus(
-        excluding: minimized,
-        child: ExcludeSemantics(
-          excluding: minimized,
-          child: IgnorePointer(ignoring: minimized, child: child),
+    final opacity = 1 - 1.6 * expansion;
+    return IgnorePointer(
+      ignoring: onPressed == null,
+      child: Opacity(
+        opacity: opacity,
+        child: Transform.scale(
+          scale: .8 + .2 * opacity,
+          alignment: AlignmentDirectional.topEnd,
+          child: SizedBox.square(
+            dimension: 48,
+            child: FloatingActionButton(
+              heroTag: null,
+              elevation: 6,
+              tooltip: 'Expand Library controls',
+              onPressed: onPressed,
+              backgroundColor: colors.primaryContainer,
+              foregroundColor: colors.onPrimaryContainer,
+              shape: auralisSurfaceShape(colors, radius: 16),
+              child: AnimatedIcon(
+                icon: AnimatedIcons.menu_close,
+                progress: AlwaysStoppedAnimation(expansion),
+                size: 23,
+              ),
+            ),
+          ),
         ),
       ),
-      builder: (context, expansion, panel) {
-        final menuOpacity = (1 - 1.6 * expansion).clamp(0.0, 1.0).toDouble();
-        return Stack(
-          alignment: AlignmentDirectional.topEnd,
-          children: [
-            const SizedBox(height: 48),
-            if (expansion > 0)
-              ClipRect(
-                child: Align(
-                  alignment: AlignmentDirectional.topEnd,
-                  heightFactor: expansion,
-                  child: Opacity(
-                    opacity: expansion,
-                    child: Transform.scale(
-                      scale: .84 + .16 * expansion,
-                      alignment: AlignmentDirectional.topEnd,
-                      child: panel,
-                    ),
-                  ),
-                ),
-              ),
-            if (menuOpacity > 0)
-              PositionedDirectional(
-                top: 0,
-                end: 0,
-                child: Opacity(
-                  opacity: menuOpacity,
-                  child: Transform.scale(
-                    scale: .8 + .2 * menuOpacity,
-                    child: SizedBox.square(
-                      dimension: 48,
-                      child: IconButton.filledTonal(
-                        tooltip: 'Expand Library controls',
-                        onPressed: minimized ? onExpand : null,
-                        style: IconButton.styleFrom(
-                          backgroundColor: colors.primaryContainer,
-                          foregroundColor: colors.onPrimaryContainer,
-                          disabledBackgroundColor: colors.primaryContainer,
-                          disabledForegroundColor: colors.onPrimaryContainer,
-                          shape: auralisSurfaceShape(colors, radius: 16),
-                        ),
-                        icon: AnimatedIcon(
-                          icon: AnimatedIcons.menu_close,
-                          progress: AlwaysStoppedAnimation(expansion),
-                          size: 23,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
     );
   }
 }
