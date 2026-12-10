@@ -710,6 +710,7 @@ class MergeProjection {
         );
       }
       coverage.apply();
+      settings.catalogueEditsRevision++;
     }
     resetView(next);
   }
