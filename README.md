@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/images/auralis-readme-banner.svg" alt="Auralis — a Telegram music and video player for Android and Windows." width="900">
+<img src="docs/images/auralis-readme-banner.svg" alt="Auralis — a Telegram music and video player." width="900">
 
 **Your music. Your space.**
 
-A music and video player for **Android and Windows**, built with Flutter.<br>
+A music and video player for **Android, Windows, and Apple Silicon Macs**, built with Flutter.<br>
 Bring your Telegram channels together for music, synced lyrics, and video. Save selected Telegram media for offline playback.
 
 <p>
@@ -107,6 +107,7 @@ Choose a package from [GitHub Releases](https://github.com/Chowdhury-Siam/Aurali
 | **Android 7.0+** | ARM64 release APK | Open the APK on a compatible phone. Some releases also have an x86_64 build. |
 | **Windows x64** | `auralis-<version>-windows-x64-setup.exe` | Run the per-user installer. It needs the Microsoft Visual C++ 2015–2022 x64 runtime. |
 | **Windows portable** | Windows x64 ZIP | Extract the complete archive and run `auralis.exe` with the bundled DLLs and data. |
+| **Apple Silicon, macOS 12+** | `macos-universal.pkg` | Open the installer to install Auralis in Applications. The package contains arm64 binaries. |
 
 1. On the welcome screen, choose **Customize setup**, or choose **Skip setup** to go to Home.
 2. Open **Browse → Connect Telegram**. Enter your phone number, login code and, if requested, two-step verification password. Custom builds without bundled Telegram application credentials prompt for your own API ID and hash.
@@ -209,7 +210,7 @@ Telegram credentials and the database key use Android Keystore or Windows DPAPI.
 
 ## 🛠️ Development
 
-Use the Flutter **3.47.1** and Dart **3.13.1** versions pinned in CI. The Windows and Android guides cover platform requirements for TDLib and the native player.
+Use the Flutter **3.47.1** and Dart **3.13.1** versions pinned in CI.
 
 ```bash
 git clone https://github.com/Chowdhury-Siam/Auralis.git
@@ -227,6 +228,23 @@ python3 tool/verify-android.py --source-only
 | --- | --- | --- |
 | **Windows x64** | Visual Studio C++ desktop tools, Windows SDK, CMake, PowerShell and TDLib | [Dependencies and build](docs/GUIDE.md#dependencies-and-build) |
 | **Android** | Java 17, Android SDK 36, build tools 36.0.0, NDK 28.2.13676358 and ABI-matched TDLib | [Local Android build](docs/ANDROID.md#local-build-on-linux) |
+| **macOS arm64** | Apple Silicon, Xcode, CocoaPods, CMake and Node.js 24 | [macOS installer build](#macos-installer-build) |
+
+### macOS installer build
+
+Run on an Apple Silicon Mac with the Xcode command-line tools selected.
+
+```bash
+flutter config --enable-macos-arm64-only
+flutter pub get --enforce-lockfile
+npm --prefix cloud/worker ci
+npm --prefix cloud/worker run bundle:app
+bash tool/build-tdlib-macos.sh
+flutter build macos --release --no-pub
+bash tool/package-macos.sh
+```
+
+The installer and SHA-256 checksum are written to `dist/macos/`. The build uses ad hoc application signing by default and produces an unsigned installer. For Developer ID distribution with an unlocked signing Keychain, set `MACOS_APPLICATION_IDENTITY`, `MACOS_INSTALLER_IDENTITY`, and `MACOS_NOTARY_PROFILE` when running the packaging script.
 
 ---
 
@@ -234,9 +252,9 @@ python3 tool/verify-android.py --source-only
 
 ## 📦 Publishing
 
-Android and Windows build independently in GitHub Actions. The stable publisher verifies matching artifacts from the same trusted `main` commit before publishing. It uses versioned release assets and checksums, and can add an optional Android ABI when a matching artifact is available.
+Android, Windows, and macOS build independently in GitHub Actions. The stable publisher verifies Android and Windows artifacts from the same trusted `main` commit. It can add an optional Android ABI or the Apple Silicon package when a matching build is available.
 
-For app changes, bump the version, update [CHANGELOG.md](CHANGELOG.md), and regenerate the bundled notes with `python3 tool/release-notes.py --write`. Use the same retained Android signing identity for upgrades and configure the [Telegram build secrets](docs/TELEGRAM_BUILD.md) for distributable builds. See the [release pipeline](docs/RELEASE_PIPELINE.md) and [updater guide](docs/UPDATES.md).
+For app changes, bump the version, match it in `cloud/worker/wrangler.toml`, update [CHANGELOG.md](CHANGELOG.md), and regenerate the bundled notes with `python3 tool/release-notes.py --write`. Use the same retained Android signing identity for upgrades and configure the [Telegram build secrets](docs/TELEGRAM_BUILD.md) for distributable builds. See the [release pipeline](docs/RELEASE_PIPELINE.md) and [updater guide](docs/UPDATES.md).
 
 ---
 
