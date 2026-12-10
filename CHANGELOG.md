@@ -1,5 +1,10 @@
 # Auralis changes
 
+## 0.1.436
+
+- Group playback buttons in a single player bar, simplify the Controls button, and restyle seek, speed, volume, and brightness indicators.
+- Wait for artwork decoding before cleaning up the Video Home widget test on Windows.
+
 ## 0.1.435
 
 - Restore cached Video Home posters and thumbnails after restart, including Continue watching and Recently opened.
