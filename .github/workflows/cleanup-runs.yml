@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: '2-57/5 * * * *'
   workflow_run:
-    workflows: [Android APK build, Windows x64 build, Publish Auralis release, Set up Android signing]
+    workflows: [Android APK build, Windows x64 build, macOS Apple Silicon build, Publish Auralis release, Set up Android signing]
     types: [completed]
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
           script: |
             const {cleanupCandidates} = require('./tool/release-policy.cjs');
             const {owner,repo} = context.repo;
-            const names = ['android.yml','windows.yml','publish-release.yml','deploy-sync.yml','android-signing.yml','cleanup-runs.yml'];
+            const names = ['android.yml','windows.yml','macos.yml','publish-release.yml','deploy-sync.yml','android-signing.yml','cleanup-runs.yml'];
             const runs = [];
             for (const workflow_id of names) {
               try { runs.push(...await github.paginate(github.rest.actions.listWorkflowRuns, {owner,repo,workflow_id,per_page:100})); }
@@ -40,7 +40,7 @@ jobs:
             for (const run of runs.filter(r => r.path === '.github/workflows/publish-release.yml' && r.conclusion === 'success')) {
               const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {owner,repo,run_id:run.id,per_page:100});
               for (const artifact of artifacts) {
-                const match = /^published-([a-f0-9]{40})-(0|[1-9][0-9]*)-(0|[1-9][0-9]*)(?:-([1-9][0-9]*))?$/.exec(artifact.name);
+                const match = /^published-([a-f0-9]{40})-(0|[1-9][0-9]*)-(0|[1-9][0-9]*)(?:-([1-9][0-9]*))?(?:-macos-([1-9][0-9]*))?$/.exec(artifact.name);
                 if (match) for (const id of match.slice(2)) if (Number(id) > 0) consumed.add(Number(id));
               }
             }
