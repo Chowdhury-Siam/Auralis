@@ -1262,6 +1262,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tap(find.byTooltip('Library'));
+      int posterColumns() {
+        final grid = tester.widget<SliverGrid>(find.byType(SliverGrid));
+        final layout =
+            grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+        return layout.crossAxisCount;
+      }
+
+      if (size.width == 390) expect(posterColumns(), 3);
       final panel = find.byKey(const ValueKey(('video-library-panel', 0)));
       final search = find.widgetWithText(TextField, 'Search titles or videos');
       final searchButton = find.byTooltip('Search Library');
@@ -1311,6 +1319,7 @@ void main() {
         tester.view.physicalSize = const Size(320, 400);
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         await tester.pumpAndSettle();
+        expect(posterColumns(), 3);
         await tester.ensureVisible(sort);
         await tester.pumpAndSettle();
         expect(sort.hitTestable(), findsOneWidget);
