@@ -224,6 +224,8 @@ class TelegramService extends ChangeNotifier {
   final _videoThumbnails =
       <int, ({String title, Future<Uint8List?> pending})>{};
   final _videoThumbnailBytes = <int, Uint8List>{};
+  int _videoThumbnailByteCount = 0;
+  static const _videoThumbnailBudget = 8 * 1024 * 1024;
   final _videoArtworkTracks = <String, Future<Track?>>{};
   int _imageGeneration = 0;
   final _structureChanges = ChangeNotifier();
@@ -404,6 +406,7 @@ class TelegramService extends ChangeNotifier {
     _videoArtworkTracks.clear();
     _videoThumbnails.clear();
     _videoThumbnailBytes.clear();
+    _videoThumbnailByteCount = 0;
   }
 
   void clearMusicArtworkMemory() {
@@ -1172,7 +1175,16 @@ class TelegramService extends ChangeNotifier {
         if (bytes == null) {
           _videoThumbnails.remove(fileId);
         } else {
+          while (_videoThumbnailBytes.isNotEmpty &&
+              _videoThumbnailByteCount + bytes.length > _videoThumbnailBudget) {
+            discardVideoThumbnail(_videoThumbnailBytes.keys.first);
+          }
+          if (bytes.length > _videoThumbnailBudget) {
+            _videoThumbnails.remove(fileId);
+            return bytes;
+          }
           _videoThumbnailBytes[fileId] = bytes;
+          _videoThumbnailByteCount += bytes.length;
         }
       }
       return bytes;
@@ -1196,7 +1208,14 @@ class TelegramService extends ChangeNotifier {
 
   void discardVideoThumbnail(int fileId) {
     _videoThumbnails.remove(fileId);
-    _videoThumbnailBytes.remove(fileId);
+    _videoThumbnailByteCount -=
+        _videoThumbnailBytes.remove(fileId)?.length ?? 0;
+  }
+
+  void trimVideoThumbnailMemory() {
+    for (final id in _videoThumbnailBytes.keys.toList()) {
+      discardVideoThumbnail(id);
+    }
   }
 
   Future<Uint8List?> _downloadImage(int fileId, bool Function() current) async {
