@@ -62,6 +62,12 @@ CI builds TDLib from its pinned public source instead. Preserve its generated `n
 
 The Android media_kit plugin downloads v1.1.7 native archives from [libmpv-android-video-build](https://github.com/media-kit/libmpv-android-video-build/releases/tag/v1.1.7), verifies the upstream package's checksums and packages libmpv/FFmpeg/helper libraries. Its MIT wrapper does not relicense native codec libraries. As with the Windows milestone above, a complete native corresponding-source/security/license audit is still required before public binary distribution; this task does not claim a Play Store-ready or audited codec distribution. The workflow checks all packaged ELF libraries for the requested ABI and 16 KiB load alignment before retaining APK artifacts.
 
+## macOS native provenance
+
+The Apple Silicon build uses the pinned TDLib and OpenSSL sources in `tool/build-tdlib-macos.sh`, with macOS system zlib. The app includes the TDLib and OpenSSL notices and source revisions under `Contents/Resources`.
+
+`media_kit_libs_macos_video` 1.1.4 fetches and verifies [libmpv-darwin-build v0.6.0](https://github.com/media-kit/libmpv-darwin-build/releases/tag/v0.6.0), including the native codec frameworks. Those frameworks retain their own licenses and corresponding-source requirements.
+
 ## Video player services and bundled assets
 
 - Wyzie and AniSkip are optional services contacted from their player controls.
