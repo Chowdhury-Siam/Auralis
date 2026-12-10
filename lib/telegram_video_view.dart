@@ -1661,6 +1661,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final wide = size.width >= 900;
+    final topPadding = size.height < 560 ? 12.0 : 26.0;
     final settings = widget.music.settings;
     final content = SafeArea(
       bottom: false,
@@ -1668,11 +1669,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             size.width < 1180 ? 16 : 30,
-            _tab == 1 && (!_showSearchChannel || _library == null)
-                ? 6
-                : size.height < 560
-                ? 12
-                : 26,
+            switch (_tab) {
+              1 when !_showSearchChannel || _library == null => 6,
+              2 => 0,
+              _ => topPadding,
+            },
             size.width < 1180 ? 16 : 26,
             0,
           ),
@@ -1693,7 +1694,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
                     builder: (context, _) => _channelSearch(context),
                   ),
                 1 => _browser(context, box.maxWidth),
-                _ => _videoLibrary(context, box.maxWidth),
+                _ => _videoLibrary(context, box.maxWidth, topPadding),
               },
             ),
           ),
@@ -1838,7 +1839,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     onSelected: _setVideoSort,
   );
 
-  Widget _videoLibrary(BuildContext context, double width) {
+  Widget _videoLibrary(BuildContext context, double width, double topPadding) {
     final settings = widget.music.settings;
     final results = _library;
     // Scaffold consumes body insets; read them above the Scaffold.
@@ -1848,6 +1849,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     final searchOpen = mixed && results.catalogueSearchOpen;
     return LibraryLayout(
       keyboardOpen: keyboardOpen,
+      topPadding: topPadding,
       collections: _collections,
       index: _libraryCollection,
       onSelected: _selectVideoCollection,
