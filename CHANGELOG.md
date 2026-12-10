@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.435
+
+- Restore cached Video Home posters and thumbnails after restart, including Continue watching and Recently opened.
+
 ## 0.1.434
 
 - Fix Apple Silicon installer packaging and check that the macOS build matches the release tag before selecting it for publication.
