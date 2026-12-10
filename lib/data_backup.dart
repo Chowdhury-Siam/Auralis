@@ -15,11 +15,12 @@ enum BackupSection {
   }),
   preferences(
     'App & navigation',
-    'Startup mode, navigation style and app updates.',
+    'Startup mode, navigation, library scrolling and app updates.',
     {
       'defaultInterface',
       'navigationStyle',
       'navigationRadius',
+      'libraryScrollDirection',
       'reducedMotion',
       'automaticUpdates',
     },
@@ -247,6 +248,12 @@ class DataBackup {
     }
     if (data['videoChannelId'] != null && data['videoChannelId'] is! int) {
       throw const FormatException('Invalid video channel.');
+    }
+    if (data.containsKey('libraryScrollDirection') &&
+        !LibraryScrollDirection.values.any(
+          (direction) => direction.name == data['libraryScrollDirection'],
+        )) {
+      throw const FormatException('Invalid library scroll direction.');
     }
     if ((check('reducedMotion') && data['reducedMotion'] is! bool) ||
         (check('automaticUpdates') && data['automaticUpdates'] is! bool)) {
