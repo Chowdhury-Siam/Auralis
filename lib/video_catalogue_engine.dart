@@ -304,8 +304,7 @@ Future<void> _runVideoCatalogue(SendPort output) async {
             recognized: recognized,
             editions: {
               for (final entry in group.entries)
-                if (index.familyEdition(entry.track.id) case final title?)
-                  entry.track.id: title,
+                entry.track.id: ?index.familyEdition(entry.track.id),
             },
           );
           if (old != null && _sameProjection(old, projection)) {
