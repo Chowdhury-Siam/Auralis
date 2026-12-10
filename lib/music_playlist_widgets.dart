@@ -33,6 +33,7 @@ class MusicPlaylistsView extends StatelessWidget {
     required this.bottomPadding,
     this.coverBuilder,
     this.actionsBuilder,
+    this.horizontal = false,
   });
 
   final List<MusicPlaylistPreview> playlists;
@@ -40,12 +41,68 @@ class MusicPlaylistsView extends StatelessWidget {
   final VoidCallback onCreate;
   final ValueChanged<String> onOpen;
   final bool searching;
+  final bool horizontal;
   final double bottomPadding;
   final Widget? Function(MusicPlaylistPreview)? coverBuilder;
   final Widget Function(MusicPlaylistPreview)? actionsBuilder;
 
   @override
   Widget build(BuildContext context) {
+    Widget card(BuildContext context, int index) {
+      final playlist = playlists[index];
+      return MusicPlaylistCard(
+        key: ValueKey(('music-playlist', playlist.name)),
+        playlist: playlist,
+        artwork: artwork,
+        onTap: () => onOpen(playlist.name),
+        cover: coverBuilder?.call(playlist),
+        actions: actionsBuilder?.call(playlist),
+      );
+    }
+
+    final create = FilledButton.tonalIcon(
+      onPressed: onCreate,
+      icon: const Icon(Icons.add_rounded),
+      label: const Text('Create playlist'),
+    );
+    final empty = MediaStatusCard(
+      key: const ValueKey('music-playlists-empty'),
+      icon: searching ? Icons.search_off_rounded : Icons.queue_music_rounded,
+      title: searching ? 'No playlists found' : 'Your playlists live here',
+      description: searching
+          ? 'Try another name or clear your search.'
+          : 'Create a playlist, then add music using a track’s actions.',
+    );
+    if (horizontal) {
+      return LayoutBuilder(
+        builder: (context, box) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            create,
+            const SizedBox(height: 8),
+            if (playlists.isEmpty)
+              empty
+            else
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: bottomPadding),
+                  child: CustomScrollView(
+                    key: const PageStorageKey('horizontal-music-playlists'),
+                    scrollDirection: Axis.horizontal,
+                    slivers: [
+                      libraryHorizontalRows(
+                        itemCount: playlists.length,
+                        width: box.maxWidth - 22,
+                        itemBuilder: card,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
     return CustomScrollView(
       key: const PageStorageKey('music-playlists'),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -56,31 +113,14 @@ class MusicPlaylistsView extends StatelessWidget {
             child: Align(
               key: const ValueKey('music-playlists-header'),
               alignment: AlignmentDirectional.centerStart,
-              child: FilledButton.tonalIcon(
-                onPressed: onCreate,
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Create playlist'),
-              ),
+              child: create,
             ),
           ),
         ),
         if (playlists.isEmpty)
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            sliver: SliverToBoxAdapter(
-              child: MediaStatusCard(
-                key: const ValueKey('music-playlists-empty'),
-                icon: searching
-                    ? Icons.search_off_rounded
-                    : Icons.queue_music_rounded,
-                title: searching
-                    ? 'No playlists found'
-                    : 'Your playlists live here',
-                description: searching
-                    ? 'Try another name or clear your search.'
-                    : 'Create a playlist, then add music using a track’s actions.',
-              ),
-            ),
+            sliver: SliverToBoxAdapter(child: empty),
           )
         else
           SliverPadding(
@@ -99,17 +139,7 @@ class MusicPlaylistsView extends StatelessWidget {
                     row: row,
                     columns: columns,
                     itemCount: playlists.length,
-                    itemBuilder: (index) {
-                      final playlist = playlists[index];
-                      return MusicPlaylistCard(
-                        key: ValueKey(('music-playlist', playlist.name)),
-                        playlist: playlist,
-                        artwork: artwork,
-                        onTap: () => onOpen(playlist.name),
-                        cover: coverBuilder?.call(playlist),
-                        actions: actionsBuilder?.call(playlist),
-                      );
-                    },
+                    itemBuilder: (index) => card(context, index),
                   ),
                 );
               },
