@@ -6,16 +6,69 @@ class _VideoHistoryLayout extends StatelessWidget {
     required this.trailing,
     required this.embedded,
     required this.bottomPadding,
+    required this.scrollHorizontally,
   });
 
   final Widget content;
   final Widget? trailing;
   final bool embedded;
+  final bool scrollHorizontally;
   final double bottomPadding;
 
   @override
   Widget build(BuildContext context) {
     final horizontal = embedded ? 8.0 : 16.0;
+    final header = Row(
+      key: const ValueKey('video-collection-header'),
+      children: [
+        if (!embedded) const BackButton(),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Video history',
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ),
+        ?trailing,
+      ],
+    );
+    if (scrollHorizontally) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: horizontal),
+            child: header,
+          ),
+          Expanded(
+            child: LibraryRefresh(
+              horizontal: true,
+              jumpButton: true,
+              bottomInset: bottomPadding + 8,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: bottomPadding),
+                child: CustomScrollView(
+                  key: const PageStorageKey('horizontal-video-history'),
+                  scrollDirection: Axis.horizontal,
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.symmetric(horizontal: horizontal),
+                      sliver: content,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     final scroll = CustomScrollView(
       key: const ValueKey('video-collection-scroll'),
       slivers: [
@@ -26,28 +79,7 @@ class _VideoHistoryLayout extends StatelessWidget {
             horizontal,
             8,
           ),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              key: const ValueKey('video-collection-header'),
-              children: [
-                if (!embedded) const BackButton(),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        'Video history',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ),
-                ?trailing,
-              ],
-            ),
-          ),
+          sliver: SliverToBoxAdapter(child: header),
         ),
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: horizontal),
@@ -56,7 +88,16 @@ class _VideoHistoryLayout extends StatelessWidget {
         SliverToBoxAdapter(child: SizedBox(height: bottomPadding)),
       ],
     );
-    if (embedded) return AppPageWidth(maxWidth: 1120, child: scroll);
+    if (embedded) {
+      return AppPageWidth(
+        maxWidth: 1120,
+        child: LibraryRefresh(
+          jumpButton: true,
+          bottomInset: bottomPadding + 8,
+          child: scroll,
+        ),
+      );
+    }
     return Scaffold(
       body: SafeArea(child: AppPageWidth(maxWidth: 1120, child: scroll)),
     );
