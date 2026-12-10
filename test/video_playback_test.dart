@@ -681,7 +681,11 @@ void main() {
     );
   }
 
-  for (final size in [const Size(390, 844), const Size(844, 390)]) {
+  for (final size in [
+    const Size(320, 640),
+    const Size(390, 844),
+    const Size(844, 390),
+  ]) {
     testWidgets(
       'Vertical swipe levels and opposite-side meters fit ${size.width}×${size.height}',
       (tester) async {
@@ -700,12 +704,26 @@ void main() {
         try {
           await fixture.mount(tester);
           tester.view.physicalSize = size;
+          final landscape = size.width > size.height;
+          if (landscape) {
+            tester.view.padding = const FakeViewPadding(
+              left: 42,
+              right: 12,
+              top: 18,
+              bottom: 6,
+            );
+            addTearDown(tester.view.resetPadding);
+          }
           await fixture.native.setVolume(50);
           await tester.pumpAndSettle();
           await _tapVideoSurface(tester);
 
           final center = size.center(Offset.zero);
-          final transport = tester.getRect(find.byTooltip('Pause video'));
+          final transport = tester.getRect(
+            find.byKey(const ValueKey('video-transport')),
+          );
+          final drawer = tester.getRect(find.byTooltip('Open controls drawer'));
+          final swipeX = size.width <= 350 ? 60.0 : 78.0;
           final initialVolume = fixture.native.state.volume;
           Future<void> checkLevel({
             required double x,
@@ -722,12 +740,32 @@ void main() {
             await tester.pump();
             final meter = find.byIcon(icon);
             expect(meter, findsOneWidget);
-            expect(tester.getCenter(meter).dx > center.dx, meterOnRight);
+            final meterRect = tester.getRect(
+              find.byKey(
+                ValueKey((
+                  'video-level-meter',
+                  meterOnRight ? 'Brightness' : 'Volume',
+                )),
+              ),
+            );
+            expect(meterRect.center.dy, closeTo(transport.center.dy, .01));
+            expect(meterRect.center.dx > center.dx, meterOnRight);
+            expect(meterRect.overlaps(transport), isFalse);
+            expect(meterRect.overlaps(drawer), isFalse);
+            final skip = find.byKey(const ValueKey('video-skip-segment'));
+            if (skip.evaluate().isNotEmpty) {
+              expect(meterRect.overlaps(tester.getRect(skip)), isFalse);
+            }
+            if (landscape) {
+              final edgeDistance = meterOnRight
+                  ? size.width - meterRect.center.dx
+                  : meterRect.center.dx;
+              expect(edgeDistance, closeTo(size.width * .16, .01));
+            }
             final bar = find.byType(LinearProgressIndicator);
             final firstValue = tester
                 .widget<LinearProgressIndicator>(bar)
                 .value!;
-            expect(tester.getRect(bar).bottom, lessThan(transport.top));
             expect(current(), greaterThan(initial));
             await gesture.moveBy(const Offset(0, 64));
             await tester.pump();
@@ -746,7 +784,7 @@ void main() {
 
           if (defaultTargetPlatform == TargetPlatform.android) {
             await checkLevel(
-              x: 78,
+              x: swipeX,
               icon: Icons.brightness_6_rounded,
               meterOnRight: true,
               current: () => brightnessChanges.last,
@@ -754,7 +792,7 @@ void main() {
             );
           } else {
             await tester.dragFrom(
-              Offset(78, center.dy + 14),
+              Offset(swipeX, center.dy + 14),
               const Offset(0, -60),
             );
             await tester.pumpAndSettle();
@@ -764,7 +802,7 @@ void main() {
           expect(fixture.native.state.volume, initialVolume);
           final brightnessCount = brightnessChanges.length;
           await checkLevel(
-            x: size.width - 78,
+            x: size.width - swipeX,
             icon: Icons.volume_up_rounded,
             meterOnRight: false,
             current: () => fixture.native.state.volume,
@@ -773,7 +811,9 @@ void main() {
           expect(brightnessChanges, hasLength(brightnessCount));
           expect(fixture.native.seeks, isEmpty);
 
-          final seek = await tester.startGesture(Offset(78, center.dy + 14));
+          final seek = await tester.startGesture(
+            Offset(swipeX, center.dy + 14),
+          );
           await seek.moveBy(const Offset(30, 0));
           await seek.moveBy(const Offset(55, 0));
           await tester.pump();
@@ -785,6 +825,10 @@ void main() {
           );
           expect(preview, findsOneWidget);
           expect(tester.getRect(feedback).bottom, lessThan(transport.top));
+          expect(
+            tester.getCenter(feedback).dx,
+            closeTo(transport.center.dx, .01),
+          );
           await seek.up();
           await tester.pumpAndSettle();
           expect(fixture.native.seeks.last, greaterThan(Duration.zero));
@@ -1563,13 +1607,15 @@ void main() {
         expect(fixture.native.state.rate, 1.25);
         await tester.pump(const Duration(milliseconds: 150));
         expect(fixture.native.state.rate, 1.75);
+        tester.view.padding = const FakeViewPadding(left: 42, right: 12);
+        addTearDown(tester.view.resetPadding);
+        await tester.pump();
+        final feedback = find.byKey(const ValueKey('video-gesture-feedback'));
         expect(
-          find.descendant(
-            of: find.byKey(const ValueKey('video-gesture-feedback')),
-            matching: find.text('1.75×'),
-          ),
+          find.descendant(of: feedback, matching: find.text('1.75×')),
           findsOneWidget,
         );
+        expect(tester.getCenter(feedback).dx, closeTo(640, .01));
         await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
         await tester.pumpAndSettle();
         expect(fixture.native.state.rate, 1.25);
