@@ -5,6 +5,7 @@ import 'app_navigation.dart';
 import 'app_popups.dart';
 import 'app_theme.dart';
 import 'discovery_widgets.dart';
+import 'library_widgets.dart';
 import 'models.dart';
 import 'media_item_sheet.dart';
 import 'offline_media.dart';
@@ -411,6 +412,7 @@ class VideoLibraryPage extends StatefulWidget {
     this.lookupDuration,
     this.changes,
     this.embedded = false,
+    this.horizontal = false,
     this.onPlay,
     this.bottomPadding = 28,
   });
@@ -423,6 +425,7 @@ class VideoLibraryPage extends StatefulWidget {
   final VideoDurationLookup? lookupDuration;
   final Listenable? changes;
   final bool embedded;
+  final bool horizontal;
   final ValueChanged<VideoSelection>? onPlay;
   final double bottomPadding;
 
@@ -506,6 +509,7 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
     }
     return _VideoHistoryLayout(
       embedded: widget.embedded,
+      scrollHorizontally: widget.horizontal,
       bottomPadding: widget.bottomPadding,
       trailing: _data.history.isNotEmpty || _data.positions.isNotEmpty
           ? IconButton(
@@ -524,8 +528,12 @@ class _VideoLibraryPageState extends State<VideoLibraryPage> {
             )
           : null,
       content: history.isEmpty
-          ? const SliverToBoxAdapter(child: _EmptyVideoHistory())
-          : SliverList.builder(
+          ? librarySection(const _EmptyVideoHistory(), horizontal: widget.horizontal, width: 280)
+          : libraryDirectionalRows(
+              horizontal: widget.horizontal,
+              width: MediaQuery.sizeOf(context).width - 36,
+              columns: 1,
+              spacing: 0,
               itemCount: historyRows.length,
               itemBuilder: (context, index) {
                 final (day, item) = historyRows[index];
