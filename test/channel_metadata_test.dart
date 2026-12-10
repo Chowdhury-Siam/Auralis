@@ -129,6 +129,9 @@ void main() {
 
       failed = false;
       relatedId = 3;
+      expect(await repository.animeEditions(first), same(cached));
+      expect(requests, 2);
+      now = now.add(const Duration(seconds: 2));
       final recovered = await repository.animeEditions(first);
       expect(recovered?.stale, isFalse);
       expect(recovered?.sequels, ['3']);
