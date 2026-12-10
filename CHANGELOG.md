@@ -1,5 +1,17 @@
 # Auralis changes
 
+## 0.1.439
+
+- Set a Telegram proxy from the setup screen before sign-in. Enter a server, port, and secret, paste a link, or choose a public proxy.
+
+## 0.1.438
+
+- Set up Telegram MTProto proxies from the SoliSpirit verified list or a pasted link, and switch back to a direct connection from Accounts & sync.
+
+## 0.1.437
+
+- Center speed and seek badges above the play button, and align the side meters vertically with the playback controls.
+
 ## 0.1.436
 
 - Group playback buttons in a single player bar, simplify the Controls button, and restyle seek, speed, volume, and brightness indicators.
