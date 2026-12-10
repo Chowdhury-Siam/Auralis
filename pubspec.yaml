@@ -1,7 +1,7 @@
 name: auralis
 description: Independent music and video player with TDLib Telegram browsing.
 publish_to: none
-version: 0.1.433+434
+version: 0.1.434+435
 environment:
   sdk: ^3.13.1
 dependencies:
