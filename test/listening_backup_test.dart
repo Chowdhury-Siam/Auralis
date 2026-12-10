@@ -100,6 +100,7 @@ void main() {
       TranslationLanguage.bengali,
     )!;
     final settings = MemorySettings()
+      ..libraryScrollDirection = LibraryScrollDirection.horizontal
       ..translationDirection = direction
       ..lyricsFirst = LyricsSource.lyricsOvh
       ..lyricsFallback = LyricsSource.lrclib
@@ -109,6 +110,22 @@ void main() {
       DataBackup.create(settings, DateTime.now()).encode(),
     );
     final restored = MemorySettings()..applyJson(saved.snapshot);
+    expect(restored.libraryScrollDirection, LibraryScrollDirection.horizontal);
+    expect(
+      () => DataBackup.validateSnapshot({
+        ...saved.snapshot,
+        'libraryScrollDirection': 'diagonal',
+      }),
+      throwsFormatException,
+    );
+    final navigationBackup = DataBackup.parse(
+      DataBackup.create(
+        settings,
+        DateTime.now(),
+        sections: {BackupSection.preferences},
+      ).encode(),
+    );
+    expect(navigationBackup.snapshot['libraryScrollDirection'], 'horizontal');
     expect(restored.translationDirection, direction);
     expect(saved.snapshot['translationDirection'], 'ko:bn');
     expect(
@@ -139,10 +156,12 @@ void main() {
           'translationFirst',
           'translationFallback',
           'translationDirection',
+          'libraryScrollDirection',
         }.contains(key),
       );
     DataBackup.validateSnapshot(legacy);
     restored.applyJson(legacy);
+    expect(restored.libraryScrollDirection, LibraryScrollDirection.vertical);
     expect(restored.automaticLyrics && restored.automaticTranslation, isTrue);
     expect(
       () => DataBackup.validateSnapshot({
