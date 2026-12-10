@@ -1458,8 +1458,9 @@ class _VideoHudState extends State<_VideoHud> with WidgetsBindingObserver {
   Widget _levelOverlay(Size viewport, EdgeInsets insets, bool showDrawerLabel) {
     final safeArea = MediaQuery.paddingOf(context);
     final verticalInset = math.max(safeArea.top, safeArea.bottom) + 64;
-    if (viewport.height - 2 * verticalInset < 28)
+    if (viewport.height - 2 * verticalInset < 28) {
       return const SizedBox.shrink();
+    }
     final duration = AuralisMotion.disabledOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 140);
