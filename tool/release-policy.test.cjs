@@ -16,6 +16,33 @@ function releaseApi(release) {
     },
   };
 }
+test('an Apple Silicon build supplements only the matching stable release', async () => {
+  const release = {draft: false, prerelease: false, assets: []};
+  const macos = run(1, 'macos.yml');
+  const foreign = {...run(2, 'macos.yml'), head_sha: 'b'.repeat(40)};
+  const github = {
+    request: async () => ({data: {status: 'identical'}}),
+    rest: {repos: releaseApi(release), actions: {
+      listWorkflowRuns: 'runs', listWorkflowRunArtifacts: 'artifacts',
+    }},
+    paginate: async (type, params) => {
+      if (type === 'runs') return params.workflow_id === 'macos.yml' ? [foreign, macos] : [];
+      assert.equal(params.run_id, macos.id);
+      return [{id: 11, name: 'auralis-macos-arm64', expired: false}];
+    },
+  };
+  const context = {repo: {owner: 'Owner', repo: 'Auralis'}, sha, payload: {workflow_run: macos}};
+  const options = {allowAndroidOnly: true, includeMacos: true};
+  const result = await resolve(github, context, options);
+  assert.equal(result.ready, true);
+  assert.equal(result.macos_run, 1);
+  assert.equal(result.macos_artifact_id, 11);
+  assert.equal(result.receipt, `published-${sha}-0-0-macos-1`);
+  assert.deepEqual(cleanupCandidates([macos], 0, now), []);
+  assert.deepEqual(cleanupCandidates([macos], 0, now, new Set([macos.id])), [1]);
+  release.assets = [{name: 'macos-universal.pkg'}, {name: 'SHA256SUMS-macos-arm64.txt'}];
+  assert.equal((await resolve(github, context, options)).alreadyStable, true);
+});
 test('cleanup preserves unpublished builds, active runs and failures younger than ten minutes',()=>{
  const runs=[run(1,'android.yml'),run(2,'windows.yml'),run(3,'publish-release.yml'),run(4,'android.yml','failure',599999),run(5,'windows.yml','failure',600000),{...run(6,'windows.yml'),status:'in_progress'},run(7,'cleanup-runs.yml')];
  assert.deepEqual(cleanupCandidates(runs,7,now,new Set()),[3,5]);
