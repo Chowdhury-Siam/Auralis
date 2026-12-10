@@ -10,7 +10,7 @@ const _channel = 24;
 
 Track video(int group, int episode, {int? fileId}) {
   final suffix = String.fromCharCodes([65 + group ~/ 26, 65 + group % 26]);
-  final title = 'Archive Adventure $suffix S01E$episode';
+  final title = 'Archive Adventure Beacon${suffix}wood S01E$episode';
   return Track(
     id: '$_channel:${group * 100 + episode}',
     title: title,
@@ -81,7 +81,7 @@ void main() {
       final search = await worker.order((
         sort: 'title',
         filter: null,
-        query: 'adventure aa',
+        query: 'adventure beaconaawood',
         titles: const {},
         progress: const {},
       ));
