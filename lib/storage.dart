@@ -191,6 +191,7 @@ class AppSettings {
       TranslationDirection.japaneseEnglish;
   static const defaultLibrarySort = LibrarySort.title;
   LibrarySort librarySort = defaultLibrarySort;
+  LibraryScrollDirection libraryScrollDirection = LibraryScrollDirection.vertical;
   List<MusicChat> selectedChannels = [];
   Iterable<MusicChat> get musicChannels => selectedChannels.where(
     (channel) => !hiddenMusicChannelIds.contains(channel.id),
@@ -339,6 +340,9 @@ class AppSettings {
       (value) => value.name == json['librarySort'],
       orElse: () => defaultLibrarySort,
     );
+    libraryScrollDirection = json['libraryScrollDirection'] == 'horizontal'
+        ? LibraryScrollDirection.horizontal
+        : LibraryScrollDirection.vertical;
     if (apply('favoriteIds')) {
       favoriteIds = _ids(
         json['favoriteIds'],
@@ -407,6 +411,7 @@ class AppSettings {
     'navigationStyle': navigationStyle.name,
     'navigationRadius': navigationRadius,
     'librarySort': librarySort.name,
+    'libraryScrollDirection': libraryScrollDirection.name,
     'favoriteIds': favoriteIds.toList(),
     'playlists': playlists,
     'recentIds': recentIds,
