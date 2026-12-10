@@ -1021,10 +1021,7 @@ extension _DiscoveryPages on _PlayerShellState {
         };
         return order == 0 ? a.compareTo(b) : order;
       });
-    return _discoveryGrid(
-      key: const PageStorageKey('music-artists-grid'),
-      count: keys.length,
-      itemBuilder: (_, index) {
+    Widget tile(BuildContext context, int index) {
         final (:name, :songCount, rank: _) = artists[keys[index]]!;
         return DiscoveryTile(
           key: ValueKey(keys[index]),
@@ -1034,7 +1031,26 @@ extension _DiscoveryPages on _PlayerShellState {
           index: index,
           onTap: () => _selectArtist(name),
         );
-      },
+    }
+    if (player.settings.libraryScrollDirection == LibraryScrollDirection.horizontal) {
+      return LayoutBuilder(builder: (context, box) => Padding(
+        padding: EdgeInsets.only(bottom: _dockPadding),
+        child: CustomScrollView(
+          key: const PageStorageKey('horizontal-music-artists'),
+          scrollDirection: Axis.horizontal,
+          slivers: [libraryHorizontalRows(
+            itemCount: keys.length,
+            width: box.maxWidth - 22,
+            estimatedRowHeight: 132,
+            itemBuilder: (context, index) => SizedBox(height: 116, child: tile(context, index)),
+          )],
+        ),
+      ));
+    }
+    return _discoveryGrid(
+      key: const PageStorageKey('music-artists-grid'),
+      count: keys.length,
+      itemBuilder: tile,
     );
   }
 }
