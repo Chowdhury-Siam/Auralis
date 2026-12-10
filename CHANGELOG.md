@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.434
+
+- Fix Apple Silicon installer packaging and check that the macOS build matches the release tag before selecting it for publication.
+
 ## 0.1.433
 
 - Float the collapsed Video Library menu over the catalogue and reclaim the space above the posters.
