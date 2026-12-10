@@ -1,6 +1,15 @@
 {
-  "current": "0.1.430",
+  "current": "0.1.431",
   "releases": [
+    {
+      "version": "0.1.431",
+      "changes": [
+        "Move large Video Library catalogue grouping, title matching and ordering to a dedicated isolate.",
+        "Apply refresh changes to affected catalogue entries while keeping existing collections visible and retaining unaffected collection details.",
+        "Reuse cached AniList relationships across channels and apply metadata changes in batches.",
+        "Limit artwork memory use and offscreen decoding while keeping downloaded artwork cached on disk."
+      ]
+    },
     {
       "version": "0.1.430",
       "changes": [
