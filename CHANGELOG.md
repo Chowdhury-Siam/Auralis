@@ -1,5 +1,15 @@
 # Auralis changes
 
+## 0.1.441
+
+- Show three posters per row in Video Library and Browse on phones.
+- Fix a video playback lint that caused strict static analysis to fail.
+
+## 0.1.440
+
+- Reopen saved Music and Video libraries from disk and refresh them on request.
+- Choose vertical or horizontal Library scrolling in Settings and jump to either end after a long scroll.
+
 ## 0.1.439
 
 - Set a Telegram proxy from the setup screen before sign-in. Enter a server, port, and secret, paste a link, or choose a public proxy.
