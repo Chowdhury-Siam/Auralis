@@ -1408,6 +1408,11 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
       page,
       selected?.edition.key,
     );
+    final horizontal =
+        widget.music.settings.libraryScrollDirection ==
+        LibraryScrollDirection.horizontal;
+    Widget section(Widget child) =>
+        librarySection(child, horizontal: horizontal, width: availableWidth);
     return LibraryContentPanel(
       panelKey: const ValueKey(('video-library-panel', 0)),
       loading: results.loading,
@@ -1452,7 +1457,11 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         if (selection != null) _catalogueSelectionBar(results, selection),
       ],
       body: LibraryRefresh(
+        key: ValueKey((scrollKey, horizontal, query)),
         onRefresh: _refresh,
+        horizontal: horizontal,
+        jumpButton: true,
+        bottomInset: _bottomPadding(context),
         child: NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             if (catalogue &&
@@ -1463,65 +1472,90 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
             }
             return false;
           },
-          child: CustomScrollView(
-            key: query.isEmpty
-                ? PageStorageKey(scrollKey)
-                : ValueKey((scrollKey, query)),
-            physics: const AlwaysScrollableScrollPhysics(),
-            scrollCacheExtent: catalogue
-                ? const ScrollCacheExtent.pixels(160)
-                : null,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            slivers: [
-              if (catalogue) ...[
-                if (groups.isNotEmpty)
-                  _catalogueGrid(context, results, groups, availableWidth),
-              ] else ...[
-                if (collection && selected != null)
-                  SliverToBoxAdapter(
-                    child: _catalogueHeader(
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: horizontal ? _bottomPadding(context) : 0,
+            ),
+            child: CustomScrollView(
+              key: query.isEmpty
+                  ? PageStorageKey((scrollKey, horizontal))
+                  : ValueKey((scrollKey, query, horizontal)),
+              scrollDirection: horizontal ? Axis.horizontal : Axis.vertical,
+              physics: const AlwaysScrollableScrollPhysics(),
+              scrollCacheExtent: catalogue
+                  ? const ScrollCacheExtent.pixels(160)
+                  : null,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                if (catalogue) ...[
+                  if (groups.isNotEmpty)
+                    if (horizontal)
+                      SliverLayoutBuilder(
+                        builder: (context, constraints) => _catalogueGrid(
+                          context,
+                          results,
+                          groups,
+                          constraints.crossAxisExtent,
+                          horizontal: true,
+                        ),
+                      )
+                    else
+                      _catalogueGrid(
+                        context,
+                        results,
+                        groups,
+                        availableWidth,
+                        horizontal: false,
+                      ),
+                ] else ...[
+                  if (collection && selected != null)
+                    section(
+                      _catalogueHeader(
+                        results,
+                        group,
+                        metadata,
+                        options,
+                        selected,
+                        editionVideos!,
+                        featuredFilm: singleFilm,
+                      ),
+                    ),
+                  if (!singleFilm && rows.isNotEmpty)
+                    _catalogueRows(
                       results,
-                      group,
-                      metadata,
-                      options,
-                      selected,
-                      editionVideos!,
-                      featuredFilm: singleFilm,
+                      rows,
+                      availableWidth: availableWidth,
+                      horizontal: horizontal,
+                      edition: selected?.edition,
+                      editionVideos: editionVideos,
+                    ),
+                ],
+                if (!singleFilm &&
+                    (catalogue ? groups.isEmpty : rows.isEmpty) &&
+                    !results.loading)
+                  section(
+                    _emptyState(
+                      icon: query.isNotEmpty
+                          ? Icons.search_off_rounded
+                          : Icons.video_library_outlined,
+                      title: query.isNotEmpty
+                          ? 'No matching titles or videos'
+                          : results.failed
+                          ? 'Could not load videos'
+                          : catalogue
+                          ? 'No matching collections'
+                          : 'No videos in this collection',
+                      description: results.failed
+                          ? 'Pull down to refresh this channel.'
+                          : null,
                     ),
                   ),
-                if (!singleFilm && rows.isNotEmpty)
-                  _catalogueRows(
-                    results,
-                    rows,
-                    availableWidth: availableWidth,
-                    edition: selected?.edition,
-                    editionVideos: editionVideos,
+                if (!horizontal)
+                  SliverToBoxAdapter(
+                    child: SizedBox(height: _bottomPadding(context)),
                   ),
               ],
-              if (!singleFilm &&
-                  (catalogue ? groups.isEmpty : rows.isEmpty) &&
-                  !results.loading)
-                SliverToBoxAdapter(
-                  child: _emptyState(
-                    icon: query.isNotEmpty
-                        ? Icons.search_off_rounded
-                        : Icons.video_library_outlined,
-                    title: query.isNotEmpty
-                        ? 'No matching titles or videos'
-                        : results.failed
-                        ? 'Could not load videos'
-                        : catalogue
-                        ? 'No matching collections'
-                        : 'No videos in this collection',
-                    description: results.failed
-                        ? 'Pull down to refresh this channel.'
-                        : null,
-                  ),
-                ),
-              SliverToBoxAdapter(
-                child: SizedBox(height: _bottomPadding(context)),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1696,10 +1730,19 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     BuildContext context,
     _VideoResults results,
     List<VideoCatalogueGroup> groups,
-    double availableWidth,
-  ) {
-    final columns = (availableWidth / 184).round().clamp(2, 7);
-    final width = (availableWidth - (columns - 1) * 10) / columns;
+    double crossAxisExtent, {
+    required bool horizontal,
+  }) {
+    const gap = _videoPosterGridGap;
+    final minimumColumns = crossAxisExtent >= _threeVideoPosterMinWidth ? 3 : 2;
+    final crossAxisCount = horizontal
+        ? (crossAxisExtent / 280).floor().clamp(1, 4)
+        : (crossAxisExtent / 184).round().clamp(minimumColumns, 7);
+    final tileExtent =
+        (crossAxisExtent - (crossAxisCount - 1) * gap) / crossAxisCount;
+    final width = horizontal
+        ? (tileExtent / 1.65).clamp(142.0, 248.0)
+        : tileExtent;
     final posterPixels = width * 1.4 * MediaQuery.devicePixelRatioOf(context);
     final decodeSize = const [
       256,
@@ -1717,10 +1760,10 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     };
     return SliverGrid.builder(
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        mainAxisExtent: width * 1.4 + textHeight + 18,
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
+        crossAxisCount: crossAxisCount,
+        mainAxisExtent: horizontal ? width : width * 1.4 + textHeight + 18,
+        mainAxisSpacing: gap,
+        crossAxisSpacing: gap,
       ),
       itemCount: groups.length,
       findChildIndexCallback: (key) =>
@@ -1870,6 +1913,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     _VideoResults results,
     List<VideoCatalogueEntry> entries, {
     required double availableWidth,
+    required bool horizontal,
     required VideoChannelEdition? edition,
     required List<Track>? editionVideos,
   }) {
@@ -1886,76 +1930,73 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
     final columns = edition == null
         ? 1
         : libraryRowColumns(context, availableWidth, count);
-    return SliverList.separated(
-      itemCount: (count + columns - 1) ~/ columns,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, row) => libraryRowGroup(
-        row: row,
-        columns: columns,
-        itemCount: count,
-        itemBuilder: (index) {
-          final entry = entries[index];
-          final video = entry.track;
-          final source = VideoSource.telegram(video);
-          final (:title, :cover) = _cataloguePresentation(
-            results,
-            entry,
-            collectionEdition: edition,
-          );
-          final watched = _isWatched(video);
-          final artwork = _episodeCover(
-            cover,
-            track: video,
-            decodeSize: videoRowDecodeSize(context),
-            videoCoverKey: _videoCoverKey(source),
-          );
-          return VideoLibraryRow(
-            key: ValueKey(video.id),
-            title: title,
-            watched: watched,
-            artwork: watched
-                ? ColorFiltered(
-                    colorFilter: const ColorFilter.mode(
-                      Colors.grey,
-                      BlendMode.saturation,
-                    ),
-                    child: artwork,
-                  )
-                : artwork,
-            offline: (media: _telegram.offline, id: video.id),
-            subtitle: VideoRuntimeLabel(
-              duration: widget.music.settings.videoPlayback.durationOf(source),
-              lookup: _lookupVideoDuration(source),
-              status: _episodeStatus(video, watched),
-            ),
-            trailing: selection != null
-                ? Checkbox(
-                    semanticLabel: 'Select $title',
-                    value: selection.contains(video.id),
-                    onChanged: (_) =>
-                        _toggleCatalogueEpisode(selection, video.id),
-                  )
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _watchButton(video, watched),
-                      _videoActions(
-                        video,
-                        title,
-                        editionVideos: editionVideos,
-                        onMove: () => _moveCatalogueVideo(results, entry),
-                      ),
-                    ],
+    return libraryDirectionalRows(
+      horizontal: horizontal,
+      width: availableWidth,
+      columns: columns,
+      itemCount: count,
+      itemBuilder: (context, index) {
+        final entry = entries[index];
+        final video = entry.track;
+        final source = VideoSource.telegram(video);
+        final (:title, :cover) = _cataloguePresentation(
+          results,
+          entry,
+          collectionEdition: edition,
+        );
+        final watched = _isWatched(video);
+        final artwork = _episodeCover(
+          cover,
+          track: video,
+          decodeSize: videoRowDecodeSize(context),
+          videoCoverKey: _videoCoverKey(source),
+        );
+        return VideoLibraryRow(
+          key: ValueKey(video.id),
+          title: title,
+          watched: watched,
+          artwork: watched
+              ? ColorFiltered(
+                  colorFilter: const ColorFilter.mode(
+                    Colors.grey,
+                    BlendMode.saturation,
                   ),
-            onTap: selection != null
-                ? () => _toggleCatalogueEpisode(selection, video.id)
-                : () => unawaited(_play(video, editionVideos: editionVideos)),
-            onLongPress: canIdentify && selection == null
-                ? () => unawaited(_identifyCatalogueVideo(results, entry))
-                : null,
-          );
-        },
-      ),
+                  child: artwork,
+                )
+              : artwork,
+          offline: (media: _telegram.offline, id: video.id),
+          subtitle: VideoRuntimeLabel(
+            duration: widget.music.settings.videoPlayback.durationOf(source),
+            lookup: _lookupVideoDuration(source),
+            status: _episodeStatus(video, watched),
+          ),
+          trailing: selection != null
+              ? Checkbox(
+                  semanticLabel: 'Select $title',
+                  value: selection.contains(video.id),
+                  onChanged: (_) =>
+                      _toggleCatalogueEpisode(selection, video.id),
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _watchButton(video, watched),
+                    _videoActions(
+                      video,
+                      title,
+                      editionVideos: editionVideos,
+                      onMove: () => _moveCatalogueVideo(results, entry),
+                    ),
+                  ],
+                ),
+          onTap: selection != null
+              ? () => _toggleCatalogueEpisode(selection, video.id)
+              : () => unawaited(_play(video, editionVideos: editionVideos)),
+          onLongPress: canIdentify && selection == null
+              ? () => unawaited(_identifyCatalogueVideo(results, entry))
+              : null,
+        );
+      },
     );
   }
 
