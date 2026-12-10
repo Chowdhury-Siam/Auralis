@@ -28,7 +28,7 @@ test -f "$app/Contents/Frameworks/Mpv.framework/Mpv"
 # Flutter plugins may bundle universal frameworks even for an arm64 app.
 while IFS= read -r -d '' binary; do
   [[ "$(file -b "$binary")" == *Mach-O* ]] || continue
-  lipo -verify_arch arm64 "$binary"
+  lipo "$binary" -verify_arch arm64
   if [[ "$(lipo -archs "$binary")" != arm64 ]]; then
     lipo "$binary" -thin arm64 -output "$binary.arm64"
     chmod +x "$binary.arm64"
@@ -69,12 +69,12 @@ cat > "$temp/Distribution.xml" <<EOF
   <pkg-ref id="com.auralis.siam.pkg" version="$version">Auralis.pkg</pkg-ref>
 </installer-gui-script>
 EOF
-installer=()
+installer=(--distribution "$temp/Distribution.xml" --package-path "$temp")
 if [[ -n "${MACOS_INSTALLER_IDENTITY:-}" ]]; then
-  installer=(--sign "$MACOS_INSTALLER_IDENTITY")
+  installer+=(--sign "$MACOS_INSTALLER_IDENTITY")
 fi
 pkg="$temp/macos-universal.pkg"
-productbuild --distribution "$temp/Distribution.xml" --package-path "$temp" "${installer[@]}" "$pkg"
+productbuild "${installer[@]}" "$pkg"
 if [[ -n "${MACOS_NOTARY_PROFILE:-}" ]]; then
   xcrun notarytool submit "$pkg" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
   xcrun stapler staple "$pkg"
