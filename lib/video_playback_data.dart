@@ -864,6 +864,25 @@ class VideoPlaybackData {
     return source.duration;
   }
 
+  /// Sparse progress values for catalogue ordering, keyed by Telegram track ID.
+  Map<String, double> catalogueProgress(Map<String, Track> tracks) {
+    final progress = <String, double>{
+      for (final id in _watched)
+        if (tracks.containsKey(id)) id: 1,
+    };
+    for (final entry in positions.entries) {
+      if (!entry.key.startsWith('telegram:')) continue;
+      final id = entry.key.substring('telegram:'.length);
+      final track = tracks[id];
+      if (track == null || progress.containsKey(id)) continue;
+      final duration = durationOf(VideoSource.telegram(track)).inMilliseconds;
+      if (duration > 0) {
+        progress[id] = (entry.value.inMilliseconds / duration).clamp(0.0, 1.0);
+      }
+    }
+    return progress;
+  }
+
   bool rememberDuration(VideoSource source, Duration duration) {
     if (duration <= Duration.zero || duration > const Duration(days: 365)) {
       return false;
