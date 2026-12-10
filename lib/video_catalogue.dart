@@ -99,6 +99,7 @@ class VideoCatalogueEdits {
   final int channel;
   final _readRecords =
       <(String, String), ({String key, String? revision, Object? value})>{};
+  final _stagedKinds = <String>{};
 
   VideoChannelMode get mode => VideoChannelMode.values.firstWhere(
     (mode) => mode.name == _read('mode', '$channel'),
@@ -175,7 +176,8 @@ class VideoCatalogueEdits {
   }
 
   Set<String> takeChangedKinds() {
-    final changed = <String>{};
+    final changed = {..._stagedKinds};
+    _stagedKinds.clear();
     _readRecords.removeWhere((id, record) {
       if (record.revision == content.revision(record.key, complete: true)) {
         return false;
@@ -206,10 +208,15 @@ class VideoCatalogueEdits {
   }
 
   void _stage(String kind, String id, Object? value) {
+    final key = _key(kind, id);
+    final previous = content.revision(key, complete: true);
     content.stageSmall(
-      _key(kind, id),
+      key,
       value == null ? null : utf8.encode(jsonEncode(value)),
     );
+    if (previous == content.revision(key, complete: true)) return;
+    _readRecords.remove((kind, id));
+    _stagedKinds.add(kind);
     content.settings.catalogueEditsRevision++;
   }
 
