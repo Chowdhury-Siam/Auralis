@@ -1,6 +1,20 @@
 {
-  "current": "0.1.439",
+  "current": "0.1.441",
   "releases": [
+    {
+      "version": "0.1.441",
+      "changes": [
+        "Show three posters per row in Video Library and Browse on phones.",
+        "Fix a video playback lint that caused strict static analysis to fail."
+      ]
+    },
+    {
+      "version": "0.1.440",
+      "changes": [
+        "Reopen saved Music and Video libraries from disk and refresh them on request.",
+        "Choose vertical or horizontal Library scrolling in Settings and jump to either end after a long scroll."
+      ]
+    },
     {
       "version": "0.1.439",
       "changes": [
