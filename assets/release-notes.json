@@ -1,6 +1,12 @@
 {
-  "current": "0.1.434",
+  "current": "0.1.435",
   "releases": [
+    {
+      "version": "0.1.435",
+      "changes": [
+        "Restore cached Video Home posters and thumbnails after restart, including Continue watching and Recently opened."
+      ]
+    },
     {
       "version": "0.1.434",
       "changes": [
