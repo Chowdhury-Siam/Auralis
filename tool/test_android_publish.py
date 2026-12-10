@@ -1,6 +1,7 @@
 """Exercise the real publisher with local Git and a process-local GitHub stand-in."""
 import copy
 import importlib.util
+import io
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,6 +25,8 @@ class GitHub:
         self.uploaded = False
         self.release_reads = 0
         self.publish_on_read = None
+        self.create_error = None
+        self.create_before_error = False
 
     def __call__(self, *args):
         self.calls.append(args)
@@ -38,6 +41,13 @@ class GitHub:
             if endpoint.endswith("/git/refs"):
                 self.tag = next(arg[4:] for arg in args if arg.startswith("sha="))
                 return {}
+            if endpoint.endswith("/releases") and "POST" in args:
+                tag = next(arg.split("=", 1)[1] for arg in args if arg.startswith("tag_name="))
+                if self.create_error is None or self.create_before_error:
+                    self.release = dict(id=101, tag_name=tag, draft=True, prerelease=False, assets=[])
+                if self.create_error is not None:
+                    raise self.create_error
+                return copy.deepcopy(self.release)
             if endpoint.endswith("/releases/101"):
                 self.release_reads += 1
                 if self.release_reads == self.publish_on_read:
@@ -46,11 +56,6 @@ class GitHub:
                 if self.bad_digest and self.uploaded:
                     result["assets"][-1]["digest"] = "sha256:" + "0" * 64
                 return result
-        if args[:2] == ("release", "create"):
-            self.release = dict(id=101, tag_name=args[2], draft=True, prerelease=False, assets=[])
-            return
-        if args[:2] == ("release", "view"):
-            return {"databaseId": self.release["id"]}
         if args[:2] == ("release", "upload"):
             self.uploaded = True
             for name in args[3:args.index("--repo")]:
@@ -132,8 +137,52 @@ class AndroidPublishTest(unittest.TestCase):
         self.assertEqual(self.github.tag, self.env["GITHUB_SHA"])
         self.assertTrue(self.github.release["draft"])
         self.assertEqual(len(self.github.release["assets"]), 3)
-        self.assertTrue(any(args[:2] == ("release", "create") for args in self.github.calls))
+        create = next(args for args in self.github.calls if "repos/fixture/auralis/releases" in args)
+        self.assertIn("POST", create)
+        self.assertIn("tag_name=v0.9.0", create)
+        self.assertIn(f"target_commitish={self.github.tag}", create)
+        self.assertIn("draft=true", create)
+        self.assertIn("prerelease=false", create)
         self.assertFalse(any(args[:2] == ("release", "edit") for args in self.github.calls))
+
+    def test_ci_only_retry_creates_draft_against_existing_tag_commit(self):
+        self.github.release = None
+        tagged = self.github.tag
+        (self.root / "README.md").write_text("CI-only change")
+        publisher.git(self.root, "add", "README.md")
+        self.commit()
+        self.run_publish(GITHUB_SHA=publisher.git(self.root, "rev-parse", "HEAD"))
+        create = next(args for args in self.github.calls if "repos/fixture/auralis/releases" in args)
+        self.assertIn(f"target_commitish={tagged}", create)
+        self.assertFalse(any("/git/refs" in arg for args in self.mutations() for arg in args))
+
+    def test_create_response_failure_recovers_only_a_confirmed_draft(self):
+        self.github.release = None
+        self.github.create_before_error = True
+        self.github.create_error = subprocess.CalledProcessError(
+            1, ["gh", "api"], stderr="gh: transient error after saving",
+        )
+        self.run_publish()
+        self.assertTrue(self.github.release["draft"])
+        self.assertEqual(len(self.github.release["assets"]), 3)
+        self.assertEqual(sum("POST" in args for args in self.github.calls), 1)
+
+    def test_rejected_draft_reports_github_response_without_uploading(self):
+        self.github.release = None
+        self.github.create_error = subprocess.CalledProcessError(
+            1, ["gh", "api"], stderr="gh: Resource not accessible by integration (HTTP 403)\nCheck access",
+        )
+        stderr = io.StringIO()
+        with (
+            patch.object(publisher, "gh", self.github),
+            patch.object(publisher.os, "environ", self.env),
+            patch.object(publisher.sys, "argv", ["publish-android.py", "--project-root", str(self.root)]),
+            patch.object(publisher.sys, "stderr", stderr),
+        ):
+            self.assertEqual(publisher.main(), 1)
+        self.assertIn("Resource not accessible by integration (HTTP 403)%0ACheck access", stderr.getvalue())
+        self.assertEqual(len(self.mutations()), 1)
+        self.assertFalse(self.github.uploaded)
 
     def test_existing_draft_accepts_android_before_windows_uploads(self):
         self.github.release["draft"] = True
