@@ -23,6 +23,7 @@ class MainActivity : AudioServiceActivity() {
     private val deepLVault = VaultCipher("auralis.deepl.v1")
     private val roomBotVault = VaultCipher("auralis.room.bot.v1")
     private val tmdbVault = VaultCipher("auralis.tmdb.v1")
+    private val telegramProxyVault = VaultCipher("auralis.telegram-proxy.v1")
     private val updates by lazy { AndroidUpdateInstaller(this, io) }
     private val setup by lazy { DeviceSetup(this) }
     private var pending: MethodChannel.Result? = null
@@ -64,13 +65,16 @@ class MainActivity : AudioServiceActivity() {
                 "resetDeepLCredentialKey" -> work(result) { deepLVault.reset(); null }
                 "resetRoomBotCredentialKey" -> work(result) { roomBotVault.reset(); null }
                 "resetTmdbCredentialKey" -> work(result) { tmdbVault.reset(); null }
+                "resetTelegramProxyCredentialKey" -> work(result) { telegramProxyVault.reset(); null }
                 "encrypt", "decrypt", "encryptDeepL", "decryptDeepL",
-                "encryptRoomBot", "decryptRoomBot", "encryptTmdb", "decryptTmdb" -> work(result) {
+                "encryptRoomBot", "decryptRoomBot", "encryptTmdb", "decryptTmdb",
+                "encryptTelegramProxy", "decryptTelegramProxy" -> work(result) {
                     val bytes = call.arguments as ByteArray
                     val cipher = when {
                         call.method.endsWith("DeepL") -> deepLVault
                         call.method.endsWith("RoomBot") -> roomBotVault
                         call.method.endsWith("Tmdb") -> tmdbVault
+                        call.method.endsWith("TelegramProxy") -> telegramProxyVault
                         else -> vault
                     }
                     try {
