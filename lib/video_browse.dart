@@ -2,6 +2,9 @@ part of 'telegram_video_view.dart';
 
 typedef _ChannelSetup = ({MetadataSources sources, VideoChannelMode mode});
 
+const _videoPosterGridGap = 10.0;
+const _threeVideoPosterMinWidth = 3 * 80.0 + 2 * _videoPosterGridGap;
+
 extension _VideoBrowse on _TelegramVideoViewState {
   Future<void> _chooseChannel(
     MusicChat channel, {
@@ -173,11 +176,17 @@ extension _VideoBrowse on _TelegramVideoViewState {
                   )
                 : LayoutBuilder(
                     builder: (context, constraints) {
-                      const gap = 10.0;
+                      const gap = _videoPosterGridGap;
                       final width = constraints.maxWidth;
+                      final minimumColumns = width >= _threeVideoPosterMinWidth
+                          ? 3
+                          : 2;
                       final columns = width < 210
                           ? 1
-                          : math.max(2, ((width + gap) / 178).floor());
+                          : math.max(
+                              minimumColumns,
+                              ((width + gap) / 178).floor(),
+                            );
                       final tileWidth = (width - gap * (columns - 1)) / columns;
                       final visibleHeight =
                           constraints.maxHeight - padding.bottom;
