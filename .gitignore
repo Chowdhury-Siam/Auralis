@@ -71,6 +71,7 @@ android/key.properties
 android/app/src/main/jniLibs/
 android/app/src/main/java/io/flutter/plugins/
 native/android/
+native/macos/
 
 # Private sync deployment/cache files
 cloud/worker/.wrangler/
