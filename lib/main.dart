@@ -42,6 +42,7 @@ Future<void> main() async {
       ? (Stopwatch()..start())
       : null;
   final binding = WidgetsFlutterBinding.ensureInitialized();
+  binding.imageCache.maximumSizeBytes = 80 * 1024 * 1024;
   if (startup != null) startFrameProfile(binding, startup);
   registerVisualizerLicenses();
   RandomAccessFile? lock;
