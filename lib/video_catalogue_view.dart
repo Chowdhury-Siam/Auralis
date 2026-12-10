@@ -102,6 +102,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   }
 
   void _reloadActiveCatalogue(_VideoResults results) {
+    _cacheLibraryHomeArtwork(results);
     final page = results.cataloguePage;
     if (_tab != 2 ||
         _libraryCollection != 0 ||
@@ -445,7 +446,10 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
   ) =>
       '${sources == MetadataSources.all ? '' : '${sources.name}:'}${_catalogueKind(group).name}:${group.query}';
 
-  Future<String?>? _historyCatalogueCover(VideoSource source) {
+  Future<String?>? _historyCatalogueCover(
+    VideoSource source, {
+    required bool cachedOnly,
+  }) {
     final repository = widget.channelMetadata;
     final track = source.telegram;
     final channel = int.tryParse(source.channelId ?? '');
@@ -474,6 +478,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
 
     final sources = index.edits.metadataSources;
     final key = _catalogueMatchKey(group, sources);
+    if (cachedOnly) return repository.cachedVideoCover(key, catalogue: true);
     if (_historyCovers[key] case final pending?) return pending;
     if (_historyCovers.length >= 128) {
       _historyCovers.remove(_historyCovers.keys.first);
@@ -1319,9 +1324,8 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
         final engine = results.engine;
         final id = engine == null
             ? _filteredCatalogue(results, query).singleOrNull?.id
-            : (await engine.order(
-                _catalogueOrderRequest(results, query),
-              ))?.singleOrNull;
+            : (await engine.order(_catalogueOrderRequest(results, query)))
+                  ?.singleOrNull;
         if (id != null &&
             _isCurrentCatalogue(results) &&
             results.cataloguePage == null &&
@@ -1567,10 +1571,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
             _updateBrowse(() {
               results.catalogueOrder = (
                 key: key,
-                groups: [
-                  for (final id in ids)
-                    ?results.catalogue.group(id),
-                ],
+                groups: [for (final id in ids) ?results.catalogue.group(id)],
               );
             });
           } finally {
@@ -1906,6 +1907,7 @@ extension _MixedVideoLibrary on _TelegramVideoViewState {
             cover,
             track: video,
             decodeSize: videoRowDecodeSize(context),
+            videoCoverKey: _videoCoverKey(source),
           );
           return VideoLibraryRow(
             key: ValueKey(video.id),
