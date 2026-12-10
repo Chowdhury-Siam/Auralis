@@ -21,11 +21,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Check Apple Silicon runner
-        id: image
+      - name: Identify Apple Silicon toolchain
+        id: toolchain
+        env:
+          TDLIB_BUILDER_HASH: ${{ hashFiles('tool/build-tdlib-macos.sh') }}
         run: |
+          set -euo pipefail
           test "$(uname -m)" = arm64
-          printf 'version=%s\n' "${ImageVersion:-$(sw_vers -buildVersion)}" >> "$GITHUB_OUTPUT"
+          test -n "$TDLIB_BUILDER_HASH"
+          xcode=$(xcodebuild -version)
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          clang=$(xcrun clang --version | sed -n '1p')
+          fingerprint=$(
+            printf '%s\n' "$xcode" "$sdk" "$clang" | shasum -a 256 | cut -d ' ' -f 1
+          )
+          printf 'native-key=tdlib-macos-arm64-v2-%s-%s\n' "$fingerprint" "$TDLIB_BUILDER_HASH" >> "$GITHUB_OUTPUT"
+          printf 'legacy-native-key=tdlib-macos-arm64-%s-%s\n' "${ImageVersion:-$(sw_vers -buildVersion)}" "$TDLIB_BUILDER_HASH" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with:
           flutter-version: '3.47.1'
@@ -36,6 +47,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: cloud/worker/package-lock.json
       - name: Prepare Telegram build credentials
         env:
           TELEGRAM_API_ID: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_ID || '' }}
@@ -52,18 +65,33 @@ jobs:
         run: |
           npm ci
           npm run bundle:app
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - name: Restore compiled TDLib
         id: tdlib
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: native/macos/
-          key: tdlib-macos-arm64-${{ steps.image.outputs.version }}-${{ hashFiles('tool/build-tdlib-macos.sh') }}
-      - name: Build native Telegram library
+          key: ${{ steps.toolchain.outputs.native-key }}
+      # Reuse the previous exact key when this runner still has that image.
+      - name: Restore legacy TDLib cache
+        id: tdlib-legacy
         if: steps.tdlib.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: native/macos/
+          key: ${{ steps.toolchain.outputs.legacy-native-key }}
+      - name: Build native Telegram library
+        if: steps.tdlib.outputs.cache-hit != 'true' && steps.tdlib-legacy.outputs.cache-hit != 'true'
         run: bash tool/build-tdlib-macos.sh
-      - name: Build and package Auralis for Apple Silicon
-        run: |
-          flutter build macos --release --no-pub --dart-define-from-file="$RUNNER_TEMP/auralis-telegram-build.json"
-          bash tool/package-macos.sh
+      - name: Save compiled TDLib
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: native/macos/
+          key: ${{ steps.tdlib.outputs.cache-primary-key }}
+      - name: Build Auralis for Apple Silicon
+        run: flutter build macos --release --no-pub --dart-define-from-file="$RUNNER_TEMP/auralis-telegram-build.json"
+      - name: Package Apple Silicon installer
+        run: bash tool/package-macos.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: auralis-macos-arm64
