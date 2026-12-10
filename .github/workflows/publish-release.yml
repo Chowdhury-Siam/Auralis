@@ -47,6 +47,10 @@ jobs:
               await core.summary.addRaw(result.macos_skip_reason, true).write();
               core.info(result.macos_skip_reason);
             }
+      - name: Stage the Android publisher from main
+        if: steps.runs.outputs.ready == 'true'
+        shell: pwsh
+        run: Copy-Item tool/publish-android.py (Join-Path $env:RUNNER_TEMP 'auralis-publish-android.py')
       - name: Checkout tested source
         if: steps.runs.outputs.ready == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -111,17 +115,18 @@ jobs:
           $env:GITHUB_SHA = $env:TESTED_SHA
           python tool/release-notes.py --output dist/release-notes.md
           if ($LASTEXITCODE -ne 0) { throw 'Release notes validation failed.' }
+          $AndroidPublisher = Join-Path $env:RUNNER_TEMP 'auralis-publish-android.py'
           if ($env:ANDROID_RUN) {
-            python tool/publish-android.py
-            if ($LASTEXITCODE -ne 0) { throw 'Android arm64 asset verification failed.' }
+            python $AndroidPublisher --project-root .
+            if ($LASTEXITCODE -ne 0) { throw 'Android arm64 publishing failed. See the preceding error.' }
           }
           if ($env:X64_RUN) {
             if ($env:ANDROID_RUN) { Move-Item dist/android dist/android-arm64 }
             Move-Item dist/android-x64 dist/android
             $env:ABI = 'x86_64'
             $env:SIGNED = $env:X64_SIGNED
-            python tool/publish-android.py
-            if ($LASTEXITCODE -ne 0) { throw 'Android x64 asset verification failed.' }
+            python $AndroidPublisher --project-root .
+            if ($LASTEXITCODE -ne 0) { throw 'Android x64 publishing failed. See the preceding error.' }
           }
           if ($env:WINDOWS_RUN) { ./tool/publish-release.ps1 }
           if ($env:MACOS_RUN) {
