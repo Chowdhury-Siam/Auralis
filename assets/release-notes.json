@@ -1,6 +1,19 @@
 {
-  "current": "0.1.431",
+  "current": "0.1.433",
   "releases": [
+    {
+      "version": "0.1.433",
+      "changes": [
+        "Float the collapsed Video Library menu over the catalogue and reclaim the space above the posters."
+      ]
+    },
+    {
+      "version": "0.1.432",
+      "changes": [
+        "Add an Apple Silicon macOS installer with bundled Telegram and playback libraries.",
+        "Store macOS credential encryption keys in the user's Keychain."
+      ]
+    },
     {
       "version": "0.1.431",
       "changes": [
