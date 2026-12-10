@@ -1,5 +1,14 @@
 # Auralis changes
 
+## 0.1.433
+
+- Float the collapsed Video Library menu over the catalogue and reclaim the space above the posters.
+
+## 0.1.432
+
+- Add an Apple Silicon macOS installer with bundled Telegram and playback libraries.
+- Store macOS credential encryption keys in the user's Keychain.
+
 ## 0.1.431
 
 - Move large Video Library catalogue grouping, title matching and ordering to a dedicated isolate.
