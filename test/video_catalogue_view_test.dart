@@ -704,10 +704,13 @@ void main() {
   testWidgets(
     'catalogue updates wait for both dragging and mouse-wheel scrolling',
     (tester) async {
+      const systemTop = 32.0;
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
+      tester.view.padding = const FakeViewPadding(top: systemTop);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetPadding);
       final root = Directory.systemTemp.createTempSync(
         'auralis-catalogue-queue',
       );
@@ -766,6 +769,7 @@ void main() {
         expect(find.text('2 episodes'), findsOneWidget);
 
         final grid = find.byType(SliverGrid);
+        final scrollView = find.byType(CustomScrollView);
         final delegate = tester.widget<SliverGrid>(grid).delegate;
         final panel = find.byKey(const ValueKey(('video-library-panel', 0)));
         final searchButton = find.byTooltip('Search Library');
@@ -785,7 +789,15 @@ void main() {
         expect(searchButton, findsNothing);
         final minimizedTop = tester.getTopLeft(panel).dy;
         expect(minimizedTop, lessThan(expandedTop));
-        expect(tester.getTopRight(menu).dx, tester.getTopRight(panel).dx);
+        expect(minimizedTop, closeTo(systemTop, .01));
+        expect(
+          tester.getRect(scrollView).contains(tester.getCenter(menu)),
+          isTrue,
+        );
+        expect(
+          tester.getTopLeft(scrollView).dy,
+          lessThan(tester.getTopLeft(menu).dy),
+        );
         expect(grid, findsOneWidget);
         expect(tester.widget<SliverGrid>(grid).delegate, same(delegate));
         expect(metadata.bravoLookups, 2);
@@ -794,13 +806,15 @@ void main() {
 
         await gesture.up();
         await tester.pump(const Duration(milliseconds: 80));
-        final scrollView = find.byType(CustomScrollView);
         final position = Scrollable.of(tester.element(grid)).position;
         final offset = position.pixels;
         await tester.sendEventToBinding(
           PointerScrollEvent(
             kind: PointerDeviceKind.mouse,
-            position: tester.getCenter(scrollView),
+            position: Offset(
+              tester.getTopLeft(scrollView).dx + 16,
+              tester.getCenter(menu).dy,
+            ),
             scrollDelta: const Offset(0, 48),
           ),
         );
