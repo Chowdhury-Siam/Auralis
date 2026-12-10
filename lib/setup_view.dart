@@ -13,6 +13,7 @@ import 'setup_permissions.dart';
 import 'stats_view.dart';
 import 'storage.dart';
 import 'telegram/telegram_service.dart';
+import 'telegram_proxy_view.dart';
 import 'translation_direction_picker.dart';
 
 enum _Step {
@@ -295,6 +296,16 @@ class _SetupViewState extends State<SetupView> with WidgetsBindingObserver {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 16),
+        if (widget.telegram.supportsMtprotoProxy && !widget.telegram.ready) ...[
+          OutlinedButton.icon(
+            onPressed: _busy
+                ? null
+                : () => showTelegramProxySettings(context, widget.telegram),
+            icon: const Icon(Icons.alt_route_rounded),
+            label: const Text('Telegram proxy'),
+          ),
+          const SizedBox(height: 8),
+        ],
         _button(
           widget.telegram.ready ? 'Choose channels' : 'Connect Telegram',
           Icons.send_rounded,
