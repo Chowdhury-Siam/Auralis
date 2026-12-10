@@ -1219,6 +1219,61 @@ class ChannelMetadataRepository {
   Future<void> rememberCatalogueCover(String key, String cover) =>
       _write('catalogue-cover-${_hash(key)}', {'cover': cover});
 
+  Future<String?> cachedVideoCover(String key, {bool catalogue = false}) async {
+    final cover = catalogue
+        ? await cachedCatalogueCover(key)
+        : (await _read('video-cover-${_hash(key)}'))?['cover'];
+    if (cover is! String || cover.isEmpty) return null;
+    try {
+      final info = await _artworkFile(cover).stat();
+      return info.type == FileSystemEntityType.file && info.size > 0
+          ? cover
+          : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  final _videoCoverWrites = <String, (String, Future<File?>, Object)>{};
+  final _savedVideoCovers = <String, String>{};
+
+  Future<File?> cacheVideoCover(String key, String cover) {
+    final previous = _videoCoverWrites[key];
+    if (previous case (final pendingCover, final pending, _)
+        when pendingCover == cover) {
+      return pending;
+    }
+    if (previous != null) _savedVideoCovers.remove(key);
+    final token = Object();
+    final artwork = image(cover);
+    _videoCoverWrites[key] = (cover, artwork, token);
+    bool current() => !_closed && _videoCoverWrites[key]?.$3 == token;
+    artwork
+        .then((file) async {
+          if (file != null && current() && _savedVideoCovers[key] != cover) {
+            final record = 'video-cover-${_hash(key)}';
+            final saved = previous == null ? await _read(record) : null;
+            if (!current()) return;
+            if (saved?['cover'] != cover) {
+              await _write(record, {'cover': cover});
+            }
+            if (current()) {
+              if (_savedVideoCovers.length >= 128) {
+                _savedVideoCovers.remove(_savedVideoCovers.keys.first);
+              }
+              _savedVideoCovers[key] = cover;
+            }
+          }
+        })
+        .whenComplete(() {
+          if (_videoCoverWrites[key]?.$3 == token) {
+            _videoCoverWrites.remove(key);
+          }
+        })
+        .ignore();
+    return artwork;
+  }
+
   Future<void> cacheTitleArtwork(ChannelTitle title) async {
     final urls = {title.cover?.trim(), title.banner?.trim()};
     await Future.wait([
