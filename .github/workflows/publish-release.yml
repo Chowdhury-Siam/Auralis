@@ -7,7 +7,7 @@ on:
         type: string
         required: false
   workflow_run:
-    workflows: [Android APK build, Windows x64 build]
+    workflows: [Android APK build, Windows x64 build, macOS Apple Silicon build]
     types: [completed]
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Match successful Android and Windows builds
+      - name: Match successful platform builds
         id: runs
         uses: actions/github-script@v8
         with:
@@ -36,7 +36,7 @@ jobs:
             const {resolve} = require('./tool/release-policy.cjs');
             const manual = context.eventName === 'workflow_dispatch';
             const testedCommit = manual ? context.payload.inputs?.tested_commit?.trim() : '';
-            const result = await resolve(github, context, {allowAndroidOnly: true, testedCommit});
+            const result = await resolve(github, context, {allowAndroidOnly: true, includeMacos: true, testedCommit});
             for (const [key,value] of Object.entries(result)) core.setOutput(key,value);
             if (!result.ready) {
               const reason = result.reason ?? 'No eligible build runs were found.';
@@ -78,6 +78,15 @@ jobs:
           artifact-ids: ${{ steps.runs.outputs.x64_artifact_id }}
           merge-multiple: true
           path: dist/android-x64
+      - name: Download tested Apple Silicon installer
+        if: steps.runs.outputs.ready == 'true' && steps.runs.outputs.macos_run != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.runs.outputs.macos_run }}
+          artifact-ids: ${{ steps.runs.outputs.macos_artifact_id }}
+          merge-multiple: true
+          path: dist/macos
       - name: Verify and publish the selected bundles
         if: steps.runs.outputs.ready == 'true'
         shell: pwsh
@@ -86,6 +95,7 @@ jobs:
           TESTED_SHA: ${{ steps.runs.outputs.head_sha }}
           ANDROID_RUN: ${{ steps.runs.outputs.android_run }}
           WINDOWS_RUN: ${{ steps.runs.outputs.windows_run }}
+          MACOS_RUN: ${{ steps.runs.outputs.macos_run }}
           SIGNED: ${{ steps.runs.outputs.signed }}
           ABI: arm64-v8a
           X64_RUN: ${{ steps.runs.outputs.x64_run }}
@@ -111,6 +121,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Android x64 asset verification failed.' }
           }
           if ($env:WINDOWS_RUN) { ./tool/publish-release.ps1 }
+          if ($env:MACOS_RUN) {
+            python tool/publish-macos.py
+            if ($LASTEXITCODE -ne 0) { throw 'macOS installer publication failed.' }
+          }
       - name: Record consumed build artifacts
         if: steps.runs.outputs.ready == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
