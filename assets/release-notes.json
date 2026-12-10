@@ -1,6 +1,24 @@
 {
-  "current": "0.1.436",
+  "current": "0.1.439",
   "releases": [
+    {
+      "version": "0.1.439",
+      "changes": [
+        "Set a Telegram proxy from the setup screen before sign-in. Enter a server, port, and secret, paste a link, or choose a public proxy."
+      ]
+    },
+    {
+      "version": "0.1.438",
+      "changes": [
+        "Set up Telegram MTProto proxies from the SoliSpirit verified list or a pasted link, and switch back to a direct connection from Accounts & sync."
+      ]
+    },
+    {
+      "version": "0.1.437",
+      "changes": [
+        "Center speed and seek badges above the play button, and align the side meters vertically with the playback controls."
+      ]
+    },
     {
       "version": "0.1.436",
       "changes": [
