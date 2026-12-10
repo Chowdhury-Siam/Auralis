@@ -1,0 +1,25 @@
+{
+  "name": "auralis-sync-worker",
+  "version": "0.1.410",
+  "description": "Self-hosted Auralis synchronization Worker",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "bundle:app": "node scripts/build-app-deploy-bundle.mjs"
+  },
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@libsql/client": "0.15.15"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261203.1",
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3",
+    "wrangler": "4.171.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
