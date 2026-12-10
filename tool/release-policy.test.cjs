@@ -20,9 +20,17 @@ test('an Apple Silicon build supplements only the matching stable release', asyn
   const release = {draft: false, prerelease: false, assets: []};
   const macos = run(1, 'macos.yml');
   const foreign = {...run(2, 'macos.yml'), head_sha: 'b'.repeat(40)};
+  let taggedCommit = sha;
+  const repos = {
+    ...releaseApi(release),
+    getCommit: async ({ref}) => {
+      assert.equal(ref, 'v0.1.118');
+      return {data: {sha: taggedCommit}};
+    },
+  };
   const github = {
     request: async () => ({data: {status: 'identical'}}),
-    rest: {repos: releaseApi(release), actions: {
+    rest: {repos, actions: {
       listWorkflowRuns: 'runs', listWorkflowRunArtifacts: 'artifacts',
     }},
     paginate: async (type, params) => {
@@ -40,6 +48,12 @@ test('an Apple Silicon build supplements only the matching stable release', asyn
   assert.equal(result.receipt, `published-${sha}-0-0-macos-1`);
   assert.deepEqual(cleanupCandidates([macos], 0, now), []);
   assert.deepEqual(cleanupCandidates([macos], 0, now, new Set([macos.id])), [1]);
+  taggedCommit = foreign.head_sha;
+  const mismatch = await resolve(github, context, options);
+  assert.equal(mismatch.ready, false);
+  assert.equal(mismatch.alreadyStable, true);
+  assert.match(mismatch.reason, /v0\.1\.118 points to b{40}, but the macOS installer was built at a{40}/);
+  assert.equal(mismatch.macos_run, undefined);
   release.assets = [{name: 'macos-universal.pkg'}, {name: 'SHA256SUMS-macos-arm64.txt'}];
   assert.equal((await resolve(github, context, options)).alreadyStable, true);
 });
