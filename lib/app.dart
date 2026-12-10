@@ -2309,6 +2309,7 @@ class _PlayerShellState extends State<PlayerShell>
           ),
       ],
       searching: _libraryQuery.isNotEmpty,
+      horizontal: player.settings.libraryScrollDirection == LibraryScrollDirection.horizontal,
       bottomPadding: _dockPadding,
       actionsBuilder: (playlist) => PlaylistCardMenu(
         name: playlist.name,
@@ -2513,6 +2514,7 @@ class _PlayerShellState extends State<PlayerShell>
     void select(int index) =>
         _selectLibraryCollection(_libraryCollections[index].$1);
     final settings = player.settings;
+    final horizontal = settings.libraryScrollDirection == LibraryScrollDirection.horizontal;
     if (_displayedMusicSort != settings.librarySort) {
       _displayedMusicSort = settings.librarySort;
       _sortedMusicScroll = PageStorageBucket();
@@ -2522,6 +2524,11 @@ class _PlayerShellState extends State<PlayerShell>
       collections: _libraryCollections,
       index: index,
       onSelected: select,
+      refreshButton: horizontal ? IconButton(
+        tooltip: 'Refresh Library',
+        onPressed: library.loading || !telegram.ready ? null : _refreshLibrary,
+        icon: const Icon(Icons.refresh_rounded),
+      ) : null,
       collectionAction: switch (collection) {
         'Recently played' => null,
         'Artists' => Row(
@@ -2672,11 +2679,21 @@ class _PlayerShellState extends State<PlayerShell>
           index: index,
           count: _libraryCollections.length,
           reducedMotion: settings.reducedMotion,
+          swipeEnabled: !horizontal,
           onChanged: select,
           itemBuilder: (_, index) {
             final scope = _libraryCollections[index].$1;
             final body = LibraryRefresh(
+              key: ValueKey((
+                horizontal,
+                _musicQuery,
+                scope == 'Artists' ? artist : null,
+                scope == 'Playlists' ? selectedPlaylist : null,
+              )),
               onRefresh: library.refresh,
+              horizontal: horizontal,
+              jumpButton: true,
+              bottomInset: _dockPadding + 8,
               child: _libraryCollectionBody(scope),
             );
             if (!_usesMusicSort(scope)) return body;
@@ -2800,8 +2817,29 @@ class _PlayerShellState extends State<PlayerShell>
         'Try another search or choose a different source.',
       );
     }
+    final horizontal = player.settings.libraryScrollDirection == LibraryScrollDirection.horizontal;
+    Widget tile(int i) => _trackTile(
+      visible[i],
+      onPlay: () => _playLibrarySong(visible[i], visible),
+      separateCard: true,
+      playCount: showPlayCount ? player.settings.listening.playCount(visible[i].id) : null,
+    );
     return LayoutBuilder(
       builder: (context, box) {
+        if (horizontal) {
+          return Padding(
+            padding: EdgeInsets.only(bottom: _dockPadding),
+            child: CustomScrollView(
+              key: PageStorageKey(('horizontal-tracks', key)),
+              scrollDirection: Axis.horizontal,
+              slivers: [libraryHorizontalRows(
+                itemCount: visible.length,
+                width: box.maxWidth - 22,
+                itemBuilder: (_, index) => tile(index),
+              )],
+            ),
+          );
+        }
         final columns = libraryRowColumns(
           context,
           box.maxWidth,
@@ -2815,14 +2853,7 @@ class _PlayerShellState extends State<PlayerShell>
             row: row,
             columns: columns,
             itemCount: visible.length,
-            itemBuilder: (i) => _trackTile(
-              visible[i],
-              onPlay: () => _playLibrarySong(visible[i], visible),
-              separateCard: true,
-              playCount: showPlayCount
-                  ? player.settings.listening.playCount(visible[i].id)
-                  : null,
-            ),
+            itemBuilder: tile,
           ),
         );
       },
@@ -4194,6 +4225,17 @@ class _PlayerShellState extends State<PlayerShell>
     ],
     SettingsSection.video => [VideoSettingsOptions(settings: player.settings)],
     SettingsSection.library => [
+      const PreferenceSection(title: 'Scrolling'),
+      PreferenceChoice<LibraryScrollDirection>(
+        title: 'Library scroll direction',
+        icon: Icons.swap_vert_rounded,
+        value: player.settings.libraryScrollDirection,
+        values: LibraryScrollDirection.values,
+        label: (direction) => direction.label,
+        onSelected: (direction) => _savePreferences(
+          () => player.settings.libraryScrollDirection = direction,
+        ),
+      ),
       const PreferenceSection(title: 'Sorting'),
       for (final video in [false, true])
         PreferenceChoice<LibrarySort>(
