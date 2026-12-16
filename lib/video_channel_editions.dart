@@ -2,6 +2,7 @@ import 'dart:isolate';
 
 import 'channel_metadata.dart';
 import 'models.dart';
+import 'native/core.dart';
 import 'video_anime.dart';
 import 'video_episode_title.dart';
 
@@ -161,6 +162,31 @@ Map<String, int> animeEditionSeasonNumbers(
       }
     }
   }
+  if (NativeCore.instance case final core?) {
+    final keys = {
+      ...titles.keys,
+      ...numbers.keys,
+      ...splitCours,
+      ...edges.keys,
+      for (final next in edges.values) ...next,
+    }.toList();
+    final slots = {for (final (slot, key) in keys.indexed) key: slot};
+    final result = core.franchise(
+      nodes: keys.length,
+      sequence: [
+        for (final entry in edges.entries)
+          for (final next in entry.value) (slots[entry.key]!, slots[next]!),
+      ],
+      seeds: [for (final entry in numbers.entries) (slots[entry.key]!, entry.value)],
+      splitCours: [for (final key in splitCours) slots[key]!],
+    );
+    if (result != null) {
+      return {
+        for (final (slot, value) in result.seasons.indexed)
+          keys[slot]: ?value,
+      };
+    }
+  }
   final incoming = <String, int>{};
   for (final next in edges.values.expand((items) => items)) {
     incoming.update(next, (count) => count + 1, ifAbsent: () => 1);
@@ -280,6 +306,53 @@ Future<List<ChannelTitle>> searchNamedVideoEditions(
   return titles.values.toList();
 }
 
+({List<ChannelTitle> providers, Map<String, Object?> policy})
+publishedVideoSeriesPolicy(
+  MusicChat channel,
+  MetadataMatch? match,
+  Map<String, AnimeEditions> relations,
+  Iterable<ChannelTitle> additionalTitles,
+) {
+  final base = match?.selected;
+  final titles = {
+    for (final title in additionalTitles) title.id: title,
+    ?base?.id: ?base,
+    for (final result in relations.values)
+      for (final title in result.related)
+        if (title.id != base?.id) title.id: title,
+  };
+  final seasons = animeEditionSeasonNumbers(titles, relations);
+  final providers = titles.values.where(
+    (title) => title.provider == 'AniList' && (_tv(title) || _format(title.format) != null),
+  ).toList();
+  final baseSlot = providers.indexWhere((title) => title.id == base?.id);
+  return (
+    providers: providers,
+    policy: {
+      'names': {
+        _name(channel.title),
+        if (base != null) ...animeCatalogueAliases(base).map(_name),
+      }.where((name) => name.isNotEmpty).toList(),
+      'providers': [
+        for (final title in providers)
+          {
+            'id': title.id,
+            'title': title.title,
+            'format': ?_format(title.format),
+            'names': animeCatalogueAliases(title)
+                .expand(_editionNames).toSet().toList(),
+            'display': animeCatalogueParts(title).name,
+            'season': ?seasons[title.id],
+            'cour': ?animeCatalogueParts(title).cour,
+            'episodes': ?title.episodes,
+            'cover': ?title.cover,
+          },
+      ],
+      if (baseSlot >= 0) 'base': baseSlot,
+    },
+  );
+}
+
 VideoEditionGroups groupVideoChannelEditions(
   MusicChat channel,
   Iterable<Track> videos,
@@ -287,6 +360,7 @@ VideoEditionGroups groupVideoChannelEditions(
   Map<String, AnimeEditions> relations, {
   Iterable<ChannelTitle> additionalTitles = const [],
   VideoEditionGroups? previous,
+  Map<String, int> pins = const {},
 }) {
   final base = match?.selected;
   final titles = <String, ChannelTitle>{
@@ -312,6 +386,13 @@ VideoEditionGroups groupVideoChannelEditions(
   final byVideo = <String, VideoChannelEdition>{...?previous?.byVideo};
 
   for (final video in videos) {
+    if (pins[video.id] case final int season) {
+      final key = 'manual-season:$season';
+      byVideo[video.id] = editions.putIfAbsent(key, () => VideoChannelEdition(
+        key: key, label: _seasonLabel(season, null), season: season,
+      ));
+      continue;
+    }
     final episode = parseAnimeEpisode(video.title);
     final cleaned = formatVideoTitle(video.title);
     final parts =
