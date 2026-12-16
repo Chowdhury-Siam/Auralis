@@ -29,6 +29,8 @@ class RoomDelivery {
     required this.requestBot,
   }) : proxy = TelegramStreamProxy(
          telegram.request,
+         readPart: telegram.readPlaybackPart,
+         jobs: telegram.application?.jobs,
          releaseAudio: telegram.releaseAudio,
        );
 
@@ -221,8 +223,12 @@ class RoomDelivery {
           _history[bot.id] = await _botHistory(bot.id, chat);
           final caption = _caption(source, bot.id);
           for (final message in _history[bot.id]!) {
+            final origin = message['forward_info']?['origin'];
+            final originalPost = origin?['@type'] == 'messageOriginChannel' &&
+                origin?['chat_id'] == source.chat &&
+                origin?['message_id'] == source.message;
             if (message['sender_id']?['user_id'] != bot.id ||
-                message['content']?['caption']?['text'] != caption) {
+                (!originalPost && message['content']?['caption']?['text'] != caption)) {
               continue;
             }
             final received = Track.fromMessage(message, 'Telegram bot');
