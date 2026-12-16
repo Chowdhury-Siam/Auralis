@@ -80,7 +80,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release notes validation failed.' }
           node --test tool/release-policy.test.cjs
       - uses: ./.github/actions/cache-rust-core
-      - name: Test and build Rust core
+      - name: Test Rust core
         working-directory: native/core
         run: |
           rustup show
@@ -90,18 +90,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Rust Clippy check failed.' }
           cargo test --locked
           if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
-          cargo build --locked --release
-          if ($LASTEXITCODE -ne 0) { throw 'Rust build failed.' }
-          $core = Join-Path $PWD "target/release/auralis_core.dll"
-          "AURALIS_CORE_PATH=$core" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/build-rust-release
       - name: Static analysis
         run: flutter analyze --no-pub --fatal-infos
       - name: Compile standalone native smoke check
         run: dart compile kernel tool/native_smoke.dart -o "$env:RUNNER_TEMP/auralis-native-smoke.dill"
       - name: Automated tests
         run: flutter test --no-pub --reporter expanded
-      - name: Verify Library cache and timed lyrics
-        run: flutter test --no-pub --reporter expanded test/library_phase3_test.dart test/library_phase4_test.dart test/lyrics_timing_test.dart
       - name: Measure large Video queue setup and timed lyrics
         env:
           AURALIS_FINAL_BENCHMARK: '1'
@@ -116,7 +111,7 @@ jobs:
         id: tdlib-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          key: tdlib-windows-2022-x64-release-v3-${{ steps.tdlib-image.outputs.version }}-${{ hashFiles('tool/build-tdlib.ps1') }}
+          key: tdlib-windows-2022-x64-release-v4-${{ hashFiles('tool/build-tdlib.ps1') }}
           path: |
             native/*.dll
             native/licenses/
@@ -126,14 +121,15 @@ jobs:
         if: steps.tdlib-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          key: tdlib-windows-2022-x64-release-v2-${{ steps.tdlib-image.outputs.version }}-${{ hashFiles('tool/build-tdlib.ps1') }}
+          key: tdlib-windows-2022-x64-release-v3-${{ steps.tdlib-image.outputs.version }}-${{ hashFiles('tool/build-tdlib.ps1') }}
+          restore-keys: tdlib-windows-2022-x64-release-v2-${{ steps.tdlib-image.outputs.version }}-${{ hashFiles('tool/build-tdlib.ps1') }}
           path: |
             native/*.dll
             native/licenses/
             native/build-manifest.json
       - name: Validate restored TDLib before reuse
         id: tdlib-probe
-        if: steps.tdlib-cache.outputs.cache-hit == 'true' || steps.tdlib-previous-cache.outputs.cache-hit == 'true'
+        if: steps.tdlib-cache.outputs.cache-hit == 'true' || steps.tdlib-previous-cache.outputs.cache-matched-key != ''
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           $tdlib = Join-Path $PWD 'native\tdjson.dll'
