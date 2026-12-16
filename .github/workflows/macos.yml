@@ -54,12 +54,35 @@ jobs:
           TELEGRAM_API_ID: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_ID || '' }}
           TELEGRAM_API_HASH: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_HASH || '' }}
         run: python3 tool/telegram-build-config.py --output "$RUNNER_TEMP/auralis-telegram-build.json"
+      - name: Test and build Rust core
+        working-directory: native/core
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '12.0'
+        run: |
+          rustup show
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo rustc --locked --release --lib -- -C link-arg=-Wl,-install_name,@rpath/libauralis_core.dylib
+          echo "AURALIS_CORE_PATH=$PWD/target/release/libauralis_core.dylib" >> "$GITHUB_ENV"
       - name: Check Flutter and release inputs
         run: |
           flutter config --enable-macos-arm64-only
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub --fatal-infos
           python3 tool/release-notes.py
+          flutter test --no-pub --reporter expanded
+      - name: Verify Library cache and timed lyrics
+        run: flutter test --no-pub --reporter expanded test/library_phase3_test.dart test/library_phase4_test.dart test/lyrics_timing_test.dart
+      - name: Measure large Video queue setup and timed lyrics
+        env:
+          AURALIS_FINAL_BENCHMARK: '1'
+        run: flutter test --no-pub --reporter expanded test/phase10_workloads_test.dart
+      - name: Compare Library workloads at 5000, 10000 and 50000 entries
+        run: |
+          bench="$RUNNER_TEMP/auralis-library-bench"
+          dart compile exe tool/benchmark_library_phase2.dart -o "$bench"
+          "$bench" "$AURALIS_CORE_PATH"
       - name: Bundle Sync Worker
         working-directory: cloud/worker
         run: |
@@ -88,6 +111,8 @@ jobs:
         with:
           path: native/macos/
           key: ${{ steps.tdlib.outputs.cache-primary-key }}
+      - name: Test TDLib transport against the Apple Silicon build
+        run: dart run tool/td_core_smoke.dart "$PWD/native/macos/libtdjson.dylib"
       - name: Build Auralis for Apple Silicon
         run: flutter build macos --release --no-pub --dart-define-from-file="$RUNNER_TEMP/auralis-telegram-build.json"
       - name: Package Apple Silicon installer
