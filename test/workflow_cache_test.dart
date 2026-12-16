@@ -122,11 +122,36 @@ void main() {
       expect(steps.indexOf(native), lessThan(steps.indexOf(save)));
       expect(
         id('tdlib-cache')['with']['key'],
-        startsWith('tdlib-windows-2022-x64-release-v2-'),
+        startsWith('tdlib-windows-2022-x64-release-v3-'),
       );
       expect(id('tdlib-cache')['with']['restore-keys'], isNull);
     },
   );
+
+  test('TDLib restore requires a load check before cache reuse', () {
+    final cache = id('tdlib-cache');
+    final previous = id('tdlib-previous-cache');
+    final probe = id('tdlib-probe');
+    final build = step('Build TDLib from pinned source');
+    final validate = step('Validate freshly built TDLib');
+    final save = step('Save compiled TDLib');
+    final smoke = step(
+      'Native encryption, TDLib, playback, proxy and seek smoke test',
+    );
+    expect(
+      previous['with']['key'],
+      (cache['with']['key'] as String).replaceFirst('-v3-', '-v2-'),
+    );
+    expect(previous['with']['path'], cache['with']['path']);
+    expect(probe['run'], contains('tool/td_core_smoke.dart'));
+    expect(build['if'], "steps.tdlib-probe.outputs.usable != 'true'");
+    expect(validate['if'], build['if']);
+    expect(validate['run'], contains('tool/td_core_smoke.dart'));
+    expect(steps.indexOf(probe), lessThan(steps.indexOf(build)));
+    expect(steps.indexOf(build), lessThan(steps.indexOf(validate)));
+    expect(steps.indexOf(validate), lessThan(steps.indexOf(save)));
+    expect(smoke['run'], contains(r"Join-Path $bundle 'native\tdjson.dll'"));
+  });
 
   test(
     'vcpkg cache setup creates existing absolute paths for the native builder',
