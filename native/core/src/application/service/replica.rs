@@ -1,5 +1,8 @@
 use super::{Error, Result, backup, decode, encode, repository::Preferences, valid_key};
-use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -45,25 +48,37 @@ impl Field {
                     && key == "selected"
                     && (self.value.is_null() || proof(&self.value)) => {}
             "preference" if !deleted && preference(key, &self.value) => {}
-            "videoSetting" if backup::VIDEO_FIELDS.iter().any(|(wire, _)| *wire == key)
-                && !(self.path.len() == 2 && !deleted && video_preference(key, &self.value)) => {
+            "videoSetting"
+                if backup::VIDEO_FIELDS.iter().any(|(wire, _)| *wire == key)
+                    && !(self.path.len() == 2
+                        && !deleted
+                        && video_preference(key, &self.value)) =>
+            {
                 return Err(Error::InvalidInput);
             }
             "playlist" | "playlistItem" | "recent" | "channel" | "videoRecent" | "videoWatched"
             | "videoSetting" | "videoRecord" | "visualizer" => {}
             "portable" if matches!(key.as_str(), "musicPositions" | "localVideo") => {
-                let [_, _, id] = self.path.as_slice() else { return Err(Error::InvalidInput) };
+                let [_, _, id] = self.path.as_slice() else {
+                    return Err(Error::InvalidInput);
+                };
                 let position = self.value.as_u64().is_some_and(|ms| ms <= 31_536_000_000);
                 let valid = if key == "musicPositions" {
                     portable_id(id) && (deleted || position)
                 } else {
                     match id.split_once(':') {
-                        Some((digest, "position")) => backup::fingerprint(digest) && (deleted || position),
-                        Some((digest, "watched")) => backup::fingerprint(digest) && (deleted || self.value.is_boolean()),
+                        Some((digest, "position")) => {
+                            backup::fingerprint(digest) && (deleted || position)
+                        }
+                        Some((digest, "watched")) => {
+                            backup::fingerprint(digest) && (deleted || self.value.is_boolean())
+                        }
                         _ => false,
                     }
                 };
-                if !valid { return Err(Error::InvalidInput); }
+                if !valid {
+                    return Err(Error::InvalidInput);
+                }
             }
             "portable" if !deleted || key != "contentPart" => {}
             _ => return Err(Error::InvalidInput),
@@ -120,8 +135,12 @@ fn encrypted(value: &Value) -> bool {
 fn video_preference(key: &str, value: &Value) -> bool {
     match key {
         "librarySort" => value != "mostPlayed" && preference(key, value),
-        "defaultVideoSpeed" => value.as_f64().is_some_and(|value| (0.25..=4.0).contains(&value)),
-        "seekSeconds" => value.as_u64().is_some_and(|value| (1..=60).contains(&value)),
+        "defaultVideoSpeed" => value
+            .as_f64()
+            .is_some_and(|value| (0.25..=4.0).contains(&value)),
+        "seekSeconds" => value
+            .as_u64()
+            .is_some_and(|value| (1..=60).contains(&value)),
         "autoplay" | "autoAdvance" | "audioPitchCorrection" | "autoSkip" => value.is_boolean(),
         _ => false,
     }
@@ -706,12 +725,19 @@ impl Replica {
                 Resolution::KeepLocal { .. }
             ) {
                 if let Some(scope) = video_scope {
-                    super::activity::project_video(&tx, scope, &change.field.path,
-                        cell.field.as_ref().map(|field| &field.value))?;
+                    super::activity::project_video(
+                        &tx,
+                        scope,
+                        &change.field.path,
+                        cell.field.as_ref().map(|field| &field.value),
+                    )?;
                 }
                 affected.push(&change.id);
                 if let Some(field) = &cell.field
-                    && field.path.first().is_some_and(|kind| matches!(kind.as_str(), "preference" | "videoSetting"))
+                    && field
+                        .path
+                        .first()
+                        .is_some_and(|kind| matches!(kind.as_str(), "preference" | "videoSetting"))
                 {
                     resolved.push(field.clone());
                 }
@@ -742,8 +768,14 @@ impl Replica {
         }
         let (cursor, mut clock) = read_stamp(db, account)?;
         let settings = serde_json::to_value(preferences).map_err(|_| Error::Storage)?;
-        let fields = backup::FIELDS.iter().map(|&(wire, native)| ("preference", wire, native))
-            .chain(backup::VIDEO_FIELDS.iter().map(|&(wire, native)| ("videoSetting", wire, native)));
+        let fields = backup::FIELDS
+            .iter()
+            .map(|&(wire, native)| ("preference", wire, native))
+            .chain(
+                backup::VIDEO_FIELDS
+                    .iter()
+                    .map(|&(wire, native)| ("videoSetting", wire, native)),
+            );
         for (domain, wire, native) in fields {
             let value = &settings[native];
             let valid = match domain {
@@ -760,9 +792,10 @@ impl Replica {
             let id = field.validate(false)?;
             let mut cell = Cell::read(db, account, &id)?;
             if cell.field.as_ref() == Some(&field)
-                || (wire == "defaultVideoSpeed" && cell.field.as_ref().is_some_and(|saved| {
-                    saved.path == field.path && saved.value.as_f64() == value.as_f64()
-                }))
+                || (wire == "defaultVideoSpeed"
+                    && cell.field.as_ref().is_some_and(|saved| {
+                        saved.path == field.path && saved.value.as_f64() == value.as_f64()
+                    }))
             {
                 continue;
             }
@@ -788,7 +821,7 @@ impl Replica {
         let service = format!("sync_video_projection:{account}");
         let changed = db.execute(
             "INSERT INTO app_document VALUES(?1,?2,'true') ON CONFLICT DO NOTHING",
-            params![scope,service],
+            params![scope, service],
         )?;
         if changed == 0 {
             return Ok(());
@@ -805,7 +838,13 @@ impl Replica {
         Ok(())
     }
 
-    fn capture_video(db: &Connection, account: &str, scope: &str, time: i64, nonce: &str) -> Result<()> {
+    fn capture_video(
+        db: &Connection,
+        account: &str,
+        scope: &str,
+        time: i64,
+        nonce: &str,
+    ) -> Result<()> {
         let (cursor, mut clock) = read_stamp(db, account)?;
         for (path, value) in super::activity::sync_video_fields(db, scope)? {
             let field = Field { path, value };
@@ -821,7 +860,9 @@ impl Replica {
             let mut cell = Cell::read(db, account, &id)?;
             if cell.field.as_ref() == Some(&field)
                 || cell.field.as_ref().is_some_and(|current| {
-                    current.value["openedAt"].as_u64().zip(field.value["openedAt"].as_u64())
+                    current.value["openedAt"]
+                        .as_u64()
+                        .zip(field.value["openedAt"].as_u64())
                         .is_some_and(|(remote, local)| remote > local)
                 })
             {
@@ -885,9 +926,9 @@ impl Replica {
     pub(super) fn playlist_identity(db: &Connection, account: &str, name: &str) -> Result<String> {
         let mut known = BTreeMap::new();
         read_playlist_identities(db, account, &mut known)?;
-        known.remove(&name.to_lowercase()).map_or_else(|| {
-            super::worker::id(&("playlist", name.to_lowercase()))
-        }, Ok)
+        known
+            .remove(&name.to_lowercase())
+            .map_or_else(|| super::worker::id(&("playlist", name.to_lowercase())), Ok)
     }
 
     pub(super) fn stage_music(
@@ -915,7 +956,12 @@ impl Replica {
             Ok(values)
         };
         let current = fields(&snapshot.current)?;
-        let base = snapshot.base.as_ref().map(fields).transpose()?.unwrap_or_default();
+        let base = snapshot
+            .base
+            .as_ref()
+            .map(fields)
+            .transpose()?
+            .unwrap_or_default();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (cursor, mut clock) = read_stamp(&tx, account)?;
         let paths = current.keys().chain(base.keys()).collect::<BTreeSet<_>>();
@@ -927,7 +973,13 @@ impl Replica {
             let deleted = value.is_none();
             let field = Field {
                 path: path.clone(),
-                value: value.cloned().unwrap_or_else(|| if path[0] == "favorite" { json!(true) } else { Value::Null }),
+                value: value.cloned().unwrap_or_else(|| {
+                    if path[0] == "favorite" {
+                        json!(true)
+                    } else {
+                        Value::Null
+                    }
+                }),
             };
             let id = field.validate(deleted)?;
             let mut cell = Cell::read(&tx, account, &id)?;
@@ -964,7 +1016,7 @@ impl Replica {
         use crate::music_repository::collections::SyncCollections;
         let mut stmt = db.prepare_cached(
             "SELECT body FROM app_record WHERE account=?1 AND body IS NOT NULL AND
-             json_extract(body,'$.path[0]') IN ('favorite','playlist','playlistItem')"
+             json_extract(body,'$.path[0]') IN ('favorite','playlist','playlistItem')",
         )?;
         let mut rows = stmt.query([account])?;
         let mut names = BTreeMap::<String, String>::new();
@@ -975,14 +1027,21 @@ impl Replica {
             match field.path.as_slice() {
                 [kind, id] if kind == "favorite" && portable_id(id) => favorites.push(id.clone()),
                 [kind, id] if kind == "playlist" => {
-                    if let Some(name) = field.value.as_str().filter(|name| !name.trim().is_empty()
-                        && name.trim() == *name && name.encode_utf16().count() <= 60 && !name.chars().any(char::is_control)) {
+                    if let Some(name) = field.value.as_str().filter(|name| {
+                        !name.trim().is_empty()
+                            && name.trim() == *name
+                            && name.encode_utf16().count() <= 60
+                            && !name.chars().any(char::is_control)
+                    }) {
                         names.insert(id.clone(), name.to_owned());
                     }
                 }
                 [kind, id, track] if kind == "playlistItem" && portable_id(track) => {
                     if let Some(rank) = field.value.as_u64() {
-                        membership.entry(id.clone()).or_default().push((rank, track.clone()));
+                        membership
+                            .entry(id.clone())
+                            .or_default()
+                            .push((rank, track.clone()));
                     }
                 }
                 _ => {}
@@ -992,12 +1051,22 @@ impl Replica {
         for (id, name) in names {
             let mut tracks = membership.remove(&id).unwrap_or_default();
             tracks.sort_unstable();
-            let entry = lists.entry(name.to_lowercase()).or_insert_with(|| (name, Vec::new()));
+            let entry = lists
+                .entry(name.to_lowercase())
+                .or_insert_with(|| (name, Vec::new()));
             let mut seen = entry.1.iter().cloned().collect::<BTreeSet<_>>();
-            entry.1.extend(tracks.into_iter().map(|(_, track)| track).filter(|track| seen.insert(track.clone())));
+            entry.1.extend(
+                tracks
+                    .into_iter()
+                    .map(|(_, track)| track)
+                    .filter(|track| seen.insert(track.clone())),
+            );
         }
         favorites.sort_unstable();
-        Ok(SyncCollections { favorites, lists: lists.into_values().collect() })
+        Ok(SyncCollections {
+            favorites,
+            lists: lists.into_values().collect(),
+        })
     }
 
     pub(super) fn native_cursor(db: &Connection, account: &str) -> Result<i64> {
@@ -1013,7 +1082,15 @@ impl Replica {
         capture: (i64, &str),
         video_scope: Option<&str>,
     ) -> Result<Value> {
-        Self::apply_page(db, account, settings_scope, page, preferences, Some(capture), video_scope)
+        Self::apply_page(
+            db,
+            account,
+            settings_scope,
+            page,
+            preferences,
+            Some(capture),
+            video_scope,
+        )
     }
 
     pub fn pending(db: &Connection, account: &str, limit: usize) -> Result<Value> {
@@ -1073,12 +1150,20 @@ impl Replica {
     }
 }
 
-pub(super) fn live_field(db: &Connection, account: &str, path: Vec<String>) -> Result<Option<Value>> {
+pub(super) fn live_field(
+    db: &Connection,
+    account: &str,
+    path: Vec<String>,
+) -> Result<Option<Value>> {
     Ok(field_state(db, account, path)?.flatten())
 }
 
 /// Distinguish an explicit reset from a record the replica has never seen.
-pub(super) fn field_state(db: &Connection, account: &str, path: Vec<String>) -> Result<Option<Option<Value>>> {
+pub(super) fn field_state(
+    db: &Connection,
+    account: &str,
+    path: Vec<String>,
+) -> Result<Option<Option<Value>>> {
     let id = format!("merge:{}", super::worker::id(&path)?);
     let cell = Cell::read(db, account, &id)?;
     Ok(match cell.field.filter(|field| field.path == path) {
@@ -1108,17 +1193,23 @@ fn gzip_stored(bytes: &[u8]) -> Vec<u8> {
             }
         }
         left = rest;
-        if left.is_empty() { break; }
+        if left.is_empty() {
+            break;
+        }
     }
     out.extend_from_slice(&(!crc).to_le_bytes());
     out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
     out
 }
 
-fn read_playlist_identities(db: &Connection, account: &str, identities: &mut BTreeMap<String, String>) -> Result<()> {
+fn read_playlist_identities(
+    db: &Connection,
+    account: &str,
+    identities: &mut BTreeMap<String, String>,
+) -> Result<()> {
     let mut query = db.prepare_cached(
         "SELECT body FROM app_record WHERE account=?1 AND body IS NOT NULL
-         AND json_extract(body,'$.path[0]')='playlist' ORDER BY version, id"
+         AND json_extract(body,'$.path[0]')='playlist' ORDER BY version, id",
     )?;
     let fields = query.query_map([account], |row| row.get::<_, String>(0))?;
     for body in fields {
@@ -1127,7 +1218,9 @@ fn read_playlist_identities(db: &Connection, account: &str, identities: &mut BTr
             && opaque(id, 16, 100)
             && let Some(name) = field.value.as_str()
         {
-            identities.entry(name.to_lowercase()).or_insert_with(|| id.clone());
+            identities
+                .entry(name.to_lowercase())
+                .or_insert_with(|| id.clone());
         }
     }
     Ok(())
@@ -1142,12 +1235,23 @@ fn portable_fields(kind: &str, identity: &str, bytes: &[u8]) -> Vec<Field> {
     let encoded = STANDARD.encode(&compressed);
     let digest = format!("{:x}", Sha256::digest(&compressed));
     let name = content_key(kind, identity);
-    let mut fields: Vec<_> = encoded.as_bytes().chunks(10_000).enumerate().map(|(index, part)| {
-        Field { path:vec!["portable".into(), "contentPart".into(), format!("{digest}:{index}")],
-            value:json!(String::from_utf8_lossy(part)) }
-    }).collect();
-    fields.push(Field { path:vec!["portable".into(), "content".into(), name],
-        value:json!({"digest":digest,"parts":fields.len()}) });
+    let mut fields: Vec<_> = encoded
+        .as_bytes()
+        .chunks(10_000)
+        .enumerate()
+        .map(|(index, part)| Field {
+            path: vec![
+                "portable".into(),
+                "contentPart".into(),
+                format!("{digest}:{index}"),
+            ],
+            value: json!(String::from_utf8_lossy(part)),
+        })
+        .collect();
+    fields.push(Field {
+        path: vec!["portable".into(), "content".into(), name],
+        value: json!({"digest":digest,"parts":fields.len()}),
+    });
     fields
 }
 
@@ -1160,9 +1264,13 @@ pub enum CredentialUpload {
 
 pub(super) fn credential_parameters(db: &Connection, account: &str, user: &str) -> Result<Value> {
     let verification = live_field(db, account, vec!["credentialProof".into(), "key".into()])?;
-    if verification.as_ref().is_some_and(|value| !proof(value)) { return Err(Error::InvalidInput); }
-    Ok(json!({"owner":account,"proof":verification,"iterations":210000,
-        "salt":format!("auralis/deepl/v1/{user}"), "tmdb_aad":format!("auralis/tmdb/credential/v1/{account}")}))
+    if verification.as_ref().is_some_and(|value| !proof(value)) {
+        return Err(Error::InvalidInput);
+    }
+    Ok(
+        json!({"owner":account,"proof":verification,"iterations":210000,
+        "salt":format!("auralis/deepl/v1/{user}"), "tmdb_aad":format!("auralis/tmdb/credential/v1/{account}")}),
+    )
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1173,22 +1281,39 @@ struct WaitingCredential {
 
 const WAITING_CREDENTIALS: &str = "native_credentials_waiting_for_proof";
 
-fn proof_path() -> Vec<String> { vec!["credentialProof".into(), "key".into()] }
+fn proof_path() -> Vec<String> {
+    vec!["credentialProof".into(), "key".into()]
+}
 
-fn credential_fields(db: &Connection, account: &str, request: CredentialUpload) -> Result<Vec<Field>> {
+fn credential_fields(
+    db: &Connection,
+    account: &str,
+    request: CredentialUpload,
+) -> Result<Vec<Field>> {
     match request {
         CredentialUpload::DeepL { id, sealed } => {
             if !opaque(&id, 43, 43) || !encrypted(&json!(sealed)) {
                 return Err(Error::InvalidInput);
             }
-            let key = Field { path:vec!["credential".into(), id.clone()], value:json!(sealed) };
-            let choice = Field { path:vec!["credentialChoice".into(), "selected".into()], value:json!(id) };
-            if live_field(db, account, key.path.clone())?.is_some() { Ok(vec![choice]) }
-            else { Ok(vec![key, choice]) }
+            let key = Field {
+                path: vec!["credential".into(), id.clone()],
+                value: json!(sealed),
+            };
+            let choice = Field {
+                path: vec!["credentialChoice".into(), "selected".into()],
+                value: json!(id),
+            };
+            if live_field(db, account, key.path.clone())?.is_some() {
+                Ok(vec![choice])
+            } else {
+                Ok(vec![key, choice])
+            }
         }
         CredentialUpload::Tmdb { sealed } => {
             let bytes = STANDARD.decode(sealed).map_err(|_| Error::InvalidInput)?;
-            if !(29..=6000).contains(&bytes.len()) { return Err(Error::Limit); }
+            if !(29..=6000).contains(&bytes.len()) {
+                return Err(Error::Limit);
+            }
             Ok(portable_fields("tmdbCredential", "primary", &bytes))
         }
     }
@@ -1198,17 +1323,28 @@ fn confirmed_proof(db: &Connection, account: &str) -> Result<Option<Value>> {
     let path = proof_path();
     let id = format!("merge:{}", super::worker::id(&path)?);
     let cell = Cell::read(db, account, &id)?;
-    Ok(cell.field.filter(|field| cell.version > 0 && cell.pending.is_none() && field.path == path)
+    Ok(cell
+        .field
+        .filter(|field| cell.version > 0 && cell.pending.is_none() && field.path == path)
         .map(|field| field.value))
 }
 
 pub(super) fn stage_credential(
-    db: &mut Connection, account: &str, device: &str, verification: &str, request: CredentialUpload,
+    db: &mut Connection,
+    account: &str,
+    device: &str,
+    verification: &str,
+    request: CredentialUpload,
 ) -> Result<usize> {
-    if !opaque(verification, 43, 43) { return Err(Error::InvalidInput); }
+    if !opaque(verification, 43, 43) {
+        return Err(Error::InvalidInput);
+    }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let known = live_field(&tx, account, proof_path())?;
-    if known.as_ref().is_some_and(|value| value.as_str() != Some(verification)) {
+    if known
+        .as_ref()
+        .is_some_and(|value| value.as_str() != Some(verification))
+    {
         return Err(Error::InvalidTransition);
     }
     let staged = if confirmed_proof(&tx, account)?.is_some() {
@@ -1218,32 +1354,66 @@ pub(super) fn stage_credential(
         // The first device must win proof initialization before any secret is
         // sent. A simultaneous device with a different passphrase loses safely.
         credential_fields(&tx, account, request.clone())?;
-        let previous: Option<String> = tx.query_row(
-            "SELECT body FROM app_document WHERE account=?1 AND service=?2",
-            params![account,WAITING_CREDENTIALS], |row| row.get(0),
-        ).optional()?;
-        let mut waiting: Vec<WaitingCredential> = previous.as_deref().map(super::decode).transpose()?.unwrap_or_default();
-        if waiting.len() >= 10 { return Err(Error::Limit); }
-        waiting.push(WaitingCredential { proof:verification.to_owned(), request });
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT body FROM app_document WHERE account=?1 AND service=?2",
+                params![account, WAITING_CREDENTIALS],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let mut waiting: Vec<WaitingCredential> = previous
+            .as_deref()
+            .map(super::decode)
+            .transpose()?
+            .unwrap_or_default();
+        if waiting.len() >= 10 {
+            return Err(Error::Limit);
+        }
+        waiting.push(WaitingCredential {
+            proof: verification.to_owned(),
+            request,
+        });
         let body = super::encode(&waiting)?;
-        if body.len() > 64 * 1024 { return Err(Error::Limit); }
-        tx.execute("INSERT INTO app_document VALUES(?1,?2,?3)
+        if body.len() > 64 * 1024 {
+            return Err(Error::Limit);
+        }
+        tx.execute(
+            "INSERT INTO app_document VALUES(?1,?2,?3)
             ON CONFLICT(account,service) DO UPDATE SET body=excluded.body",
-            params![account,WAITING_CREDENTIALS,body])?;
-        stage_explicit(&tx, account, device, vec![Field { path:proof_path(), value:json!(verification) }], true)?
+            params![account, WAITING_CREDENTIALS, body],
+        )?;
+        stage_explicit(
+            &tx,
+            account,
+            device,
+            vec![Field {
+                path: proof_path(),
+                value: json!(verification),
+            }],
+            true,
+        )?
     };
     tx.commit()?;
     Ok(staged)
 }
 
-pub(super) fn release_waiting_credential(db: &mut Connection, account: &str, device: &str) -> Result<()> {
+pub(super) fn release_waiting_credential(
+    db: &mut Connection,
+    account: &str,
+    device: &str,
+) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let body: Option<String> = tx.query_row(
-        "SELECT body FROM app_document WHERE account=?1 AND service=?2",
-        params![account,WAITING_CREDENTIALS], |row| row.get(0),
-    ).optional()?;
+    let body: Option<String> = tx
+        .query_row(
+            "SELECT body FROM app_document WHERE account=?1 AND service=?2",
+            params![account, WAITING_CREDENTIALS],
+            |row| row.get(0),
+        )
+        .optional()?;
     let Some(body) = body else { return Ok(()) };
-    let Some(proof) = confirmed_proof(&tx, account)? else { return Ok(()) };
+    let Some(proof) = confirmed_proof(&tx, account)? else {
+        return Ok(());
+    };
     let waiting: Vec<WaitingCredential> = super::decode(&body)?;
     let mut matches = true;
     for entry in waiting {
@@ -1254,32 +1424,66 @@ pub(super) fn release_waiting_credential(db: &mut Connection, account: &str, dev
             matches = false;
         }
     }
-    tx.execute("DELETE FROM app_document WHERE account=?1 AND service=?2", params![account,WAITING_CREDENTIALS])?;
+    tx.execute(
+        "DELETE FROM app_document WHERE account=?1 AND service=?2",
+        params![account, WAITING_CREDENTIALS],
+    )?;
     tx.commit()?;
-    if matches { Ok(()) } else { Err(Error::InvalidTransition) }
+    if matches {
+        Ok(())
+    } else {
+        Err(Error::InvalidTransition)
+    }
 }
 
-pub(super) fn stage_explicit(db: &Connection, account: &str, device: &str, fields: Vec<Field>, seed: bool) -> Result<usize> {
-    stage_mutations(db, account, device, fields.into_iter().map(|field| (field, false)), seed)
+pub(super) fn stage_explicit(
+    db: &Connection,
+    account: &str,
+    device: &str,
+    fields: Vec<Field>,
+    seed: bool,
+) -> Result<usize> {
+    stage_mutations(
+        db,
+        account,
+        device,
+        fields.into_iter().map(|field| (field, false)),
+        seed,
+    )
 }
 
 fn stage_mutations(
-    db: &Connection, account: &str, device: &str,
-    fields: impl IntoIterator<Item = (Field, bool)>, seed: bool,
+    db: &Connection,
+    account: &str,
+    device: &str,
+    fields: impl IntoIterator<Item = (Field, bool)>,
+    seed: bool,
 ) -> Result<usize> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .ok().and_then(|stamp| i64::try_from(stamp.as_millis()).ok()).ok_or(Error::InvalidTransition)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|stamp| i64::try_from(stamp.as_millis()).ok())
+        .ok_or(Error::InvalidTransition)?;
     let (cursor, mut clock) = read_stamp(db, account)?;
     let mut staged = 0;
     for (field, deleted) in fields {
         let id = field.validate(deleted)?;
         let mut cell = Cell::read(db, account, &id)?;
-        if cell.field.as_ref() == (!deleted).then_some(&field) && (!deleted || cell.version > 0 || cell.pending.is_some()) { continue; }
+        if cell.field.as_ref() == (!deleted).then_some(&field)
+            && (!deleted || cell.version > 0 || cell.pending.is_some())
+        {
+            continue;
+        }
         clock = now.max(clock.saturating_add(1));
-        if clock >= SAFE_INTEGER { return Err(Error::Limit); }
+        if clock >= SAFE_INTEGER {
+            return Err(Error::Limit);
+        }
         cell.pending = Some(Edit {
-            op_id:super::worker::id(&(device, &id, clock))?,
-            time:clock, field:field.clone(), deleted, seed,
+            op_id: super::worker::id(&(device, &id, clock))?,
+            time: clock,
+            field: field.clone(),
+            deleted,
+            seed,
         });
         cell.field = (!deleted).then_some(field);
         cell.save(db, account, &id)?;
@@ -1290,22 +1494,45 @@ fn stage_mutations(
 }
 
 pub(super) fn stage_content(
-    db: &Connection, account: &str, device: &str, kind: &str, identity: &str, bytes: Option<&[u8]>,
+    db: &Connection,
+    account: &str,
+    device: &str,
+    kind: &str,
+    identity: &str,
+    bytes: Option<&[u8]>,
 ) -> Result<()> {
     if let Some(bytes) = bytes {
-        stage_explicit(db, account, device, portable_fields(kind, identity, bytes), false)?;
+        stage_explicit(
+            db,
+            account,
+            device,
+            portable_fields(kind, identity, bytes),
+            false,
+        )?;
     } else {
-        let field = Field { path:vec!["portable".into(), "content".into(), content_key(kind, identity)],
-            value:Value::Null };
+        let field = Field {
+            path: vec![
+                "portable".into(),
+                "content".into(),
+                content_key(kind, identity),
+            ],
+            value: Value::Null,
+        };
         stage_mutations(db, account, device, [(field, true)], false)?;
     }
     Ok(())
 }
 
 pub(super) fn stored_content(
-    db: &Connection, account: &str, kind: &str, id: &str, limit: usize,
+    db: &Connection,
+    account: &str,
+    kind: &str,
+    id: &str,
+    limit: usize,
 ) -> Result<Option<Vec<u8>>> {
-    let Some(encoded) = portable_content(db, account, kind, id, limit)? else { return Ok(None); };
+    let Some(encoded) = portable_content(db, account, kind, id, limit)? else {
+        return Ok(None);
+    };
     let bytes = STANDARD.decode(encoded).map_err(|_| Error::InvalidInput)?;
     Ok(super::gzip::decode(&bytes, limit))
 }
@@ -1314,7 +1541,12 @@ pub(super) const LOCAL_METADATA_KIND: &str = "nativeLocalMetadata";
 pub(super) const LOCAL_LYRICS_KIND: &str = "nativeLocalLyrics";
 pub(super) const LOCAL_TIMELINE_KIND: &str = "nativeLocalVideoTimeline";
 
-pub(super) fn content_removed(db: &Connection, account: &str, kind: &str, identity: &str) -> Result<bool> {
+pub(super) fn content_removed(
+    db: &Connection,
+    account: &str,
+    kind: &str,
+    identity: &str,
+) -> Result<bool> {
     let key = content_key(kind, identity);
     let path = ["portable", "content", key.as_str()];
     let id = format!("merge:{}", super::worker::id(&path)?);
@@ -1323,14 +1555,23 @@ pub(super) fn content_removed(db: &Connection, account: &str, kind: &str, identi
 }
 
 pub(super) fn watched_field(telegram: bool, id: String) -> Vec<String> {
-    if telegram { vec!["videoWatched".into(), id] }
-    else {
+    if telegram {
+        vec!["videoWatched".into(), id]
+    } else {
         let digest = id.strip_prefix("media:").unwrap_or(&id);
-        vec!["portable".into(), "localVideo".into(), format!("{digest}:watched")]
+        vec![
+            "portable".into(),
+            "localVideo".into(),
+            format!("{digest}:watched"),
+        ]
     }
 }
 
-pub(super) fn watched_value(db: &Connection, account: &str, path: Vec<String>) -> Result<Option<bool>> {
+pub(super) fn watched_value(
+    db: &Connection,
+    account: &str,
+    path: Vec<String>,
+) -> Result<Option<bool>> {
     let id = format!("merge:{}", super::worker::id(&path)?);
     let cell = Cell::read(db, account, &id)?;
     Ok(match cell.field {
@@ -1341,26 +1582,48 @@ pub(super) fn watched_value(db: &Connection, account: &str, path: Vec<String>) -
 }
 
 pub(super) fn stage_watched(
-    db: &Connection, account: &str, device: &str, telegram: bool, id: String, watched: bool,
+    db: &Connection,
+    account: &str,
+    device: &str,
+    telegram: bool,
+    id: String,
+    watched: bool,
 ) -> Result<()> {
-    let field = Field { path:watched_field(telegram, id), value:json!(watched) };
+    let field = Field {
+        path: watched_field(telegram, id),
+        value: json!(watched),
+    };
     stage_mutations(db, account, device, [(field, telegram && !watched)], false)?;
     Ok(())
 }
 
-pub(super) fn capture_local_media(db: &Connection, account: &str, device: &str, scope: &str) -> Result<()> {
+pub(super) fn capture_local_media(
+    db: &Connection,
+    account: &str,
+    device: &str,
+    scope: &str,
+) -> Result<()> {
     let links: Option<String> = db.query_row(
         "SELECT body FROM app_document WHERE account=?1 AND service='flutter_backup:local_media_links'",
         [scope], |row| row.get(0),
     ).optional()?;
-    let links: Value = links.as_deref().map(decode).transpose()?.unwrap_or_default();
-    let mut lookup = db.prepare_cached(
-        "SELECT body FROM app_document WHERE account=?1 AND service=?2"
-    )?;
+    let links: Value = links
+        .as_deref()
+        .map(decode)
+        .transpose()?
+        .unwrap_or_default();
+    let mut lookup =
+        db.prepare_cached("SELECT body FROM app_document WHERE account=?1 AND service=?2")?;
     let mut identity = |id: &str, video| -> Result<Option<String>> {
-        if let Some(value) = backup::linked_identity(&links, id, video) { return Ok(Some(value.into())); }
-        let body: Option<String> = lookup.query_row(
-            params![scope,format!("local_media_identity:{id}")], |row| row.get(0)).optional()?;
+        if let Some(value) = backup::linked_identity(&links, id, video) {
+            return Ok(Some(value.into()));
+        }
+        let body: Option<String> = lookup
+            .query_row(
+                params![scope, format!("local_media_identity:{id}")],
+                |row| row.get(0),
+            )
+            .optional()?;
         body.as_deref().map(decode).transpose()
     };
     let mut fields = Vec::new();
@@ -1386,7 +1649,7 @@ pub(super) fn capture_local_media(db: &Connection, account: &str, device: &str, 
     }
     let mut query = db.prepare_cached(
         "SELECT service,body FROM app_document WHERE account=?1 AND
-         (service='music_bookmark' OR service GLOB 'video_position:*') LIMIT 50000"
+         (service='music_bookmark' OR service GLOB 'video_position:*') LIMIT 50000",
     )?;
     let mut rows = query.query([scope])?;
     while let Some(row) = rows.next()? {
@@ -1394,10 +1657,18 @@ pub(super) fn capture_local_media(db: &Connection, account: &str, device: &str, 
         let body: String = row.get(1)?;
         let bookmark: super::PlaybackBookmark = decode(&body)?;
         let video = slot != "music_bookmark";
-        let Some(digest) = identity(&bookmark.id, video)? else { continue; };
-        let (domain, id) = if video { ("localVideo", format!("{digest}:position")) }
-            else { ("musicPositions", format!("media:{digest}")) };
-        append(vec!["portable".into(),domain.into(),id], json!(bookmark.resume_position(video)))?;
+        let Some(digest) = identity(&bookmark.id, video)? else {
+            continue;
+        };
+        let (domain, id) = if video {
+            ("localVideo", format!("{digest}:position"))
+        } else {
+            ("musicPositions", format!("media:{digest}"))
+        };
+        append(
+            vec!["portable".into(), domain.into(), id],
+            json!(bookmark.resume_position(video)),
+        )?;
     }
     let tx = db.unchecked_transaction()?;
     stage_explicit(&tx, account, device, fields, true)?;
@@ -1405,35 +1676,73 @@ pub(super) fn capture_local_media(db: &Connection, account: &str, device: &str, 
         "SELECT service,body FROM app_document WHERE account=?1
          AND (service GLOB 'metadata:true:device:*' OR service GLOB 'metadata:false:device:*'
            OR service GLOB 'artwork:true:device:*' OR service GLOB 'artwork:false:device:*')
-         AND length(service) BETWEEN 84 AND 86 LIMIT 50000"
+         AND length(service) BETWEEN 84 AND 86 LIMIT 50000",
     )?;
     let mut rows = query.query([scope])?;
     while let Some(row) = rows.next()? {
         let service: String = row.get(0)?;
-        let Some((kind, local)) = service.split_once(':') else { continue; };
-        let Some((video, id)) = local.split_once(':') else { continue; };
-        if id.strip_prefix("device:").is_none_or(|digest| !backup::fingerprint(digest)) { continue; }
-        let Some(digest) = identity(id, video == "true")? else { continue; };
-        let (kind, id) = if kind == "metadata" { (LOCAL_METADATA_KIND, format!("{video}:{digest}")) } else {
-            (if video == "true" { "videoArtwork" } else { "mediaArtwork" }, format!("media:{digest}"))
+        let Some((kind, local)) = service.split_once(':') else {
+            continue;
+        };
+        let Some((video, id)) = local.split_once(':') else {
+            continue;
+        };
+        if id
+            .strip_prefix("device:")
+            .is_none_or(|digest| !backup::fingerprint(digest))
+        {
+            continue;
+        }
+        let Some(digest) = identity(id, video == "true")? else {
+            continue;
+        };
+        let (kind, id) = if kind == "metadata" {
+            (LOCAL_METADATA_KIND, format!("{video}:{digest}"))
+        } else {
+            (
+                if video == "true" {
+                    "videoArtwork"
+                } else {
+                    "mediaArtwork"
+                },
+                format!("media:{digest}"),
+            )
         };
         let manifest = content_key(kind, &id);
         let path = ["portable", "content", manifest.as_str()];
         let cell = Cell::read(db, account, &format!("merge:{}", super::worker::id(&path)?))?;
-        if cell.version != 0 || cell.pending.is_some() { continue; }
+        if cell.version != 0 || cell.pending.is_some() {
+            continue;
+        }
         let body: String = row.get(1)?;
         if kind == LOCAL_METADATA_KIND {
-            let Some(record) = decode::<Option<super::metadata_provider::Record>>(&body)? else { continue; };
+            let Some(record) = decode::<Option<super::metadata_provider::Record>>(&body)? else {
+                continue;
+            };
             if record.validate().is_ok() {
-                stage_explicit(&tx, account, device, portable_fields(kind, &id, body.as_bytes()), true)?;
+                stage_explicit(
+                    &tx,
+                    account,
+                    device,
+                    portable_fields(kind, &id, body.as_bytes()),
+                    true,
+                )?;
             }
         } else if let Some(image) = decode::<Option<super::artwork::Artwork>>(&body)?
             && let Ok(bytes) = STANDARD.decode(image.data)
             && bytes.len() <= 512 * 1024
         {
-            stage_explicit(&tx, account, device, portable_fields(kind, &id, &bytes), true)?;
-            tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                params![scope,format!("{service}:worker"),encode(&account)?])?;
+            stage_explicit(
+                &tx,
+                account,
+                device,
+                portable_fields(kind, &id, &bytes),
+                true,
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                params![scope, format!("{service}:worker"), encode(&account)?],
+            )?;
         }
     }
     drop(rows);
@@ -1445,46 +1754,100 @@ pub(super) fn capture_local_media(db: &Connection, account: &str, device: &str, 
     let mut rows = query.query([scope])?;
     while let Some(row) = rows.next()? {
         let service: String = row.get(0)?;
-        let Some(id) = service.strip_prefix("local_lyrics_edit:") else { continue; };
-        let Some(digest) = identity(id, false)? else { continue; };
+        let Some(id) = service.strip_prefix("local_lyrics_edit:") else {
+            continue;
+        };
+        let Some(digest) = identity(id, false)? else {
+            continue;
+        };
         let key = content_key(LOCAL_LYRICS_KIND, &digest);
         let path = ["portable", "content", key.as_str()];
-        let cell = Cell::read(&tx, account, &format!("merge:{}", super::worker::id(&path)?))?;
-        if cell.version != 0 || cell.pending.is_some() { continue; }
+        let cell = Cell::read(
+            &tx,
+            account,
+            &format!("merge:{}", super::worker::id(&path)?),
+        )?;
+        if cell.version != 0 || cell.pending.is_some() {
+            continue;
+        }
         let raw: String = row.get(1)?;
-        let Some((text, qrc)) = decode::<Option<(String,bool)>>(&raw)? else { continue; };
+        let Some((text, qrc)) = decode::<Option<(String, bool)>>(&raw)? else {
+            continue;
+        };
         if text.len() <= crate::lyrics::MAX_INPUT {
-            let payload = encode(&(text,qrc))?;
-            stage_explicit(&tx, account, device, portable_fields(LOCAL_LYRICS_KIND, &digest, payload.as_bytes()), true)?;
+            let payload = encode(&(text, qrc))?;
+            stage_explicit(
+                &tx,
+                account,
+                device,
+                portable_fields(LOCAL_LYRICS_KIND, &digest, payload.as_bytes()),
+                true,
+            )?;
         }
     }
     drop(rows);
     drop(query);
     let timeline = |field: &str| -> Result<BTreeMap<String, Value>> {
-        let raw: Option<String> = tx.query_row(
-            "SELECT body FROM app_document WHERE account=?1 AND service=?2",
-            params![scope,format!("flutter_backup:video:{field}")], |row| row.get(0)).optional()?;
-        raw.as_deref().map(decode).transpose().map(Option::unwrap_or_default)
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT body FROM app_document WHERE account=?1 AND service=?2",
+                params![scope, format!("flutter_backup:video:{field}")],
+                |row| row.get(0),
+            )
+            .optional()?;
+        raw.as_deref()
+            .map(decode)
+            .transpose()
+            .map(Option::unwrap_or_default)
     };
     let bookmarks = timeline("bookmarks")?;
     let segments = timeline("skipSegments")?;
-    for id in bookmarks.keys().chain(segments.keys().filter(|key| !bookmarks.contains_key(*key))).take(50_000) {
-        let Some(key) = id.strip_prefix("file:").filter(|key| backup::fingerprint(key)) else { continue; };
-        let Some(digest) = identity(&format!("device:{key}"), true)? else { continue; };
+    for id in bookmarks
+        .keys()
+        .chain(segments.keys().filter(|key| !bookmarks.contains_key(*key)))
+        .take(50_000)
+    {
+        let Some(key) = id
+            .strip_prefix("file:")
+            .filter(|key| backup::fingerprint(key))
+        else {
+            continue;
+        };
+        let Some(digest) = identity(&format!("device:{key}"), true)? else {
+            continue;
+        };
         let name = content_key(LOCAL_TIMELINE_KIND, &digest);
         let path = ["portable", "content", name.as_str()];
-        let cell = Cell::read(&tx, account, &format!("merge:{}", super::worker::id(&path)?))?;
-        if cell.version != 0 || cell.pending.is_some() { continue; }
+        let cell = Cell::read(
+            &tx,
+            account,
+            &format!("merge:{}", super::worker::id(&path)?),
+        )?;
+        if cell.version != 0 || cell.pending.is_some() {
+            continue;
+        }
         let mut value = serde_json::Map::new();
-        for (kind, rows) in [("bookmarks",bookmarks.get(id)),("skipSegments",segments.get(id))] {
+        for (kind, rows) in [
+            ("bookmarks", bookmarks.get(id)),
+            ("skipSegments", segments.get(id)),
+        ] {
             if let Some(rows) = rows.and_then(Value::as_array) {
                 let limit = if kind == "bookmarks" { 100 } else { 30 };
-                value.insert(kind.into(), json!(rows.iter().take(limit).collect::<Vec<_>>()));
+                value.insert(
+                    kind.into(),
+                    json!(rows.iter().take(limit).collect::<Vec<_>>()),
+                );
             }
         }
         let payload = encode(&value)?;
         if !value.is_empty() && payload.len() <= 256 * 1024 {
-            stage_explicit(&tx, account, device, portable_fields(LOCAL_TIMELINE_KIND, &digest, payload.as_bytes()), true)?;
+            stage_explicit(
+                &tx,
+                account,
+                device,
+                portable_fields(LOCAL_TIMELINE_KIND, &digest, payload.as_bytes()),
+                true,
+            )?;
         }
     }
     tx.commit()?;
@@ -1493,18 +1856,42 @@ pub(super) fn capture_local_media(db: &Connection, account: &str, device: &str, 
 
 pub(super) const SEASON_PIN_KIND: &str = "videoSeasonPin";
 
-pub(super) fn stage_season_pin(db: &Connection, owner: &str, device: &str, id: &str, season: u32, seed: bool) -> Result<()> {
+pub(super) fn stage_season_pin(
+    db: &Connection,
+    owner: &str,
+    device: &str,
+    id: &str,
+    season: u32,
+    seed: bool,
+) -> Result<()> {
     let payload = encode(&(id, season))?;
-    stage_explicit(db, owner, device, portable_fields(SEASON_PIN_KIND, id, payload.as_bytes()), seed)?;
+    stage_explicit(
+        db,
+        owner,
+        device,
+        portable_fields(SEASON_PIN_KIND, id, payload.as_bytes()),
+        seed,
+    )?;
     Ok(())
 }
 
-pub(super) fn capture_season_pins(db: &Connection, owner: &str, device: &str, local: &str) -> Result<()> {
+pub(super) fn capture_season_pins(
+    db: &Connection,
+    owner: &str,
+    device: &str,
+    local: &str,
+) -> Result<()> {
     let selected: Option<String> = db.query_row(
         "SELECT body FROM app_document WHERE account=?1 AND service='telegram_selected_account'",
         [local], |row| row.get(0),
     ).optional()?;
-    let Some(Some(account)) = selected.as_deref().map(decode::<Option<String>>).transpose()? else { return Ok(()); };
+    let Some(Some(account)) = selected
+        .as_deref()
+        .map(decode::<Option<String>>)
+        .transpose()?
+    else {
+        return Ok(());
+    };
     let scope = super::telegram_scope(local, &account);
     let mut query = db.prepare_cached(
         "SELECT substr(service,length('video_season_pin:')+1),body FROM app_document WHERE account=?1
@@ -1515,7 +1902,7 @@ pub(super) fn capture_season_pins(db: &Connection, owner: &str, device: &str, lo
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let name = content_key(SEASON_PIN_KIND, &id);
-        let path = ["portable","content",name.as_str()];
+        let path = ["portable", "content", name.as_str()];
         let cell = Cell::read(&tx, owner, &format!("merge:{}", super::worker::id(&path)?))?;
         if cell.version == 0 && cell.pending.is_none() {
             let body: String = row.get(1)?;
@@ -1527,7 +1914,11 @@ pub(super) fn capture_season_pins(db: &Connection, owner: &str, device: &str, lo
     Ok(())
 }
 
-pub(super) fn season_pin_projection(db: &Connection, owner: &str, chat: i64) -> Result<BTreeMap<String,u32>> {
+pub(super) fn season_pin_projection(
+    db: &Connection,
+    owner: &str,
+    chat: i64,
+) -> Result<BTreeMap<String, u32>> {
     let mut query = db.prepare_cached(
         "SELECT json_extract(body,'$.path[2]') FROM app_record WHERE account=?1 AND body IS NOT NULL
          AND json_extract(body,'$.path[0]')='portable' AND json_extract(body,'$.path[1]')='content'
@@ -1538,12 +1929,23 @@ pub(super) fn season_pin_projection(db: &Connection, owner: &str, chat: i64) -> 
     let mut pins = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let name: String = row.get(0)?;
-        let Some(encoded) = portable_content_key(db, owner, &name, 512).ok().flatten() else { continue; };
-        let Ok(bytes) = STANDARD.decode(encoded) else { continue; };
-        let Some(clear) = super::gzip::decode(&bytes, 512) else { continue; };
-        let Ok((id, season)) = serde_json::from_slice::<(String,u32)>(&clear) else { continue; };
-        if id.starts_with(&prefix) && backup::telegram_message_id(&id)
-            && season <= 999 && content_key(SEASON_PIN_KIND, &id) == name && pins.len() < 4096
+        let Some(encoded) = portable_content_key(db, owner, &name, 512).ok().flatten() else {
+            continue;
+        };
+        let Ok(bytes) = STANDARD.decode(encoded) else {
+            continue;
+        };
+        let Some(clear) = super::gzip::decode(&bytes, 512) else {
+            continue;
+        };
+        let Ok((id, season)) = serde_json::from_slice::<(String, u32)>(&clear) else {
+            continue;
+        };
+        if id.starts_with(&prefix)
+            && backup::telegram_message_id(&id)
+            && season <= 999
+            && content_key(SEASON_PIN_KIND, &id) == name
+            && pins.len() < 4096
         {
             pins.insert(id, season);
         }
@@ -1553,54 +1955,132 @@ pub(super) fn season_pin_projection(db: &Connection, owner: &str, chat: i64) -> 
 
 pub(super) fn visualizer_value(key: &str, value: &Value) -> bool {
     match key {
-        "spectrum" => value.as_str().is_some_and(|value| matches!(value,
-            "line" | "bars" | "radial" | "fine" | "wide" | "led" | "outline" | "glow" |
-            "mirror" | "wave" | "ridge" | "halo" | "inward")),
-        "palette" => value.as_str().is_some_and(|value| matches!(value,
-            "prism" | "classic" | "steelblue" | "aurora" | "sunset" | "ember" | "glacier" |
-            "orchid" | "mint" | "neon" | "sakura" | "marine" | "sand")),
-        "fps" => value.as_u64().is_some_and(|value| matches!(value, 20 | 23 | 29 | 30 | 60 | 90 | 100 | 120 | 144)),
+        "spectrum" => value.as_str().is_some_and(|value| {
+            matches!(
+                value,
+                "line"
+                    | "bars"
+                    | "radial"
+                    | "fine"
+                    | "wide"
+                    | "led"
+                    | "outline"
+                    | "glow"
+                    | "mirror"
+                    | "wave"
+                    | "ridge"
+                    | "halo"
+                    | "inward"
+            )
+        }),
+        "palette" => value.as_str().is_some_and(|value| {
+            matches!(
+                value,
+                "prism"
+                    | "classic"
+                    | "steelblue"
+                    | "aurora"
+                    | "sunset"
+                    | "ember"
+                    | "glacier"
+                    | "orchid"
+                    | "mint"
+                    | "neon"
+                    | "sakura"
+                    | "marine"
+                    | "sand"
+            )
+        }),
+        "fps" => value
+            .as_u64()
+            .is_some_and(|value| matches!(value, 20 | 23 | 29 | 30 | 60 | 90 | 100 | 120 | 144)),
         "songMotion" | "cycle" => value.is_boolean(),
-        "preset" => value.as_str().is_some_and(|name| name.encode_utf16().count() <= 300),
+        "preset" => value
+            .as_str()
+            .is_some_and(|name| name.encode_utf16().count() <= 300),
         "cycleSeconds" => matches!(value.as_u64(), Some(15 | 30 | 60)),
-        "rotation" => value["catalogue"].as_str().is_some_and(|name| name.len() <= 64)
-            && value["seed"].as_u64().is_some_and(|seed| (1..(1_u64 << 32)).contains(&seed))
-            && value["position"].as_u64().is_some_and(|position| position < (1_u64 << 48)),
+        "rotation" => {
+            value["catalogue"]
+                .as_str()
+                .is_some_and(|name| name.len() <= 64)
+                && value["seed"]
+                    .as_u64()
+                    .is_some_and(|seed| (1..(1_u64 << 32)).contains(&seed))
+                && value["position"]
+                    .as_u64()
+                    .is_some_and(|position| position < (1_u64 << 48))
+        }
         _ => false,
     }
 }
 
 pub(super) fn stage_visualizer(
-    db: &Connection, account: &str, device: &str, key: &str, value: Value,
+    db: &Connection,
+    account: &str,
+    device: &str,
+    key: &str,
+    value: Value,
 ) -> Result<()> {
-    stage_explicit(db, account, device, vec![Field {
-        path: vec!["visualizer".into(), key.into()],
-        value,
-    }], false)?;
+    stage_explicit(
+        db,
+        account,
+        device,
+        vec![Field {
+            path: vec!["visualizer".into(), key.into()],
+            value,
+        }],
+        false,
+    )?;
     Ok(())
 }
 
 pub(super) fn stage_channel_preferences(
-    db: &Connection, owner: &str, device: &str, chat: &str, value: Value,
+    db: &Connection,
+    owner: &str,
+    device: &str,
+    chat: &str,
+    value: Value,
 ) -> Result<()> {
-    stage_explicit(db, owner, device, vec![Field {
-        path: vec!["videoRecord".into(),"channelSettings".into(),chat.into()], value,
-    }], false)?;
+    stage_explicit(
+        db,
+        owner,
+        device,
+        vec![Field {
+            path: vec!["videoRecord".into(), "channelSettings".into(), chat.into()],
+            value,
+        }],
+        false,
+    )?;
     Ok(())
 }
 
 pub(super) fn stage_subtitle_style(
-    db: &Connection, account: &str, device: &str, key: &str, value: Value,
+    db: &Connection,
+    account: &str,
+    device: &str,
+    key: &str,
+    value: Value,
 ) -> Result<()> {
-    stage_explicit(db, account, device, vec![Field {
-        path: vec!["videoRecord".into(), "subtitleStyle".into(), key.into()],
-        value,
-    }], false)?;
+    stage_explicit(
+        db,
+        account,
+        device,
+        vec![Field {
+            path: vec!["videoRecord".into(), "subtitleStyle".into(), key.into()],
+            value,
+        }],
+        false,
+    )?;
     Ok(())
 }
 
 pub(super) fn stage_playback_position(
-    db: &Connection, account: &str, device: &str, kind: &str, id: String, position: u64,
+    db: &Connection,
+    account: &str,
+    device: &str,
+    kind: &str,
+    id: String,
+    position: u64,
 ) -> Result<()> {
     let field = Field {
         path: vec!["portable".into(), kind.into(), id],
@@ -1610,8 +2090,16 @@ pub(super) fn stage_playback_position(
     Ok(())
 }
 
-pub(super) fn stage_lyrics(db: &Connection, account: &str, device: &str, id: &str, document: &Value) -> Result<()> {
-    if !super::backup::telegram_message_id(id) { return Err(Error::InvalidInput); }
+pub(super) fn stage_lyrics(
+    db: &Connection,
+    account: &str,
+    device: &str,
+    id: &str,
+    document: &Value,
+) -> Result<()> {
+    if !super::backup::telegram_message_id(id) {
+        return Err(Error::InvalidInput);
+    }
     let rows = document["lines"].as_array().ok_or(Error::InvalidInput)?;
     let mut lines = Vec::new();
     for row in rows.iter().take(2000) {
@@ -1619,19 +2107,34 @@ pub(super) fn stage_lyrics(db: &Connection, account: &str, device: &str, id: &st
         let mut offset = 0;
         if let Some(parts) = row["segments"].as_array() {
             for part in parts.iter().take(512) {
-                let width = part["text"].as_str().map_or(0, |text| text.encode_utf16().count());
+                let width = part["text"]
+                    .as_str()
+                    .map_or(0, |text| text.encode_utf16().count());
                 if width > 0 && part["start_ms"].as_u64().is_some() {
-                    segments.push(json!([offset,offset + width,part["start_ms"],part["end_ms"]]));
+                    segments.push(json!([
+                        offset,
+                        offset + width,
+                        part["start_ms"],
+                        part["end_ms"]
+                    ]));
                 }
                 offset += width;
             }
         }
-        lines.push(json!([row["position_ms"],row["text"],segments]));
+        lines.push(json!([row["position_ms"], row["text"], segments]));
     }
     let payload = json!({"plain":document["plain"].as_str().unwrap_or_default(),"lines":lines,"imported":true});
     let bytes = super::encode(&payload)?.into_bytes();
-    if bytes.len() > 2 * 1024 * 1024 { return Err(Error::Limit); }
-    stage_explicit(db, account, device, portable_fields("lyrics", id, &bytes), false)?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(Error::Limit);
+    }
+    stage_explicit(
+        db,
+        account,
+        device,
+        portable_fields("lyrics", id, &bytes),
+        false,
+    )?;
     Ok(())
 }
 
@@ -1647,10 +2150,17 @@ pub(super) fn preference_manifests(db: &Connection, account: &str) -> Result<Vec
     let mut size = 0;
     while let Some(row) = rows.next()? {
         let key: String = row.get(0)?;
-        if key.strip_prefix("appPreference:").is_none_or(|id| !backup::fingerprint(id)) { continue; }
+        if key
+            .strip_prefix("appPreference:")
+            .is_none_or(|id| !backup::fingerprint(id))
+        {
+            continue;
+        }
         if let Ok(Some(compressed)) = portable_content_key(db, account, &key, 6000) {
             size += compressed.len();
-            if size > 5 * 1024 * 1024 { break; }
+            if size > 5 * 1024 * 1024 {
+                break;
+            }
             result.push(json!({"key":key,"compressed":compressed}));
         }
     }
@@ -1658,27 +2168,49 @@ pub(super) fn preference_manifests(db: &Connection, account: &str) -> Result<Vec
 }
 
 pub(super) fn portable_content(
-    db: &Connection, account: &str, kind: &str, identity: &str, max_bytes: usize,
+    db: &Connection,
+    account: &str,
+    kind: &str,
+    identity: &str,
+    max_bytes: usize,
 ) -> Result<Option<String>> {
     portable_content_key(db, account, &content_key(kind, identity), max_bytes)
 }
 
-fn portable_content_key(db: &Connection, account: &str, name: &str, max_bytes: usize) -> Result<Option<String>> {
-    let read = |kind: &str, key: String| live_field(db, account, vec!["portable".into(), kind.into(), key]);
-    let Some(header) = read("content", name.to_owned())? else { return Ok(None) };
-    let Some(digest) = header["digest"].as_str().filter(|value| value.len() == 64 &&
-        value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))) else {
+fn portable_content_key(
+    db: &Connection,
+    account: &str,
+    name: &str,
+    max_bytes: usize,
+) -> Result<Option<String>> {
+    let read = |kind: &str, key: String| {
+        live_field(db, account, vec!["portable".into(), kind.into(), key])
+    };
+    let Some(header) = read("content", name.to_owned())? else {
+        return Ok(None);
+    };
+    let Some(digest) = header["digest"].as_str().filter(|value| {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }) else {
         return Err(Error::InvalidInput);
     };
     let max_parts = (max_bytes * 2).div_ceil(10_000).min(420) as u64;
-    let count = header["parts"].as_u64().filter(|count| (1..=max_parts).contains(count))
+    let count = header["parts"]
+        .as_u64()
+        .filter(|count| (1..=max_parts).contains(count))
         .ok_or(Error::Limit)?;
     let mut encoded = String::new();
     for index in 0..count {
         let Some(part) = read("contentPart", format!("{digest}:{index}"))? else {
             return Ok(None);
         };
-        let chunk = part.as_str().filter(|part| (1..=10_000).contains(&part.len())).ok_or(Error::InvalidInput)?;
+        let chunk = part
+            .as_str()
+            .filter(|part| (1..=10_000).contains(&part.len()))
+            .ok_or(Error::InvalidInput)?;
         if encoded.len() + chunk.len() > max_bytes * 2 {
             return Err(Error::Limit);
         }
@@ -1692,10 +2224,12 @@ fn portable_content_key(db: &Connection, account: &str, name: &str, max_bytes: u
 }
 
 pub(super) fn tmdb_credential(db: &Connection, account: &str, user: &str) -> Result<Value> {
-    let compressed = portable_content(db, account, "tmdbCredential", "primary", 6000)?
-        .ok_or(Error::NotFound)?;
-    Ok(json!({"iterations":210000,"salt":format!("auralis/deepl/v1/{user}"),
-        "aad":format!("auralis/tmdb/credential/v1/{account}"),"compressed":compressed}))
+    let compressed =
+        portable_content(db, account, "tmdbCredential", "primary", 6000)?.ok_or(Error::NotFound)?;
+    Ok(
+        json!({"iterations":210000,"salt":format!("auralis/deepl/v1/{user}"),
+        "aad":format!("auralis/tmdb/credential/v1/{account}"),"compressed":compressed}),
+    )
 }
 
 // Reveal only the live selected sealed cell. Deleted or superseded choices
@@ -1713,8 +2247,10 @@ pub(super) fn selected_deepl(db: &Connection, account: &str, user: &str) -> Resu
     let selected = live("credentialChoice", "selected", proof)?;
     let id = selected.as_str().ok_or(Error::InvalidInput)?;
     let encoded = live("credential", id, encrypted)?;
-    Ok(json!({"iterations":210000,"salt":format!("auralis/deepl/v1/{user}"),
-        "proof":verification,"id":selected,"aad":format!("auralis/deepl/record/{id}"),"sealed":encoded}))
+    Ok(
+        json!({"iterations":210000,"salt":format!("auralis/deepl/v1/{user}"),
+        "proof":verification,"id":selected,"aad":format!("auralis/deepl/record/{id}"),"sealed":encoded}),
+    )
 }
 
 fn project_preferences<'a>(
@@ -1734,7 +2270,8 @@ fn project_preferences<'a>(
                 "videoSetting" => backup::VIDEO_FIELDS,
                 _ => return None,
             };
-            mappings.iter()
+            mappings
+                .iter()
                 .find(|(wire, _)| *wire == key)
                 .map(|(_, native)| (*native, &field.value))
         })
@@ -1826,9 +2363,16 @@ impl WorkerPage {
         if self.changes.len() > BATCH_LIMIT {
             return Err(Error::Limit);
         }
-        let retries = self.changes.iter().map(|change| {
-            Ok((change.sequence, super::worker::id(&(nonce, "rebase", change.sequence))?))
-        }).collect::<Result<_>>()?;
+        let retries = self
+            .changes
+            .iter()
+            .map(|change| {
+                Ok((
+                    change.sequence,
+                    super::worker::id(&(nonce, "rebase", change.sequence))?,
+                ))
+            })
+            .collect::<Result<_>>()?;
         let more = self.has_more;
         Ok((self.normalize(device, base_cursor, retries)?, more))
     }
