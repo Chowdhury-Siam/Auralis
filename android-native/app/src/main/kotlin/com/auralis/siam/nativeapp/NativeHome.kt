@@ -85,8 +85,9 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
             } else {
                 Surface(shape = NativeDesign.hero, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val wide = maxWidth >= 620.dp
-                        val desktop = maxWidth >= 900.dp
+                        val availableWidth = maxWidth
+                        val wide = availableWidth >= 620.dp
+                        val desktop = availableWidth >= 900.dp
                         val intro: @Composable (Modifier) -> Unit = { modifier ->
                             Column(modifier.padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -128,7 +129,7 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                             }
                         }
                         if (wide) Row(verticalAlignment = Alignment.CenterVertically) {
-                            intro(Modifier.weight(1f)); collage(Modifier.width(minOf(maxWidth * .48f, if (desktop) 530.dp else 420.dp)))
+                            intro(Modifier.weight(1f)); collage(Modifier.width(minOf(availableWidth * .48f, if (desktop) 530.dp else 420.dp)))
                         } else Column { intro(Modifier.fillMaxWidth()); collage(Modifier.fillMaxWidth()) }
                     }
                 }
@@ -261,7 +262,8 @@ internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: (
             color = colors.primaryContainer, shadowElevation = 8.dp,
             border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .45f))) {
             BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, top = 7.dp, end = 12.dp, bottom = 3.dp)) {
-                val inline = maxWidth >= 552.dp
+                val availableWidth = maxWidth
+                val inline = availableWidth >= 552.dp
                 val timeline: @Composable (Modifier) -> Unit = { modifier ->
                     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
                         if (inline) Text(dockTime(position), fontSize = 11.sp, color = detail)
@@ -275,7 +277,7 @@ internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: (
                 }
                 Column {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Row((if (inline) Modifier.width(minOf(252.dp, maxWidth * .30f)) else Modifier.weight(1f))
+                        Row((if (inline) Modifier.width(minOf(252.dp, availableWidth * .30f)) else Modifier.weight(1f))
                             .clip(RoundedCornerShape(22.dp)).clickable(onClick = onOpen),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.size(44.dp).clip(CircleShape)) { Artwork(state.artwork ?: now.track.preview, Modifier.fillMaxSize(), 0) }
