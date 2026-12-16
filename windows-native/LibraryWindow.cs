@@ -147,6 +147,12 @@ internal sealed class LibraryWindow : Window
     private Button? musicPrevious, musicNext, musicPlay;
     private bool updatingMusicPosition, scrubbingMusic;
     private Action? arrangePlayerHeader;
+    private Button? nextMusicCard;
+    private TextBlock? nextMusicCaption, nextMusicTitle, nextMusicArtist;
+    private Image? nextMusicArtwork;
+    private (long Serial,long Queue,int Position,bool Shuffled)? nextMusicKey;
+    private bool nextMusicAvailable;
+    private double musicViewportWidth, musicViewportHeight;
     private bool busy;
     private bool closed;
 
@@ -494,30 +500,255 @@ internal sealed class LibraryWindow : Window
         Add(libraryPane, rows, new GridLength(1, GridUnitType.Star));
         Add(libraryPane, pages);
         content.Children.Add(libraryPane);
-        var settings = new StackPanel { Spacing = 10 };
-        foreach (var (label, handler) in new (string, Func<Task>)[] {
-            ("Playback and audio processing", () => Run(ShowAudioProfile)),
-            ("Video playback", () => Run(EditVideoBehavior)),
-            ("Advanced video controls", () => Run(EditVideoTools)),
-            ("Appearance & startup", () => Run(EditNativeChrome)),
-            ("Playback activity", ShowActivity),
-            ("Account & sync", () => Run(ShowSync)),
-            ("Listen Together", () => Run(ShowRoom)),
-            ("Check for updates", () => Run(CheckUpdates))
-        })
-        {
-            var item = NavButton("›", label);
-            item.Click += async (_, _) => await handler();
-            settings.Children.Add(Card(item, 18));
-        }
-        var settingsMore = NavButton("⚙", "More settings");
-        settingsMore.Flyout = actions;
-        settings.Children.Add(Card(settingsMore, 18));
-        var settingsBackup = NavButton("↓", "Backup and migration");
-        settingsBackup.Flyout = backup;
-        settings.Children.Add(Card(settingsBackup, 18));
-        var settingsPage = new ScrollViewer { Content = settings };
+        var settingsHost = new StackPanel { Spacing = 5, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 1000 };
+        var settingsSearch = new TextBox { PlaceholderText = "Search settings", MinHeight = 48, CornerRadius = new CornerRadius(24),
+            Background = NativeChrome.High, BorderThickness = new Thickness(0) };
+        var settingsList = new StackPanel { Spacing = 5 };
+        var settingsPage = new ScrollViewer { Content = settingsHost };
         content.Children.Add(settingsPage);
+        string? settingsSection = null;
+        string settingsOrigin = "Home";
+        var sections = new (string Title, string Description, string Keywords, string Group, string Icon)[] {
+            ("Music playback", "Crossfade and repeat", "automix audio queue song", "Playback & library", "Music playback"),
+            ("Video player", "Autoplay, gestures and controls", "picture in picture pip preload next episode seek speed subtitles volume brightness snapshot gpu renderer refresh rate double tap touch shortcuts sensitivity zones swipe zoom space hold hide boost keyboard bindings command mpv decoder diagnostics", "Playback & library", "Video player"),
+            ("Library", "Scrolling, sort orders and title metadata", "horizontal vertical scroll alphabetical newest episodes most played sorting tmdb movie tv api token", "Playback & library", "Library order"),
+            ("Lyrics & translation", "Sources, languages and DeepL", "lyrics management fallback translator usage google mymemory lrclib api key", "Playback & library", "Lyrics & translation"),
+            ("Appearance & startup", "Navigation, animations and startup view", "theme interface corners radius reduced motion access accessibility switch music video", "App & accounts", "Appearance & startup"),
+            ("Accounts & sync", "Telegram, cloud sync and sign-in", "privacy security logout worker cloudflare turso password device protection deploy proxy mtproto", "App & accounts", "Accounts & sync"),
+            ("Listen Together", "Telegram bot and track delivery", "rooms music invite bot token", "App & accounts", "Listen Together"),
+            ("Storage & backup", "Caches, backups and activity", "data space cache management clear delete export restore stats watch history listening watching", "Storage & support", "Storage & backup"),
+            ("About & updates", "App version, releases and licenses", "download install version changelog what’s new setup wizard automatic", "Storage & support", "About & updates"),
+        };
+        void SettingsHeading(StackPanel panel, string label)
+        {
+            panel.Children.Add(new TextBlock { Text = label, Foreground = NativeChrome.Primary, FontSize = 14,
+                FontWeight = FontWeights.Bold, Margin = new Thickness(4,10,4,7) });
+        }
+        void SettingsAction(StackPanel panel, string icon, string label, Func<Task> handler, string? description = null)
+        {
+            var button = NativeChrome.PreferenceTile(icon,label,description);
+            button.Click += async (_,_) => await handler();
+            panel.Children.Add(button);
+        }
+        void PreferenceToggle(StackPanel panel, string label, bool enabled, Func<bool,Task> change)
+        {
+            var toggle = new ToggleSwitch { Header = label, IsOn = enabled, HorizontalAlignment = HorizontalAlignment.Stretch,
+                Foreground = NativeChrome.OnSurface };
+            toggle.Toggled += async (_,_) => await change(toggle.IsOn);
+            panel.Children.Add(new Border { Child = toggle, CornerRadius = new CornerRadius(16), Background = NativeChrome.Low,
+                BorderBrush = NativeChrome.Outline, BorderThickness = new Thickness(1), Padding = new Thickness(12,1,12,1) });
+        }
+        void PreferenceChoice(StackPanel panel, string label, string[] labels, int selected, Func<int,Task> change)
+        {
+            var row = new Grid { ColumnSpacing = 12, MinHeight = 48 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5,GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6,GridUnitType.Star) });
+            row.Children.Add(new TextBlock { Text = label, FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Foreground = NativeChrome.OnSurface });
+            var choice = new ComboBox { ItemsSource = labels, SelectedIndex = Math.Clamp(selected,0,labels.Length-1),
+                HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight=48, CornerRadius=new CornerRadius(14), Background=NativeChrome.High };
+            choice.SelectionChanged += async (_,_) => { if (choice.SelectedIndex >= 0) await change(choice.SelectedIndex); };
+            Grid.SetColumn(choice,1); row.Children.Add(choice);
+            panel.Children.Add(new Border { Child=row, CornerRadius=new CornerRadius(16), Background=NativeChrome.Low,
+                BorderBrush=NativeChrome.Outline, BorderThickness=new Thickness(1), Padding=new Thickness(12,8,12,8) });
+        }
+        async Task SetBehavior(string key, object value)
+        {
+            await Run(async () => {
+                if (session is not { } active) return;
+                var request = new Dictionary<string,object> { ["op"] = "set_video_behavior", [key] = value };
+                ApplyRepeat(await Task.Run(() => Write(active,request)));
+            });
+        }
+        async Task SaveChrome(string key, object value)
+        {
+            await Run(async () => {
+                if (session is not { } active) return;
+                var prefs = await Task.Run(() => active.Query(new { op = "preferences" }).EnumerateObject()
+                    .ToDictionary(item => item.Name,item => (object)item.Value.Clone()));
+                prefs[key] = value;
+                await Task.Run(() => Write(active,new { op = "set_preferences", preferences = prefs }));
+                ApplyRepeat(await Task.Run(() => active.Query(new { op = "preferences" })));
+            });
+        }
+        async Task SaveLyricPreference(string key,string value)
+        {
+            await Run(async () => {
+                if (session is not { } active) return;
+                var prefs=await Task.Run(() => active.Query(new { op="preferences" }).EnumerateObject()
+                    .ToDictionary(item=>item.Name,item=>(object?)item.Value.Clone()));
+                if(key is "lyrics_first" or "translation_first") {
+                    string fallbackKey=key=="lyrics_first"?"lyrics_fallback":"translation_fallback";
+                    if(prefs.TryGetValue(fallbackKey,out var previous) && previous is JsonElement element && element.ValueKind==JsonValueKind.String && element.GetString()==value)
+                        prefs[fallbackKey]=prefs[key];
+                }
+                prefs[key]=value=="none"?null:value;
+                await Task.Run(() => Write(active,new {op="set_preferences",preferences=prefs}));
+            });
+        }
+        void RenderSettings()
+        {
+            settingsList.Children.Clear();
+            if (settingsSection != null) return;
+            bool found = false;
+            var terms = settingsSearch.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            foreach (var group in sections.GroupBy(s => s.Group))
+            {
+                var matches = group.Where(item => terms.All(term => (item.Title+" "+item.Description+" "+item.Keywords).Contains(term,StringComparison.OrdinalIgnoreCase))).ToArray();
+                if (matches.Length == 0) continue;
+                found = true;
+                SettingsHeading(settingsList,group.Key);
+                var grid = new Grid { ColumnSpacing=8, RowSpacing=5 };
+                int columns = settingsPage.ActualWidth >= 720 ? 2 : 1;
+                for (int col=0;col<columns;col++) grid.ColumnDefinitions.Add(new ColumnDefinition());
+                for (int i=0;i<matches.Length;i++) {
+                    if (i%columns==0) grid.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
+                    var item = matches[i];
+                    var tile = NativeChrome.PreferenceTile(item.Icon,item.Title,item.Description);
+                    tile.Click += (_,_) => OpenSection(item.Title);
+                    Grid.SetRow(tile,i/columns); Grid.SetColumn(tile,i%columns); grid.Children.Add(tile);
+                }
+                settingsList.Children.Add(grid);
+            }
+            if (!found) {
+                SettingsHeading(settingsList,"No matching settings");
+                settingsList.Children.Add(new TextBlock { Text="Try a term like autoplay, lyrics or backups.", Foreground=NativeChrome.OnSurfaceVariant });
+            }
+        }
+        void OpenSection(string? section)
+        {
+            settingsSection = section;
+            settingsHost.Children.Clear();
+            settingsHost.MaxWidth = section == null ? 1000 : 760;
+            // The content host is left aligned; its width follows the Flutter directory measure.
+            settingsHost.Width = Math.Min(settingsHost.MaxWidth,Math.Max(0,settingsPage.ActualWidth));
+            title.Text = section ?? "Settings";
+            if (section == null) {
+                settingsHost.Children.Add(settingsSearch); settingsHost.Children.Add(settingsList);
+                RenderSettings(); return;
+            }
+            var panel = new StackPanel { Spacing=5 };
+            settingsHost.Children.Add(panel);
+            switch(section) {
+                case "Music playback":
+                    SettingsHeading(panel,"Queue behavior");
+                    PreferenceToggle(panel,"AutoMix crossfade",autoMixEnabled, async enabled => await Run(async () => {
+                        if (session is not { } active) return;
+                        autoMixEnabled=(await Task.Run(() => Write(active,new { op="set_auto_mix", enabled }))).GetProperty("auto_mix").GetBoolean();
+                        if (!autoMixEnabled) pendingMix=null;
+                    }));
+                    PreferenceChoice(panel,"Music repeat",new[]{"Off","Repeat queue","Repeat one track"},Array.IndexOf(RepeatModes,repeatMode),
+                        index => { repeat.SelectedIndex=index; return Task.CompletedTask; });
+                    SettingsHeading(panel,"Audio processing");
+                    SettingsAction(panel,"Music playback","Audio processing",() => Run(ShowAudioProfile));
+                    break;
+                case "Video player":
+                    SettingsHeading(panel,"Playback");
+                    PreferenceToggle(panel,"Play opened videos automatically",videoAutoplay,value => SetBehavior("autoplay",value));
+                    PreferenceToggle(panel,"Advance after a video ends",videoAutoAdvance,value => SetBehavior("auto_advance",value));
+                    PreferenceToggle(panel,"Preserve pitch when changing speed",videoPitchCorrection,value => SetBehavior("pitch_correction",value));
+                    PreferenceToggle(panel,"Automatically skip saved video segments",videoAutoSkip,value => SetBehavior("auto_skip",value));
+                    PreferenceChoice(panel,"Video seek step",new[]{"5 s","10 s","15 s","30 s"},Array.IndexOf(new[]{5,10,15,30},videoSeekSeconds),
+                        index => SetBehavior("seek_seconds",new[]{5,10,15,30}[index]));
+                    SettingsAction(panel,"Video player","Player layout and presentation",() => Run(EditVideoBehavior));
+                    SettingsAction(panel,"Settings","Advanced video settings",() => Run(EditVideoTools));
+                    break;
+                case "Library":
+                    SettingsHeading(panel,"Sorting");
+                    var orders = new[]{"title","artist","newest","oldest","duration","mostPlayed"};
+                    var names = new[]{"Title","Artist","Newest","Oldest","Duration","Most played"};
+                    foreach (bool video in new[]{false,true}) {
+                        var sortKey=video ? "video_library_sort" : "library_sort";
+                        var sort = session?.Query(new { op="preferences" }).GetProperty(sortKey).GetString() ?? "title";
+                        PreferenceChoice(panel,video?"Video library order":"Music library order",video?names[..5]:names,Array.IndexOf(orders,sort),
+                            index => Run(async () => {
+                                if (session is not { } active) return;
+                                await Task.Run(() => Write(active,new { op="set_library_order",video,sort=orders[index] }));
+                                if ((source.SelectedIndex%2==1)==video) await Browse(0,refreshIndex:false);
+                            }));
+                    }
+                    SettingsHeading(panel,"Movie and TV metadata");
+                    SettingsAction(panel,"Video","Media details",() => Run(EditMediaDetails));
+                    SettingsAction(panel,"Library","Set artwork for current media",() => Run(() => ChangeArtwork(false)));
+                    SettingsAction(panel,"Library","Remove custom artwork",() => Run(() => ChangeArtwork(true)));
+                    break;
+                case "Appearance & startup":
+                    SettingsHeading(panel,"Startup & interface");
+                    bool startupVideo=session?.Query(new { op="preferences" }).GetProperty("default_interface").GetString()=="video";
+                    PreferenceChoice(panel,"Default interface",new[]{"Music","Video"},startupVideo?1:0,index => SetBehavior("start_in_video",index==1));
+                    SettingsAction(panel,"Video",source.SelectedIndex%2==1?"Switch to Music now":"Switch to Video now",() => { SwitchMode(); return Task.CompletedTask; });
+                    SettingsHeading(panel,"Navigation");
+                    PreferenceChoice(panel,"Navigation style",new[]{"Classic","Expressive","Full width"},navigationStyle=="classic"?0:navigationStyle=="expressive"?1:2,
+                        async index => { await SaveChrome("navigation_style",new[]{"classic","expressive","fullWidth"}[index]); OpenSection(section); });
+                    if(navigationStyle!="fullWidth") {
+                        var radius = new Slider { Header="Navigation corner radius", Minimum=0,Maximum=40,StepFrequency=5,Value=navigationRadius };
+                        radius.AddHandler(UIElement.PointerReleasedEvent,new PointerEventHandler(async (_,_) => await SaveChrome("navigation_radius",radius.Value)),true);
+                        panel.Children.Add(radius);
+                    }
+                    SettingsHeading(panel,"Accessibility");
+                    PreferenceToggle(panel,"Reduce animations",reducedMotion,value => SaveChrome("reduced_motion",value));
+                    break;
+                case "Lyrics & translation":
+                    SettingsHeading(panel,"Lyrics management");
+                    var lyricPrefs=session?.Query(new {op="preferences"});
+                    string selected(string key,string fallback) => lyricPrefs is { } prefs && prefs.TryGetProperty(key,out var found) && found.ValueKind==JsonValueKind.String ? found.GetString()??fallback : fallback;
+                    var lyricKeys=new[]{"lrclib","lyricsOvh","japaneseCatalogs"};
+                    var lyricNames=new[]{"LRCLIB","lyrics.ovh","Japanese catalogues"};
+                    var translateKeys=new[]{"google","myMemory"};
+                    var translateNames=new[]{"Google Translate","MyMemory"};
+                    void LyricChoice(string label,string key,string[] keys,string[] labels,string fallback) {
+                        PreferenceChoice(panel,label,labels,Array.IndexOf(keys,selected(key,fallback)),async i => { await SaveLyricPreference(key,keys[i]); OpenSection(section); });
+                    }
+                    LyricChoice("Preferred lyrics source","lyrics_first",lyricKeys,lyricNames,"lrclib");
+                    LyricChoice("Fallback lyrics source","lyrics_fallback",new[]{"none"}.Concat(lyricKeys).ToArray(),new[]{"None"}.Concat(lyricNames).ToArray(),"none");
+                    SettingsHeading(panel,"Translation");
+                    LyricChoice("Preferred translation provider","translation_first",translateKeys,translateNames,"google");
+                    LyricChoice("Fallback translation provider","translation_fallback",new[]{"none"}.Concat(translateKeys).ToArray(),new[]{"None"}.Concat(translateNames).ToArray(),"none");
+                    SettingsAction(panel,"Lyrics & translation","Find and save lyrics",() => Run(FindLyrics));
+                    SettingsAction(panel,"Lyrics & translation","Import lyrics",() => Run(() => ChangeLyrics(true)));
+                    SettingsAction(panel,"Lyrics & translation","Remove saved lyrics",() => Run(() => ChangeLyrics(false)));
+                    SettingsAction(panel,"Lyrics & translation","Sync provider credential",() => Run(PublishProviderCredential));
+                    break;
+                case "Accounts & sync":
+                    SettingsHeading(panel,"Telegram account");
+                    SettingsAction(panel,"Accounts & sync","Manage Telegram",() => { Navigate("Browse"); return Task.CompletedTask; });
+                    SettingsHeading(panel,"Online Sync");
+                    SettingsAction(panel,"Accounts & sync","Online Sync",() => Run(ShowSync));
+                    SettingsAction(panel,"Accounts & sync","Sync provider credential",() => Run(PublishProviderCredential));
+                    break;
+                case "Listen Together":
+                    SettingsAction(panel,"Listen Together","Listen Together",() => Run(ShowRoom));
+                    break;
+                case "Storage & backup":
+                    SettingsHeading(panel,"Backups");
+                    SettingsAction(panel,"Storage & backup","Export encrypted account",() => Run(() => TransferAccount(true)));
+                    SettingsAction(panel,"Storage & backup","Restore encrypted account",() => Run(() => TransferAccount(false)));
+                    SettingsAction(panel,"Storage & backup","Recover installed Flutter account",() => Run(HandoverInstalledAccount));
+                    SettingsAction(panel,"Storage & backup","Import Flutter backup or settings",() => Run(() => RestorePreferences(migrate:true)));
+                    SettingsAction(panel,"Storage & backup","Undo account media import",() => Run(UndoAccountArtifacts));
+                    SettingsAction(panel,"Storage & backup","Export preferences",() => Run(() => ExportBackup(false)));
+                    SettingsAction(panel,"Storage & backup","Restore preferences",() => Run(() => RestorePreferences()));
+                    SettingsAction(panel,"Storage & backup","Undo last preference restore",() => Run(UndoPreferenceRestore));
+                    SettingsAction(panel,"Storage & backup","Export Telegram video history",() => Run(() => ExportBackup(true)));
+                    SettingsAction(panel,"Storage & backup","Import Telegram video history",() => Run(() => ChangeVideoHistory(true)));
+                    SettingsAction(panel,"Storage & backup","Undo last video history import",() => Run(() => ChangeVideoHistory(false)));
+                    SettingsAction(panel,"Storage & backup","Export playlists and favorites",() => Run(() => ChangeMusicCollections("export")));
+                    SettingsAction(panel,"Storage & backup","Merge playlists and favorites",() => Run(() => ChangeMusicCollections("import")));
+                    SettingsAction(panel,"Storage & backup","Undo last playlists and favorites import",() => Run(() => ChangeMusicCollections("undo")));
+                    SettingsHeading(panel,"Activity");
+                    SettingsAction(panel,"Music playback","Playback activity",ShowActivity,"Listening time and video plays");
+                    break;
+                case "About & updates":
+                    SettingsHeading(panel,"Updates");
+                    SettingsAction(panel,"About & updates","Check for updates",() => Run(CheckUpdates));
+                    break;
+            }
+            settingsPage.ChangeView(null,0,null,true);
+        }
+        settingsSearch.TextChanged += (_,_) => RenderSettings();
+        settingsPage.SizeChanged += (_,_) => {
+            settingsHost.Width=Math.Min(settingsHost.MaxWidth,Math.Max(0,settingsPage.ActualWidth));
+            if(settingsSection==null) RenderSettings();
+        };
         var playbackPanel = new StackPanel { Spacing = 18 };
         var playerHeader = new Grid { ColumnSpacing = 24, RowSpacing = 18 };
         playerHeader.ColumnDefinitions.Add(new ColumnDefinition());
@@ -600,6 +831,28 @@ internal sealed class LibraryWindow : Window
         };
         playerHeader.SizeChanged += (_, _) => arrangePlayerHeader?.Invoke();
         playbackPanel.Children.Add(playerHeader);
+        var nextCardGrid = new Grid { ColumnSpacing=14 };
+        nextCardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(48) });
+        nextCardGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        nextCardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+        nextMusicArtwork = new Image { Width=48,Height=48,Stretch=Stretch.UniformToFill };
+        var nextCover = new Grid { Width=48,Height=48,Background=NativeChrome.High };
+        var nextGlyph=NativeChrome.Icon("Library",24,NativeChrome.Primary);
+        nextCover.Children.Add(nextGlyph); nextCover.Children.Add(nextMusicArtwork);
+        nextCardGrid.Children.Add(new Border { Child=nextCover,CornerRadius=new CornerRadius(12),VerticalAlignment=VerticalAlignment.Center });
+        var previewText=new StackPanel { VerticalAlignment=VerticalAlignment.Center,Spacing=4 };
+        nextMusicCaption=new TextBlock { FontSize=10,CharacterSpacing=100,FontWeight=FontWeights.SemiBold,Foreground=NativeChrome.Primary };
+        nextMusicTitle=new TextBlock { FontSize=14,FontWeight=FontWeights.Bold,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=NativeChrome.OnSurface };
+        nextMusicArtist=new TextBlock { FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=NativeChrome.OnSurfaceVariant };
+        previewText.Children.Add(nextMusicCaption);previewText.Children.Add(nextMusicTitle);previewText.Children.Add(nextMusicArtist);
+        Grid.SetColumn(previewText,1);nextCardGrid.Children.Add(previewText);
+        var nextIcon=NativeChrome.Icon("Next",20,NativeChrome.Primary);Grid.SetColumn(nextIcon,2);nextCardGrid.Children.Add(nextIcon);
+        nextMusicCard=new Button { Content=nextCardGrid,Height=92,HorizontalAlignment=HorizontalAlignment.Stretch,
+            HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(16,10,16,10),CornerRadius=new CornerRadius(22),
+            Background=NativeChrome.Low,BorderThickness=new Thickness(0),Visibility=Visibility.Collapsed };
+        nextMusicCard.Click += async (_,_) => await Run(() => Advance(1));
+        playbackPanel.Children.Add(nextMusicCard);
+
         videoArea = new Grid();
         videoArea.Children.Add(nativeOutput);
         playbackPanel.Children.Add(videoArea);
@@ -609,6 +862,10 @@ internal sealed class LibraryWindow : Window
             HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled, Content = transport });
         var playbackPage = new ScrollViewer { Content = Card(playbackPanel, 24) };
         content.Children.Add(playbackPage);
+        playbackPage.SizeChanged += (_,_) => {
+            musicViewportWidth=playbackPage.ActualWidth;musicViewportHeight=playbackPage.ActualHeight;
+            UpdateNextMusicCard();
+        };
         Add(main, message);
         var dock = new StackPanel { Spacing = 0 };
         var mini = new Grid { ColumnSpacing = 8 };
@@ -747,6 +1004,7 @@ internal sealed class LibraryWindow : Window
         void Navigate(string destination)
         {
             if (destination == "Now Playing" && currentDestination != "Now Playing") playerOrigin = currentDestination;
+            if (destination == "Settings" && currentDestination != "Settings") settingsOrigin = currentDestination;
             currentDestination = destination;
             title.Text = destination == "Home" ? "AURALIS" : destination == "Now Playing" ? "Now playing" : destination;
             title.FontSize = destination == "Home" ? 14 : 22;
@@ -758,13 +1016,17 @@ internal sealed class LibraryWindow : Window
             libraryPane.Visibility = destination == "Library" ? Visibility.Visible : Visibility.Collapsed;
             playbackPage.Visibility = destination == "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
             settingsPage.Visibility = destination == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+            if (destination == "Settings") OpenSection(null);
             foreach (var pair in new[] { (homeNav, "Home"), (browseNav, "Browse"), (libraryNav, "Library"), (playerNav, "Now Playing"), (settingsNav, "Settings") })
                 pair.Item1.Background = destination == pair.Item2 ? Ink(0x4c, 0x39, 0x7b) :
                     new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             SetChrome();
             RefreshHome();
         }
-        backToPage.Click += (_, _) => Navigate(currentDestination == "Now Playing" ? playerOrigin : "Home");
+        backToPage.Click += (_, _) => {
+            if (currentDestination == "Settings" && settingsSection != null) OpenSection(null);
+            else Navigate(currentDestination == "Now Playing" ? playerOrigin : currentDestination == "Settings" ? settingsOrigin : "Home");
+        };
         mobileSettings.Click += (_, _) => Navigate("Settings");
         for (int i = 0; i < bottomButtons.Count; i++) { int index = i; bottomButtons[i].Click += (_, _) => Navigate(navNames[index]); }
         navigateBrowse = () => Navigate("Browse");
@@ -2044,13 +2306,6 @@ internal sealed class LibraryWindow : Window
                         catch (Exception) { message.Text = "The room seek could not be sent."; }
                     };
                     panel.Children.Add(seek);
-        var speed = new NumberBox { Header = "Default video speed", Minimum = 0.25, Maximum = 4,
-            SmallChange = 0.25, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-            Value = defaultVideoSpeed };
-        panel.Children.Add(speed);
-        var startup = new CheckBox { Content = "Start in Video mode",
-            IsChecked = active.Query(new { op = "preferences" }).GetProperty("default_interface").GetString() == "video" };
-        panel.Children.Add(startup);
                 }
             }
             if (permissions.Contains("queue"))
@@ -2317,6 +2572,14 @@ internal sealed class LibraryWindow : Window
         var seek = new NumberBox { Header = "Seek step in seconds", Minimum = 1, Maximum = 60,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact, Value = videoSeekSeconds };
         panel.Children.Add(seek);
+        var speed = new NumberBox { Header = "Default video speed", Minimum = 0.25, Maximum = 4,
+            SmallChange = 0.25, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            Value = defaultVideoSpeed };
+        panel.Children.Add(speed);
+        var startup = new CheckBox { Content = "Start in Video mode",
+            IsChecked = active.Query(new { op = "preferences" }).GetProperty("default_interface").GetString() == "video" };
+        panel.Children.Add(startup);
+
         var dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot,
             Title = "Video Playback", Content = panel, PrimaryButtonText = "Save", CloseButtonText = "Cancel" };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -2610,8 +2873,50 @@ internal sealed class LibraryWindow : Window
         RefreshMusicTransport();
     }
 
+    private void UpdateNextMusicCard()
+    {
+        if (nextMusicCard == null) return;
+        bool visible = currentDestination=="Now Playing" && musicViewportWidth>=680 && musicViewportHeight>=440 &&
+            activityMedia is { Video:false } && queue is { Video:false } current && current.Selected+1<current.Count;
+        if (!visible) { nextMusicCard.Visibility=Visibility.Collapsed; return; }
+        var candidate=queue!;
+        var key=(activitySerial,candidate.Id,candidate.Selected,candidate.Shuffled);
+        if(nextMusicKey!=key) {
+            nextMusicKey=key;nextMusicAvailable=false;nextMusicCard.Visibility=Visibility.Collapsed;
+            _=LoadNextMusicCard(candidate,key);
+        } else nextMusicCard.Visibility=nextMusicAvailable ? Visibility.Visible:Visibility.Collapsed;
+    }
+
+    private async Task LoadNextMusicCard(PlaybackQueue candidate,(long Serial,long Queue,int Position,bool Shuffled) key)
+    {
+        if (session is not { } active) return;
+        try {
+            var result=await Task.Run(() => {
+                var row=Index(candidate.Saved,new { op="queue",command=new { operation="queue_window",queue=candidate.Id,offset=candidate.Selected+1,limit=1 } },candidate.Account);
+                return Media.Decode(row.GetProperty("rows")[0]);
+            });
+            if(closed || nextMusicKey!=key || activitySerial!=key.Serial) return;
+            nextMusicCaption!.Text=$"UP NEXT · {candidate.Count-candidate.Selected-1} tracks";
+            nextMusicTitle!.Text=result.Title;nextMusicArtist!.Text=result.Artist;
+            nextMusicArtwork!.Source=null;nextMusicAvailable=true;UpdateNextMusicCard();
+            var data=await Task.Run(() => active.Query(new { op="artwork",id=result.Id,telegram=candidate.Saved,video=false,expected_account=candidate.Account }));
+            if(closed || nextMusicKey!=key || activitySerial!=key.Serial) return;
+            byte[]? raw=null;
+            if(data.TryGetProperty("compressed",out var compressed) && compressed.ValueKind==JsonValueKind.String)
+                raw=NativeAccountBackup.DecodePortable(compressed.GetString()!,512*1024);
+            else if(data.TryGetProperty("artwork",out var art) && art.ValueKind==JsonValueKind.Object)
+                raw=Convert.FromBase64String(art.GetProperty("data").GetString()!);
+            if(raw is not { Length:>0 and <=524288 })return;
+            using var stream=new MemoryStream(raw);using var input=stream.AsRandomAccessStream();
+            var image=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth=96 };
+            await image.SetSourceAsync(input);
+            if(!closed && nextMusicKey==key && activitySerial==key.Serial)nextMusicArtwork.Source=image;
+        } catch(Exception) { /* An unavailable preview never interrupts playback. */ }
+    }
+
     private void RefreshMusicTransport()
     {
+        UpdateNextMusicCard();
         if (activityMedia == null) { dockWave?.UpdateMotion(false,reducedMotion); musicWave?.UpdateMotion(false,reducedMotion); return; }
         if (musicPosition == null || musicPlay == null) return;
         var duration = mpvPlaying ? mpvStatus?.Duration ?? 0L : (long)Math.Max(0, player.PlaybackSession.NaturalDuration.TotalMilliseconds);
