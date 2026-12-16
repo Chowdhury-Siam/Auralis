@@ -56,7 +56,10 @@ android {
     sourceSets["main"].jniLibs.srcDir("src/main/jniLibs")
 }
 
-kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+kotlin {
+    compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+    sourceSets["main"].kotlin.srcDir("../shared/src/main/kotlin")
+}
 flutter { source = "../.." }
 dependencies {
     implementation("androidx.core:core:1.17.0")
