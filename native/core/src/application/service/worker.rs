@@ -22,13 +22,22 @@ pub struct Login {
 }
 
 fn origin(input: &str) -> Result<String> {
-    let host = input.trim().trim_end_matches('/').strip_prefix("https://")
+    let host = input
+        .trim()
+        .trim_end_matches('/')
+        .strip_prefix("https://")
         .ok_or(Error::InvalidInput)?;
-    if host.len() > 253 || !host.contains('.') || !host.split('.').all(|label| {
-        (1..=63).contains(&label.len())
-            && !label.starts_with('-') && !label.ends_with('-')
-            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    }) {
+    if host.len() > 253
+        || !host.contains('.')
+        || !host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+    {
         return Err(Error::InvalidInput);
     }
     Ok(format!("https://{}", host.to_ascii_lowercase()))
@@ -47,10 +56,22 @@ struct Session {
 
 impl Session {
     fn check(&self, device: &str, now: i64) -> Result<()> {
-        if self.device_id != device || self.expires_at <= now
-            || [&self.user_id, &self.username, &self.access_token, &self.refresh_token]
-                .iter().any(|value| value.is_empty() || value.len() > 4096 || value.chars().any(char::is_control))
-            || !self.access_token.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        if self.device_id != device
+            || self.expires_at <= now
+            || [
+                &self.user_id,
+                &self.username,
+                &self.access_token,
+                &self.refresh_token,
+            ]
+            .iter()
+            .any(|value| {
+                value.is_empty() || value.len() > 4096 || value.chars().any(char::is_control)
+            })
+            || !self
+                .access_token
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
         {
             return Err(Error::InvalidInput);
         }
@@ -82,7 +103,10 @@ pub(super) struct Worker {
 
 impl Worker {
     pub fn access(&self, now_ms: i64) -> Option<(&str, &str)> {
-        let session = self.session.as_ref().filter(|session| session.expires_at > now_ms)?;
+        let session = self
+            .session
+            .as_ref()
+            .filter(|session| session.expires_at > now_ms)?;
         Some((&self.origin, &session.access_token))
     }
 
@@ -95,7 +119,9 @@ impl Worker {
     }
 
     pub(super) fn sync_user(&self) -> Option<&str> {
-        self.session.as_ref().map(|session| session.user_id.as_str())
+        self.session
+            .as_ref()
+            .map(|session| session.user_id.as_str())
     }
 
     pub fn state(&self) -> Value {
@@ -104,9 +130,11 @@ impl Worker {
     }
 
     pub fn saved_session(&self) -> Value {
-        self.session.as_ref().map_or(Value::Null, |session| json!({
-            "origin":self.origin, "session":session,
-        }))
+        self.session.as_ref().map_or(Value::Null, |session| {
+            json!({
+                "origin":self.origin, "session":session,
+            })
+        })
     }
 
     pub fn restore(&mut self, saved: Value, device: &str, linked: &str) -> Result<()> {
@@ -114,8 +142,8 @@ impl Worker {
             return Err(Error::InvalidTransition);
         }
         let address = origin(saved["origin"].as_str().ok_or(Error::InvalidInput)?)?;
-        let session: Session = serde_json::from_value(saved["session"].clone())
-            .map_err(|_| Error::InvalidInput)?;
+        let session: Session =
+            serde_json::from_value(saved["session"].clone()).map_err(|_| Error::InvalidInput)?;
         session.check(device, 0)?;
         if id(&(&address, &session.user_id))? != linked {
             return Err(Error::InvalidTransition);
@@ -127,15 +155,31 @@ impl Worker {
         Ok(())
     }
 
-    fn request(&mut self, step: Step, path: &str, body: Option<Value>, authenticated: bool) -> Result<Value> {
+    fn request(
+        &mut self,
+        step: Step,
+        path: &str,
+        body: Option<Value>,
+        authenticated: bool,
+    ) -> Result<Value> {
         self.serial = self.serial.checked_add(1).ok_or(Error::Limit)?;
         self.exchange = Some((self.serial, step));
-        let token = authenticated.then(|| self.session.as_ref().map(|session| &session.access_token)).flatten();
-        Ok(json!({"lease":self.serial,"url":format!("{}{path}", self.origin),
-            "method":if body.is_some() {"POST"} else {"GET"},"body":body,"token":token}))
+        let token = authenticated
+            .then(|| self.session.as_ref().map(|session| &session.access_token))
+            .flatten();
+        Ok(
+            json!({"lease":self.serial,"url":format!("{}{path}", self.origin),
+            "method":if body.is_some() {"POST"} else {"GET"},"body":body,"token":token}),
+        )
     }
 
-    pub fn start(&mut self, login: Option<Login>, device: String, now: i64, music: Option<(String, PathBuf, String)>) -> Result<Value> {
+    pub fn start(
+        &mut self,
+        login: Option<Login>,
+        device: String,
+        now: i64,
+        music: Option<(String, PathBuf, String)>,
+    ) -> Result<Value> {
         if self.exchange.is_some() {
             return Err(Error::Busy);
         }
@@ -159,10 +203,10 @@ impl Worker {
             }
             self.device = device;
             let body = json!({"username":login.username.trim().to_ascii_lowercase(),
-                "password":login.password,"deviceId":self.device,"platform":platform,
-                "deviceName":format!("Auralis for {}", match login.platform.as_str() {
-                    "android" => "Android", "macos" => "macOS", _ => "Windows",
-                })});
+            "password":login.password,"deviceId":self.device,"platform":platform,
+            "deviceName":format!("Auralis for {}", match login.platform.as_str() {
+                "android" => "Android", "macos" => "macOS", _ => "Windows",
+            })});
             return self.request(Step::Health(body), "/health", None, false);
         }
         self.authenticated_start(now)
@@ -179,7 +223,11 @@ impl Worker {
     }
 
     pub fn abort(&mut self, lease: u64) {
-        if self.exchange.as_ref().is_some_and(|(active, _)| *active == lease) {
+        if self
+            .exchange
+            .as_ref()
+            .is_some_and(|(active, _)| *active == lease)
+        {
             self.exchange = None;
         }
     }
@@ -201,27 +249,61 @@ impl Worker {
             return Ok(json!({"done":true,"more":true}));
         }
         self.remaining -= 1;
-        self.request(Step::Pull(cursor), &format!("/v1/sync/pull?cursor={cursor}&limit=25"), None, true)
+        self.request(
+            Step::Pull(cursor),
+            &format!("/v1/sync/pull?cursor={cursor}&limit=25"),
+            None,
+            true,
+        )
     }
 
-    fn music_path<'a>(&'a self, db: &Connection, account: &str) -> Result<Option<(&'a std::path::Path, &'a str)>> {
+    fn music_path<'a>(
+        &'a self,
+        db: &Connection,
+        account: &str,
+    ) -> Result<Option<(&'a std::path::Path, &'a str)>> {
         use rusqlite::OptionalExtension;
-        let Some((telegram, path, scope)) = &self.music else { return Ok(None) };
-        let linked: Option<String> = db.query_row(
-            "SELECT body FROM app_document WHERE account=?1 AND service='native_worker_music'",
-            [account], |row| row.get(0)).optional()?;
+        let Some((telegram, path, scope)) = &self.music else {
+            return Ok(None);
+        };
+        let linked: Option<String> = db
+            .query_row(
+                "SELECT body FROM app_document WHERE account=?1 AND service='native_worker_music'",
+                [account],
+                |row| row.get(0),
+            )
+            .optional()?;
         if let Some(linked) = linked {
-            return Ok((decode::<String>(&linked)? == *telegram).then_some((path.as_path(), scope.as_str())));
+            return Ok((decode::<String>(&linked)? == *telegram)
+                .then_some((path.as_path(), scope.as_str())));
         }
-        db.execute("INSERT INTO app_document VALUES(?1,'native_worker_music',?2)
-            ON CONFLICT(account,service) DO NOTHING", rusqlite::params![account, super::encode(telegram)?])?;
+        db.execute(
+            "INSERT INTO app_document VALUES(?1,'native_worker_music',?2)
+            ON CONFLICT(account,service) DO NOTHING",
+            rusqlite::params![account, super::encode(telegram)?],
+        )?;
         Ok(Some((path.as_path(), scope.as_str())))
     }
 
     pub fn reply(&mut self, reply: Reply, context: Context<'_>) -> Result<Value> {
-        let Reply { lease, status, body, now_ms, nonce } = reply;
-        let Context { db, local, preferences, linked } = context;
-        if self.exchange.as_ref().is_none_or(|(active, _)| *active != lease) {
+        let Reply {
+            lease,
+            status,
+            body,
+            now_ms,
+            nonce,
+        } = reply;
+        let Context {
+            db,
+            local,
+            preferences,
+            linked,
+        } = context;
+        if self
+            .exchange
+            .as_ref()
+            .is_none_or(|(active, _)| *active != lease)
+        {
             return Err(Error::StaleGeneration);
         }
         let (_, step) = self.exchange.take().ok_or(Error::StaleGeneration)?;
@@ -244,11 +326,15 @@ impl Worker {
                 self.request(Step::Login, "/v1/auth/login", Some(login), false)
             }
             Step::Login | Step::Refresh => {
-                let session: Session = serde_json::from_value(body).map_err(|_| Error::InvalidInput)?;
+                let session: Session =
+                    serde_json::from_value(body).map_err(|_| Error::InvalidInput)?;
                 session.check(&self.device, now_ms)?;
                 let account = id(&(&self.origin, &session.user_id))?;
                 if linked.is_some_and(|linked| linked != account.as_str())
-                    || self.account.as_ref().is_some_and(|active| active != &account)
+                    || self
+                        .account
+                        .as_ref()
+                        .is_some_and(|active| active != &account)
                 {
                     return Err(Error::InvalidTransition);
                 }
@@ -267,7 +353,9 @@ impl Worker {
                 let cursor = Replica::native_cursor(db, account)?;
                 if body["userId"].as_str() != Some(session.user_id.as_str())
                     || body["deviceId"].as_str() != Some(self.device.as_str())
-                    || body["serverCursor"].as_i64().is_none_or(|server| server < cursor)
+                    || body["serverCursor"]
+                        .as_i64()
+                        .is_none_or(|server| server < cursor)
                 {
                     return Err(Error::InvalidTransition);
                 }
@@ -280,20 +368,40 @@ impl Worker {
             }
             Step::Pull(base) => {
                 let account = self.account.as_deref().ok_or(Error::InvalidTransition)?;
-                let music = self.music_path(db, account)?.map(|(path, scope)| {
-                    Ok::<_, Error>((path, scope, crate::music_repository::collections::read_sync(path, account)?))
-                }).transpose()?;
+                let music = self
+                    .music_path(db, account)?
+                    .map(|(path, scope)| {
+                        Ok::<_, Error>((
+                            path,
+                            scope,
+                            crate::music_repository::collections::read_sync(path, account)?,
+                        ))
+                    })
+                    .transpose()?;
                 if let Some((_, _, snapshot)) = &music {
                     Replica::stage_music(db, account, snapshot, now_ms, &nonce)?;
                 }
                 let page: WorkerPage = decode(&super::encode(&body)?)?;
                 let (page, more) = page.normalize_native(self.device.clone(), base, &nonce)?;
-                let result = Replica::apply_native(db, account, local, page, preferences, (now_ms, &nonce), music.as_ref().map(|(_, scope, _)| *scope))?;
+                let result = Replica::apply_native(
+                    db,
+                    account,
+                    local,
+                    page,
+                    preferences,
+                    (now_ms, &nonce),
+                    music.as_ref().map(|(_, scope, _)| *scope),
+                )?;
                 let cursor = result["cursor"].as_i64().ok_or(Error::Storage)?;
                 if let Some((path, _, snapshot)) = music {
                     let desired = Replica::music_projection(db, account)?;
-                    if !crate::music_repository::collections::write_sync(path, account, snapshot.revision,
-                        desired, super::replica::portable_id)? {
+                    if !crate::music_repository::collections::write_sync(
+                        path,
+                        account,
+                        snapshot.revision,
+                        desired,
+                        super::replica::portable_id,
+                    )? {
                         return Ok(json!({"done":true,"more":true}));
                     }
                 }
