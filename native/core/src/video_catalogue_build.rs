@@ -734,7 +734,9 @@ impl Draft {
                     && (member.episode.is_some() || member.season.is_some())
                     && !matches!(member.kind, 2 | 3))
                     || member.edition == Some("Specials"));
-            let id = if (member.family_applied || alias_applied || assigned.is_some() && !policy.preserve_assignments)
+            let id = if (member.family_applied
+                || alias_applied
+                || assigned.is_some() && !policy.preserve_assignments)
                 && let Some(route) = provider_route
             {
                 route.destination.clone()
@@ -775,7 +777,12 @@ impl Draft {
                     }
                 }
             }
-            if let Some(season) = policy.pins.get(&member.id).copied().filter(|season| (1..=999).contains(season)) {
+            if let Some(season) = policy
+                .pins
+                .get(&member.id)
+                .copied()
+                .filter(|season| (1..=999).contains(season))
+            {
                 member.season = Some(season);
                 member.edition = None;
                 member.part = None;
@@ -1136,10 +1143,16 @@ impl Collection {
                 .map(|title| (id, title))
         });
         let pinned = pinned.or_else(|| {
-            if !policy.remote_titles { return None; }
-            identifiers().find_map(|id| policy.matches.get(id)
-                .filter(|title| policy.allows(title) && years_fit(source_year, title))
-                .map(|title| (id, title)))
+            if !policy.remote_titles {
+                return None;
+            }
+            identifiers().find_map(|id| {
+                policy
+                    .matches
+                    .get(id)
+                    .filter(|title| policy.allows(title) && years_fit(source_year, title))
+                    .map(|title| (id, title))
+            })
         });
         let pinned_source = pinned.map(|(id, _)| id);
         let pinned = pinned.map(|(_, title)| title);
