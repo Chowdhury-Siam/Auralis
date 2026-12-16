@@ -192,6 +192,9 @@ Files with no picture, unsupported embedded-art containers (including Ogg/Opus/W
 
 ## Storage and architecture
 
+Auralis also keeps a Rust application database in the app's data folder. Shared preferences and merge checkpoints are stored there alongside the existing settings file and Library cache. Older releases can read the compatible settings file. App-specific data and Telegram credentials stay in their established local storage and OS vaults. See the [shared application service contract](APPLICATION_SERVICES.md) for developer details.
+
+
 Windows application support data is resolved by `path_provider`, using the runner's company/product metadata. The app creates `settings.json`, `credentials.dpapi`, `session.lock`, and `telegram/database` plus `telegram/cache` there. The session lock prevents two Auralis processes from opening the same account database. Settings contain selected channel IDs/titles and preferences, never login secrets. Old local-file references are ignored and removed on the next settings save; source files are untouched. Successful explicit logout clears selected channels; restored channel references are checked through TDLib before indexing. Track metadata is rebuilt after launch rather than stored as a second persistent database. DPAPI vaults cannot be copied to another Windows user/machine and decrypted there. Secrets necessarily exist in process memory while being used; Dart strings cannot guarantee memory zeroization.
 
 - `lib/app.dart`: UI, responsive navigation, channel selection, Library, artwork and Telegram forms.
