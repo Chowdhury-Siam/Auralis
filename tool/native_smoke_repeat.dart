@@ -20,8 +20,8 @@ Future<void> main(List<String> arguments) async {
     if (result.exitCode != 0) {
       throw ProcessException(
         Platform.resolvedExecutable,
-        [script, ...arguments],
-        'Native smoke process $run failed after playback or during shutdown',
+        ['run', script, ...arguments],
+        'Native smoke process $run failed',
         result.exitCode,
       );
     }
