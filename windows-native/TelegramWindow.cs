@@ -8,8 +8,11 @@ using Windows.Storage.Pickers;
 
 namespace Auralis.Standalone;
 
-internal sealed class TelegramWindow : Window
+internal sealed class TelegramWindow
 {
+    private readonly Window owner;
+    internal FrameworkElement Content { get; }
+    private readonly DispatcherTimer catalogueTimer;
     private readonly AuralisSession core;
     private readonly string root;
     private readonly string vault;
@@ -46,17 +49,17 @@ internal sealed class TelegramWindow : Window
     private string? catalogueGroup;
     private Channel[] known = [];
 
-    public TelegramWindow(AuralisSession core, string root, Func<string, ActivityMedia?, Task> play,
+    public TelegramWindow(Window owner, AuralisSession core, string root, Func<string, ActivityMedia?, Task> play,
         Action stopped, Action<JsonElement> snapshot)
     {
+        this.owner = owner;
         this.core = core;
         this.root = root;
         this.play = play;
         this.stopped = stopped;
         this.snapshot = snapshot;
         vault = Path.Combine(root, "telegram-credentials.dpapi");
-        Title = "Auralis — Telegram";
-        var panel = new StackPanel { Padding = new Thickness(20), Spacing = 8 };
+        var panel = new StackPanel { Padding = new Thickness(20), Spacing = 8, RequestedTheme = ElementTheme.Dark };
         var connect = Button("Connect", Connect);
         var submit = Button("Continue sign-in", async () =>
         {
@@ -163,14 +166,22 @@ internal sealed class TelegramWindow : Window
             ApplyChannelVisibility();
         };
         musicShelf.SelectionChanged += (_, _) => { if (!showSaved) ResetPage(); };
-        var catalogueTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        catalogueTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         catalogueTimer.Tick += async (_, _) =>
         {
             if (connected && catalogueRevision != null && catalogueGroup == null)
                 await Run(() => RefreshCatalogueProviders(scheduled: true));
         };
         catalogueTimer.Start();
-        Closed += (_, _) => { closed = true; catalogueTimer.Stop(); };
+
+    }
+
+    internal void SetVideoMode(bool enabled) => video.IsChecked = enabled;
+
+    internal void Close()
+    {
+        closed = true;
+        catalogueTimer.Stop();
     }
 
     private bool Video => video.IsChecked == true;
@@ -423,7 +434,7 @@ internal sealed class TelegramWindow : Window
             picker.FileTypeFilter.Add(".png");
             picker.FileTypeFilter.Add(".jpg");
             picker.FileTypeFilter.Add(".jpeg");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(owner));
             var file = await picker.PickSingleFileAsync();
             if (file == null || closed || account != owner) return;
             using var stream = await file.OpenStreamForReadAsync();
