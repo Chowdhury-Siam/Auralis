@@ -1,6 +1,276 @@
 {
-  "current": "0.1.442",
+  "current": "0.1.472",
   "releases": [
+    {
+      "version": "0.1.472",
+      "changes": [
+        "Add standalone player layouts and gestures, temporary speed, desktop shortcuts, local libmpv tuning, and custom player buttons.",
+        "Add ambient frame effects, HDR processing with bundled shaders, and Android display refresh matching.",
+        "Schedule catalogue refresh and restore inherited assignment rules from Flutter settings or catalogue provenance.",
+        "Sync saved-library ordering across devices and show supported native media records in Flutter.",
+        "Keep the Flutter publisher available while native build, device, and signing acceptance are pending."
+      ]
+    },
+    {
+      "version": "0.1.471",
+      "changes": [
+        "Play standalone Android video with the same pinned libmpv build used by Flutter. Route local and Telegram data through private seekable sources and retry with Media3 if libmpv fails.",
+        "Highlight timed lyric syllables, search LRCLIB and lyrics.ovh, translate lyrics through Google, and show a live waveform alongside Spectrum.",
+        "Restore captured playback queues after a process restart when their source remains available.",
+        "Check for dedicated standalone Android updates, verify release digests in Rust, and reuse Android’s same-signature APK installer.",
+        "Verify the standalone ARM64 package includes libmpv and its JNI bridge. Keep the Flutter publisher active."
+      ]
+    },
+    {
+      "version": "0.1.470",
+      "changes": [
+        "Stream Telegram media in bounded, seekable byte ranges through the Rust TDLib broker. Preload the next track and invalidate older reads when playback changes.",
+        "Keep queue advancement and playback bookmarks in the Android media service. Add shuffle, repeat and resume on reselect.",
+        "Browse Mixed Media groups in a separate Rust projection and capture the selected collection's playback order.",
+        "Manage Music playlists and favorites, edit track metadata, and remove compatible saved downloads.",
+        "Scan Telegram login QR codes from an authorized device and look up synced or plain lyrics on LRCLIB.",
+        "Strengthen the signed ARM64 build gate and keep the Flutter release path active while native parity and installation checks remain open."
+      ]
+    },
+    {
+      "version": "0.1.469",
+      "changes": [
+        "Add a standalone Kotlin and Jetpack Compose Android build with Material 3 Expressive, paged Music and Video libraries, Single Series editions, Telegram authorization and indexing, document grants, and compatible saved media.",
+        "Add a Media3 playback service and Android media session for available files, a local lyric file viewer and Rust spectrum analysis, and a read-only view of existing listening statistics.",
+        "Share the packaged Android Keystore and document adapters with the Flutter runner. Add an ARM64 build workflow and signed installation-test variant.",
+        "Support Rust-native download import and lookup using the existing offline directory format."
+      ]
+    },
+    {
+      "version": "0.1.468",
+      "changes": [
+        "Add Kotlin/JNI, C# and Swift bindings for independent native hosts, using the same application contract as Flutter.",
+        "Validate Telegram sign-in vault updates in Rust and invalidate existing media readers and correlations on every account generation change.",
+        "Support labelled Unicode Video captions and bounded AIFF/AIFC metadata indexing.",
+        "Share provider ordering, translation batch limits, stream range planning, and offline transfer decisions with native clients.",
+        "Bind Listen Together operations to the active room and allow a native client to resume from a pinned merge-only sync checkpoint."
+      ]
+    },
+    {
+      "version": "0.1.467",
+      "changes": [
+        "Use compact Single Series keys, direct title and artist rank seeks, and narrower playback capture queries.",
+        "Recognize more explicit release names, move provider-linked collections as a unit, and reset inherited pins in supported saved projections.",
+        "Bootstrap saved Telegram sessions through native vault adapters and retire the protected session on sign-out.",
+        "Index provider-granted file ranges, RF64 and BW64 audio, and extended PCM Wave files."
+      ]
+    },
+    {
+      "version": "0.1.466",
+      "changes": [
+        "Persist revision-bound Single Series projections in SQLite and use indexed edition and sort queries for browse and playback.",
+        "Classify more explicit bracketed, versioned and numbered Video releases. Retain portable labels and metadata pins when provider aliases resolve into one collection.",
+        "Restore automatic metadata for compatible saved collections when removing a sole direct pin.",
+        "Recover the selected Telegram scope from an independent application host and read the app's existing OS-protected session and proxy vault formats.",
+        "Read QuickTime keyed text tags and leading FLAC ID3 metadata with bounded parsers.",
+        "Capture Music and Video download queues in Rust against a revision-checked browse result and load playback rows in bounded windows.",
+        "Persist Telegram resume intent by account and use the native foreground recovery decision.",
+        "Browse desktop and Android folders through the On Device index and capture native playback queues.",
+        "Play saved Video catalogue selections through bounded native queue windows.",
+        "Queue accepted Telegram media updates during database contention and replay them across restarts.",
+        "Merge bounded indexed Music song pages across channels and live overlays.",
+        "Open saved Mixed Media Video catalogues against a revision-checked Rust publication and load individual collections on demand.",
+        "Commit Music outage repairs incrementally and reconcile missing IDs after both Telegram media filters complete.",
+        "Repair saved Video publications in Rust on refresh and reconnect. Reuse the open catalogue when the revision is unchanged.",
+        "Index embedded MP4/M4A title, artist, album and duration for desktop On Device libraries.",
+        "Open and own the packaged TDLib client in Rust, with callback-based startup available to older hosts.",
+        "Checkpoint the Music index before browsing and query selective searches directly across indexed and live rows.",
+        "Rebind saved Video catalogues to fresh file references without restoring the full history. Coalesce bursts of committed updates on the saved view.",
+        "Batch saved poster lookups and verify the media revision and selected edition order when capturing Video queues.",
+        "Apply desktop On Device file events in bounded native batches. Index WAV tags and duration, FLAC duration, and Vorbis and Opus tags.",
+        "Route new and sent Video posts through committed Rust updates in saved catalogues.",
+        "Read embedded metadata from new and changed Android On Device files in Rust using descriptors from the selected document provider.",
+        "Skip Dart history reads made solely to reopen a saved Video projection when its Rust publication fingerprint has changed.",
+        "Resume interrupted Telegram Music and Video history repair from the last committed cursor. Recheck earlier pages and both media filters before deleting entries.",
+        "Build and refresh supported explicit episodic Video catalogues in Rust and serve poster, search and playback queries from the native projection."
+      ]
+    },
+    {
+      "version": "0.1.465",
+      "changes": [
+        "Publish Telegram Video history and live edits through an account-scoped Rust repository.",
+        "Index saved Music and Video downloads in SQLite and browse them in bounded pages.",
+        "Drive selective Music searches from the trigram index and scope known live-write repairs to affected channels."
+      ]
+    },
+    {
+      "version": "0.1.464",
+      "changes": [
+        "Open published Music Libraries from channel headers and load songs, artists and collections in bounded pages.",
+        "Create and recover Music playback queues in the account repository while preserving lazy Telegram source resolution.",
+        "Persist Music playlists, favorites and metadata overrides in Rust and add indexed song and album queries."
+      ]
+    },
+    {
+      "version": "0.1.463",
+      "changes": [
+        "Browse Telegram Music songs, artists, favorites, recent tracks, and selected playlists through revision-checked SQLite pages.",
+        "Keep the existing Music layouts while retaining only a bounded set of query result windows per view.",
+        "Music query checkpoint. Startup restoration and playback queue creation still use the Dart track projection."
+      ]
+    },
+    {
+      "version": "0.1.462",
+      "changes": [
+        "Commit Telegram Music refreshes to the native repository without transferring staging track rows or rewriting compatibility snapshots.",
+        "Repair Music history after a reconnect or live database write failure, preserving the previous publication while an updated scan runs.",
+        "Ignore committed change events already included in the loaded Music publication.",
+        "Phase 11C.5 recovery checkpoint. Flutter still aggregates Music Library rows and owns several collection queries."
+      ]
+    },
+    {
+      "version": "0.1.461",
+      "changes": [
+        "Apply new, edited and permanently deleted Telegram Music messages to the account's Rust repository while connected.",
+        "Deliver committed track changes to Music views without starting a Library reload. Revision-pinned Music reads reject changes that arrived while reading.",
+        "Keep live Music changes across an overlapping history scan and retain the existing compatibility snapshots."
+      ]
+    },
+    {
+      "version": "0.1.460",
+      "changes": [
+        "Commit Telegram Music history pages and scan checkpoints directly from Rust into the account's SQLite repository.",
+        "Resume interrupted scans from the saved cursor and publish completed Music channel scans atomically.",
+        "Restore completed Music channel results from bounded Rust queries while retaining the downgrade snapshot."
+      ]
+    },
+    {
+      "version": "0.1.459",
+      "changes": [
+        "Execute Telegram Music history scans in Rust. Rust advances the audio and document filters and returns normalized track pages to the existing Library.",
+        "Commit ordinary playback queue edits as small SQLite records. Recover edits after an interrupted exit and checkpoint the legacy queue on a clean close or account switch."
+      ]
+    },
+    {
+      "version": "0.1.458",
+      "changes": [
+        "Validate Telegram phone, code, password, email and QR sign-in commands in Rust against the active TDLib client's authorization state. Flutter still provides secure settings and displays the existing sign-in interface.",
+        "Apply playback activity after selecting a Video collection page for static sorts. Progress sorts still rank using the playback activity.",
+        "Ignore stale Telegram updates after an account switch while allowing the old client's close notification to finish cleanup."
+      ]
+    },
+    {
+      "version": "0.1.457",
+      "changes": [
+        "Dispatch managed TDLib requests directly from Rust, with bounded admission, priority for playback and authorization, deadlines, and cancellation of stale replies.",
+        "Use the shared request broker in Flutter when the loaded core supports it. Verify binary media replies and client shutdown in the standalone C host."
+      ]
+    },
+    {
+      "version": "0.1.456",
+      "changes": [
+        "Restore shared preferences from the durable Rust store and import settings changed by older Auralis versions.",
+        "Invalidate Telegram media leases, stream URLs and queued work on an account change.",
+        "Schedule production streaming, preload, offline saving, artwork, metadata, lyrics and translation I/O through Rust job leases.",
+        "Checkpoint the production sync journal in Rust after the compatibility save and use the checkpoint to preview Worker pages."
+      ]
+    },
+    {
+      "version": "0.1.455",
+      "changes": [
+        "Add a native application session for Library reads, Music queues, playback state and selected preferences.",
+        "Coordinate Telegram request lifetimes and Listen Together timing in the Rust application session.",
+        "Share sync-page reconciliation and provide a durable standalone replica with a non-Flutter C host."
+      ]
+    },
+    {
+      "version": "0.1.454",
+      "changes": [
+        "Restore large Music queues from shuffle in linear time while preserving duplicate track occurrences.",
+        "Use shared Rust policy for Listen Together timing and ordinary online sync conflicts."
+      ]
+    },
+    {
+      "version": "0.1.453",
+      "changes": [
+        "Read small Library snapshot windows through the shared binary cursor.",
+        "Discard stale Music cache and scan results when the Telegram account changes.",
+        "Document the C ABI and the integration boundaries for future native interfaces.",
+        "Build secondary SQLite indexes in bulk on a fresh media or catalogue cache.",
+        "Share overlapping Video cache reads and release open readers before clearing the cache."
+      ]
+    },
+    {
+      "version": "0.1.452",
+      "changes": [
+        "Build Telegram Video playback sources on demand from a frozen queue order.",
+        "Accelerate long enhanced LRC and QRC timing scans with the Rust core when available."
+      ]
+    },
+    {
+      "version": "0.1.451",
+      "changes": [
+        "Load saved Video playback order and provider matching evidence without sending the full collection to Flutter.",
+        "Bulk-load first-use Video progress before building its temporary lookup index."
+      ]
+    },
+    {
+      "version": "0.1.450",
+      "changes": [
+        "Reuse a revision-scoped Video progress index and update affected collections when watching history changes.",
+        "Write catalogue membership changes through the existing secondary index."
+      ]
+    },
+    {
+      "version": "0.1.449",
+      "changes": [
+        "Load saved Video catalogue posters and watched progress from lightweight SQLite pages.",
+        "Resolve the collection for a selected video without restoring the other collections."
+      ]
+    },
+    {
+      "version": "0.1.448",
+      "changes": [
+        "Page saved Video collections from SQLite and load collection details as they are opened.",
+        "Reduce the cost of writing a new Video catalogue cache while keeping the existing indexes and downgrade path."
+      ]
+    },
+    {
+      "version": "0.1.447",
+      "changes": [
+        "Search and sort saved Video collections directly in SQLite and load individual collection records for title matching.",
+        "Recognize explicit episode batches and additional edition labels in Rust, and resolve franchise aliases from normalized title evidence.",
+        "Validate playback byte ranges in Rust and finish saving offline media as soon as TDLib returns a complete file."
+      ]
+    },
+    {
+      "version": "0.1.446",
+      "changes": [
+        "Restore recently resolved Video collection indexes with their original provider matches and manual edits.",
+        "Aggregate large Music Libraries by artist in the Rust worker and reuse their counts and rankings across searches.",
+        "Transfer Telegram playback parts as binary data from the Rust TDLib worker. Keep the existing preload, retry, cancellation and range policies.",
+        "Reclaim unused pages in newly created Library caches and add an opt-in native Spectrum analysis path."
+      ]
+    },
+    {
+      "version": "0.1.445",
+      "changes": [
+        "Restore cached Music and Video Libraries in bounded SQLite pages and retain recovery through earlier snapshot formats.",
+        "Rank catalogue candidates and listening statistics in Rust and order large active Music collections in the background.",
+        "Index and prune reconstructible artwork and provider caches with separate storage budgets."
+      ]
+    },
+    {
+      "version": "0.1.444",
+      "changes": [
+        "Use the Rust core to order large Music and Video Libraries, including watching progress and play counts.",
+        "Recognize common release filenames and labelled captions in batches and resolve anime franchise and season relationships in Rust.",
+        "Index Library snapshots in SQLite with partial reads and recovery through the existing snapshot formats."
+      ]
+    },
+    {
+      "version": "0.1.443",
+      "changes": [
+        "Introduce a shared Rust core for TDLib transport, large Video Library search, account-scoped Library snapshots, and plain LRC timing.",
+        "Read existing Library snapshots after upgrading and retain the existing Telegram session and settings formats.",
+        "Include and verify the Rust library in Android, Windows, and Apple Silicon builds."
+      ]
+    },
     {
       "version": "0.1.442",
       "changes": [
