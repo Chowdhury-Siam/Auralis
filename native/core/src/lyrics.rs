@@ -374,12 +374,20 @@ pub(crate) fn portable_lrc(payload: &serde_json::Value) -> Option<String> {
         return (plain.len() <= MAX_INPUT && !plain.trim().is_empty()).then(|| plain.to_owned());
     }
     let write_stamp = |text: &mut String, open: char, end: char, stamp: u64| {
-        let _ = write!(text, "{open}{:02}:{:02}.{:03}{end}", stamp / 60_000, stamp / 1000 % 60, stamp % 1000);
+        let _ = write!(
+            text,
+            "{open}{:02}:{:02}.{:03}{end}",
+            stamp / 60_000,
+            stamp / 1000 % 60,
+            stamp % 1000
+        );
     };
     let mut result = String::new();
     for line in lines {
         let time = line[0].as_u64().filter(|time| *time <= 86_400_000)?;
-        let text = line[1].as_str().filter(|text| text.len() <= MAX_INPUT && !text.contains(['\r', '\n']))?;
+        let text = line[1]
+            .as_str()
+            .filter(|text| text.len() <= MAX_INPUT && !text.contains(['\r', '\n']))?;
         write_stamp(&mut result, '[', ']', time);
         let mut cursor = 0;
         if let Some(parts) = line[2].as_array().filter(|parts| parts.len() <= 512) {
@@ -392,18 +400,29 @@ pub(crate) fn portable_lrc(payload: &serde_json::Value) -> Option<String> {
             boundaries.push((units, text.len()));
             let boundary = |offset: &serde_json::Value| {
                 let offset = usize::try_from(offset.as_u64()?).ok()?;
-                boundaries.binary_search_by_key(&offset, |(units, _)| *units).ok()
+                boundaries
+                    .binary_search_by_key(&offset, |(units, _)| *units)
+                    .ok()
                     .map(|index| boundaries[index].1)
             };
             for part in parts {
-                let Some((from, to, start)) = boundary(&part[0]).zip(boundary(&part[1])).zip(part[2].as_u64())
+                let Some((from, to, start)) = boundary(&part[0])
+                    .zip(boundary(&part[1]))
+                    .zip(part[2].as_u64())
                     .map(|((from, to), start)| (from, to, start))
-                    .filter(|(from, to, start)| *from >= cursor && *to > *from && *start <= 86_400_000)
-                else { continue };
+                    .filter(|(from, to, start)| {
+                        *from >= cursor && *to > *from && *start <= 86_400_000
+                    })
+                else {
+                    continue;
+                };
                 result.push_str(&text[cursor..from]);
                 write_stamp(&mut result, '<', '>', start);
                 result.push_str(&text[from..to]);
-                if let Some(end) = part[3].as_u64().filter(|end| *end > start && *end <= 86_400_000) {
+                if let Some(end) = part[3]
+                    .as_u64()
+                    .filter(|end| *end > start && *end <= 86_400_000)
+                {
                     write_stamp(&mut result, '<', '>', end);
                 }
                 cursor = to;
