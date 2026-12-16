@@ -124,9 +124,12 @@ impl Default for Preferences {
 
 impl Preferences {
     pub(super) fn set_start_in_video(&mut self, enabled: bool) {
-        self.default_interface = if enabled { Interface::Video } else { Interface::Music };
+        self.default_interface = if enabled {
+            Interface::Video
+        } else {
+            Interface::Music
+        };
     }
-
 
     pub(super) fn lyric_sources(&self) -> Value {
         use super::provider_policy::{LyricsSource, lyric_sources};
@@ -382,7 +385,11 @@ impl Repository {
     }
 
     pub(super) fn write_playback_bookmark(
-        db: &Connection, scope: &str, key: &str, bookmark: &super::PlaybackBookmark, video: bool,
+        db: &Connection,
+        scope: &str,
+        key: &str,
+        bookmark: &super::PlaybackBookmark,
+        video: bool,
     ) -> Result<()> {
         let body = encode(bookmark)?;
         if video {
