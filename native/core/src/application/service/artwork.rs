@@ -27,7 +27,11 @@ fn png(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
     if bytes.get(..16)? != b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" {
         return None;
     }
-    Some(("image/png", be_u32(bytes.get(16..)?)?, be_u32(bytes.get(20..)?)?))
+    Some((
+        "image/png",
+        be_u32(bytes.get(16..)?)?,
+        be_u32(bytes.get(20..)?)?,
+    ))
 }
 
 fn jpeg(mut bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
@@ -47,7 +51,11 @@ fn jpeg(mut bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
         }
         let segment = bytes.get(3..length + 1)?;
         if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-            return Some(("image/jpeg", be_u16(segment.get(3..)?)?, be_u16(segment.get(1..)?)?));
+            return Some((
+                "image/jpeg",
+                be_u16(segment.get(3..)?)?,
+                be_u16(segment.get(1..)?)?,
+            ));
         }
         bytes = &bytes[length + 1..];
     }
@@ -66,9 +74,16 @@ pub(super) fn parse_bounded(data: String, limit: usize) -> Result<Artwork> {
     if bytes.len() > limit {
         return Err(Error::Limit);
     }
-    let (mime, width, height) = png(&bytes).or_else(|| jpeg(&bytes)).ok_or(Error::InvalidInput)?;
+    let (mime, width, height) = png(&bytes)
+        .or_else(|| jpeg(&bytes))
+        .ok_or(Error::InvalidInput)?;
     if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {
         return Err(Error::Limit);
     }
-    Ok(Artwork { mime: mime.into(), width, height, data })
+    Ok(Artwork {
+        mime: mime.into(),
+        width,
+        height,
+        data,
+    })
 }
