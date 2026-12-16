@@ -6,7 +6,8 @@ import {performance} from 'node:perf_hooks';
 
 const current = new URL('../assets/visualizer/bridge.js', import.meta.url);
 const baseline = process.argv[2] ?? current;
-const frames = Array.from({length: 64}, (_, frame) => {
+const nativeFixture = process.argv[3] && JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const frames = nativeFixture ?? Array.from({length: 64}, (_, frame) => {
   const samples = Buffer.alloc(1024);
   for (let i = 0; i < samples.length; i++) {
     samples[i] = Math.round(128 + 80 * Math.sin((i + frame * 91) * .13) +
@@ -15,8 +16,8 @@ const frames = Array.from({length: 64}, (_, frame) => {
   return samples.toString('base64');
 });
 
-function harness(path) {
-  const createHarness = new Function('frames', 'atob', 'realPerformance', `
+function harness(path, prepared = false) {
+  const createHarness = new Function('frames', 'atob', 'realPerformance', 'prepared', 'hasFixture', `
     let now = 0, analyzer;
     const performance = {now: () => now};
     const elements = new Map(['status', 'milk', 'spectrum', 'surface'].map(id =>
@@ -24,7 +25,7 @@ function harness(path) {
     const document = {getElementById: id => elements.get(id), addEventListener() {}};
     const window = {
       devicePixelRatio: 1, addEventListener() {},
-      AudioContext: class { suspend() { return Promise.resolve(); } },
+      AudioContext: class { sampleRate = 44100; suspend() { return Promise.resolve(); } },
     };
     const AudioMotionAnalyzer = class {
       constructor() { analyzer = this; this._analyzer = [{}]; this.options = {}; }
@@ -39,7 +40,14 @@ function harness(path) {
       const start = realPerformance.now();
       for (let i = 0; i < count; i++) {
         now += 1000 / 30;
-        api.feed(frames[i % frames.length], 44100);
+        const frame = frames[i % frames.length];
+        if (hasFixture) {
+          api.feed(frame[prepared ? 1 : 0], 48000, {
+            format: prepared ? 'power32le' : 'float32le', gain: .8, targetRate: 44100
+          });
+        } else {
+          api.feed(frame, 44100);
+        }
       }
       const elapsed = realPerformance.now() - start;
       const bins = new Float32Array(512);
@@ -47,13 +55,20 @@ function harness(path) {
       return {elapsed, bins: Array.from(bins)};
     }
   `);
-  return createHarness(frames, atob, performance);
+  return createHarness(frames, atob, performance, prepared, Boolean(nativeFixture));
 }
 
-const before = harness(baseline), after = harness(current);
+const before = harness(baseline), after = harness(current, Boolean(nativeFixture));
 const original = before(4500).bins;
 assert(original.some(value => value > -30), 'The fixture must produce visible bins.');
-assert.deepEqual(original, after(4500).bins);
+const migrated = after(4500).bins;
+if (nativeFixture) {
+  const error = Math.max(...original.map((bin, i) => Math.abs(bin - migrated[i])));
+  assert(error < .0003, `FFT bin tolerance exceeded: ${error} dB`);
+  console.log(`maximum smoothed-bin error ${error} dB`);
+} else {
+  assert.deepEqual(original, migrated);
+}
 const trials = [[], []];
 for (let i = 0; i < 9; i++) {
   for (const index of i % 2 === 0 ? [0, 1] : [1, 0]) {
