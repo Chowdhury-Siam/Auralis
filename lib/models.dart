@@ -8,7 +8,6 @@ import 'video_episode_title.dart';
 
 export 'translation_languages.dart';
 
-
 Uint8List? decodePreview(dynamic value) {
   if (value is! String || value.length > 64 * 1024) return null;
   try {
@@ -47,6 +46,7 @@ class Track {
     this.videoWidth,
     this.videoHeight,
     this.originalFilename,
+    this.album,
     this.videoCaption,
   });
   final String id, title, artist, source, mime;
@@ -56,8 +56,28 @@ class Track {
   final Uint8List? coverPreview;
   final int size, date;
   final int? videoWidth, videoHeight;
-  final String? originalFilename, videoCaption;
+  final String? originalFilename, videoCaption, album;
   final Duration duration;
+
+  static Track fromTelegramMusicRecord(Map<String, dynamic> row) => Track(
+    id: row['id'] as String,
+    title: row['title'] as String,
+    artist: row['artist'] as String,
+    source: row['source'] as String,
+    album: row['album'] as String?,
+    mime: row['mime'] as String,
+    fileId: row['file'] as int?,
+    remoteFileUniqueId: row['remote'] as String?,
+    coverFileId: row['cover'] as int?,
+    coverPreview: decodePreview(row['preview']),
+    duration: Duration(seconds: row['duration_seconds'] as int),
+    date: row['date'] as int,
+    size: row['size'] as int,
+    videoWidth: row['width'] as int?,
+    videoHeight: row['height'] as int?,
+    originalFilename: row['filename'] as String?,
+    videoCaption: row['caption'] as String?,
+  );
 
   // Video sources use the same byte-range proxy as music. They never enter
   // the music library or the listening history.
