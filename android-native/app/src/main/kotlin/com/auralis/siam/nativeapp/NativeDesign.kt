@@ -173,24 +173,88 @@ internal fun NativeWaveSeek(value: Float, enabled: Boolean, playing: Boolean, re
 internal fun NativePreferenceTile(title: String, detail: String, open: () -> Unit) {
     Surface(onClick = open, shape = NativeDesign.control, color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
+            Box(Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .55f)),
                 contentAlignment = Alignment.Center) {
                 val icon = when (title) {
-                    "Music playback" -> R.drawable.native_wave
-                    "Video player" -> R.drawable.native_library_video
-                    "Library", "Lyrics & translation" -> R.drawable.native_library_music
-                    "Appearance & startup" -> R.drawable.native_settings
-                    else -> R.drawable.native_browse
+                    "Music playback" -> R.drawable.native_pref_music
+                    "Video player" -> R.drawable.native_pref_video
+                    "Library" -> R.drawable.native_pref_sort
+                    "Lyrics & translation" -> R.drawable.native_pref_lyrics
+                    "Appearance & startup" -> R.drawable.native_pref_appearance
+                    "Accounts & sync" -> R.drawable.native_pref_accounts
+                    "Listen Together" -> R.drawable.native_pref_room
+                    "Storage & backup" -> R.drawable.native_pref_storage
+                    "About & updates" -> R.drawable.native_pref_about
+                    else -> R.drawable.native_settings
                 }
-                Icon(painterResource(icon), null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Icon(painterResource(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
             }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(painterResource(R.drawable.native_chevron), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+internal fun NativePreferenceSection(title: String) {
+    Text(title, Modifier.padding(start = 4.dp, top = 10.dp, bottom = 7.dp),
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+internal fun NativePreferenceSwitch(title: String, value: Boolean, onChange: (Boolean) -> Unit, description: String? = null) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = { onChange(!value) }, shape = NativeDesign.control, color = colors.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (value) colors.primary.copy(alpha = .48f) else colors.outlineVariant.copy(alpha = .55f))) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                if (description != null) Text(description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Switch(value, onCheckedChange = null, thumbContent = if (value) { { Text("✓", fontSize = 14.sp) } } else null)
+        }
+    }
+}
+
+@Composable
+internal fun <T> NativePreferenceChoice(title: String, value: T, values: List<T>, label: (T) -> String, onChange: (T) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Surface(shape = NativeDesign.control, color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            val stacked = maxWidth < 310.dp
+            val menu: @Composable (Modifier) -> Unit = { modifier ->
+            Box(modifier) {
+                Surface(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = NativeDesign.field, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label(value), Modifier.weight(1f), fontSize = 13.sp)
+                        Icon(painterResource(R.drawable.native_down), null, Modifier.size(20.dp))
+                    }
+                }
+                DropdownMenu(expanded, { expanded = false }, modifier = Modifier.widthIn(min = 160.dp, max = 280.dp),
+                    shape = RoundedCornerShape(20.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    values.forEach { option ->
+                        DropdownMenuItem(text = { Text(label(option), fontWeight = if (option == value) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { expanded = false; onChange(option) },
+                            trailingIcon = if (option == value) { { Text("✓", color = MaterialTheme.colorScheme.primary) } } else null)
+                    }
+                }
+            }
+            }
+            if (stacked) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                menu(Modifier.fillMaxWidth())
+            } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(title, Modifier.weight(5f), style = MaterialTheme.typography.titleSmall)
+                menu(Modifier.weight(6f))
+            }
         }
     }
 }
