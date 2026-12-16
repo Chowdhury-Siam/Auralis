@@ -211,8 +211,9 @@ class AndroidAudioHandler extends BaseAudioHandler {
     final showingRoom = _showingRoom;
     _showingRoom = false;
     _syncArtwork();
-    if (showingRoom || !listEquals(_tracks, player.queue)) {
-      _tracks = List.of(player.queue);
+    final visibleQueue = player.systemQueue;
+    if (showingRoom || !listEquals(_tracks, visibleQueue)) {
+      _tracks = List.of(visibleQueue);
       queue.add(_tracks.map(_item).toList());
     }
     final track = player.current;
@@ -249,7 +250,9 @@ class AndroidAudioHandler extends BaseAudioHandler {
         ? AudioProcessingState.buffering
         : AudioProcessingState.ready;
     final old = playbackState.value;
-    final index = track == null ? null : player.index;
+    final index = track == null
+        ? null
+        : player.index - player.systemQueueOffset;
     // The system projects the position between updates; don't rebuild its notification each tick.
     if (!forcePlaybackState &&
         old.processingState == processing &&
@@ -402,7 +405,7 @@ class AndroidAudioHandler extends BaseAudioHandler {
         await room.command('skip', target: songs[index].id);
       }
     } else {
-      await player.playAt(index);
+      await player.playAt(index + player.systemQueueOffset);
     }
   }
 
