@@ -1,0 +1,2090 @@
+package com.auralis.siam.nativeapp
+
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.util.Base64
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.auralis.siam.AndroidUpdateInstaller
+import com.auralis.siam.BuildConfig
+import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class NativeActivity : ComponentActivity() {
+    private val model by viewModels<AuralisModel>()
+    private val installWorker = Executors.newSingleThreadExecutor()
+    private val installer by lazy { AndroidUpdateInstaller(this, installWorker, standalone = true) }
+    private val updates by lazy { NativeUpdates(installer, BuildConfig.VERSION_NAME) }
+    private var controller by mutableStateOf<MediaController?>(null)
+    private var connection: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+
+    private var inPictureInPicture by mutableStateOf(false)
+    private var showingVideo = false
+
+    fun openPictureInPicture() {
+        if (android.os.Build.VERSION.SDK_INT >= 26 && showingVideo &&
+            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            runCatching { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build()) }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (model.screen.value.videoPresentation.optBoolean("autoPip") && controller?.isPlaying == true) {
+            openPictureInPicture()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(inPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPictureInPictureMode, newConfig)
+        inPictureInPicture = inPictureInPictureMode
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { AuralisTheme { App(model, controller, updates, inPictureInPicture) { showingVideo = it } } }
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (showingVideo && currentFocus?.onCheckIsTextEditor() != true && model.videoKey(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val future = MediaController.Builder(this, SessionToken(this,
+            ComponentName(this, PlaybackService::class.java))).buildAsync()
+        connection = future
+        future.addListener({
+            if (connection === future) {
+                try { controller = future.get() }
+                catch (_: Exception) { model.message("The playback service could not connect.") }
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    @Deprecated("Used by the shared APK installer permission handoff")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!installer.onActivityResult(requestCode)) super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onDestroy() {
+        installer.close()
+        installWorker.shutdown()
+        super.onDestroy()
+    }
+
+    override fun onStop() {
+        if (!inPictureInPicture && model.screen.value.now?.video == true &&
+            model.screen.value.videoPresentation.opt("background") == false) controller?.pause()
+        controller = null
+        connection?.let(MediaController::releaseFuture)
+        connection = null
+        super.onStop()
+    }
+}
+
+private enum class Destination(val label: String) {
+    Library("Library"), Telegram("Telegram"), Player("Player"), Settings("Settings")
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AuralisTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    val colors = if (android.os.Build.VERSION.SDK_INT >= 31) {
+        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else if (dark) darkColorScheme() else lightColorScheme()
+    MaterialExpressiveTheme(colorScheme = colors, content = content)
+}
+
+@Composable
+private fun App(model: AuralisModel, player: MediaController?, updates: NativeUpdates, pictureInPicture: Boolean,
+                showingVideo: (Boolean) -> Unit) {
+    val state by model.screen.collectAsStateWithLifecycle()
+    val inRoom = state.room != null
+    LaunchedEffect(inRoom, player) {
+        while (inRoom) {
+            model.pollRoom(player)
+            delay(1500)
+        }
+    }
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, state.automaticUpdates) {
+        if (!BuildConfig.DEBUG && state.automaticUpdates) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { updates.check(manual = false) }
+        }
+    }
+    var tab by rememberSaveable { mutableStateOf(Destination.Library) }
+    var fullscreen by rememberSaveable(state.now?.id) { mutableStateOf(false) }
+    val videoVisible = tab == Destination.Player && state.now?.video == true
+    androidx.compose.runtime.SideEffect { showingVideo(videoVisible) }
+    val immersive = (fullscreen || pictureInPicture) && videoVisible
+    BackHandler(enabled = immersive) { fullscreen = false }
+    DisposableEffect(immersive, context) {
+        val window = (context as? android.app.Activity)?.window
+        val insets = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+        if (immersive && !pictureInPicture) {
+            insets?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insets?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (immersive) insets?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                model.folder(uri)
+            } catch (_: SecurityException) {
+                model.message("This provider did not grant lasting access to the folder.")
+            }
+        }
+    }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    fun playbackPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    Scaffold(bottomBar = {
+        if (!immersive) {
+        val inset = when (state.navigationStyle) {
+            "classic" -> 0.dp
+            "expressive" -> 16.dp
+            else -> 6.dp
+        }
+        val radius = if (state.navigationStyle == "classic") 0.dp else state.navigationRadius.dp
+        NavigationBar(Modifier.padding(horizontal = inset).clip(
+            androidx.compose.foundation.shape.RoundedCornerShape(topStart = radius, topEnd = radius))) {
+            Destination.entries.forEach { destination ->
+                NavigationBarItem(selected = tab == destination, onClick = { tab = destination },
+                    icon = { Text(when (destination) {
+                        Destination.Library -> "♫"
+                        Destination.Telegram -> "↗"
+                        Destination.Player -> "▶"
+                        Destination.Settings -> "⚙"
+                    }, Modifier.clearAndSetSemantics {}) }, label = { Text(destination.label) })
+            }
+        }
+        }
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (!immersive) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                val title = if (tab == Destination.Library) "Auralis" else tab.label
+                if (state.reducedMotion) Text(title, style = MaterialTheme.typography.headlineMedium)
+                else Crossfade(title, label = "Destination title") {
+                    Text(it, style = MaterialTheme.typography.headlineMedium)
+                }
+                if (tab == Destination.Library) TextButton(onClick = model::refresh) { Text("Refresh") }
+            }
+            state.task?.let {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(it, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = model::cancel) { Text("Cancel") }
+                }
+            }
+            state.offlineDownload?.let { download ->
+                if (!download.failed) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (download.failed) "Download interrupted · ${download.title}" else "Saving ${download.title}",
+                        Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (download.failed) TextButton(onClick = model::retryDownload) { Text("Retry") }
+                    TextButton(onClick = model::cancelDownload) { Text("Cancel") }
+                }
+            }
+            state.error?.let {
+                ListItem(headlineContent = { Text(it, color = MaterialTheme.colorScheme.error) },
+                    trailingContent = { TextButton(onClick = { model.message(null) }) { Text("Dismiss") } })
+            }
+            state.notice?.let {
+                ListItem(headlineContent = { Text(it) },
+                    trailingContent = { TextButton(onClick = model::clearNotice) { Text("Dismiss") } })
+            }
+            }
+            Box(Modifier.weight(1f)) {
+                when (tab) {
+                    Destination.Library -> Browse(state, model, { picker.launch(null) }) { track, index ->
+                        playbackPermission()
+                        model.play(track, index)
+                        tab = Destination.Player
+                    }
+                    Destination.Telegram -> Account(state, model) { player?.stop(); player?.clearMediaItems() }
+                    Destination.Player -> Playback(state, player, model, immersive, pictureInPicture) { fullscreen = !immersive }
+                    Destination.Settings -> Settings(state, model, updates)
+                }
+            }
+            val now = state.now
+            if (now != null && tab != Destination.Player) {
+                HorizontalDivider()
+                ListItem(headlineContent = { Text(now.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Artwork(state.artwork ?: now.track.preview) },
+                    trailingContent = { TextButton(onClick = { tab = Destination.Player }) { Text("Open player") } })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit, play: (Track, Int) -> Unit) {
+    val selection = state.selection
+    var channelPicker by rememberSaveable { mutableStateOf(false) }
+    var sortPicker by rememberSaveable { mutableStateOf(false) }
+    var editionPicker by rememberSaveable { mutableStateOf(false) }
+    var editTrack by androidx.compose.runtime.remember { mutableStateOf<Track?>(null) }
+    var removeDownload by androidx.compose.runtime.remember { mutableStateOf<Track?>(null) }
+    val coverAccount = model.currentTelegramAccount()
+    val coverPlaylist = selection.playlist
+    var pickedCover by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = pickedCover
+        pickedCover = null
+        if (target != null && uri != null) model.changePlaylistArtwork(target.first, target.second, uri)
+    }
+    var cover by remember(coverPlaylist, coverAccount) { mutableStateOf<String?>(null) }
+    LaunchedEffect(coverPlaylist, coverAccount, state.notice) {
+        cover = if (coverPlaylist != null && coverAccount != null) {
+            model.playlistArtwork(coverPlaylist, coverAccount)
+        } else null
+    }
+    var newPlaylist by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var renamePlaylist by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+    var removePlaylist by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    LaunchedEffect(selection, state.offset) { if (list.layoutInfo.totalItemsCount > 0) list.scrollToItem(0) }
+    Column(Modifier.fillMaxSize()) {
+        SecondaryScrollableTabRow(selectedTabIndex = selection.source.ordinal, edgePadding = 12.dp) {
+            Source.entries.forEach { source ->
+                Tab(selected = selection.source == source, onClick = {
+                    model.select(Selection(source, sort = if (source.video && source.telegram) "newest" else "title"))
+                }, text = { Text(source.label) })
+            }
+        }
+        if (!selection.singleSeries && selection.collection == null) {
+            OutlinedTextField(value = selection.search, onValueChange = { model.select(selection.copy(search = it.take(256))) },
+                label = { Text("Search ${selection.source.label.lowercase()}") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        }
+        if (selection.source.telegram) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(selected = channelPicker, onClick = { channelPicker = true },
+                    label = { Text(state.indexed.firstOrNull { it.id == selection.channel }?.title ?: "Channels",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.weight(1f))
+                FilterChip(selected = sortPicker, onClick = { sortPicker = true }, label = { Text("Sort") })
+            }
+        }
+        if (selection.source.saved) {
+            FilterChip(selected = sortPicker, onClick = { sortPicker = true },
+                label = { Text("Saved order · ${selection.sort.replaceFirstChar(Char::uppercase)}") })
+        }
+        if (selection.source == Source.Music) {
+            SecondaryScrollableTabRow(selectedTabIndex = selection.view.ordinal, edgePadding = 16.dp) {
+                MusicView.entries.forEach { view ->
+                    Tab(selected = view == selection.view,
+                        onClick = { model.select(selection.copy(view = view, artist = null, album = null, playlist = null)) },
+                        text = { Text(view.label) })
+                }
+            }
+            val filter = selection.artist ?: selection.album
+            if (filter != null) FilterChip(selected = true,
+                onClick = { model.select(selection.copy(artist = null, album = null)) },
+                label = { Text(filter) }, modifier = Modifier.padding(start = 16.dp))
+        }
+        if (selection.view == MusicView.Playlists) {
+            if (selection.playlist != null) {
+                TextButton(onClick = { model.select(selection.copy(playlist = null)) }) {
+                    Text("‹  ${selection.playlist}")
+                }
+                if (coverAccount != null && coverPlaylist != null) {
+                    if (cover != null) Artwork(cover)
+                    Row {
+                        TextButton(onClick = {
+                            pickedCover = coverPlaylist to coverAccount
+                            pickCover.launch(arrayOf("image/png", "image/jpeg"))
+                        }, enabled = state.task == null) { Text("Set cover") }
+                        if (cover != null) TextButton(onClick = {
+                            model.changePlaylistArtwork(coverPlaylist, coverAccount, null)
+                        }, enabled = state.task == null) { Text("Remove cover") }
+                    }
+                }
+
+            } else {
+                Button(onClick = { newPlaylist = true }, enabled = state.task == null,
+                    modifier = Modifier.padding(start = 16.dp)) { Text("Create playlist") }
+            }
+        }
+        if (selection.source == Source.Video) {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = selection.singleSeries, onClick = {
+                    model.select(selection.copy(singleSeries = !selection.singleSeries, edition = null,
+                        mixed = false, collection = null, search = "", providerProjection = null))
+                }, label = { Text("Single Series") })
+                FilterChip(selected = selection.mixed, onClick = {
+                    model.select(selection.copy(mixed = !selection.mixed, collection = null,
+                        singleSeries = false, edition = null, search = "", providerProjection = null))
+                }, label = { Text("Mixed Media") })
+                val series = state.page.series
+                if (series != null && series.editions.isNotEmpty()) {
+                    FilterChip(selected = selection.edition != null, onClick = { editionPicker = true },
+                        label = { Text(selection.edition?.let { series.editions.getOrNull(it) } ?: "All editions",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                }
+            }
+        }
+        if (selection.mixed && selection.channel != null) {
+            TextButton(onClick = model::refreshCollectionMatches, enabled = state.task == null,
+                modifier = Modifier.padding(horizontal = 12.dp)) { Text("Refresh collection matches") }
+        }
+        selection.collection?.let { group ->
+            TextButton(onClick = { model.select(selection.copy(collection = null)) }) { Text("‹  ${group.title}") }
+        }
+        if (selection.source in setOf(Source.DeviceMusic, Source.DeviceVideo)) {
+            TextButton(onClick = chooseFolder, enabled = state.task == null,
+                modifier = Modifier.padding(horizontal = 12.dp)) {
+                Text(if (state.folder == null) "Choose folder" else "Change folder")
+            }
+        }
+        if (selection.view == MusicView.Playlists && selection.playlist == null) {
+            LazyColumn(state = list, modifier = Modifier.weight(1f)) {
+                items(state.playlists, key = { it }) { name ->
+                    ListItem(headlineContent = { Text(name) }, trailingContent = {
+                        Row {
+                            TextButton(onClick = { renamePlaylist = name }, enabled = state.task == null) { Text("Rename") }
+                            TextButton(onClick = { removePlaylist = name }, enabled = state.task == null) { Text("Delete") }
+                            TextButton(onClick = { model.select(selection.copy(playlist = name)) }) { Text("Open") }
+                        }
+                    })
+                }
+            }
+        } else if (state.page.collections.isNotEmpty()) {
+            LazyColumn(state = list, modifier = Modifier.weight(1f)) {
+                items(state.page.collections, key = VideoGroup::id) { collection ->
+                    ListItem(headlineContent = { Text(collection.title) },
+                        supportingContent = { Text("${collection.count} items") },
+                        trailingContent = { TextButton(onClick = {
+                            model.select(selection.copy(collection = collection, search = ""))
+                        }) { Text("Open") } })
+                }
+            }
+        } else if (state.page.groups.isNotEmpty()) {
+            LazyColumn(state = list, modifier = Modifier.weight(1f)) {
+                items(state.page.groups, key = MusicGroup::name) { group ->
+                    ListItem(headlineContent = { Text(group.name) },
+                        supportingContent = { Text("${group.count} songs") },
+                        trailingContent = { TextButton(onClick = {
+                            model.select(selection.copy(view = MusicView.Songs, search = "",
+                                artist = group.name.takeIf { selection.view == MusicView.Artists },
+                                album = group.name.takeIf { selection.view == MusicView.Albums }))
+                        }) { Text("Open") } })
+                }
+            }
+        } else if (state.page.tracks.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(when {
+                    selection.search.isNotBlank() -> "No matching items"
+                    selection.singleSeries -> "A Single Series projection is unavailable for this channel."
+                    selection.mixed && !state.page.mixed -> "Mixed Media could not group this channel. Open the flat Video view."
+                    selection.view == MusicView.Favorites -> "No indexed favorites in this channel."
+                    selection.source.telegram -> "Select a Telegram channel to browse."
+                    selection.source in setOf(Source.DeviceMusic, Source.DeviceVideo) -> "Choose a folder with media files."
+                    else -> "Saved media appears here."
+                })
+            }
+        } else LazyColumn(state = list, modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
+            itemsIndexed(state.page.tracks, key = { _, item -> item.id }) { index, media ->
+                ListItem(
+                    headlineContent = { Text(media.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(media.artist.ifBlank { media.source }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Artwork(media.preview) },
+                    trailingContent = {
+                        Row {
+                            if (selection.source == Source.Music) TextButton(onClick = { editTrack = media },
+                                enabled = state.task == null) { Text("More") }
+                            else if (selection.source == Source.Video) TextButton(onClick = { model.save(media) },
+                                enabled = state.task == null) { Text("Save") }
+                            else if (selection.source == Source.SavedMusic || selection.source == Source.SavedVideo) {
+                                TextButton(onClick = { removeDownload = media }, enabled = state.task == null) { Text("Remove") }
+                            }
+                            TextButton(onClick = { play(media, index) }, enabled = state.task == null) { Text("Play") }
+                        }
+                    },
+                )
+            }
+        }
+        if (state.page.count > 64) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { model.reload((state.offset - 64).coerceAtLeast(0), pin = true) },
+                    enabled = state.offset > 0) { Text("Previous") }
+                Text("${state.offset + 1}–${state.offset + state.page.tracks.size + state.page.groups.size + state.page.collections.size} of ${state.page.count}")
+                TextButton(onClick = { model.reload(state.offset + 64, pin = true) },
+                    enabled = state.offset + 64 < state.page.count) { Text("Next") }
+            }
+        }
+    }
+    removeDownload?.let { track ->
+        AlertDialog(onDismissRequest = { removeDownload = null }, title = { Text("Remove download?") },
+            text = { Text(track.title) },
+            confirmButton = { TextButton(onClick = { removeDownload = null; model.removeDownload(track) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removeDownload = null }) { Text("Cancel") } })
+    }
+    if (newPlaylist) PlaylistName("Create playlist", "", { newPlaylist = false }) {
+        newPlaylist = false
+        model.createPlaylist(it)
+    }
+    renamePlaylist?.let { current ->
+        PlaylistName("Rename playlist", current, { renamePlaylist = null }) {
+            renamePlaylist = null
+            model.renamePlaylist(current, it)
+        }
+    }
+    removePlaylist?.let { current ->
+        AlertDialog(onDismissRequest = { removePlaylist = null }, title = { Text("Delete playlist?") },
+            text = { Text("Tracks in ${current} will stay in your library.") },
+            confirmButton = { TextButton(onClick = { removePlaylist = null; model.deletePlaylist(current) }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { removePlaylist = null }) { Text("Cancel") } })
+    }
+    editTrack?.let {
+        TrackActions(it, state.playlists, selection.playlist, { editTrack = null }, model)
+    }
+    if (channelPicker) AlertDialog(onDismissRequest = { channelPicker = false }, title = { Text("Telegram channels") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                items((state.indexed + state.available).distinctBy(Channel::id), key = Channel::id) { channel ->
+                    val indexed = state.indexed.any { it.id == channel.id }
+                    TextButton(onClick = {
+                        channelPicker = false
+                        if (indexed) model.select(selection.copy(channel = channel.id, providerProjection = null, edition = null, collection = null)) else model.index(channel)
+                    }) { Text(if (indexed) channel.title else "Index ${channel.title}") }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { channelPicker = false }) { Text("Close") } },
+        dismissButton = {
+            TextButton(onClick = { model.select(selection.copy(showHidden = !selection.showHidden)) }) {
+                Text(if (selection.showHidden) "Hide restored hidden channels" else "Show hidden channels")
+            }
+        })
+    if (editionPicker) AlertDialog(onDismissRequest = { editionPicker = false }, title = { Text("Editions") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                item { TextButton(onClick = {
+                    editionPicker = false; model.select(selection.copy(edition = null))
+                }) { Text("All editions") } }
+                itemsIndexed(state.page.series?.editions.orEmpty()) { index, label ->
+                    TextButton(onClick = { editionPicker = false; model.select(selection.copy(edition = index)) }) {
+                        Text(label)
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { editionPicker = false }) { Text("Close") } })
+    if (sortPicker) AlertDialog(onDismissRequest = { sortPicker = false }, title = { Text("Sort library") },
+        text = {
+            Column {
+                val orders = listOf("title", "artist", "newest", "oldest", "duration")
+                (if (selection.source == Source.SavedMusic) orders + "mostPlayed" else orders).forEach { order ->
+                    TextButton(onClick = { sortPicker = false; model.changeLibraryOrder(order) }) {
+                        Text(if (order == "mostPlayed") "Most played" else order.replaceFirstChar(Char::uppercase))
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { sortPicker = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun PlaylistName(heading: String, initial: String, close: () -> Unit, apply: (String) -> Unit) {
+    var name by androidx.compose.runtime.remember(initial) { mutableStateOf(initial) }
+    AlertDialog(onDismissRequest = close, title = { Text(heading) },
+        text = { OutlinedTextField(name, { name = it.take(60) }, label = { Text("Name") }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { apply(name) }, enabled = name.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+}
+
+@Composable
+private fun TrackActions(track: Track, lists: List<String>, activeList: String?, close: () -> Unit,
+                         model: AuralisModel) {
+    var edit by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var title by androidx.compose.runtime.remember(track.id) { mutableStateOf(track.title) }
+    var artist by androidx.compose.runtime.remember(track.id) { mutableStateOf(track.artist) }
+    var album by androidx.compose.runtime.remember(track.id) { mutableStateOf(track.album) }
+    AlertDialog(onDismissRequest = close, title = { Text(if (edit) "Track information" else track.title) },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                if (edit) {
+                    OutlinedTextField(title, { title = it.take(512) }, label = { Text("Title") }, singleLine = true)
+                    OutlinedTextField(artist, { artist = it.take(512) }, label = { Text("Artist") }, singleLine = true)
+                    OutlinedTextField(album, { album = it.take(512) }, label = { Text("Album") }, singleLine = true)
+                    TextButton(onClick = { close(); model.metadata(track, null, null, null) }) { Text("Restore embedded information") }
+                } else {
+                    TextButton(onClick = { close(); model.favorite(track) }) { Text("Toggle favorite") }
+                    TextButton(onClick = { close(); model.save(track) }) { Text("Save offline") }
+                    TextButton(onClick = { edit = true }) { Text("Edit track information") }
+                    if (activeList != null) TextButton(onClick = { close(); model.playlistItem(track, activeList, false) }) {
+                        Text("Remove from playlist")
+                    }
+                    lists.filterNot { it == activeList }.forEach { name ->
+                        TextButton(onClick = { close(); model.playlistItem(track, name, true) }) { Text("Add to ${name}") }
+                    }
+                }
+            }
+        }, confirmButton = {
+            if (edit) TextButton(onClick = { close(); model.metadata(track, title, artist, album) },
+                enabled = title.isNotBlank()) { Text("Save") }
+            else TextButton(onClick = close) { Text("Close") }
+        }, dismissButton = { if (edit) TextButton(onClick = close) { Text("Cancel") } })
+}
+
+@Composable
+private fun Artwork(preview: String?) {
+    val image by produceState<ImageBitmap?>(null, preview) {
+        value = withContext(Dispatchers.Default) {
+            preview?.takeIf { it.length <= 700000 }?.let { value ->
+                try {
+                    val bytes = Base64.decode(value, Base64.DEFAULT)
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    if (options.outWidth !in 1..4096 || options.outHeight !in 1..4096) null
+                    else {
+                        options.inJustDecodeBounds = false
+                        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > 512) {
+                            options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+                        }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+                    }
+                } catch (_: IllegalArgumentException) { null }
+            }
+        }
+    }
+    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+        if (image != null) Image(checkNotNull(image), contentDescription = null) else Text("♫")
+    }
+}
+
+@Composable
+private fun Account(state: Screen, model: AuralisModel, stop: () -> Unit) {
+    var apiId by androidx.compose.runtime.remember { mutableStateOf("") }
+    var secret by androidx.compose.runtime.remember { mutableStateOf("") }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (state.proxyIssue) Text("Telegram could not apply the saved proxy.", color = MaterialTheme.colorScheme.error)
+        when (state.authorization) {
+            "authorizationStateReady" -> {
+                Text("Connected", style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = model::refresh, enabled = state.task == null) { Text("Refresh channels") }
+                TextButton(onClick = { confirm = true }, enabled = state.task == null) { Text("Sign out") }
+            }
+            "connecting", "authorizationStateWaitTdlibParameters", "authorizationStateLoggingOut",
+            "authorizationStateClosing" -> Text("Waiting for Telegram")
+            "authorizationStateWaitOtherDeviceConfirmation" -> {
+                val link = state.qrLink
+                if (link != null) TelegramCode(link)
+                Text("Scan with Telegram from Settings › Devices › Link Desktop Device.")
+                TextButton(onClick = model::cancelQr, enabled = state.task == null) { Text("Cancel QR login") }
+            }
+            "authorizationStateWaitPhoneNumber", "authorizationStateWaitCode", "authorizationStateWaitPassword",
+            "authorizationStateWaitEmailAddress", "authorizationStateWaitEmailCode" -> {
+                val label = when (state.authorization) {
+                    "authorizationStateWaitPhoneNumber" -> "Phone number"
+                    "authorizationStateWaitPassword" -> "Telegram password"
+                    "authorizationStateWaitEmailAddress" -> "Email address"
+                    else -> "Verification code"
+                }
+                OutlinedTextField(value = secret, onValueChange = { secret = it.take(512) },
+                    singleLine = true, label = { Text(label) }, visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth())
+                Button(enabled = state.task == null && secret.isNotBlank(), onClick = {
+                    model.submit(secret); secret = ""
+                }) { Text("Continue") }
+                if (state.authorization == "authorizationStateWaitPhoneNumber" ||
+                    state.authorization == "authorizationStateWaitCode") {
+                    TextButton(onClick = { secret = ""; model.requestQr() },
+                        enabled = state.task == null) { Text("Use QR code") }
+                }
+            }
+            else -> {
+                Text("Connect your Telegram account")
+                if (state.authorization == "connectionError") {
+                    TextButton(onClick = model::restore, enabled = state.task == null) { Text("Retry saved account") }
+                }
+                OutlinedTextField(value = apiId, onValueChange = { apiId = it.filter(Char::isDigit).take(10) },
+                    label = { Text("Telegram API ID") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                OutlinedTextField(value = secret, onValueChange = { secret = it.take(32) },
+                    singleLine = true, label = { Text("Telegram API hash") },
+                    visualTransformation = PasswordVisualTransformation())
+                Button(enabled = state.task == null && apiId.isNotBlank() && secret.length == 32, onClick = {
+                    model.connect(apiId, secret); secret = ""
+                }) { Text("Connect") }
+            }
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Sign out of Telegram?") },
+        text = { Text("You’ll need to authorize Telegram again to access your channels.") },
+        confirmButton = { TextButton(onClick = { confirm = false; stop(); model.signOut() }) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun TelegramCode(link: String) {
+    val code by produceState<ImageBitmap?>(null, link) {
+        value = withContext(Dispatchers.Default) {
+            val pixels = com.google.zxing.qrcode.QRCodeWriter()
+                .encode(link, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512)
+            val colors = IntArray(pixels.width * pixels.height) { index ->
+                if (pixels.get(index % pixels.width, index / pixels.width)) {
+                    android.graphics.Color.BLACK
+                } else android.graphics.Color.WHITE
+            }
+            android.graphics.Bitmap.createBitmap(colors, pixels.width, pixels.height,
+                android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        }
+    }
+    code?.let { Image(it, contentDescription = "Telegram sign-in QR code", modifier = Modifier.size(240.dp)) }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun Playback(state: Screen, player: MediaController?, model: AuralisModel,
+                     fullscreen: Boolean, pictureInPicture: Boolean, toggleFullscreen: () -> Unit) {
+    val now = state.now
+    if (now == null || player == null) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            if (player == null) Text("Connecting to playback service")
+            else {
+                if (state.savedQueue) Button(onClick = model::restoreQueue, enabled = state.task == null) { Text("Resume saved queue") }
+                if (model.currentTelegramAccount() != null) {
+                    TextButton(onClick = model::resumeSyncedQueue, enabled = state.task == null) { Text("Resume shared music queue") }
+                }
+                if (!state.savedQueue && model.currentTelegramAccount() == null) Text("Choose an item from the library")
+            }
+        }
+        return
+    }
+    val window = (LocalContext.current as? android.app.Activity)?.window
+    val savedBrightness = state.videoTimeline?.optJSONObject("channel_settings")?.optDouble("brightness")
+    var brightness by remember(now.id, savedBrightness) {
+        mutableFloatStateOf(savedBrightness?.takeIf { it.isFinite() }?.toFloat() ?: -1f)
+    }
+    DisposableEffect(now.id, window) {
+        val previous = window?.attributes?.screenBrightness
+        onDispose {
+            if (window != null && previous != null && now.video) {
+                window.attributes = window.attributes.apply { screenBrightness = previous }
+            }
+        }
+    }
+    LaunchedEffect(now.id, brightness) {
+        if (window != null && brightness >= 0 && now.video) {
+            window.attributes = window.attributes.apply { screenBrightness = brightness }
+        }
+    }
+    val gestureOptions = state.videoPresentation.optJSONObject("gestureOptions")
+    val disabled = gestureOptions?.optJSONArray("disabled")
+    fun enables(name: String): Boolean = (0 until (disabled?.length() ?: 0))
+        .none { disabled?.optString(it) == name }
+    val gestures = state.videoPresentation.optBoolean("gestures", true)
+    val sensitivity = gestureOptions?.optDouble("swipeSensitivity", 1.0)
+        ?.takeIf { it in 0.5..2.0 }?.toFloat() ?: 1f
+    val seekZoneFraction = (gestureOptions?.optInt("seekZonePercent", 36) ?: 36).coerceIn(25, 40) / 100f
+    val swipeRange = (gestureOptions?.optInt("swipeSeekSeconds", 240) ?: 240).coerceIn(30, 600) * 1000
+    val volume by androidx.compose.runtime.rememberUpdatedState(state.volume)
+    var duration by rememberSaveable(now.id) { mutableFloatStateOf(0f) }
+    var position by rememberSaveable(now.id) { mutableFloatStateOf(0f) }
+    var dragging by rememberSaveable(now.id) { mutableStateOf(false) }
+    var playing by rememberSaveable(now.id) { mutableStateOf(false) }
+    var buffering by androidx.compose.runtime.remember(now.id) { mutableStateOf(false) }
+    var speed by androidx.compose.runtime.remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
+    var chooseSpeed by rememberSaveable { mutableStateOf(false) }
+    var aspect by rememberSaveable(now.id) { mutableFloatStateOf(16f / 9f) }
+    LaunchedEffect(player, now.id) {
+        while (true) {
+            duration = player.duration.takeUnless { it == C.TIME_UNSET }?.coerceAtLeast(0)?.toFloat() ?: 0f
+            if (!dragging) position = player.currentPosition.coerceAtLeast(0).toFloat()
+            playing = player.isPlaying
+            speed = player.playbackParameters.speed
+            buffering = player.playbackState == Player.STATE_BUFFERING
+            val size = player.videoSize
+            if (size.width > 0 && size.height > 0) {
+                aspect = (size.width * size.pixelWidthHeightRatio / size.height).coerceIn(0.55f, 3.2f)
+            }
+            delay(250)
+        }
+    }
+    val playerSettings = state.videoPresentation
+    var zoom by remember(now.id) { mutableFloatStateOf(0f) }
+    var panX by remember(now.id) { mutableFloatStateOf(0f) }
+    var panY by remember(now.id) { mutableFloatStateOf(0f) }
+    var showOverlay by remember(now.id, fullscreen) { mutableStateOf(true) }
+    var locked by remember(now.id) { mutableStateOf(false) }
+    var showInfo by remember(now.id) { mutableStateOf(false) }
+    var showQueue by remember(now.id) { mutableStateOf(false) }
+    var chooseFit by remember(now.id) { mutableStateOf(false) }
+    var screenshotTarget by rememberSaveable { mutableStateOf<Long?>(null) }
+    val screenshotPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val target = screenshotTarget
+        screenshotTarget = null
+        if (uri != null && target != null) model.saveVideoFrame(target, uri)
+    }
+    var orientationPicker by remember(now.id) { mutableStateOf(false) }
+    var trackPicker by remember(now.id) { mutableStateOf(0) }
+    var remaining by remember(now.id) { mutableStateOf(false) }
+    var displayOrientation by remember(now.id, state.videoTimeline?.optString("orientation")) {
+        mutableStateOf(state.videoTimeline?.optString("orientation").orEmpty())
+    }
+    val activity = LocalContext.current as? android.app.Activity
+    val outputOrientation = when (displayOrientation) {
+        "portrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        "reversePortrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+        "sensorPortrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        "landscape" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        "reverseLandscape" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+        "sensorLandscape" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        "video" -> if (aspect > 1) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        else -> null
+    }
+    DisposableEffect(activity, now.video, outputOrientation) {
+        val prior = activity?.requestedOrientation
+        if (now.video && activity != null && outputOrientation != null) activity.requestedOrientation = outputOrientation
+        onDispose { if (now.video && activity != null && prior != null && outputOrientation != null) activity.requestedOrientation = prior }
+    }
+    val hideSeconds = (gestureOptions?.optInt("hideSeconds", 4) ?: 4).coerceIn(0, 10)
+    LaunchedEffect(fullscreen, showOverlay, playing, hideSeconds, locked) {
+        if (fullscreen && showOverlay && playing && hideSeconds > 0 && !locked) {
+            delay(hideSeconds * 1000L)
+            showOverlay = false
+        }
+    }
+    fun seekStep(direction: Int) {
+        if (player.isCurrentMediaItemSeekable) {
+            player.seekTo((player.currentPosition + direction * state.videoSeekSeconds * 1000L)
+                .coerceIn(0L, player.duration.coerceAtLeast(0L)))
+        }
+    }
+    fun transform(scale: Float, x: Float, y: Float) {
+        zoom = scale.coerceIn(-1f, 2f)
+        panX = x.coerceIn(-1f, 1f)
+        panY = y.coerceIn(-1f, 1f)
+        model.videoTransform(now.id, zoom.toDouble(), panX.toDouble(), panY.toDouble())
+    }
+    val column = if (fullscreen) Modifier.fillMaxSize()
+        else Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)
+    Column(column, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (now.video) {
+            val touch = if (!pictureInPicture && (gestures || fullscreen)) Modifier.pointerInput(now.id, player, gestureOptions,
+                state.videoSeekSeconds, gestures, locked, fullscreen, playerSettings.optBoolean("strictDoubleTap")) {
+                var originalSpeed: Float? = null
+                var lastSeek = 0
+                var chainUntil = 0L
+                fun seekZone(x: Float): Int {
+                    val fraction = x / size.width.coerceAtLeast(1)
+                    return when {
+                        fraction < seekZoneFraction -> -1
+                        fraction > 1 - seekZoneFraction -> 1
+                        else -> 0
+                    }
+                }
+                val boost = gestureOptions?.optDouble("boostRate", 2.0)?.takeIf { it in 1.25..3.0 } ?: 2.0
+                detectTapGestures(
+                    onPress = {
+                        try { tryAwaitRelease() }
+                        finally {
+                            originalSpeed?.let { model.temporaryVideoSpeed(now.id, it) }
+                            originalSpeed = null
+                        }
+                    },
+                    onLongPress = if (gestures && !locked && enables("holdSpeed")) ({
+                        if (player.isPlaying) originalSpeed = model.temporaryVideoSpeed(now.id, boost.toFloat())
+                    }) else null,
+                    onTap = { point ->
+                        val direction = seekZone(point.x)
+                        if (gestures && !locked && !playerSettings.optBoolean("strictDoubleTap") &&
+                            direction != 0 && direction == lastSeek && android.os.SystemClock.uptimeMillis() <= chainUntil) {
+                            seekStep(direction)
+                            chainUntil = android.os.SystemClock.uptimeMillis() + 650
+                        } else if ((gestures && enables("tapControls")) || fullscreen && !showOverlay) showOverlay = !showOverlay
+                    },
+                    onDoubleTap = if (gestures && !locked && (enables("seekDoubleTap") || enables("pauseDoubleTap"))) ({ point ->
+                        val direction = seekZone(point.x)
+                        if (direction != 0 && enables("seekDoubleTap")) {
+                            seekStep(direction)
+                            lastSeek = direction
+                            chainUntil = android.os.SystemClock.uptimeMillis() + 650
+                        } else if (direction == 0 && enables("pauseDoubleTap")) {
+                            if (player.isPlaying) player.pause() else player.play()
+                        }
+                    }) else null,
+                )
+            }.pointerInput(now.id, player, gestureOptions, window, gestures, locked) {
+                if (!gestures || locked) return@pointerInput
+                val zoomSensitivity = gestureOptions?.optDouble("zoomSensitivity", 1.0)
+                    ?.takeIf { it in .5..2.0 } ?: 1.0
+                awaitEachGesture {
+                    val initial = awaitFirstDown(requireUnconsumed = false)
+                    val left = initial.position.x < size.width / 2f
+                    val start = player.currentPosition
+                    val initialVolume = volume
+                    val initialBrightness = brightness.takeIf { it >= 0 } ?: window?.let {
+                        android.provider.Settings.System.getInt(it.context.contentResolver,
+                            android.provider.Settings.System.SCREEN_BRIGHTNESS, 128).coerceIn(1, 255) / 255f
+                    } ?: .5f
+                    var displacement = androidx.compose.ui.geometry.Offset.Zero
+                    var action = ""
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.any { it.isConsumed && it.pressed && it.previousPressed }) break
+                            val delta = event.calculatePan()
+                            displacement += delta
+                            val multi = event.changes.count { it.pressed } > 1
+                            if (multi && enables("pinchZoom")) {
+                                action = "transform"
+                                dragging = false
+                                val factor = event.calculateZoom().toDouble()
+                                if (factor.isFinite() && factor > 0) {
+                                    transform(zoom + (kotlin.math.log2(factor) * zoomSensitivity).toFloat(), panX, panY)
+                                }
+                            } else if (action.isEmpty() && displacement.getDistance() > viewConfiguration.touchSlop) {
+                                action = when {
+                                    zoom > 0 && enables("panZoom") -> "transform"
+                                    kotlin.math.abs(displacement.x) >= kotlin.math.abs(displacement.y) &&
+                                        enables("swipeSeek") && player.isCurrentMediaItemSeekable && player.duration > 0 -> "seek"
+                                    kotlin.math.abs(displacement.y) > kotlin.math.abs(displacement.x) && left &&
+                                        window != null && enables("swipeBrightness") -> "brightness"
+                                    kotlin.math.abs(displacement.y) > kotlin.math.abs(displacement.x) && !left &&
+                                        enables("swipeVolume") -> "volume"
+                                    else -> "ignored"
+                                }
+                            }
+                            if (action.isNotEmpty() && action != "ignored") {
+                                if (action == "transform" && zoom > 0 && enables("panZoom")) {
+                                    transform(zoom, panX + delta.x / size.width.coerceAtLeast(1) * 2,
+                                        panY + delta.y / size.height.coerceAtLeast(1) * 2)
+                                } else if (action == "seek") {
+                                    dragging = true
+                                    position = (start + displacement.x / size.width.coerceAtLeast(1) * swipeRange * sensitivity)
+                                        .coerceIn(0f, player.duration.toFloat().coerceAtLeast(0f))
+                                } else if (action == "brightness" || action == "volume") {
+                                    val adjustment = -displacement.y / size.height.coerceAtLeast(1) * sensitivity
+                                    if (action == "brightness") brightness = (initialBrightness + adjustment).coerceIn(.01f, 1f)
+                                    else model.volume(initialVolume + adjustment)
+                                }
+                                event.changes.filter { it.pressed && it.previousPressed }.forEach { it.consume() }
+                            }
+                            if (event.changes.none { it.pressed }) {
+                                if (action == "seek" && dragging) player.seekTo(position.toLong())
+                                if (action == "volume") model.persistVolume()
+                                break
+                            }
+                        } while (true)
+                    } finally {
+                        if (action == "seek") dragging = false
+                    }
+                }
+            } else Modifier
+            val configuration = LocalConfiguration.current
+            val dimensions = player.videoSize
+            val mode = if (fullscreen && !pictureInPicture && !state.reducedMotion) playerSettings.optString("ambientMode", "off") else "off"
+            LaunchedEffect(now.id, mode, fullscreen, configuration.orientation, dimensions.width > 0) {
+                val aspectRatio = configuration.screenWidthDp.toDouble() / configuration.screenHeightDp.coerceAtLeast(1)
+                if (dimensions.width > 0 && dimensions.height > 0) {
+                    model.applyVideoAmbient(now.id, dimensions.width, dimensions.height, mode, aspectRatio)
+                }
+            }
+            val matchRate = playerSettings.optBoolean("matchRefreshRate")
+            val rate = if (matchRate) model.videoFrameRate(now.id) else 0f
+            val wide = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val orientation = if (wide) "landscape" else "portrait"
+            val presentation = playerSettings?.optJSONObject("controlLayouts")
+            val frame = if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(aspect)
+            Box(frame.background(androidx.compose.ui.graphics.Color.Black)) {
+            AndroidView(factory = { context ->
+                SurfaceView(context).apply {
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) { model.videoSurface(holder.surface) }
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                        override fun surfaceDestroyed(holder: SurfaceHolder) { model.videoSurface(null, holder.surface) }
+                    })
+                }
+            }, onReset = null, onRelease = { model.videoSurface(null, it.holder.surface) }, update = { output ->
+                if (android.os.Build.VERSION.SDK_INT >= 30 && output.holder.surface.isValid) {
+                    runCatching { output.holder.surface.setFrameRate(rate.coerceIn(0f, 240f), android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
+                }
+            },
+                modifier = Modifier.fillMaxSize().then(touch))
+                val enter = if (state.reducedMotion) androidx.compose.animation.EnterTransition.None else
+                    when (playerSettings?.optString("animation")) {
+                        "scale", "elastic" -> androidx.compose.animation.scaleIn()
+                        "slide" -> androidx.compose.animation.slideInVertically { it / 4 }
+                        else -> androidx.compose.animation.fadeIn()
+                    }
+                androidx.compose.animation.AnimatedVisibility(!pictureInPicture && (showOverlay || locked), enter = enter,
+                    exit = if (state.reducedMotion) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(),
+                    modifier = Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize()) {
+                        val color = androidx.compose.ui.graphics.Color.White
+                        val background = androidx.compose.ui.graphics.Color.Black.copy(alpha =
+                            if (playerSettings?.optBoolean("transparentControls") == true) .15f else .65f)
+                        val zones = listOf(
+                            Triple("topStart", Alignment.TopStart, emptyList()),
+                            Triple("topEnd", Alignment.TopEnd, listOf("audio", "subtitles")),
+                            Triple("bottomStart", Alignment.BottomStart, listOf("lock", "orientation", "speed")),
+                            Triple("bottomEnd", Alignment.BottomEnd, listOf("zoom", "fullscreen")),
+                        )
+                        for ((zone, alignment, defaults) in zones) {
+                            val saved = presentation?.optJSONArray("$orientation:$zone")
+                            val choices = if (saved == null) defaults else
+                                (0 until saved.length()).map { saved.optString(it) }.distinct()
+                                    .take(if (zone.startsWith("top")) 3 else 5)
+                            Row(Modifier.align(alignment).background(background)) {
+                                for (choice in if (locked) emptyList() else choices) {
+                                    val label = when (choice) {
+                                        "audio" -> "Audio"
+                                        "subtitles" -> "Subtitles"
+                                        "lock" -> "Lock"
+                                        "orientation" -> "Rotate"
+                                        "speed" -> "Speed"
+                                        "queue" -> "Queue"
+                                        "zoom" -> "Size"
+                                        "screenshot" -> "Save frame"
+                                        "pip" -> "Picture in picture"
+                                        "fullscreen" -> if (fullscreen) "Exit full screen" else "Full screen"
+                                        "skipBack" -> "Back"
+                                        "skipForward" -> "Forward"
+                                        "stats", "decoder" -> "Info"
+                                        "skipSegments" -> "Skip"
+                                        "customOne", "customTwo", "customThree" -> state.videoTools.optJSONObject("settings")
+                                            ?.optJSONObject("commands")?.optJSONObject(choice)?.optString("label") ?: continue
+                                        else -> continue
+                                    }
+                                    TextButton(onClick = {
+                                        when (choice) {
+                                            "audio" -> trackPicker = 2
+                                            "subtitles" -> trackPicker = 1
+                                            "lock" -> locked = true
+                                            "orientation" -> orientationPicker = true
+                                            "speed" -> chooseSpeed = true
+                                            "queue" -> showQueue = true
+                                            "zoom" -> chooseFit = true
+                                            "screenshot" -> {
+                                                screenshotTarget = now.id
+                                                screenshotPicker.launch("auralis-frame.png")
+                                            }
+                                            "pip" -> (activity as? NativeActivity)?.openPictureInPicture()
+                                            "fullscreen" -> toggleFullscreen()
+                                            "skipBack" -> seekStep(-1)
+                                            "skipForward" -> seekStep(1)
+                                            "stats", "decoder" -> showInfo = true
+                                            "customOne", "customTwo", "customThree" -> model.runVideoTool(now.id, choice)
+                                            "skipSegments" -> state.videoTimeline?.optJSONArray("segments").objects()
+                                                .firstOrNull { position >= it.optLong("from") && position < it.optLong("at") }
+                                                ?.let { player.seekTo(it.optLong("at")) }
+                                        }
+                                    }) { Text(label, color = color) }
+                                }
+                            }
+                        }
+                        if (locked) TextButton(onClick = { locked = false }, modifier = Modifier.align(Alignment.Center)) {
+                            Text("Unlock", color = color)
+                        }
+                        if (fullscreen && !locked) {
+                            TextButton(onClick = { if (playing) player.pause() else player.play() },
+                                modifier = Modifier.align(Alignment.Center).background(background)) {
+                                Text(if (playing) "Pause" else "Play", color = color)
+                            }
+                            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 52.dp)
+                                .background(background)) {
+                                Slider(value = position.coerceIn(0f, duration.coerceAtLeast(1f)), enabled = duration > 0,
+                                    onValueChange = { dragging = true; position = it }, valueRange = 0f..duration.coerceAtLeast(1f),
+                                    onValueChangeFinished = { player.seekTo(position.toLong()); dragging = false })
+                                val seconds = (if (remaining) duration - position else position).coerceAtLeast(0f).toLong() / 1000
+                                TextButton(onClick = { if (enables("tapTime")) remaining = !remaining }) {
+                                    Text((if (remaining) "−" else "") + "%d:%02d".format(seconds / 60, seconds % 60), color = color)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else Artwork(state.artwork ?: now.track.preview)
+        if (!fullscreen) {
+        Text(state.metadata?.optString("title") ?: now.track.title, style = MaterialTheme.typography.headlineSmall)
+        val artist = (state.metadata?.opt("artist") as? String) ?: now.track.artist
+        if (artist.isNotBlank()) Text(artist)
+        if (buffering) Text("Buffering…", style = MaterialTheme.typography.bodySmall)
+        Slider(value = position.coerceIn(0f, duration.coerceAtLeast(1f)), enabled = duration > 0,
+            onValueChange = { dragging = true; position = it }, valueRange = 0f..duration.coerceAtLeast(1f),
+            onValueChangeFinished = { player.seekTo(position.toLong()); dragging = false })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            TextButton(onClick = { model.advance(-1) }, enabled = state.task == null) { Text("Previous") }
+            Button(onClick = { if (player.isPlaying) player.pause() else {
+                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+                player.play()
+            } }) { Text(if (playing) "Pause" else "Play") }
+            TextButton(onClick = { model.advance(1) }, enabled = state.task == null) { Text("Next") }
+        }
+        if (now.video) {
+            val watched = state.videoTimeline?.optBoolean("watched") == true
+            TextButton(onClick = { model.changeWatched(now, !watched) }, enabled = state.task == null) {
+                Text(if (watched) "Mark unwatched" else "Mark watched")
+            }
+        }
+        if (now.video && now.telegramAccount != null && brightness >= .01f) {
+            TextButton(onClick = { model.rememberChannelBrightness(now, brightness) }, enabled = state.task == null) {
+                Text("Remember channel brightness")
+            }
+        }
+        if (now.video && duration > 0) {
+            val bookmarks = state.videoTimeline?.optJSONArray("bookmarks").objects()
+            val segment = state.videoTimeline?.optJSONArray("segments").objects().firstOrNull {
+                position >= it.optLong("from") && position < it.optLong("at")
+            }
+            if (bookmarks.isNotEmpty()) {
+                var expanded by remember(now.id) { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { expanded = true }) { Text("Video bookmarks") }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        bookmarks.forEach { point ->
+                            DropdownMenuItem(text = { Text(point.optString("label").ifBlank { "Bookmark" }) },
+                                onClick = {
+                                    expanded = false
+                                    player.seekTo(point.optLong("at").coerceIn(0, duration.toLong()))
+                                })
+                        }
+                    }
+                }
+            }
+            if (segment != null) {
+                val label = segment.optString("label")
+                TextButton(onClick = { player.seekTo(segment.optLong("at").coerceIn(0, duration.toLong())) }) {
+                    Text(if (label.isBlank()) "Skip segment" else "Skip $label")
+                }
+            }
+        }
+        if (now.video && duration > 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (step in listOf(-1, 1)) {
+                    TextButton(onClick = {
+                        val target = player.currentPosition + step * state.videoSeekSeconds * 1000L
+                        player.seekTo(target.coerceIn(0L, player.duration.coerceAtLeast(0L)))
+                    }) { Text(if (step < 0) "Back ${state.videoSeekSeconds} s" else "Forward ${state.videoSeekSeconds} s") }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = state.shuffled, onClick = model::shuffle, label = { Text("Shuffle") })
+            TextButton(onClick = { chooseSpeed = true }) { Text("Speed ×$speed") }
+            TextButton(onClick = {
+                player.pause()
+                model.stopPlayback()
+            }, enabled = state.task == null) { Text("Stop") }
+        }
+        if (now.video && now.telegramAccount != null) {
+            TextButton(onClick = { model.rememberChannelVolume(now) }, enabled = state.task == null) {
+                Text("Remember volume for channel")
+            }
+            var showPin by remember(now.id) { mutableStateOf(false) }
+            var season by remember(now.id) { mutableStateOf("") }
+            TextButton(onClick = { showPin = true }) { Text("Season override") }
+            if (showPin) {
+                val number = season.toIntOrNull()?.takeIf { it in 1..999 }
+                AlertDialog(onDismissRequest = { showPin = false },
+                    title = { Text("Pin episode to season") },
+                    text = { OutlinedTextField(value = season,
+                        onValueChange = { value -> if (value.length <= 3 && value.all(Char::isDigit)) season = value },
+                        label = { Text("Season number") }, singleLine = true) },
+                    confirmButton = { TextButton(enabled = number != null, onClick = {
+                        model.videoSeasonPin(now, number)
+                        showPin = false
+                    }) { Text("Pin") } },
+                    dismissButton = { TextButton(onClick = {
+                        model.videoSeasonPin(now, null)
+                        season = ""
+                        showPin = false
+                    }) { Text("Clear override") } })
+            }
+        }
+        if (now.video) {
+            var subtitleItem by remember { mutableStateOf<NowPlaying?>(null) }
+            val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                val target = subtitleItem
+                subtitleItem = null
+                if (uri != null && target != null) model.importSubtitle(target, uri)
+            }
+            TextButton(onClick = {
+                subtitleItem = now
+                subtitlePicker.launch(arrayOf("*/*"))
+            }, enabled = duration > 0 && state.task == null) { Text("Open subtitle file") }
+            var menu by remember(now.id) { mutableStateOf(0) }
+            var tracks by remember(now.id) { mutableStateOf(emptyList<MpvPlayer.TrackChoice>()) }
+            val options = listOf(1 to "Subtitles", 3 to "Second subtitles", 2 to "Audio track")
+            LaunchedEffect(menu) {
+                if (menu != 0) tracks = model.videoTracks(now.id)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((kind, title) in options) {
+                    Box {
+                        TextButton(onClick = { tracks = emptyList(); menu = kind }, enabled = duration > 0) { Text(title) }
+                        DropdownMenu(expanded = menu == kind, onDismissRequest = { menu = 0 }) {
+                            if (kind != 2) DropdownMenuItem(text = { Text("Off") }, onClick = {
+                                model.selectVideoTrack(now.id, kind, 0)
+                                menu = 0
+                            })
+                            val choices = tracks.filter { it.subtitle == (kind != 2) }
+                            if (choices.isEmpty()) DropdownMenuItem(text = { Text("No tracks available") },
+                                onClick = {}, enabled = false)
+                            choices.forEach { choice ->
+                                val name = if (kind != 3 && choice.selected) "Track ${choice.id} · selected" else "Track ${choice.id}"
+                                DropdownMenuItem(text = { Text(name) }, onClick = {
+                                    model.selectVideoTrack(now.id, kind, choice.id)
+                                    menu = 0
+                                })
+                            }
+                            if (kind != 2) {
+                                HorizontalDivider()
+                                for ((property, label) in listOf("delay" to "Subtitle delay", "scale" to "Subtitle size")) {
+                                    val step = if (property == "delay") 0.25 else 0.1
+                                    val reset = if (property == "delay") 0.0 else 1.0
+                                    DropdownMenuItem(text = { Text("Decrease $label") }, onClick = {
+                                        model.adjustSubtitle(now.id, kind, property, -step, true)
+                                        menu = 0
+                                    })
+                                    DropdownMenuItem(text = { Text("Increase $label") }, onClick = {
+                                        model.adjustSubtitle(now.id, kind, property, step, true)
+                                        menu = 0
+                                    })
+                                    DropdownMenuItem(text = { Text("Reset $label") }, onClick = {
+                                        model.adjustSubtitle(now.id, kind, property, reset, false)
+                                        menu = 0
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+        if (chooseFit) AlertDialog(onDismissRequest = { chooseFit = false }, title = { Text("Video size") },
+            text = {
+                Column {
+                    listOf("Fit", "Crop", "Stretch").forEachIndexed { index, title ->
+                        TextButton(onClick = { model.videoFit(now.id, index); chooseFit = false }) { Text(title) }
+                    }
+                    TextButton(onClick = { transform(0f, 0f, 0f); chooseFit = false }) { Text("Reset zoom") }
+                }
+            }, confirmButton = { TextButton(onClick = { chooseFit = false }) { Text("Close") } })
+        if (showQueue) {
+            var offset by remember(now.id) { mutableStateOf<Int?>(null) }
+            val result by produceState(Triple(0, 0, emptyList<Pair<Int, Track>>()), now.id, offset) {
+                value = model.videoQueue(now.id, offset)
+            }
+            AlertDialog(onDismissRequest = { showQueue = false }, title = { Text("Playback queue") }, text = {
+                Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                    for ((index, track) in result.third) {
+                        TextButton(onClick = { showQueue = false; model.openQueueItem(now.id, index) }) {
+                            Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (result.second == 0) Text("No captured queue")
+                }
+            }, confirmButton = {
+                Row {
+                    TextButton(enabled = result.first > 0, onClick = { offset = (result.first - 20).coerceAtLeast(0) }) { Text("Previous") }
+                    TextButton(enabled = result.first + 20 < result.second, onClick = { offset = result.first + 20 }) { Text("Next") }
+                    TextButton(onClick = { showQueue = false }) { Text("Close") }
+                }
+            })
+        }
+        if (showInfo) AlertDialog(onDismissRequest = { showInfo = false }, title = { Text("Playback information") },
+            text = { Text("${now.track.title} · ${player.videoSize.width} × ${player.videoSize.height} · ×$speed") },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Close") } })
+        if (orientationPicker) AlertDialog(onDismissRequest = { orientationPicker = false }, title = { Text("Video orientation") },
+            text = {
+                Column {
+                    for ((value, label) in listOf("free" to "Free", "video" to "Match video",
+                            "portrait" to "Portrait", "reversePortrait" to "Reverse portrait",
+                            "sensorPortrait" to "Sensor portrait", "landscape" to "Landscape",
+                            "reverseLandscape" to "Reverse landscape", "sensorLandscape" to "Sensor landscape")) {
+                        TextButton(onClick = {
+                            displayOrientation = value
+                            orientationPicker = false
+                            model.videoOrientation(now, value)
+                        }) { Text(label) }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { orientationPicker = false }) { Text("Close") } })
+        if (trackPicker != 0) {
+            val kind = trackPicker
+            val tracks by produceState(emptyList<MpvPlayer.TrackChoice>(), now.id, kind) {
+                value = model.videoTracks(now.id).filter { it.subtitle == (kind != 2) }
+            }
+            AlertDialog(onDismissRequest = { trackPicker = 0 }, title = { Text(if (kind == 2) "Audio tracks" else "Subtitles") },
+                text = {
+                    Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                        if (kind != 2) TextButton(onClick = { model.selectVideoTrack(now.id, kind, 0); trackPicker = 0 }) { Text("Off") }
+                        for (track in tracks) TextButton(onClick = { model.selectVideoTrack(now.id, kind, track.id); trackPicker = 0 }) {
+                            Text("Track ${track.id}" + if (track.selected) " · selected" else "")
+                        }
+                    }
+                }, confirmButton = { TextButton(onClick = { trackPicker = 0 }) { Text("Close") } })
+        }
+        if (chooseSpeed) {
+            AlertDialog(onDismissRequest = { chooseSpeed = false },
+                title = { Text("Playback speed") }, text = {
+                    Column {
+                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                            FilterChip(selected = speed == rate, onClick = {
+                                player.playbackParameters = androidx.media3.common.PlaybackParameters(
+                                    rate, if (!now.video || state.videoPitchCorrection) 1f else rate)
+                                chooseSpeed = false
+                            }, label = { Text("×$rate") })
+                        }
+                    }
+                }, confirmButton = { TextButton(onClick = { chooseSpeed = false }) { Text("Close") } })
+        }
+        if (!now.video) {
+            val audioSession by AudioSessions.id.collectAsStateWithLifecycle()
+            PlaybackPanels(now, position.toLong(), audioSession, playing, state, model)
+        }
+    }
+}
+
+@Composable
+private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates) {
+    var syncDialog by androidx.compose.runtime.remember { mutableStateOf(false) }
+    if (syncDialog) {
+        var origin by androidx.compose.runtime.remember { mutableStateOf("") }
+        var username by androidx.compose.runtime.remember { mutableStateOf("") }
+        var password by androidx.compose.runtime.remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { syncDialog = false }, title = { Text("Connect Online Sync") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(origin, { origin = it }, label = { Text("Worker HTTPS URL") }, singleLine = true)
+                    OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true)
+                    OutlinedTextField(password, { password = it }, label = { Text("Password") },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation())
+                }
+            }, confirmButton = {
+                TextButton(onClick = { model.sync(origin, username, password); syncDialog = false },
+                    enabled = origin.isNotBlank() && username.isNotBlank() && password.isNotEmpty()) { Text("Connect") }
+            }, dismissButton = { TextButton(onClick = { syncDialog = false }) { Text("Cancel") } })
+    }
+    var encryptedAction by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+    var encryptedPassword by androidx.compose.runtime.remember { mutableStateOf("") }
+    val exportEncrypted = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { file ->
+        val password = encryptedPassword
+        encryptedPassword = ""
+        if (file != null && password.isNotEmpty()) model.exportEncryptedAccount(file, password)
+    }
+    val importEncrypted = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+        val password = encryptedPassword
+        encryptedPassword = ""
+        if (file != null && password.isNotEmpty()) model.restoreEncryptedAccount(file, password)
+    }
+    encryptedAction?.let { action ->
+        var password by androidx.compose.runtime.remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { encryptedAction = null }, title = { Text("$action encrypted account") },
+            text = {
+                OutlinedTextField(password, { password = it }, label = { Text("Backup password") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation())
+            }, confirmButton = {
+                TextButton(onClick = {
+                    encryptedPassword = password
+                    encryptedAction = null
+                    if (action == "Export") exportEncrypted.launch("Auralis-encrypted-account.json")
+                    else importEncrypted.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                }, enabled = password.length in (if (action == "Export") 10 else 1)..1024) { Text(action) }
+            }, dismissButton = { TextButton(onClick = { encryptedAction = null }) { Text("Cancel") } })
+    }
+    val status by updates.status.collectAsStateWithLifecycle()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var download by androidx.compose.runtime.remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val exportBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
+        it?.let { destination -> model.exportBackup(destination, video = false) }
+    }
+    var exportingAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val exportVideoHistory = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
+        val account = exportingAccount
+        exportingAccount = null
+        if (it != null && account != null) model.exportBackup(it, video = true, expectedAccount = account)
+    }
+    var collectionAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val exportCollections = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { file ->
+        val account = collectionAccount
+        collectionAccount = null
+        if (file != null && account != null) model.exportMusicCollections(file, account)
+    }
+    val importCollections = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+        val account = collectionAccount
+        collectionAccount = null
+        if (file != null && account != null) model.changeMusicCollections(file, account)
+    }
+    val migrateFlutter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        it?.let(model::migrateFlutterData)
+    }
+    val restoreBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        it?.let(model::restorePreferences)
+    }
+    val importVideoHistory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        it?.let(model::importVideoHistory)
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Playback volume", style = MaterialTheme.typography.titleMedium)
+        Slider(value = state.volume, onValueChange = model::volume, onValueChangeFinished = model::persistVolume)
+        Text("Repeat", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("off", "all", "one").forEach { mode ->
+                FilterChip(selected = state.repeat == mode, onClick = { model.repeat(mode) },
+                    label = { Text(mode.replaceFirstChar(Char::uppercase)) })
+            }
+        }
+        FilterChip(state.autoMix, onClick = { model.autoMix(!state.autoMix) }, label = { Text("Auto Mix crossfade") })
+        FilterChip(state.videoAutoSkip, onClick = { model.videoAutoSkip(!state.videoAutoSkip) },
+            label = { Text("Automatically skip saved video segments") })
+        Text("Video seek step")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(5, 10, 15, 30).forEach { seconds ->
+                FilterChip(state.videoSeekSeconds == seconds, onClick = { model.videoSeekSeconds(seconds) },
+                    label = { Text("$seconds s") })
+            }
+        }
+        Text("Default video speed · ×${state.defaultVideoSpeed}")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { model.defaultVideoSpeed((state.defaultVideoSpeed - .25f).coerceAtLeast(.25f)) },
+                enabled = state.defaultVideoSpeed > .25f) { Text("Slower") }
+            TextButton(onClick = { model.defaultVideoSpeed((state.defaultVideoSpeed + .25f).coerceAtMost(4f)) },
+                enabled = state.defaultVideoSpeed < 4f) { Text("Faster") }
+            TextButton(onClick = { model.defaultVideoSpeed(1f) }) { Text("Reset") }
+        }
+        VideoPresentationSettings(state, model)
+        AudioProcessingSettings(state, model)
+        state.now?.let { item ->
+            MediaMetadataSettings(state, model, item)
+            var artworkItem by androidx.compose.runtime.remember { mutableStateOf<NowPlaying?>(null) }
+            val chooseArtwork = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+                val selected = artworkItem
+                artworkItem = null
+                if (file != null && selected != null) model.changeArtwork(file, selected)
+            }
+            TextButton(onClick = {
+                artworkItem = item
+                chooseArtwork.launch(arrayOf("image/jpeg", "image/png"))
+            }) { Text("Set artwork for current media") }
+            if (state.customArtwork) TextButton(onClick = { model.changeArtwork(null, item) }) {
+                Text("Remove custom artwork")
+            }
+        }
+        Text("Library and appearance", style = MaterialTheme.typography.titleMedium)
+        Text("Navigation style")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((key, label) in listOf("classic" to "Classic", "expressive" to "Expressive", "fullWidth" to "Full width")) {
+                FilterChip(state.navigationStyle == key, onClick = { model.navigationStyle(key) }, label = { Text(label) })
+            }
+        }
+        if (state.navigationStyle != "classic") {
+            Text("Navigation corner radius · ${state.navigationRadius.toInt()} dp")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { model.navigationRadius((state.navigationRadius - 4).coerceAtLeast(0f)) }) { Text("Smaller") }
+                TextButton(onClick = { model.navigationRadius((state.navigationRadius + 4).coerceAtMost(40f)) }) { Text("Larger") }
+            }
+        }
+        if (model.currentTelegramAccount() != null) {
+            TextButton(onClick = model::recoverOfflineDownloads, enabled = state.task == null) {
+                Text("Recover legacy downloads")
+            }
+        }
+        VisualizerSettings(state, model)
+        FilterChip(selected = state.startInVideo, onClick = { model.startInVideo(!state.startInVideo) },
+            label = { Text("Start in Video mode") })
+        FilterChip(state.videoAutoplay, onClick = { model.videoAutoplay(!state.videoAutoplay) },
+            label = { Text("Play opened videos automatically") })
+        FilterChip(state.videoAutoAdvance, onClick = { model.videoAutoAdvance(!state.videoAutoAdvance) },
+            label = { Text("Advance after a video ends") })
+        FilterChip(state.videoPitchCorrection, onClick = { model.videoPitchCorrection(!state.videoPitchCorrection) },
+            label = { Text("Preserve pitch when changing speed") })
+        FilterChip(selected = state.preloadVideo, onClick = { model.preloadVideo(!state.preloadVideo) },
+            label = { Text("Preload next video") })
+        FilterChip(selected = state.reducedMotion, onClick = { model.reducedMotion(!state.reducedMotion) },
+            label = { Text("Reduce motion") })
+        HorizontalDivider()
+        Text("Lyrics management", style = MaterialTheme.typography.titleMedium)
+        FilterChip(selected = state.automaticLyrics, onClick = { model.automaticLyrics(!state.automaticLyrics) },
+            label = { Text("Look up lyrics when the panel opens") })
+        LyricChoices("Primary lyrics source", LyricSource.entries, state.lyricsFirst) { source ->
+            if (source != null) model.lyricsFirst(source)
+        }
+        LyricChoices("Fallback lyrics source", listOf(null) + LyricSource.entries, state.lyricsFallback, model::lyricsFallback)
+        Text("Default translation provider")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LyricTranslator.entries.forEach { provider ->
+                FilterChip(selected = provider == state.translationFirst, onClick = { model.translationFirst(provider) },
+                    label = { Text(provider.label) })
+            }
+        }
+        HorizontalDivider()
+        ActivitySummary(state.authorization == "authorizationStateReady")
+        HorizontalDivider()
+        Text("Online Sync", style = MaterialTheme.typography.titleMedium)
+        if (state.syncUser == null) {
+            TextButton(onClick = { syncDialog = true }, enabled = state.task == null) { Text("Connect Online Sync") }
+        } else {
+            Text(state.syncUser)
+            ProviderCredentialSync(model, state.task == null)
+            TextButton(onClick = { model.sync() }, enabled = state.task == null) { Text("Merge settings now") }
+            TextButton(onClick = { model.sync(logout = true) }, enabled = state.task == null) { Text("Sign out of sync") }
+        }
+        HorizontalDivider()
+        ListenTogetherSettings(state, model)
+        HorizontalDivider()
+        Text("Backup", style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = { encryptedAction = "Export" },
+            enabled = state.task == null && state.authorization == "authorizationStateReady") {
+            Text("Export encrypted account")
+        }
+        TextButton(onClick = { encryptedAction = "Restore" }, enabled = state.task == null) {
+            Text("Restore encrypted account")
+        }
+        if (model.hasInstalledFlutterData()) {
+            TextButton(onClick = model::migrateInstalledFlutterData, enabled = state.task == null) {
+                Text("Import installed Flutter settings")
+            }
+        }
+        TextButton(onClick = { migrateFlutter.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+            enabled = state.task == null) { Text("Import Flutter backup or settings.json") }
+        TextButton(onClick = model::undoAccountArtifacts, enabled = state.task == null) {
+            Text("Undo account media import")
+        }
+        TextButton(onClick = { exportBackup.launch("Auralis-preferences.json") }, enabled = state.task == null) {
+            Text("Export preferences")
+        }
+        TextButton(onClick = { restoreBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+            enabled = state.task == null) { Text("Restore preferences") }
+
+        TextButton(onClick = model::undoPreferenceRestore, enabled = state.task == null) {
+            Text("Undo last preference restore")
+        }
+
+        TextButton(onClick = {
+            exportingAccount = model.currentTelegramAccount()
+            if (exportingAccount != null) exportVideoHistory.launch("Auralis-video-history.json")
+        }, enabled = state.task == null && state.authorization == "authorizationStateReady") {
+            Text("Export Telegram video history")
+        }
+
+        TextButton(onClick = { importVideoHistory.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+            enabled = state.task == null && state.authorization == "authorizationStateReady") {
+            Text("Import Telegram video history into this account")
+        }
+        TextButton(onClick = model::undoVideoHistoryImport,
+            enabled = state.task == null && state.authorization == "authorizationStateReady") {
+            Text("Undo last video history import")
+        }
+
+        val canBackUpCollections = state.task == null && state.authorization == "authorizationStateReady"
+        TextButton(onClick = {
+            collectionAccount = model.currentTelegramAccount()
+            if (collectionAccount != null) exportCollections.launch("Auralis-music-collections.json")
+        }, enabled = canBackUpCollections) { Text("Export playlists and favorites") }
+        TextButton(onClick = {
+            collectionAccount = model.currentTelegramAccount()
+            if (collectionAccount != null) importCollections.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+        }, enabled = canBackUpCollections) { Text("Merge playlists and favorites") }
+        TextButton(onClick = { model.currentTelegramAccount()?.let { model.changeMusicCollections(null, it) } },
+            enabled = canBackUpCollections) { Text("Undo last playlists and favorites import") }
+
+        if (!BuildConfig.DEBUG) {
+            HorizontalDivider()
+            Text("Updates", style = MaterialTheme.typography.titleMedium)
+            FilterChip(selected = state.automaticUpdates, onClick = { model.automaticUpdates(!state.automaticUpdates) },
+                label = { Text("Check automatically") })
+            TextButton(enabled = !status.busy, onClick = { scope.launch { updates.check(manual = true) } }) {
+                Text("Check for updates")
+            }
+            if (status.text.isNotEmpty()) Text(status.text)
+            val percent = status.downloadPercent
+            if (percent != null) {
+                LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                Text("$percent%")
+                TextButton(onClick = { download?.cancel() }) { Text("Cancel download") }
+            } else {
+                status.release?.let {
+                    Button(enabled = !status.busy, onClick = { download = scope.launch { updates.install() } }) {
+                        Text("Download and install ${it.version}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun VideoPresentationSettings(state: Screen, model: AuralisModel) {
+    val settings = state.videoPresentation
+    var edit by rememberSaveable { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { advanced = true }) { Text("Advanced video settings") }
+    if (advanced) {
+        val settings = state.videoTools.optJSONObject("settings") ?: org.json.JSONObject()
+        var mpv by rememberSaveable { mutableStateOf(settings.optString("mpvConfig")) }
+        var input by rememberSaveable { mutableStateOf(settings.optString("inputConfig")) }
+        var commands by rememberSaveable { mutableStateOf(settings.optJSONObject("commands")?.toString(2) ?: "{}") }
+        var invalid by rememberSaveable { mutableStateOf(false) }
+        AlertDialog(onDismissRequest = { advanced = false }, title = { Text("Advanced video settings") }, text = {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+                OutlinedTextField(mpv, { mpv = it }, label = { Text("mpv.conf") }, supportingText = { Text("Playback options in key=value form") })
+                OutlinedTextField(input, { input = it }, label = { Text("input.conf") }, supportingText = { Text("Key and playback command on each line") })
+                OutlinedTextField(commands, { commands = it; invalid = false }, label = { Text("Custom buttons JSON") },
+                    supportingText = { Text(if (invalid) "Enter a JSON object." else "Example: {\"customOne\":{\"label\":\"Next frame\",\"args\":[\"frame-step\"]}}") })
+            }
+        }, confirmButton = {
+            TextButton(enabled = state.task == null, onClick = {
+                val buttons = runCatching { org.json.JSONObject(commands) }.getOrNull()
+                if (buttons == null) invalid = true
+                else {
+                    model.saveVideoTools(org.json.JSONObject().put("mpvConfig", mpv).put("inputConfig", input).put("commands", buttons))
+                    advanced = false
+                }
+            }) { Text("Save") }
+        }, dismissButton = { TextButton(onClick = { advanced = false }) { Text("Cancel") } })
+    }
+    TextButton(onClick = { edit = true }) { Text("Player layout and presentation") }
+    if (!edit) return
+    var wide by rememberSaveable { mutableStateOf(false) }
+    var zone by rememberSaveable { mutableStateOf("topEnd") }
+    val slot = "${if (wide) "landscape" else "portrait"}:$zone"
+    val defaults = when (zone) {
+        "topEnd" -> listOf("decoder", "audio", "subtitles")
+        "bottomStart" -> listOf("lock", "orientation", "speed")
+        "bottomEnd" -> listOf("queue", "zoom", "fullscreen")
+        else -> emptyList()
+    }
+    val raw = settings.optJSONObject("controlLayouts")?.optJSONArray(slot)
+    var controls by remember(slot, raw?.toString()) {
+        mutableStateOf(raw?.let { List(it.length()) { index -> it.optString(index) } } ?: defaults)
+    }
+    var showGestures by rememberSaveable { mutableStateOf(false) }
+    val options = listOf("audio", "subtitles", "speed", "lock", "orientation", "queue", "zoom", "fullscreen", "screenshot",
+        "pip", "skipBack", "skipForward", "skipSegments", "stats", "decoder", "customOne", "customTwo", "customThree")
+    AlertDialog(onDismissRequest = { edit = false }, title = { Text("Player layout and presentation") },
+        text = {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+                for ((name, label) in listOf("gestures" to "Video gestures", "strictDoubleTap" to "Require double-tap for each seek",
+                    "transparentControls" to "Transparent controls", "snapshotSubtitles" to "Include subtitles in saved frames",
+                    "background" to "Continue video playback in the background",
+                    "gpuNext" to "GPU-next renderer on next open",
+                    "matchRefreshRate" to "Match display refresh rate",
+                    "autoPip" to "Picture in picture when leaving Auralis")) {
+                    val selected = settings.optBoolean(name, name == "gestures")
+                    FilterChip(selected, onClick = { model.videoPresentation(name, !selected) }, label = { Text(label) },
+                        enabled = state.task == null)
+                }
+                TextButton(onClick = { showGestures = !showGestures }) { Text("Gesture shortcuts and sensitivity") }
+                if (showGestures) {
+                    val config = settings.optJSONObject("gestureOptions") ?: org.json.JSONObject()
+                    val disabled = config.optJSONArray("disabled")
+                    val ignored = (0 until (disabled?.length() ?: 0)).mapNotNull { disabled?.optString(it) }.toSet()
+                    for ((name, title) in listOf("tapControls" to "Tap for controls", "seekDoubleTap" to "Double-tap to seek",
+                        "pauseDoubleTap" to "Double-tap to play or pause", "swipeSeek" to "Swipe to seek",
+                        "swipeVolume" to "Swipe for volume", "swipeBrightness" to "Swipe for brightness",
+                        "pinchZoom" to "Pinch to zoom", "panZoom" to "Drag to pan", "holdSpeed" to "Hold for temporary speed",
+                        "tapTime" to "Tap time to switch display")) {
+                        FilterChip(name !in ignored, onClick = {
+                            val next = if (name in ignored) ignored - name else ignored + name
+                            model.videoPresentation("gestureOptions", org.json.JSONObject(config.toString())
+                                .put("disabled", org.json.JSONArray(next.toList())))
+                        }, enabled = state.task == null, label = { Text(title) })
+                    }
+                    for ((key, values) in listOf("boostRate" to listOf(1.25,1.5,1.75,2.0,2.5,3.0),
+                        "zoomSensitivity" to listOf(.5,1.0,1.5,2.0), "swipeSensitivity" to listOf(.5,1.0,1.5,2.0))) {
+                        val current = config.optDouble(key, if (key == "boostRate") 2.0 else 1.0)
+                        TextButton(enabled = state.task == null, onClick = {
+                            val next = values[(values.indexOf(current) + 1) % values.size]
+                            model.videoPresentation("gestureOptions", org.json.JSONObject(config.toString()).put(key, next))
+                        }) { Text(when (key) {
+                            "boostRate" -> "Temporary speed · ×$current"
+                            "zoomSensitivity" -> "Pinch sensitivity · ×$current"
+                            else -> "Swipe sensitivity · ×$current"
+                        }) }
+                    }
+                }
+                Text("Ambient frame effect")
+                for (mode in listOf("off", "glow", "frame")) {
+                    FilterChip(settings.optString("ambientMode", "off") == mode,
+                        onClick = { model.videoPresentation("ambientMode", mode) },
+                        label = { Text(mode.replaceFirstChar(Char::uppercase)) }, enabled = state.task == null)
+                }
+                Text("HDR processing on next open")
+                for ((profile, label) in listOf("off" to "Automatic", "pq" to "BT.2100 PQ", "hlg" to "BT.2100 HLG",
+                    "gamut" to "BT.2020 gamut mapping", "linear" to "Linear HDR")) {
+                    FilterChip(settings.optString("hdrProfile", "off") == profile,
+                        onClick = { model.videoPresentation("hdrProfile", profile) },
+                        label = { Text(label) }, enabled = state.task == null)
+                }
+                Text("Control animation")
+                for (mode in listOf("standard", "scale", "slide", "fade", "elastic")) {
+                    FilterChip(settings.optString("animation", "standard") == mode,
+                        onClick = { model.videoPresentation("animation", mode) },
+                        label = { Text(mode.replaceFirstChar(Char::uppercase)) }, enabled = state.task == null)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(!wide, onClick = { wide = false }, label = { Text("Portrait") })
+                    FilterChip(wide, onClick = { wide = true }, label = { Text("Landscape") })
+                }
+                for ((value, label) in listOf("topStart" to "Top left", "topEnd" to "Top right",
+                    "bottomStart" to "Bottom left", "bottomEnd" to "Bottom right")) {
+                    FilterChip(zone == value, onClick = { zone = value }, label = { Text(label) })
+                }
+                for ((index, item) in controls.withIndex()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(item, Modifier.weight(1f))
+                        TextButton(enabled = index > 0, onClick = {
+                            controls = controls.toMutableList().apply {
+                                val previous = this[index - 1]
+                                this[index - 1] = item
+                                this[index] = previous
+                            }
+                        }) { Text("Move up") }
+                        TextButton(onClick = { controls = controls.filter { it != item } }) { Text("Remove") }
+                    }
+                }
+                if (controls.size < (if (zone.startsWith("top")) 3 else 5)) {
+                    for (item in options.filterNot(controls::contains)) {
+                        TextButton(onClick = { controls = controls + item }) { Text("Add $item") }
+                    }
+                }
+                TextButton(onClick = { controls = defaults }) { Text("Use default layout") }
+            }
+        }, confirmButton = { TextButton(enabled = state.task == null, onClick = {
+            model.videoPresentation("controlLayouts", org.json.JSONArray(controls), slot)
+            edit = false
+        }) { Text("Save layout") } },
+        dismissButton = { TextButton(onClick = { edit = false }) { Text("Close") } })
+}
+
+@Composable
+private fun LyricChoices(title: String, options: List<LyricSource?>, selected: LyricSource?, choose: (LyricSource?) -> Unit) {
+    Text(title)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(options) { source ->
+            FilterChip(selected = source == selected, onClick = { choose(source) },
+                label = { Text(source?.label ?: "Off") })
+        }
+    }
+}
+
+@Composable
+private fun ListenTogetherSettings(state: Screen, model: AuralisModel) {
+    val navigator = androidx.compose.ui.platform.LocalUriHandler.current
+    val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
+    Text("Listen Together", style = MaterialTheme.typography.titleMedium)
+    val room = state.room
+    var channelHandle by androidx.compose.runtime.remember { mutableStateOf("") }
+    var shareChannel by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var configureBot by androidx.compose.runtime.remember { mutableStateOf(false) }
+    if (configureBot) {
+        var token by androidx.compose.runtime.remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { configureBot = false }, title = { Text("Room delivery bot") },
+            text = {
+                Column {
+                    Text("Add the bot to the source channel before queuing a song.")
+                    OutlinedTextField(token, { token = it }, label = { Text("Bot token") },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation())
+                }
+            }, confirmButton = {
+                TextButton(onClick = {
+                    model.configureRoomBot(token.trim())
+                    token = ""
+                    configureBot = false
+                }, enabled = token.isNotBlank() && token.length <= 150) { Text("Connect bot") }
+            }, dismissButton = { TextButton(onClick = { configureBot = false }) { Text("Cancel") } })
+    }
+    if (shareChannel) {
+        AlertDialog(onDismissRequest = { shareChannel = false }, title = { Text("Queue current song") },
+            text = { OutlinedTextField(channelHandle, { channelHandle = it },
+                label = { Text("Telegram username or private invite (optional)") }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.room("queue", username = channelHandle.trim().ifBlank { null })
+                    shareChannel = false
+                    channelHandle = ""
+                }) { Text("Queue") }
+            }, dismissButton = { TextButton(onClick = { shareChannel = false }) { Text("Cancel") } })
+    }
+    var participant by androidx.compose.runtime.remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var removing by androidx.compose.runtime.remember { mutableStateOf(false) }
+    val abilities = listOf("play", "pause", "seek", "skip", "queue")
+    participant?.let { target ->
+        var selected by androidx.compose.runtime.remember(target) {
+            val values = target.getJSONArray("permissions")
+            mutableStateOf((0 until values.length()).map(values::getString).toSet())
+        }
+        AlertDialog(onDismissRequest = { participant = null; removing = false },
+            title = { Text(if (removing) "Remove ${target.getString("name")}?" else target.getString("name")) },
+            text = {
+                if (removing) Text("The participant will leave the room and the invitation link will change.")
+                else Column {
+                    abilities.forEach { ability ->
+                        FilterChip(ability in selected, {
+                            selected = if (ability in selected) selected - ability else selected + ability
+                        }, label = { Text(ability.replaceFirstChar { it.uppercase() }) })
+                    }
+                    TextButton(onClick = { removing = true }) { Text("Remove participant") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.moderateRoom(target.getString("id"), if (removing) null else selected.toList())
+                    participant = null
+                    removing = false
+                }) { Text(if (removing) "Remove" else "Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { participant = null; removing = false }) { Text("Cancel") }
+            })
+    }
+    if (room == null) {
+        var name by androidx.compose.runtime.remember { mutableStateOf("") }
+        var invite by androidx.compose.runtime.remember { mutableStateOf("") }
+        if (state.syncUser != null && state.authorization == "authorizationStateReady") {
+            OutlinedTextField(name, { name = it }, label = { Text("Display name") }, singleLine = true)
+            OutlinedTextField(invite, { invite = it }, label = { Text("Room invitation") }, singleLine = true)
+            Row {
+                TextButton(onClick = { model.room("create", name) }, enabled = name.isNotBlank()) { Text("Create room") }
+                TextButton(onClick = { model.room("join", name, invite) },
+                    enabled = name.isNotBlank() && invite.isNotBlank()) { Text("Join room") }
+            }
+        } else Text("Connect Online Sync and Telegram to join a room.")
+    } else if (room.optBoolean("recovering")) {
+        Text("Reconnecting to Listen Together…")
+    } else {
+        if (room.optJSONObject("playback")?.optBoolean("connected") == false) Text("Reconnecting…")
+        if (room.optBoolean("private_channel")) {
+            TextButton(onClick = { model.joinRoomChannel() }, enabled = state.task == null) {
+                Text("Join Telegram channel temporarily")
+            }
+        }
+        (room.opt("channel_link") as? String)?.let { link ->
+            TextButton(onClick = { navigator.openUri(link) }) { Text("Open Telegram channel") }
+        }
+        room.optJSONObject("track")?.let { Text(it.getString("title")) }
+        if (room.optBoolean("bot_requested")) Text("Telegram bot delivery requested")
+        else if (room.optBoolean("bot_available")) {
+            TextButton(onClick = { model.room("request_bot") }) { Text("Request delivery from Telegram bot") }
+        }
+        TextButton(onClick = {
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Room invitation", room.getString("invite")))
+        }) { Text("Copy invitation") }
+        val permissions = room.optJSONObject("member")?.optJSONArray("permissions")
+        val commands = (0 until (permissions?.length() ?: 0)).map { permissions?.optString(it) }
+        Row {
+            for ((command, label) in listOf("play" to "Play", "pause" to "Pause", "skip" to "Skip")) {
+                if (command in commands) TextButton(onClick = { model.room(command) }) { Text(label) }
+            }
+        }
+        if ("seek" in commands && room.optJSONObject("track") != null) Row {
+            TextButton(onClick = { model.room("seek", position = -10_000L) }) { Text("Back 10 s") }
+            TextButton(onClick = { model.room("seek", position = 10_000L) }) { Text("Forward 10 s") }
+        }
+        if (room.optJSONObject("member")?.optBoolean("host") == true) {
+            val members = room.optJSONArray("members")
+            for (index in 0 until (members?.length() ?: 0)) {
+                val member = members?.optJSONObject(index) ?: continue
+                if (!member.optBoolean("host")) TextButton(onClick = { participant = member }) {
+                    Text("Manage ${member.getString("name")}")
+                }
+            }
+        }
+        if ("queue" in commands) {
+            val deliveryBot = room.opt("delivery_bot") as? String
+            if (deliveryBot == null) {
+                TextButton(onClick = { configureBot = true }) { Text("Connect room delivery bot") }
+            } else {
+                TextButton(onClick = { model.configureRoomBot(null) }) { Text("Disconnect @$deliveryBot") }
+            }
+            if (state.now?.telegramAccount != null && state.now?.video == false) {
+                TextButton(onClick = { shareChannel = true }) { Text("Queue current song") }
+            }
+        }
+        TextButton(onClick = { model.room("leave") }) { Text("Leave room") }
+    }
+}
+
+@Composable
+private fun AudioProcessingSettings(state: Screen, model: AuralisModel) {
+    val profile = state.audioProfile ?: return
+    val source = profile.toString()
+    var editing by androidx.compose.runtime.remember(source) { mutableStateOf(false) }
+    TextButton(onClick = { editing = true }) { Text("Audio processing") }
+    if (!editing) return
+    val original = profile.optJSONArray("gains_db")
+    val gains = androidx.compose.runtime.remember(source) {
+        androidx.compose.runtime.mutableStateListOf<Float>().apply {
+            repeat(5) { add((original?.optInt(it) ?: 0).toFloat()) }
+        }
+    }
+    var preamp by androidx.compose.runtime.remember(source) { mutableFloatStateOf(profile.optInt("preamp_db").toFloat()) }
+    var normalization by androidx.compose.runtime.remember(source) { mutableStateOf(profile.optString("normalize")) }
+    var limiter by androidx.compose.runtime.remember(source) { mutableStateOf(profile.optBoolean("limit_peaks")) }
+    AlertDialog(onDismissRequest = { editing = false }, title = { Text("Audio processing") }, text = {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            listOf("60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz").forEachIndexed { index, label ->
+                Text("$label · ${gains[index].toInt()} dB")
+                Slider(gains[index], { gains[index] = it }, valueRange = -12f..12f, steps = 23)
+            }
+            Text("Preamp · ${preamp.toInt()} dB")
+            Slider(preamp, { preamp = it }, valueRange = -18f..6f, steps = 23)
+            Row { listOf("off", "track", "album").forEach { mode ->
+                FilterChip(normalization == mode, onClick = { normalization = mode }, label = { Text(mode) })
+            } }
+            FilterChip(limiter, onClick = { limiter = !limiter }, label = { Text("Peak limiter") })
+        }
+    }, confirmButton = {
+        TextButton(onClick = {
+            model.setAudioProfile(json("gains_db" to org.json.JSONArray(gains.map { it.toInt() }),
+                "preamp_db" to preamp.toInt(), "normalize" to normalization, "limit_peaks" to limiter))
+            editing = false
+        }) { Text("Apply") }
+    }, dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun MediaMetadataSettings(state: Screen, model: AuralisModel, item: NowPlaying) {
+    var editing by androidx.compose.runtime.remember(item.id) { mutableStateOf(false) }
+    TextButton(onClick = { editing = true }) { Text("Edit current media details") }
+    if (!editing) return
+    var title by androidx.compose.runtime.remember(item.id) { mutableStateOf(state.metadata?.optString("title") ?: item.track.title) }
+    var year by androidx.compose.runtime.remember(item.id) { mutableStateOf((state.metadata?.opt("year") as? Number)?.toString().orEmpty()) }
+    var token by androidx.compose.runtime.remember(item.id) { mutableStateOf("") }
+    var rememberToken by androidx.compose.runtime.remember(item.id) { mutableStateOf(false) }
+    var unlockToken by androidx.compose.runtime.remember(item.id) { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = { editing = false }, title = { Text("Media details") }, text = {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true)
+            OutlinedTextField(year, { year = it }, label = { Text("Release year") }, singleLine = true)
+            if (item.video) {
+                OutlinedTextField(token, { token = it }, label = { Text("TMDB read token") },
+                    visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                FilterChip(rememberToken, onClick = { rememberToken = !rememberToken },
+                    label = { Text("Remember token for automatic artwork") })
+                if (state.syncUser != null) {
+                    TextButton(onClick = { unlockToken = true }, enabled = state.task == null) {
+                        Text("Use synced TMDB token")
+                    }
+                }
+                TextButton(onClick = { model.forgetTmdbToken() }, enabled = state.task == null) {
+                    Text("Forget saved TMDB token")
+                }
+                TextButton(onClick = {
+                    model.findMetadata(item, title, year.toIntOrNull(), token, rememberToken)
+                    token = ""
+                }, enabled = state.task == null && title.isNotBlank()) { Text("Search TMDB") }
+                state.metadataMatches.forEach { candidate ->
+                    val record = candidate.getJSONObject("record")
+                    TextButton(onClick = { model.setMetadata(item, record); editing = false }, enabled = state.task == null) {
+                        Text(listOfNotNull(record.getString("title"), (record.opt("year") as? Number)?.toString()).joinToString(" · "))
+                    }
+                }
+            }
+            if (state.metadata != null) TextButton(onClick = { model.setMetadata(item, null); editing = false }) {
+                Text("Clear override")
+            }
+        }
+    }, confirmButton = {
+        TextButton(onClick = {
+            model.setMetadata(item, json("title" to title.trim(), "year" to year.toIntOrNull()))
+            editing = false
+        }, enabled = state.task == null && title.isNotBlank()) { Text("Save title") }
+    }, dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } })
+    if (unlockToken) {
+        var passphrase by androidx.compose.runtime.remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { unlockToken = false }, title = { Text("Unlock synced TMDB token") },
+            text = { OutlinedTextField(passphrase, { passphrase = it }, label = { Text("Sync passphrase") },
+                visualTransformation = PasswordVisualTransformation(), singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.loadSyncedTmdb(passphrase)
+                    passphrase = ""
+                    unlockToken = false
+                }, enabled = passphrase.length in 1..1024) { Text("Unlock") }
+            }, dismissButton = { TextButton(onClick = { unlockToken = false }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun ProviderCredentialSync(model: AuralisModel, enabled: Boolean) {
+    var open by androidx.compose.runtime.remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }, enabled = enabled) { Text("Sync provider credential") }
+    if (!open) return
+    var deepL by androidx.compose.runtime.remember { mutableStateOf(true) }
+    var credential by androidx.compose.runtime.remember { mutableStateOf("") }
+    var passphrase by androidx.compose.runtime.remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = { open = false }, title = { Text("Sync provider credential") },
+        text = {
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(deepL, onClick = { deepL = true; credential = "" }, label = { Text("DeepL") })
+                    FilterChip(!deepL, onClick = { deepL = false; credential = "" }, label = { Text("TMDB") })
+                }
+                OutlinedTextField(credential, { credential = it }, singleLine = true,
+                    label = { Text(if (deepL) "DeepL API key" else "TMDB read token") },
+                    visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(passphrase, { passphrase = it }, singleLine = true,
+                    label = { Text("Existing sync passphrase") }, visualTransformation = PasswordVisualTransformation())
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                model.publishProvider(if (deepL) "deep_l" else "tmdb", credential.trim(), passphrase)
+                credential = ""
+                passphrase = ""
+                open = false
+            }, enabled = credential.isNotBlank() && passphrase.length in 1..1024) { Text("Encrypt and queue") }
+        },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } })
+}
+
+
+@Composable
+private fun VisualizerSettings(state: Screen, model: AuralisModel) {
+    Text("Visualizer", style = MaterialTheme.typography.titleMedium)
+    val settings = listOf(
+        Triple("spectrum", "Spectrum style", listOf("line", "bars", "radial", "fine", "wide", "led",
+            "outline", "glow", "mirror", "wave", "ridge", "halo", "inward")),
+        Triple("palette", "Palette", listOf("prism", "classic", "steelblue", "aurora", "sunset", "ember",
+            "glacier", "orchid", "mint", "neon", "sakura", "marine", "sand")),
+        Triple("fps", "Frame rate", listOf(20, 23, 29, 30, 60, 90, 100, 120, 144)),
+    )
+    for ((key, label, options) in settings) {
+        var expanded by remember { mutableStateOf(false) }
+        val current = when (key) {
+            "spectrum" -> state.spectrum
+            "palette" -> state.spectrumPalette
+            else -> "${state.visualizerFps} FPS"
+        }
+        Box {
+            TextButton(onClick = { expanded = true }) { Text("$label · $current") }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (option in options) {
+                    DropdownMenuItem(text = { Text(option.toString()) }, onClick = {
+                        model.visualizerPreference(key, option)
+                        expanded = false
+                    })
+                }
+            }
+        }
+    }
+    FilterChip(state.visualizerMotion, onClick = { model.visualizerPreference("songMotion", !state.visualizerMotion) },
+        label = { Text("Animate waveform while playing") })
+}
