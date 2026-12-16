@@ -42,6 +42,7 @@ class OnlineSync extends ChangeNotifier {
     }
     _projection.coverage.retireOfflineDownloads(_replica);
     settings.captureSync = _capture;
+    settings.prepareSyncCheckpoint = _prepareCheckpoint;
     settings.renameSyncPlaylist = _renamePlaylist;
     settings.videoPlayback.onRemoveSyncHistory = _removeVideoHistory;
     _telegramWasReady = telegramConnected;
@@ -61,6 +62,8 @@ class OnlineSync extends ChangeNotifier {
   final PlaylistArtworkSync? _artwork;
   final WorkerDeploymentService _transport;
   MergeReplica? _replica;
+  MergeReplica? _sharedCheckpoint;
+  int? _sharedRevision;
   _Session? _session;
   MergeCredentials? _credentials;
   TelegramProfileSync? _telegramProfile;
@@ -265,10 +268,54 @@ class OnlineSync extends ChangeNotifier {
     replica.edit(MergeField(['videoRecent', key], null), deleted: true);
   }
 
+  void Function()? _prepareCheckpoint() {
+    final core = settings.application;
+    final replica = _replica;
+    if (_disposed || core == null || !core.supportsProduction || replica == null) {
+      return null;
+    }
+    final previous = _sharedCheckpoint;
+    if (previous != null && previous.account == replica.account &&
+        previous.device == replica.device && previous.cursor == replica.cursor &&
+        previous.clock == replica.clock) {
+      return null;
+    }
+    final saved = replica.copy();
+    return () => _checkpoint(saved);
+  }
+
+  void _checkpoint(MergeReplica replica) {
+    final core = settings.application;
+    if (_disposed || core == null || !core.supportsProduction) return;
+    final previous = _sharedCheckpoint;
+    final compatible = previous != null &&
+        previous.account == replica.account && previous.device == replica.device;
+    try {
+      final revision = replica.checkpoint(
+        core,
+        previous: compatible ? previous : null,
+        revision: compatible ? _sharedRevision : null,
+      );
+      _sharedCheckpoint = revision == null ? null : replica;
+      _sharedRevision = revision;
+    } catch (_) {
+      // The atomic compatibility save already completed. Replay it next time
+      // a native checkpoint is available without losing queued operations.
+      _sharedCheckpoint = null;
+      _sharedRevision = null;
+    }
+  }
+
   Future<void> _save() {
     settings.syncState[_journal] = _replica!.toJson();
     return settings.saveSyncCommit();
   }
+
+  Set<String> _receive(MergeReplica replica, Json page) => replica.receive(
+    page, MergeProjection.validate,
+    application: settings.application,
+    durable: _sharedRevision != null,
+  );
 
   Future<void> sync() {
     if (_disposed || _session == null || _replica == null || _signingIn) {
@@ -334,7 +381,7 @@ class OnlineSync extends ChangeNotifier {
             _checkCapture();
             var previous = _replica!;
             var next = previous.copy();
-            var affected = next.receive(page, MergeProjection.validate);
+            var affected = _receive(next, page);
             if (credentials != null) {
               await credentials.apply(next, previous, affected);
               _checkGeneration(generation);
@@ -351,7 +398,7 @@ class OnlineSync extends ChangeNotifier {
                   )
                   .toList();
               next = previous.copy();
-              affected = next.receive(page, MergeProjection.validate);
+              affected = _receive(next, page);
               next.observed.removeWhere((id, value) => value == 'credential');
               next.observed.addEntries(credentialView);
             } else if (affected.any(
@@ -373,7 +420,7 @@ class OnlineSync extends ChangeNotifier {
             await _save();
             onApplied?.call();
           } else {
-            _replica!.copy().receive(page, MergeProjection.validate);
+            _receive(_replica!.copy(), page);
           }
           if (page['hasMore'] == true) continue;
         }
@@ -643,6 +690,7 @@ class OnlineSync extends ChangeNotifier {
     telegram?.removeListener(_telegramChanged);
     channelMetadata?.tmdbChanges.removeListener(_tmdbChanged);
     settings.captureSync = null;
+    settings.prepareSyncCheckpoint = null;
     settings.renameSyncPlaylist = null;
     settings.videoPlayback.onRemoveSyncHistory = null;
     super.dispose();
