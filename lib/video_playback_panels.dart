@@ -703,7 +703,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
             removeLabel: entry.id == _source.id ? null : 'Remove from queue',
           );
           if (!_canPlay || !dialog.mounted || action == null) return;
-          final index = _queue.indexWhere((source) => source.id == entry.id);
+          final index = _queue.indexOf(entry);
           if (index < 0) return;
           switch (action) {
             case 'play':
@@ -716,9 +716,11 @@ extension _PlaybackPanels on _VideoPlaybackState {
             case 'next' || 'remove':
               if (entry.id == _source.id) return;
               final current = _source;
-              final selected = _queue.removeAt(index);
+              final changed = action == 'next'
+                  ? _queue.move(index, index < _index ? _index : _index + 1)
+                  : _queue.removeByPosition(index);
+              if (!changed) return;
               _index = _queue.indexOf(current);
-              if (action == 'next') _queue.insert(_index + 1, selected);
               _queueChanged();
           }
         },
@@ -746,7 +748,7 @@ extension _PlaybackPanels on _VideoPlaybackState {
                   itemCount: _queue.length,
                   onReorderItem: (oldIndex, newIndex) {
                     final current = _source;
-                    _queue.insert(newIndex, _queue.removeAt(oldIndex));
+                    if (!_queue.move(oldIndex, newIndex)) return;
                     _index = _queue.indexOf(current);
                     _queueChanged();
                   },
@@ -808,7 +810,8 @@ extension _PlaybackPanels on _VideoPlaybackState {
                                   tooltip: 'Remove from queue',
                                   onPressed: () {
                                     final currentEntry = _source;
-                                    _queue.remove(entry);
+                                    final position = _queue.indexOf(entry);
+                                    if (position < 0 || !_queue.removeByPosition(position)) return;
                                     _index = _queue.indexOf(currentEntry);
                                     _queueChanged();
                                   },
