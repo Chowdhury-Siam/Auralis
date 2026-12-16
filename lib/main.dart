@@ -17,6 +17,7 @@ import 'app_popups.dart';
 import 'app.dart';
 import 'channel_metadata.dart';
 import 'library_content.dart';
+import 'native/core.dart' show NativeApplication;
 import 'macos_storage.dart';
 import 'app_theme.dart';
 import 'android_audio.dart';
@@ -47,13 +48,20 @@ Future<void> main() async {
   if (startup != null) startFrameProfile(binding, startup);
   registerVisualizerLicenses();
   RandomAccessFile? lock;
+  NativeApplication? application;
   try {
     final root = await getApplicationSupportDirectory();
     await root.create(recursive: true);
     lock = await File(p.join(root.path, 'session.lock'))
         .open(mode: FileMode.append);
     await lock.lock(FileLock.exclusive);
-    final settings = AppSettings(File(p.join(root.path, 'settings.json')));
+    application = NativeApplication.open(
+      storage: p.join(root.path, 'application-v1.sqlite3'),
+    ) ?? NativeApplication.open();
+    final settings = AppSettings(
+      File(p.join(root.path, 'settings.json')),
+      application: application,
+    );
     String? warning;
     try {
       await settings.load();
@@ -80,8 +88,12 @@ Future<void> main() async {
       Directory(p.join(root.path, 'telegram')),
       vault,
       proxyVault: vaultFor('telegram-proxy', AndroidSecretVault.telegramProxy),
+      application: application,
     );
-    final deepL = DeepLApi(vaultFor('deepl', AndroidSecretVault.deepL));
+    final deepL = DeepLApi(
+      vaultFor('deepl', AndroidSecretVault.deepL),
+      jobs: application?.jobs,
+    );
     final translationUsage = TranslationUsage(
       File(p.join(root.path, 'translation-usage.json')),
     );
@@ -102,6 +114,8 @@ Future<void> main() async {
       audio,
       TelegramStreamProxy(
         telegram.request,
+        readPart: telegram.readPlaybackPart,
+        jobs: application?.jobs,
         releaseAudio: telegram.releaseAudio,
       ),
       settings,
@@ -123,7 +137,12 @@ Future<void> main() async {
     final channelMetadata = ChannelMetadataRepository(
       Directory(p.join(root.path, 'channel-metadata')),
       portable: PortableContent(settings),
+      thumbnailScope: () => switch (telegram.mediaCache.directory) {
+        final directory? => p.basename(directory.path),
+        null => null,
+      },
       tmdbVault: vaultFor('tmdb', AndroidSecretVault.tmdb),
+      jobs: application?.jobs,
     );
     await channelMetadata.loadTmdbToken().catchError((Object _) {
       // Allow the app to open if the device cannot read the saved token.
@@ -206,8 +225,9 @@ Future<void> main() async {
         await player.shutdown();
       } finally {
         try {
-          await telegram.shutdown();
+          await telegram.shutdownPreservingSession();
         } finally {
+          application?.close();
           await lock?.close();
         }
       }
@@ -242,6 +262,7 @@ Future<void> main() async {
     }
     AppLifecycleListener(
       onResume: () {
+        application?.command({'op': 'set_foreground', 'active': true});
         if (Platform.isAndroid && shutdownFuture == null) {
           unawaited(telegram.onAppResumed());
         }
@@ -253,7 +274,10 @@ Future<void> main() async {
       },
       onHide: Platform.isAndroid ? telegram.onAppBackgrounded : null,
       onDetach: Platform.isAndroid ? telegram.onAppBackgrounded : null,
-      onPause: () => unawaited(player.flushListeningStats()),
+      onPause: () {
+        application?.command({'op': 'set_foreground', 'active': false});
+        unawaited(player.flushListeningStats());
+      },
       onExitRequested: () async {
         await shutdown();
         return AppExitResponse.exit;
@@ -288,6 +312,7 @@ Future<void> main() async {
       unawaited(telegram.start(restoreOnly: true));
     }
   } catch (_) {
+    application?.close();
     await lock?.close();
     runApp(
       MaterialApp(
