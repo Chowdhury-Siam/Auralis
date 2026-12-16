@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals, mapEquals;
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 
@@ -30,7 +30,12 @@ import 'offline_media_actions.dart';
 import 'music_playlist_widgets.dart';
 import 'playlist_photos.dart';
 import 'library_search_cache.dart';
+import 'music_artist_index.dart';
+import 'music_library_order.dart';
+import 'music_query_view.dart';
+import 'telegram/library_index_cache.dart' show MusicBrowseArtist, MusicBrowsePage;
 import 'library_widgets.dart';
+import 'library_content.dart';
 import 'lyrics.dart';
 import 'lyrics_view.dart';
 import 'player.dart';
@@ -39,6 +44,7 @@ import 'telegram/telegram_service.dart';
 import 'telegram/phone_login.dart';
 import 'telegram/channel_library.dart';
 import 'telegram_downloads.dart';
+import 'device_library.dart';
 import 'telegram_proxy_view.dart';
 import 'telegram_song_update.dart';
 import 'telegram_video_view.dart';
@@ -334,6 +340,9 @@ class _PlayerShellState extends State<PlayerShell>
   late _Page _primaryPage = _rootPage;
   bool _mixExpanded = false;
   ({int day, int revision, List<Track> tracks})? _dailyShuffle;
+  Object? _homeMusicKey;
+  Future<(List<Track>, List<Track>, bool)>? _homeMusicQuery;
+  int _musicPlayRequest = 0;
   late bool _videoMode;
   void _toggleMixExpanded() => setState(() => _mixExpanded = !_mixExpanded);
   void _openRecent() {
@@ -365,7 +374,11 @@ class _PlayerShellState extends State<PlayerShell>
     );
   }
 
-  Future<void> _playLibrarySong(Track track, List<Track> visible) async {
+  Future<void> _playLibrarySong(
+    Track track,
+    List<Track> visible, {
+    Future<void> Function()? queryPlayback,
+  }) async {
     final rooms = widget.rooms;
     if (rooms == null ||
         !rooms.active ||
@@ -373,7 +386,11 @@ class _PlayerShellState extends State<PlayerShell>
         !rooms.mayChooseLibrarySong ||
         track.localUri != null ||
         track.fileId == null) {
-      await player.play(track, from: visible);
+      if (queryPlayback != null) {
+        await queryPlayback();
+      } else {
+        await player.play(track, from: visible);
+      }
       return;
     }
     if (!rooms.connected) {
@@ -426,7 +443,6 @@ class _PlayerShellState extends State<PlayerShell>
     });
   }
 
-
   void _selectArtist(String? artist) {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
@@ -457,6 +473,47 @@ class _PlayerShellState extends State<PlayerShell>
   final _musicSearch = LibrarySearchCache<Track>(
     (track) => '${track.title} ${track.artist} ${track.source}'.toLowerCase(),
   );
+  late final _nativeMusicOrder = MusicLibraryOrder(() {
+    if (mounted) setState(() {});
+  });
+  (ChannelLibrary, int, ListeningStats, int)? _artistIndexKey;
+  Map<String, String>? _artistIndexAliases;
+  List<ArtistGroup>? _artistIndex;
+  bool _artistIndexRunning = false;
+
+  void _prepareArtistIndex(
+    List<Track> tracks, Map<String, String> aliases,
+    (ChannelLibrary, int, ListeningStats, int) indexKey,
+  ) {
+    if (_artistIndexRunning) return;
+    _artistIndexRunning = true;
+    final counts = {
+      for (final entry in indexKey.$3.tracks.entries)
+        if (entry.value.plays != 0) entry.key: entry.value.plays,
+    };
+    unawaited(() async {
+      List<ArtistGroup>? computed;
+      try {
+        computed = await MusicArtistIndex.prepare(tracks, aliases, counts);
+      } catch (_) {
+        // The in-process calculation also supports older cores.
+      }
+      if (!mounted) return;
+      setState(() {
+        _artistIndexRunning = false;
+        _artistIndexKey = indexKey;
+        _artistIndexAliases = aliases;
+        _artistIndex = computed;
+      });
+    }());
+  }
+
+  late final _nativeCollectionOrder = MusicLibraryOrder(() {
+    if (mounted) setState(() {});
+  });
+  List<Track>? _indexedCollection;
+  int _indexedCollectionRevision = 0;
+
   Timer? _librarySearchTimer;
   String _searchText = '', _libraryQuery = '';
   String get _musicQuery => _libraryQuery.trim().toLowerCase();
@@ -568,7 +625,17 @@ class _PlayerShellState extends State<PlayerShell>
   }
 
   void _prepareMedia() {
-    if (library.tracks.isEmpty) _musicSearch.clear();
+    player.attachMusicRepository(
+      library.queryBacked ? telegram.libraryIndex : null,
+    );
+    if (library.trackTotal == 0) {
+      _musicSearch.clear();
+      _nativeMusicOrder.clear();
+      _nativeCollectionOrder.clear();
+      _indexedCollection = null;
+    } else {
+      _nativeMusicOrder.invalidate(library.trackRevision);
+    }
     if (!mounted) return;
     if (_queueUndoNotice case final notice? when player.queue.isNotEmpty) {
       _queueUndoNotice = null;
@@ -720,7 +787,7 @@ class _PlayerShellState extends State<PlayerShell>
     _librarySearchTimer?.cancel();
     if (destination == _Page.library &&
         text.trim().isNotEmpty &&
-        library.tracks.length >= 1500) {
+        library.trackTotal >= 1500) {
       _librarySearchTimer = Timer(const Duration(milliseconds: 100), () {
         if (mounted) setState(() => _libraryQuery = text);
       });
@@ -828,6 +895,8 @@ class _PlayerShellState extends State<PlayerShell>
     ++_lyricGeneration;
     _volumeTimer?.cancel();
     _librarySearchTimer?.cancel();
+    _nativeMusicOrder.close();
+    _nativeCollectionOrder.close();
     HardwareKeyboard.instance.removeHandler(_volumeKey);
     player.viewChanges.removeListener(_prepareMedia);
     telegram.structureChanges.removeListener(_prepareMedia);
@@ -1309,9 +1378,21 @@ class _PlayerShellState extends State<PlayerShell>
     unawaited(_cacheLibraryMedia(generation));
   }
 
+  Stream<List<Track>> _musicCacheWindows(bool Function() active) async* {
+    await for (final page in library.trackWindows()) {
+      if (!active()) return;
+      yield page;
+    }
+    if (active()) {
+      yield player.systemQueue
+          .where((track) => track.localUri == null)
+          .toList();
+    }
+  }
+
   Future<void> _cacheLibraryMedia(int generation) async {
     if (!mounted || generation != _cacheGeneration || !telegram.ready) return;
-    final tracks = List<Track>.of(library.tracks);
+    final total = library.trackTotal;
     final scope = _libraryCacheScope;
     bool active() =>
         mounted &&
@@ -1320,92 +1401,105 @@ class _PlayerShellState extends State<PlayerShell>
         _libraryCacheScope == scope &&
         !player.restoringData;
     var savedArtwork = 0, savedLyrics = 0;
-    final pending = <({Track track, bool artwork, bool lyrics})>[];
     final issues = <({Track track, String details})>[];
-    for (final track in tracks) {
-      if (!active()) return;
-      final artwork = !await telegram.hasCachedCover(track);
-      if (!active()) return;
-      final missingLyrics = !await lyrics.hasLyricsOnDisk(track);
-      if (!active()) return;
-      if (!artwork) savedArtwork++;
-      if (!missingLyrics) savedLyrics++;
-      if (artwork || missingLyrics) {
-        pending.add((track: track, artwork: artwork, lyrics: missingLyrics));
+    var pending = 0;
+    await for (final page in library.trackWindows()) {
+      for (final track in page) {
+        if (!active()) return;
+        final artwork = await telegram.hasCachedCover(track);
+        if (!active()) return;
+        final words = await lyrics.hasLyricsOnDisk(track);
+        if (!active()) return;
+        if (artwork) savedArtwork++;
+        if (words) savedLyrics++;
+        if (!artwork || !words) pending++;
       }
     }
+    if (!active()) return;
     setState(() {
-      _cachingLibrary = pending.isNotEmpty;
-      _cacheTotal = pending.length;
+      _cachingLibrary = pending > 0;
+      _cacheTotal = pending;
     });
-    for (final work in pending) {
-      final track = work.track;
-      if (!active()) break;
-      final details = <String>[];
-      if (work.artwork) {
-        try {
-          final cover = await telegram.cacheCover(track, active: active);
+    if (pending > 0) {
+      await for (final page in library.trackWindows()) {
+        for (final track in page) {
           if (!active()) break;
-          if (await telegram.hasCachedCover(track)) {
-            savedArtwork++;
-          } else {
-            details.add(
-              cover == null ? 'Artwork unavailable' : 'Couldn’t save artwork',
-            );
-          }
-        } catch (_) {
-          details.add('Artwork lookup failed');
-        }
-      }
-      if (!active()) break;
-      if (work.lyrics) {
-        var failure = 'No matching lyrics';
-        try {
-          if (!await lyrics.hasLyricsOnDisk(track) && active()) {
-            var value = await lyrics.loadCached(track);
-            if (!active()) break;
-            if (value == null) {
-              try {
-                value = await telegram.embeddedLyrics(track);
-              } catch (_) {
-                // An unreadable embedded tag must not block online fallbacks.
-              }
+          final artwork = !await telegram.hasCachedCover(track);
+          if (!active()) break;
+          final missingLyrics = !await lyrics.hasLyricsOnDisk(track);
+          if (!active()) break;
+          if (!artwork && !missingLyrics) continue;
+          final details = <String>[];
+          if (artwork) {
+            try {
+              final cover = await telegram.cacheCover(track, active: active);
               if (!active()) break;
-              value = lyrics.cached(track) ?? value;
+              if (await telegram.hasCachedCover(track)) {
+                savedArtwork++;
+              } else {
+                details.add(
+                  cover == null
+                      ? 'Artwork unavailable'
+                      : 'Couldn’t save artwork',
+                );
+              }
+            } catch (_) {
+              details.add('Artwork lookup failed');
             }
-            if (value != null) {
-              await lyrics.save(track, value);
-            } else {
-              value = await lyrics.find(track);
-            }
-            if (value != null) failure = 'Couldn’t save lyrics';
           }
-        } on FormatException {
-          failure = 'Song name or artist needed for lyrics lookup';
-        } catch (_) {
-          failure = 'Lyrics lookup failed';
-        }
-        if (!active()) break;
-        if (await lyrics.hasLyricsOnDisk(track)) {
-          savedLyrics++;
-        } else {
-          details.add(failure);
+          if (!active()) break;
+          if (missingLyrics) {
+            var failure = 'No matching lyrics';
+            try {
+              if (!await lyrics.hasLyricsOnDisk(track) && active()) {
+                var value = await lyrics.loadCached(track);
+                if (!active()) break;
+                if (value == null) {
+                  try {
+                    value = await telegram.embeddedLyrics(track);
+                  } catch (_) {
+                    // An unreadable embedded tag must not block online fallbacks.
+                  }
+                  if (!active()) break;
+                  value = lyrics.cached(track) ?? value;
+                }
+                if (value != null) {
+                  await lyrics.save(track, value);
+                } else {
+                  value = await lyrics.find(track);
+                }
+                if (value != null) failure = 'Couldn’t save lyrics';
+              }
+            } on FormatException {
+              failure = 'Song name or artist needed for lyrics lookup';
+            } catch (_) {
+              failure = 'Lyrics lookup failed';
+            }
+            if (!active()) break;
+            if (await lyrics.hasLyricsOnDisk(track)) {
+              savedLyrics++;
+            } else {
+              details.add(failure);
+            }
+          }
+          if (!active()) break;
+          if (details.isNotEmpty &&
+              (!library.queryBacked || issues.length < 200)) {
+            issues.add((track: track, details: details.join(' · ')));
+          }
+          setState(() => _cachedTracks++);
+          await Future<void>.delayed(const Duration(milliseconds: 30));
         }
       }
-      if (!active()) break;
-      if (details.isNotEmpty) {
-        issues.add((track: track, details: details.join(' · ')));
-      }
-      setState(() => _cachedTracks++);
-      await Future<void>.delayed(const Duration(milliseconds: 30));
     }
     if (mounted && generation == _cacheGeneration) {
       setState(() {
         _cachingLibrary = false;
+        _cacheTotal = pending;
         if (active()) {
           _cacheReport = (
             summary:
-                'Artwork $savedArtwork/${tracks.length} · Lyrics $savedLyrics/${tracks.length}',
+                'Artwork $savedArtwork/$total · Lyrics $savedLyrics/$total',
             scope: scope,
             issues: issues,
           );
@@ -2291,6 +2385,7 @@ class _PlayerShellState extends State<PlayerShell>
 
   Widget _playlists() {
     final filter = _libraryQuery.toLowerCase();
+    final useQueries = library.usesMusicQueries;
     final entries = player.settings.playlists.entries.where(
       (entry) => entry.key.toLowerCase().contains(filter),
     );
@@ -2305,7 +2400,28 @@ class _PlayerShellState extends State<PlayerShell>
               player.settings.musicPhotoScope,
               entry.key,
             ),
-            tracks: _tracksForIds(entry.value),
+            tracks: useQueries ? const [] : _tracksForIds(entry.value),
+            revision: useQueries
+                ? (library, library.trackRevision, Object.hashAll(entry.value))
+                : null,
+            load: useQueries
+                ? () async {
+                    final result = await library.query<Track>({
+                      'offset': 0,
+                      'limit': 4,
+                      'view': 'ordered',
+                      'sort': 'title',
+                      'search': '',
+                      if (player.hasMusicCollectionStore)
+                        'membership': entry.key
+                      else
+                        'ids': entry.value,
+                    });
+                    return result == null
+                        ? null
+                        : (tracks: result.rows, available: result.count);
+                  }
+                : null,
           ),
       ],
       searching: _libraryQuery.isNotEmpty,
@@ -2714,7 +2830,6 @@ class _PlayerShellState extends State<PlayerShell>
       scope != 'Recently played' && scope != 'Playlists';
 
   Widget _libraryCollectionBody(String scope) {
-    final tracks = _collectionTracks(scope);
     final active = scope == collection;
     if (scope == 'Playlists' && (!active || selectedPlaylist == null)) {
       return _playlists();
@@ -2753,7 +2868,7 @@ class _PlayerShellState extends State<PlayerShell>
         ),
       );
     }
-    if (library.tracks.isEmpty) {
+    if (library.trackTotal == 0) {
       return _empty(
         Icons.library_music_rounded,
         library.loading ? 'Finding your music' : 'No music loaded',
@@ -2762,6 +2877,21 @@ class _PlayerShellState extends State<PlayerShell>
             : 'Pull down to refresh or choose different channels.',
       );
     }
+    if (library.usesMusicQueries) return _queriedMusicCollection(scope);
+    return library.queryBacked
+        ? _musicQueryUnavailable()
+        : _legacyMusicCollection(scope);
+  }
+
+  Widget _musicQueryUnavailable() => _empty(
+    Icons.library_music_rounded,
+    'Could not load this collection',
+    'Pull down to refresh the Music Library.',
+  );
+
+  Widget _legacyMusicCollection(String scope) {
+    final active = scope == collection;
+    final tracks = _collectionTracks(scope);
     if (scope == 'Artists' && (!active || _selectedArtist == null)) {
       return _musicArtists(tracks);
     }
@@ -2773,14 +2903,145 @@ class _PlayerShellState extends State<PlayerShell>
       );
     }
     final sort = _usesMusicSort(scope) ? player.settings.librarySort : null;
+    final visible = _visibleTracks(tracks, scope: scope, sort: sort);
+    if (visible == null) return const Center(child: CircularProgressIndicator());
     return _trackList(
-      _visibleTracks(tracks, scope: scope, sort: sort),
+      visible,
       key: PageStorageKey(('music-collection', scope)),
       showPlayCount: sort == LibrarySort.mostPlayed,
     );
   }
 
-  List<Track> _visibleTracks(
+  Widget _queriedMusicCollection(String scope) {
+    final artist = scope == 'Artists' && scope == collection ? _selectedArtist : null;
+    final overview = scope == 'Artists' && artist == null;
+    final ordered = !_usesMusicSort(scope);
+    final sort = player.settings.librarySort;
+    final settings = player.settings;
+    final stats = settings.listening;
+    final view = overview ? 'artists' : ordered ? 'ordered' :
+        scope == 'Favorites' ? 'favorites' : 'songs';
+    final ids = switch (scope) {
+      'Favorites' => settings.favoriteIds,
+      'Recently played' => settings.recentIds,
+      'Playlists' => settings.playlists[selectedPlaylist] ?? const <String>[],
+      _ => const <String>[],
+    };
+    final aliases = scope == 'Artists' ? _artistMerges.resolve() : const <String,String>{};
+    final query = _musicQuery;
+    final key = (
+      library, library.trackRevision, scope, selectedPlaylist, artist, query,
+    );
+    final queryKey = (
+      key,
+      sort,
+      sort == LibrarySort.mostPlayed ? (stats, player.playCountRevision) : null,
+      Object.hashAll(ids),
+      Object.hashAll(aliases.entries.map((entry) => Object.hash(entry.key, entry.value))),
+    );
+    Map<String, Object?> request(int offset, int limit, List<int>? revision) =>
+        {
+          'revision': revision,
+          'offset': offset,
+          'limit': limit,
+          'view': view,
+          'sort': sort == LibrarySort.mostPlayed ? 'most_played' : sort.name,
+          'search': query,
+          'artist': artist?.toLowerCase(),
+          if (aliases.isNotEmpty) 'aliases': aliases,
+          if (player.hasMusicCollectionStore && scope == 'Favorites')
+            'membership': ''
+          else if (player.hasMusicCollectionStore && scope == 'Playlists')
+            'membership': selectedPlaylist
+          else if (ids.isNotEmpty)
+            'ids': ids.toList(growable: false),
+          if (sort == LibrarySort.mostPlayed && !ordered)
+            'plays': {
+              for (final entry in stats.tracks.entries)
+                entry.key: entry.value.plays,
+            },
+        };
+    Future<MusicBrowsePage<T>?> read<T>(
+      int offset,
+      int limit,
+      List<int>? revision,
+    ) => library.query<T>(request(offset, limit, revision));
+    if (overview) {
+      return MusicQueryView<MusicBrowseArtist>(
+        queryKey: queryKey,
+        read: read<MusicBrowseArtist>,
+        empty: (_) => _empty(Icons.person_search_rounded, 'No matching artists',
+            'Try another artist name.'),
+        fallback: (_) => _musicQueryUnavailable(),
+        builder: (count, rowAt, _) => _musicArtistGrid(count, (context, index) {
+          if (rowAt(index) case final row?) {
+            return DiscoveryTile(
+              key: ValueKey(row.key), title: row.name,
+              subtitle: '${row.count} ${row.count == 1 ? 'song' : 'songs'}',
+              icon: Icons.person_rounded,
+              index: index, onTap: () => _selectArtist(row.name),
+            );
+          }
+          return const SizedBox(height: 116);
+        }),
+      );
+    }
+    return MusicQueryView<Track>(
+      queryKey: queryKey,
+      read: read<Track>,
+      empty: (_) => query.isEmpty && scope != 'All songs' && scope != 'Artists'
+          ? _empty(
+              Icons.music_note_rounded,
+              'No loaded tracks in this collection',
+              'Add music using track actions. Saved entries appear when their Telegram channels are selected and loaded.',
+            )
+          : _empty(Icons.search_off_rounded, 'No tracks found',
+              'Try another search or choose a different source.'),
+      fallback: (_) => _musicQueryUnavailable(),
+      builder: (count, rowAt, revision) => _musicTrackRows(
+        count, key: PageStorageKey(('music-collection', scope)),
+        tile: (index) {
+          final track = rowAt(index);
+          if (track == null) return const SizedBox(height: 62);
+          return _trackTile(
+            track,
+            separateCard: true,
+            playCount: !ordered && sort == LibrarySort.mostPlayed
+                ? stats.playCount(track.id)
+                : null,
+            onPlay: () => unawaited(
+              _playLibrarySong(
+                track,
+                const [],
+                queryPlayback: () async {
+                  final cache = telegram.libraryIndex;
+                  if (cache == null) return;
+                  final pending = ++_musicPlayRequest;
+                  final result = await library.createQueue(
+                    request(0, 1, revision),
+                    index,
+                    track.id,
+                  );
+                  if (!mounted ||
+                      pending != _musicPlayRequest ||
+                      !identical(cache, telegram.libraryIndex)) {
+                    return;
+                  }
+                  if (result == null) {
+                    _notice('The Music Library changed. Try this song again.');
+                    return;
+                  }
+                  await player.playMusicQuery(cache, result);
+                },
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  List<Track>? _visibleTracks(
     List<Track> tracks, {
     required String scope,
     LibrarySort? sort,
@@ -2788,15 +3049,46 @@ class _PlayerShellState extends State<PlayerShell>
     final stats = player.settings.listening;
     final playCount = stats.playCount;
     if (scope == 'All songs' && sort != null) {
+      final version = sort == LibrarySort.mostPlayed
+          ? (sort, stats, player.playCountRevision)
+          : sort;
+      final result = _nativeMusicOrder.request(
+        tracks,
+        library.trackRevision,
+        library.trackEpoch,
+        (sort: sort, version: version, query: _musicQuery),
+        () => {
+          for (final entry in stats.tracks.entries) entry.key: entry.value.plays,
+        },
+      );
+      if (result != null) return result;
+      if (_nativeMusicOrder.preparing) return null;
       return _musicSearch.select(
         tracks,
         revision: library.trackRevision,
-        order: sort == LibrarySort.mostPlayed
-            ? (sort, stats, player.playCountRevision)
-            : sort,
+        order: version,
         compare: (a, b) => sort.compare(a, b, playCount: playCount),
         query: _musicQuery,
       );
+    }
+    if (scope == collection && tracks.length >= 2048) {
+      if (!listEquals(_indexedCollection, tracks)) {
+        _indexedCollection = tracks;
+        _indexedCollectionRevision++;
+        _nativeCollectionOrder.invalidate(_indexedCollectionRevision);
+      }
+      final version = sort == LibrarySort.mostPlayed
+          ? (sort, stats, player.playCountRevision)
+          : sort ?? scope;
+      final result = _nativeCollectionOrder.request(
+        tracks, _indexedCollectionRevision, _indexedCollectionRevision,
+        (sort: sort, version: version, query: _musicQuery),
+        () => {
+          for (final entry in stats.tracks.entries) entry.key: entry.value.plays,
+        },
+      );
+      if (result != null) return result;
+      if (_nativeCollectionOrder.preparing) return null;
     }
     final visible = _musicSearch.filter(tracks, _musicQuery).toList();
     if (sort != null) {
@@ -2817,13 +3109,17 @@ class _PlayerShellState extends State<PlayerShell>
         'Try another search or choose a different source.',
       );
     }
-    final horizontal = player.settings.libraryScrollDirection == LibraryScrollDirection.horizontal;
     Widget tile(int i) => _trackTile(
       visible[i],
       onPlay: () => _playLibrarySong(visible[i], visible),
       separateCard: true,
       playCount: showPlayCount ? player.settings.listening.playCount(visible[i].id) : null,
     );
+    return _musicTrackRows(visible.length, key: key, tile: tile);
+  }
+
+  Widget _musicTrackRows(int count, {Key? key, required Widget Function(int) tile}) {
+    final horizontal = player.settings.libraryScrollDirection == LibraryScrollDirection.horizontal;
     return LayoutBuilder(
       builder: (context, box) {
         if (horizontal) {
@@ -2833,7 +3129,7 @@ class _PlayerShellState extends State<PlayerShell>
               key: PageStorageKey(('horizontal-tracks', key)),
               scrollDirection: Axis.horizontal,
               slivers: [libraryHorizontalRows(
-                itemCount: visible.length,
+                itemCount: count,
                 width: box.maxWidth - 22,
                 itemBuilder: (_, index) => tile(index),
               )],
@@ -2843,21 +3139,30 @@ class _PlayerShellState extends State<PlayerShell>
         final columns = libraryRowColumns(
           context,
           box.maxWidth,
-          visible.length,
+          count,
         );
         return ListView.builder(
           key: key,
           padding: EdgeInsets.only(bottom: _dockPadding),
-          itemCount: (visible.length + columns - 1) ~/ columns,
+          itemCount: (count + columns - 1) ~/ columns,
           itemBuilder: (context, row) => libraryRowGroup(
             row: row,
             columns: columns,
-            itemCount: visible.length,
+            itemCount: count,
             itemBuilder: tile,
           ),
         );
       },
     );
+  }
+
+  late final _nativeContent = PortableContent(player.settings);
+
+  ({String title, String artist}) _trackPresentation(Track track) {
+    final metadata = _nativeContent.localMetadata(
+      track.localUri == null ? null : player.settings.localMediaLinks[track.id], video: false,
+    );
+    return (title: metadata.title ?? track.title, artist: metadata.artist ?? track.artist);
   }
 
   Widget _trackTile(
@@ -2867,6 +3172,7 @@ class _PlayerShellState extends State<PlayerShell>
     int? playCount,
   }) {
     final active = player.current?.id == track.id;
+    final display = _trackPresentation(track);
     return Padding(
       padding: EdgeInsets.only(bottom: separateCard ? 6 : 4),
       child: MusicLibraryRow(
@@ -2880,10 +3186,10 @@ class _PlayerShellState extends State<PlayerShell>
           track: track,
         ),
         titleKey: ValueKey('track-title-${track.id}'),
-        title: track.title.isEmpty ? 'Untitled audio' : track.title,
+        title: display.title.isEmpty ? 'Untitled audio' : display.title,
         subtitle: [
           if (playCount != null) listeningPlayCount(playCount),
-          if (track.artist.trim().isNotEmpty) track.artist,
+          if (display.artist.trim().isNotEmpty) display.artist,
           if (track.source.trim().isNotEmpty) track.source,
         ].join(' · '),
         trailing: _trackActions(track, onPlay: onPlay),
@@ -2997,6 +3303,7 @@ class _PlayerShellState extends State<PlayerShell>
 
   Widget _nowPlaying() {
     final track = player.current;
+    final display = track == null ? null : _trackPresentation(track);
     final audio = player.audio;
     final nextIndex = player.index + 1;
     final hasNext = player.index >= 0 && nextIndex < player.queue.length;
@@ -3142,7 +3449,7 @@ class _PlayerShellState extends State<PlayerShell>
                 const SizedBox(height: 12),
               ],
               Text(
-                track?.title ?? 'Find your next favorite',
+                display?.title ?? 'Find your next favorite',
                 key: const ValueKey('now-playing-title'),
                 maxLines: horizontal
                     ? (comfortable ? 2 : 1)
@@ -3169,7 +3476,7 @@ class _PlayerShellState extends State<PlayerShell>
               ),
               const SizedBox(height: 5),
               Text(
-                track?.artist ?? 'Choose a song from your Library',
+                display?.artist ?? 'Choose a song from your Library',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -3789,6 +4096,7 @@ class _PlayerShellState extends State<PlayerShell>
           : Builder(builder: buildTimeline);
     }
 
+    final display = _trackPresentation(track);
     final preview = Material(
       color: Colors.transparent,
       child: InkWell(
@@ -3815,7 +4123,7 @@ class _PlayerShellState extends State<PlayerShell>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    track.title,
+                    display.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -3825,7 +4133,7 @@ class _PlayerShellState extends State<PlayerShell>
                     ),
                   ),
                   Text(
-                    track.artist,
+                    display.artist,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: detailColor),
@@ -4078,13 +4386,18 @@ class _PlayerShellState extends State<PlayerShell>
               ),
           ]
         : [
-            ...await musicCacheEntries(disk, [
-              ...library.tracks,
-              ...player.queue.where((track) => track.localUri == null),
-            ], sameAccount),
+            ...await musicCacheEntries(
+              disk,
+              _musicCacheWindows(sameAccount),
+              sameAccount,
+            ),
             ...await musicCacheEntries(
               _localLyricsCache,
-              player.queue.where((track) => track.localUri != null),
+              Stream.value(
+                player.systemQueue
+                    .where((track) => track.localUri != null)
+                    .toList(),
+              ),
               () => true,
             ),
           ];
