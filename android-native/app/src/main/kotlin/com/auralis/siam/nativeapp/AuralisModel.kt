@@ -591,6 +591,7 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         runtime.videoControls?.takeIf { it.first == playId }?.second?.videoTransform(zoom, x, y)
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun temporaryVideoSpeed(playId: Long, speed: Float): Float? {
         val player = runtime.videoControls?.takeIf { it.first == playId }?.second ?: return null
         val previous = player.playbackParameters.speed
