@@ -29,13 +29,20 @@ def verify_elf(data, abi):
         raise ValueError("Native library has no loadable segments.")
 
 
-def verify_apk(path, abi):
+def verify_apk(path, abi, *, standalone=False):
     with zipfile.ZipFile(path) as archive:
         if archive.testzip() is not None:
             raise ValueError("Damaged APK.")
         names = set(archive.namelist())
-        for name in ("AndroidManifest.xml", "classes.dex", f"lib/{abi}/libtdjson.so",
-                     f"lib/{abi}/libmpv.so", f"lib/{abi}/libmediakitandroidhelper.so", f"lib/{abi}/libflutter.so"):
+        required = ["AndroidManifest.xml", "classes.dex", f"lib/{abi}/libtdjson.so", f"lib/{abi}/libauralis_core.so"]
+        if standalone:
+            required += [f"lib/{abi}/{name}" for name in ("libauralis_core_jni.so", "libauralis_mpv_jni.so", "libmpv.so")]
+            if any(name.endswith("/libflutter.so") for name in names):
+                raise ValueError("A standalone APK cannot depend on Flutter.")
+        else:
+            required += [f"lib/{abi}/{library}" for library in
+                         ("libmpv.so", "libmediakitandroidhelper.so", "libflutter.so")]
+        for name in required:
             if name not in names:
                 raise ValueError(f"APK is missing {name}")
         for name in names:
@@ -43,6 +50,12 @@ def verify_apk(path, abi):
                 if name.split("/")[1] != abi:
                     raise ValueError("Unexpected ABI in the APK.")
                 verify_elf(archive.read(name), abi)
+        core = archive.read(f"lib/{abi}/libauralis_core.so")
+        for symbol in (b"auralis_core_abi", b"auralis_library_select", b"auralis_media_cursor_open",
+                       b"auralis_cache_trim", b"auralis_metadata_scores", b"auralis_catalogue_page",
+                       b"auralis_artist_summary", b"auralis_td_poll_media", b"auralis_spectrum_power"):
+            if symbol not in core:
+                raise ValueError("Required Rust Library exports are missing.")
         td = archive.read(f"lib/{abi}/libtdjson.so")
         for symbol in (b"td_create_client_id", b"td_send", b"td_receive", b"td_execute"):
             if symbol not in td:
@@ -90,8 +103,8 @@ def verify_source(root):
     assert manifest.find("application").get(ns + "allowBackup") == "false"
     assert (android / "gradle/wrapper/gradle-wrapper.jar").stat().st_size > 1000
     for name in ("gradlew", "gradlew.bat", "app/src/main/kotlin/com/auralis/siam/MainActivity.kt",
-                 "app/src/main/kotlin/com/auralis/siam/VaultCipher.kt",
-                 "app/src/main/kotlin/com/auralis/siam/AndroidUpdateInstaller.kt"):
+                 "shared/src/main/kotlin/com/auralis/siam/VaultCipher.kt",
+                 "shared/src/main/kotlin/com/auralis/siam/AndroidUpdateInstaller.kt"):
         assert (android / name).is_file(), name
     assert b"\r\n" not in (android / "gradlew").read_bytes()
     for name in ("key.properties", "auralis-release.jks"):
@@ -103,5 +116,5 @@ if __name__ == "__main__":
         verify_source(Path(__file__).resolve().parents[1])
         print("Android source checks passed.")
     else:
-        verify_apk(Path(sys.argv[1]), sys.argv[2])
+        verify_apk(Path(sys.argv[1]), sys.argv[2], standalone="--standalone" in sys.argv[3:])
         print("APK native ABI, JSON exports and 16 KiB ELF alignment checks passed.")
