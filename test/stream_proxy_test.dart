@@ -13,7 +13,78 @@ import 'package:auralis/telegram/video_stream_cache.dart';
 
 import 'fakes.dart';
 
+class _GatedReadFile implements File {
+  _GatedReadFile(this.file);
+
+  final File file;
+  Completer<void>? gate;
+  final started = Completer<void>();
+  int opens = 0;
+
+  @override
+  String get path => file.path;
+
+  @override
+  bool existsSync() => file.existsSync();
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) =>
+      file.delete(recursive: recursive);
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) async {
+    final pending = mode == FileMode.read ? gate : null;
+    if (pending != null) opens++;
+    final reader = await file.open(mode: mode);
+    if (pending != null) {
+      if (!started.isCompleted) started.complete();
+      await pending.future;
+    }
+    return reader;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  test(
+    'overlapping cache reads share a file open and clear waits for it',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'auralis-read-drain',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = _GatedReadFile(File('${directory.path}/cache'));
+      final cache = VideoStreamCache(file);
+      addTearDown(cache.close);
+      final key = cache.keyFor(_episode(1));
+      final bytes = Uint8List.fromList(_VideoRanges.bytes(0, 32));
+      await cache.storeRange(key, 0, bytes, active: () => true);
+      file.gate = Completer<void>();
+      addTearDown(() {
+        if (!file.gate!.isCompleted) file.gate!.complete();
+      });
+
+      final first = cache.read(key, 0, 16);
+      await file.started.future;
+      final second = cache.read(key, 8, 16);
+      await Future<void>.delayed(Duration.zero);
+      expect(file.opens, 1);
+
+      var cleared = false;
+      final clearing = cache.clear().then((_) => cleared = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(cleared, isFalse);
+      file.gate!.complete();
+
+      expect(await first, isNull);
+      expect(await second, isNull);
+      await clearing;
+      expect(file.existsSync(), isFalse);
+    },
+  );
+
   test('preloads one bounded video prefix and hands it to playback', () async {
     final calls = <Map<String, dynamic>>[];
     final proxy = TelegramStreamProxy((request) async {
@@ -286,41 +357,44 @@ void main() {
     },
   );
 
-  test('a partial next-video preload resumes from disk after a restart', () async {
-    final fixture = await _VideoRanges.create();
-    final episode = _episode(2, remoteFileUniqueId: 'next-video');
-    final copied = Completer<void>();
-    fixture.override = (request) {
-      if (request['@type'] == 'downloadFile') {
-        fixture.available[2] = const ByteRange(0, 2047);
-        return Future.value({});
-      }
-      if (request['@type'] == 'getFileDownloadedPrefixSize' &&
-          request['offset'] == 2048 &&
-          !copied.isCompleted) {
-        copied.complete();
-      }
-      return null;
-    };
-    final preload = fixture.proxy.preload(episode);
-    await copied.future;
-    await fixture.proxy.pausePreload(true);
-    await preload;
-    expect(
-      await fixture.cache.preloadedPrefix(
-        fixture.cache.keyFor(episode),
-        episode.size,
-      ),
-      2048,
-    );
-    final reopened = await fixture.reopen();
-    await reopened.proxy.preload(
-      _episode(2, fileId: 22, remoteFileUniqueId: 'next-video'),
-    );
-    expect(reopened.downloads.single['file_id'], 22);
-    expect(reopened.downloads.single['offset'], 2048);
-    expect(reopened.downloads.single['limit'], episode.size ~/ 12 - 2048);
-  });
+  test(
+    'a partial next-video preload resumes from disk after a restart',
+    () async {
+      final fixture = await _VideoRanges.create();
+      final episode = _episode(2, remoteFileUniqueId: 'next-video');
+      final copied = Completer<void>();
+      fixture.override = (request) {
+        if (request['@type'] == 'downloadFile') {
+          fixture.available[2] = const ByteRange(0, 2047);
+          return Future.value({});
+        }
+        if (request['@type'] == 'getFileDownloadedPrefixSize' &&
+            request['offset'] == 2048 &&
+            !copied.isCompleted) {
+          copied.complete();
+        }
+        return null;
+      };
+      final preload = fixture.proxy.preload(episode);
+      await copied.future;
+      await fixture.proxy.pausePreload(true);
+      await preload;
+      expect(
+        await fixture.cache.preloadedPrefix(
+          fixture.cache.keyFor(episode),
+          episode.size,
+        ),
+        2048,
+      );
+      final reopened = await fixture.reopen();
+      await reopened.proxy.preload(
+        _episode(2, fileId: 22, remoteFileUniqueId: 'next-video'),
+      );
+      expect(reopened.downloads.single['file_id'], 22);
+      expect(reopened.downloads.single['offset'], 2048);
+      expect(reopened.downloads.single['limit'], episode.size ~/ 12 - 2048);
+    },
+  );
 
   test('the resume range and next opening both survive a restart and TDLib cleanup', () async {
     final fixture = await _VideoRanges.create(pages: 8);
@@ -407,19 +481,22 @@ void main() {
     expect(fixture.downloads.last['file_id'], 2);
   });
 
-  test('the cache retains a resume range while its header is being written', () async {
-    final fixture = await _VideoRanges.create();
-    final episode = _episode(1);
-    final key = fixture.cache.keyFor(episode);
-    final offset = episode.size * 9 ~/ 10;
-    final header = Uint8List.fromList(_VideoRanges.bytes(0, 1024));
-    final resume = Uint8List.fromList(_VideoRanges.bytes(offset, 512));
-    fixture.cache.store(key, 0, header);
-    fixture.cache.store(key, offset, resume);
+  test(
+    'the cache retains a resume range while its header is being written',
+    () async {
+      final fixture = await _VideoRanges.create();
+      final episode = _episode(1);
+      final key = fixture.cache.keyFor(episode);
+      final offset = episode.size * 9 ~/ 10;
+      final header = Uint8List.fromList(_VideoRanges.bytes(0, 1024));
+      final resume = Uint8List.fromList(_VideoRanges.bytes(offset, 512));
+      fixture.cache.store(key, 0, header);
+      fixture.cache.store(key, offset, resume);
 
-    expect(await fixture.cache.read(key, offset + 8, 504), resume.sublist(8));
-    expect(await fixture.cache.read(key, 0, 1024), header);
-  });
+      expect(await fixture.cache.read(key, offset + 8, 504), resume.sublist(8));
+      expect(await fixture.cache.read(key, 0, 1024), header);
+    },
+  );
 
   test(
     'a fresh proxy reuses header and resume bytes from a previous launch',
@@ -546,7 +623,10 @@ void main() {
         await otherAccount.read(otherAccount.keyFor(episode), 0, 128),
         isNull,
       );
-      expect(await otherAccount.read(otherAccount.keyFor(next), 0, 128), isNull);
+      expect(
+        await otherAccount.read(otherAccount.keyFor(next), 0, 128),
+        isNull,
+      );
       final second = service();
       addTearDown(second.shutdown);
       expect(
@@ -651,24 +731,27 @@ void main() {
     },
   );
 
-  test('closing a proxy during bind joins startup and rejects new sources', () async {
-    final proxy = TelegramStreamProxy((_) async => {});
-    const track = Track(
-      id: 'pending',
-      title: 'Pending',
-      artist: '',
-      source: 'Cinema',
-      fileId: 1,
-      size: 16,
-    );
-    final opening = expectLater(proxy.uri(track), throwsStateError);
-    final closing = proxy.close();
-    expect(proxy.close(), same(closing));
-    await closing;
-    expect(proxy.hasActiveSource, isFalse);
-    await opening;
-    await expectLater(proxy.uri(track), throwsStateError);
-  });
+  test(
+    'closing a proxy during bind joins startup and rejects new sources',
+    () async {
+      final proxy = TelegramStreamProxy((_) async => {});
+      const track = Track(
+        id: 'pending',
+        title: 'Pending',
+        artist: '',
+        source: 'Cinema',
+        fileId: 1,
+        size: 16,
+      );
+      final opening = expectLater(proxy.uri(track), throwsStateError);
+      final closing = proxy.close();
+      expect(proxy.close(), same(closing));
+      await closing;
+      expect(proxy.hasActiveSource, isFalse);
+      await opening;
+      await expectLater(proxy.uri(track), throwsStateError);
+    },
+  );
 
   test('interrupting a video after many chunks releases its socket before its cache', () async {
     const stallOffset = 128 * 1024 * 24;
