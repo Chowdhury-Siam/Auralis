@@ -5,12 +5,26 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'cache_disk.dart';
 import 'models.dart';
 
 /// Only extracted artwork and lyrics live here; audio stays in TDLib's temporary buffer.
 class MediaCache {
-  MediaCache(this.directory);
+  MediaCache(
+    this.directory, {
+    this.artworkDiskBytes = const int.fromEnvironment(
+      'AURALIS_TELEGRAM_ARTWORK_CACHE_BYTES',
+      defaultValue: 512 * 1024 * 1024,
+    ),
+  });
+
   final Directory? directory;
+  final int artworkDiskBytes;
+  late final CacheDisk? _artwork = directory == null
+      ? null
+      : CacheDisk(directory!, CacheDiskKind.telegramArtwork, artworkDiskBytes);
+
+  bool _art(String kind) => kind == 'art' || kind == 'art-checked';
   static final _pending = <String, Set<Future<dynamic>>>{};
   static bool hasPending(Directory root) => _pending.entries.any(
     (entry) =>
@@ -86,6 +100,7 @@ class MediaCache {
         final file = File('${directory!.path}/$candidate.$kind');
         if (!await file.exists() || await file.length() > limit) continue;
         final bytes = await file.readAsBytes();
+        if (_art(kind)) _artwork?.hit(file);
         if (candidate != current) await _write(track, kind, bytes);
         return bytes;
       }
@@ -123,6 +138,7 @@ class MediaCache {
       );
       await temporary.writeAsBytes(bytes, flush: true);
       await temporary.rename(file.path);
+      if (_art(kind)) _artwork?.stored(file, bytes.length);
     } on FileSystemException {
       // Storage failure must not interrupt playback or a library refresh.
     } finally {
