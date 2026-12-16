@@ -67,7 +67,11 @@ mod platform {
     }
 
     pub(super) fn open(path: &Path) -> Option<*mut c_void> {
-        let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
+        let mut name: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .map(|unit| if unit == b'/' as u16 { b'\\' as u16 } else { unit })
+            .collect();
         if name.contains(&0) {
             return None;
         }
