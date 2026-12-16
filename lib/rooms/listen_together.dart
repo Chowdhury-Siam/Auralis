@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '../models.dart';
+import '../native/core.dart' show NativeApplicationEvent, RoomCorrection, roomPlaybackCorrection;
 import '../player.dart';
 import '../sync/online_sync.dart';
 import '../sync/worker_deployment.dart';
@@ -26,6 +27,11 @@ class ListenTogether extends ChangeNotifier {
   }) : _newAudio = audio {
     sync.addListener(_accountChanged);
     telegram.addListener(_telegramChanged);
+    _applicationEvents = player.settings.application?.events.listen((event) {
+      if (active && _roomGeneration != event.generation) {
+        unawaited(leave(reason: 'Telegram disconnected from this room.'));
+      }
+    });
     if (botSettings case final settings?) {
       settings.addListener(_roomSettingsChanged);
       unawaited(settings.load());
@@ -43,6 +49,18 @@ class ListenTogether extends ChangeNotifier {
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   final progress = ValueNotifier<Duration>(Duration.zero);
   final RoomBotSettings? botSettings;
+  StreamSubscription<NativeApplicationEvent>? _applicationEvents;
+  int? _roomGeneration, _roomLease;
+
+  Map<String, dynamic>? _commandSharedRoom(Map<String, Object?> command) {
+    final generation = _roomGeneration;
+    if (generation == null) return null;
+    return player.settings.application?.command({
+      ...command,
+      'lease': ?_roomLease,
+    }, generation: generation);
+  }
+
   late final _memberships = RoomMemberships(
     telegram,
     File('${telegram.directory.path}.room-memberships.json'),
@@ -175,6 +193,7 @@ class ListenTogether extends ChangeNotifier {
     notice = null;
     _notify();
     final generation = ++_generation;
+    final appGeneration = player.settings.application?.generation;
     final hosting = code == null;
     try {
       final settings = botSettings;
@@ -225,7 +244,8 @@ class ListenTogether extends ChangeNotifier {
       );
       if (!_isCurrent(generation) ||
           sync.url != backend ||
-          !account.currentSession) {
+          !account.currentSession ||
+          appGeneration != player.settings.application?.generation) {
         unawaited(_releaseRemote(session));
         return;
       }
@@ -240,6 +260,10 @@ class ListenTogether extends ChangeNotifier {
         );
       }
       _session = session;
+      _roomGeneration = appGeneration;
+      _roomLease =
+          _commandSharedRoom({'op': 'room_begin', 'id': session.id})?['lease']
+              as int?;
       _delivery = RoomDelivery(
         account: account,
         telegram: telegram,
@@ -368,7 +392,7 @@ class ListenTogether extends ChangeNotifier {
     try {
       final data = jsonDecode(raw) as RoomJson;
       if (data['type'] == 'room') {
-        _installSnapshot(data);
+        _installSnapshot(data, live: true);
         if (self == null) {
           unawaited(
             leave(remote: false, reason: 'You were removed from this room.'),
@@ -391,6 +415,16 @@ class ListenTogether extends ChangeNotifier {
 
   void _sampleClock(int serverTime, int sent) {
     final now = _now;
+    final state = _commandSharedRoom({
+      'op': 'room_sample',
+      'server_ms': serverTime,
+      'received_ms': now,
+      'sent_ms': sent,
+    });
+    if (state?['server_offset_ms'] case final int offset) {
+      _serverOffset = offset;
+      return;
+    }
     final rtt = now - sent;
     if (rtt >= 0 && (rtt < _bestRtt || now - _lastClockSample > 60000)) {
       _bestRtt = rtt;
@@ -399,10 +433,31 @@ class ListenTogether extends ChangeNotifier {
     }
   }
 
-  void _installSnapshot(RoomJson data, {int? sent}) {
+  void _installSnapshot(RoomJson data, {int? sent, bool live = false}) {
     final value = RoomSnapshot.fromJson(data);
     if (value.revision < (snapshot?.revision ?? 0)) return;
-    if (sent != null) _sampleClock(value.serverTime, sent);
+    final shared = _commandSharedRoom({
+      'op': 'room_snapshot',
+      'snapshot': {
+        'revision': value.revision,
+        'server_ms': value.serverTime,
+        'member_present': value.members.any((member) => member.id == _session?.id),
+        'live': live,
+        'queue': [for (final song in value.songs) song.id],
+        'track': value.playback.id,
+        'playing': value.playback.playing,
+        'position_ms': value.playback.position,
+        'updated_ms': value.playback.updatedAt,
+        'duration_ms': value.current?.duration.inMilliseconds ?? 0,
+      },
+      'received_ms': _now,
+      'sent_ms': sent,
+    });
+    if (shared?['server_offset_ms'] case final int offset) {
+      _serverOffset = offset;
+    } else if (sent != null) {
+      _sampleClock(value.serverTime, sent);
+    }
     snapshot = value;
   }
 
@@ -434,8 +489,13 @@ class ListenTogether extends ChangeNotifier {
 
   void _scheduleRetry() {
     _retry?.cancel();
-    final seconds = min(16, 1 << min(_retryCount++, 4));
-    _retry = Timer(Duration(seconds: seconds), () => unawaited(_connect()));
+    final state = _commandSharedRoom({
+      'op': 'room_disconnected',
+      'terminal': false,
+    });
+    final delay = state?['retry_ms'] as int? ??
+        1000 * min(16, 1 << min(_retryCount++, 4));
+    _retry = Timer(Duration(milliseconds: delay), () => unawaited(_connect()));
   }
 
   void reconnect() {
@@ -577,11 +637,16 @@ class ListenTogether extends ChangeNotifier {
       knownDuration: duration,
     );
     final changed = _applied != value.playback;
-    if (!audio.buffering &&
-        !audio.completed &&
-        (changed || _now - _lastCorrection >= 2000) &&
-        (audio.position - target).inMilliseconds.abs() >
-            (changed ? 180 : 650)) {
+    final correction = roomPlaybackCorrection(
+      audio.position,
+      target,
+      duration,
+      _now - _lastCorrection,
+      changed: changed,
+      buffering: audio.buffering,
+      completed: audio.completed,
+    );
+    if (correction == RoomCorrection.drift) {
       _lastCorrection = _now;
       _seekingLocal = true;
       try {
@@ -589,9 +654,7 @@ class ListenTogether extends ChangeNotifier {
       } finally {
         _seekingLocal = false;
       }
-    } else if (audio.completed &&
-        changed &&
-        duration - target > const Duration(milliseconds: 500)) {
+    } else if (correction == RoomCorrection.completed) {
       await audio.seek(target);
     }
     if (!_isCurrent(generation) || snapshot?.playback != value.playback) return;
@@ -900,6 +963,9 @@ class ListenTogether extends ChangeNotifier {
     final audioWork = _reconciling;
     ++_generation;
     _session = null;
+    _commandSharedRoom({'op': 'room_leave'});
+    _roomGeneration = null;
+    _roomLease = null;
     _audio = null;
     _delivery = null;
     _offlineSince = null;
@@ -960,6 +1026,8 @@ class ListenTogether extends ChangeNotifier {
     _disposed = true;
     sync.removeListener(_accountChanged);
     telegram.removeListener(_telegramChanged);
+    unawaited(_applicationEvents?.cancel());
+    _applicationEvents = null;
     botSettings?.removeListener(_roomSettingsChanged);
     _cleanupRetry?.cancel();
     player.viewChanges.removeListener(_personalPlayerChanged);
