@@ -116,26 +116,38 @@ jobs:
         id: tdlib-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
+          key: tdlib-windows-2022-x64-release-v3-${{ steps.tdlib-image.outputs.version }}-${{ hashFiles('tool/build-tdlib.ps1') }}
+          path: |
+            native/*.dll
+            native/licenses/
+            native/build-manifest.json
+      - name: Restore previous TDLib cache for validation
+        id: tdlib-previous-cache
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
           key: tdlib-windows-2022-x64-release-v2-${{ steps.tdlib-image.outputs.version }}-${{ hashFiles('tool/build-tdlib.ps1') }}
           path: |
             native/*.dll
             native/licenses/
             native/build-manifest.json
-      # Migrate the two audited v1 workflow keys only with the unchanged builder.
-      - name: Restore verified previous TDLib cache
-        id: tdlib-previous-cache
-        if: steps.tdlib-cache.outputs.cache-hit != 'true' && hashFiles('tool/build-tdlib.ps1') == '3bd38120fd24502f920e57bbec0cad701d81e9e660707d0fe01a37997fcc506a'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          key: tdlib-windows-2022-x64-release-v1-${{ steps.tdlib-image.outputs.version }}-5e62127ef1534812a40462b89b368b2e085b49310a07c06b6c1b83ee6dc91b46
-          restore-keys: tdlib-windows-2022-x64-release-v1-${{ steps.tdlib-image.outputs.version }}-dd3ad69f2b8c1b8b18a240341b323fc8f51a81540224546fa0fa684874f27af8
-          path: |
-            native/*.dll
-            native/licenses/
-            native/build-manifest.json
+      - name: Validate restored TDLib before reuse
+        id: tdlib-probe
+        if: steps.tdlib-cache.outputs.cache-hit == 'true' || steps.tdlib-previous-cache.outputs.cache-hit == 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tdlib = Join-Path $PWD 'native\tdjson.dll'
+          dart run tool/td_core_smoke.dart $tdlib
+          if ($LASTEXITCODE -eq 0) {
+            'usable=true' >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Warning "Cached TDLib failed its load check (exit $LASTEXITCODE). Rebuilding from pinned source."
+            Get-ChildItem -LiteralPath native -Filter '*.dll' -File | Remove-Item
+          }
+          exit 0
       - name: Restore vcpkg downloads and compiled dependencies
         id: vcpkg-cache
-        if: steps.tdlib-cache.outputs.cache-hit != 'true' && steps.tdlib-previous-cache.outputs.cache-hit != 'true' && steps.tdlib-previous-cache.outputs.cache-matched-key != format('tdlib-windows-2022-x64-release-v1-{0}-dd3ad69f2b8c1b8b18a240341b323fc8f51a81540224546fa0fa684874f27af8', steps.tdlib-image.outputs.version)
+        if: steps.tdlib-probe.outputs.usable != 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           key: vcpkg-windows-2022-x64-v1-${{ steps.tdlib-image.outputs.version }}-${{ hashFiles('tool/build-tdlib.ps1') }}
@@ -147,7 +159,7 @@ jobs:
         if: steps.vcpkg-cache.outputs.cache-primary-key != ''
         run: New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE, $env:VCPKG_DOWNLOADS | Out-Null
       - name: Build TDLib from pinned source
-        if: steps.tdlib-cache.outputs.cache-hit != 'true' && steps.tdlib-previous-cache.outputs.cache-hit != 'true' && steps.tdlib-previous-cache.outputs.cache-matched-key != format('tdlib-windows-2022-x64-release-v1-{0}-dd3ad69f2b8c1b8b18a240341b323fc8f51a81540224546fa0fa684874f27af8', steps.tdlib-image.outputs.version)
+        if: steps.tdlib-probe.outputs.usable != 'true'
         run: ./tool/build-tdlib.ps1 -Jobs 2
       - name: Save vcpkg downloads and compiled dependencies
         if: ${{ !cancelled() && steps.vcpkg-cache.outputs.cache-primary-key != '' && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
@@ -157,6 +169,9 @@ jobs:
           path: |
             .ci-cache/vcpkg-binaries/
             .ci-cache/vcpkg-downloads/
+      - name: Validate freshly built TDLib
+        if: steps.tdlib-probe.outputs.usable != 'true'
+        run: dart run tool/td_core_smoke.dart (Join-Path $PWD 'native\tdjson.dll')
       - name: Save compiled TDLib
         if: steps.tdlib-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -187,9 +202,11 @@ jobs:
             !build/windows/x64/runner/Release/
       - name: Native encryption, TDLib, playback, proxy and seek smoke test
         run: |
+          $bundle = (Resolve-Path 'build/windows/x64/runner/Release').Path
+          $env:AURALIS_CORE_PATH = Join-Path $bundle 'native\auralis_core.dll'
           dart run tool/native_smoke_repeat.dart `
-            "$PWD/build/windows/x64/runner/Release/libmpv-2.dll" `
-            "$PWD/native/tdjson.dll"
+            (Join-Path $bundle 'libmpv-2.dll') `
+            (Join-Path $bundle 'native\tdjson.dll')
       - name: Locate Inno Setup
         run: ./tool/locate-inno.ps1
       - name: Check custom installer controls and upgrades
