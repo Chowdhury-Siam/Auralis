@@ -210,7 +210,7 @@ Telegram credentials and the database key use Android Keystore or Windows DPAPI.
 
 ## 🛠️ Development
 
-Use the Flutter **3.47.1** and Dart **3.13.1** versions pinned in CI.
+Use the Flutter **3.47.1** and Dart **3.13.1** versions pinned in CI. Release packages also require the pinned Rust toolchain. See [shared Rust core](docs/RUST_CORE.md) for platform build commands and compatibility checks, and the [application service contract](docs/APPLICATION_SERVICES.md) for the production integration and C host.
 
 ```bash
 git clone https://github.com/Chowdhury-Siam/Auralis.git
@@ -240,6 +240,7 @@ flutter pub get --enforce-lockfile
 npm --prefix cloud/worker ci
 npm --prefix cloud/worker run bundle:app
 bash tool/build-tdlib-macos.sh
+(cd native/core && MACOSX_DEPLOYMENT_TARGET=12.0 cargo rustc --locked --release --lib -- -C link-arg=-Wl,-install_name,@rpath/libauralis_core.dylib)
 flutter build macos --release --no-pub
 bash tool/package-macos.sh
 ```
