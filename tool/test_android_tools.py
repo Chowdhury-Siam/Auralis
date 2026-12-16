@@ -105,8 +105,8 @@ class AndroidToolsTest(unittest.TestCase):
             with zipfile.ZipFile(apk, 'w') as archive:
                 for name in ('AndroidManifest.xml', 'classes.dex'):
                     archive.writestr(name, b'fixture')
-                for name in ('tdjson', 'mpv', 'mediakitandroidhelper', 'flutter'):
-                    archive.writestr('lib/arm64-v8a/lib' + name + '.so', elf())
+                for name in ('tdjson', 'auralis_core', 'mpv', 'mediakitandroidhelper', 'flutter'):
+                    archive.writestr('lib/arm64-v8a/lib' + name + '.so', elf() + b'auralis_core_abi auralis_library_select auralis_media_cursor_open auralis_cache_trim auralis_metadata_scores auralis_catalogue_page auralis_artist_summary auralis_td_poll_media auralis_spectrum_power')
             verify.verify_apk(apk, 'arm64-v8a')
             with self.assertRaises(ValueError):
                 verify.verify_apk(apk, 'x86_64')
@@ -126,7 +126,7 @@ class AndroidToolsTest(unittest.TestCase):
             with zipfile.ZipFile(apk, 'w') as archive:
                 for name in ('AndroidManifest.xml', 'classes.dex'):
                     archive.writestr(name, b'fixture')
-                for lib in ('tdjson', 'mpv', 'mediakitandroidhelper', 'flutter'):
+                for lib in ('tdjson', 'auralis_core', 'mpv', 'mediakitandroidhelper', 'flutter'):
                     archive.writestr(f'lib/arm64-v8a/lib{lib}.so', elf())
                 archive.writestr('lib/x86_64/libmpv.so', elf(machine=62))
             with self.assertRaisesRegex(ValueError, 'Unexpected ABI'):
