@@ -38,6 +38,13 @@ pub enum Request {
         video: bool,
     },
     MusicCollections,
+    HomeMix {
+        day: i64,
+        recent_ids: Vec<String>,
+        #[serde(default)]
+        hidden_channels: Vec<i64>,
+        expected_account: String,
+    },
     Browse {
         chat: i64,
         video: bool,
@@ -426,6 +433,43 @@ impl DesktopTelegram {
                     br#"{"operation":"collections_names"}"#,
                 )?
                 .ok_or(Error::NotFound);
+            }
+            Request::HomeMix { day, mut recent_ids, hidden_channels, expected_account } => {
+                self.require_ready()?;
+                if self.account != expected_account || recent_ids.len() > 12 || hidden_channels.len() > 4096
+                    || !(20000101..=99991231).contains(&day) {
+                    return Err(Error::InvalidInput);
+                }
+                let repository = self.repository(false);
+                let mut channels = Vec::new();
+                if repository.is_file() {
+                    for offset in (0..512).step_by(128) {
+                        let request = json!({"operation":"published_channels","offset":offset,"limit":128});
+                        let page = crate::music_repository::request(&repository,
+                            &serde_json::to_vec(&request).map_err(|_| Error::InvalidInput)?)?
+                            .ok_or(Error::NotFound)?;
+                        let rows = page["channels"].as_array().ok_or(Error::InvalidInput)?;
+                        channels.extend(rows.iter().filter_map(|row| row["id"].as_i64())
+                            .filter(|id| !hidden_channels.contains(id)));
+                        if rows.len() < 128 { break; }
+                    }
+                }
+                if channels.is_empty() {
+                    return Ok(json!({"account":self.account,"tracks":[],"familiar":false}));
+                }
+                let query = |view: &str, limit: usize, ids: &[String], membership: Option<&str>| {
+                    let input = json!({"channels":channels,"view":view,"sort":"title","search":"",
+                        "offset":0,"limit":limit,"ids":ids,"membership":membership,"mix_seed":day});
+                    let bytes = serde_json::to_vec(&input).map_err(|_| Error::InvalidInput)?;
+                    crate::music_repository::request(&repository, &bytes)?.ok_or(Error::NotFound)
+                };
+                if let Ok(favorites) = query("favorites", 128, &[], Some(""))
+                    && let Some(rows) = favorites["rows"].as_array() {
+                    recent_ids.extend(rows.iter().filter_map(|row| row["id"].as_str().map(str::to_owned)));
+                }
+                let mix = query("mix", 24, &recent_ids, None)?;
+                let tracks = portable_queue::Queue::from_rows(&mix["rows"], 0, false)?.tracks;
+                return Ok(json!({"account":self.account,"tracks":tracks,"familiar":mix["familiar"].as_bool().unwrap_or(false)}));
             }
             Request::Browse {
                 chat,
