@@ -545,16 +545,25 @@ pub(crate) struct SyncSnapshot {
 
 fn sync_snapshot(db: &Connection) -> Result<SyncCollections> {
     let mut names = db.prepare("SELECT name FROM music_collection ORDER BY ordinal")?;
-    let names = names.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>>>()?;
+    let names = names
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>>>()?;
     let mut lists = Vec::with_capacity(names.len());
     for name in names {
         lists.push((name.clone(), items(db, &name)?));
     }
-    Ok(SyncCollections { favorites: items(db, "")?, lists })
+    Ok(SyncCollections {
+        favorites: items(db, "")?,
+        lists,
+    })
 }
 
 pub(crate) fn read_sync(path: &Path, account: &str) -> Result<SyncSnapshot> {
-    let empty = SyncSnapshot { revision: None, current: SyncCollections::default(), base: None };
+    let empty = SyncSnapshot {
+        revision: None,
+        current: SyncCollections::default(),
+        base: None,
+    };
     if !path.is_file() {
         return Ok(empty);
     }
@@ -565,15 +574,26 @@ pub(crate) fn read_sync(path: &Path, account: &str) -> Result<SyncSnapshot> {
     }
     let has_base: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='music_collection_sync_base')",
-        [], |row| row.get(0))?;
+        [],
+        |row| row.get(0),
+    )?;
     let base = if has_base {
-        tx.query_row("SELECT body FROM music_collection_sync_base WHERE account=?1", [account],
-            |row| row.get::<_, String>(0)).optional()?
-            .map(|body| serde_json::from_str(&body).map_err(|_| rusqlite::Error::InvalidQuery)).transpose()?
+        tx.query_row(
+            "SELECT body FROM music_collection_sync_base WHERE account=?1",
+            [account],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .map(|body| serde_json::from_str(&body).map_err(|_| rusqlite::Error::InvalidQuery))
+        .transpose()?
     } else {
         None
     };
-    Ok(SyncSnapshot { revision: revision(&tx)?, current: sync_snapshot(&tx)?, base })
+    Ok(SyncSnapshot {
+        revision: revision(&tx)?,
+        current: sync_snapshot(&tx)?,
+        base,
+    })
 }
 
 /// Compare the shelf revision observed during capture. A concurrent edit
@@ -599,11 +619,26 @@ pub(crate) fn write_sync(
     tx.execute_batch(SYNC_SCHEMA)?;
     let current = sync_snapshot(&tx)?;
     let mut pending = desired.favorites.iter().collect::<HashSet<_>>();
-    let mut favorites = current.favorites.iter().filter(|id| pending.remove(id) || !portable(id))
-        .cloned().collect::<Vec<_>>();
-    favorites.extend(desired.favorites.iter().filter(|id| pending.contains(id)).cloned());
-    let mut merged = SyncCollections { favorites, lists: Vec::new() };
-    let mut proposed = desired.lists.into_iter()
+    let mut favorites = current
+        .favorites
+        .iter()
+        .filter(|id| pending.remove(id) || !portable(id))
+        .cloned()
+        .collect::<Vec<_>>();
+    favorites.extend(
+        desired
+            .favorites
+            .iter()
+            .filter(|id| pending.contains(id))
+            .cloned(),
+    );
+    let mut merged = SyncCollections {
+        favorites,
+        lists: Vec::new(),
+    };
+    let mut proposed = desired
+        .lists
+        .into_iter()
         .map(|(name, tracks)| Ok((normalize(&name)?, (name, tracks))))
         .collect::<Result<BTreeMap<_, _>>>()?;
     for (name, ids) in &current.lists {
