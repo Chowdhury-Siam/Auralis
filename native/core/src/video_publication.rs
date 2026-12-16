@@ -918,6 +918,7 @@ mod tests {
         assert_eq!(capture["count"], 10);
         assert!(!dir.join("catalogue.sqlite3").exists());
         assert!(dir.join("catalogue-android.sqlite3").is_file());
+        drop(stage);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -979,6 +980,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(order["count"], 4);
+        drop(stage);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1046,6 +1048,7 @@ mod tests {
             serde_json::from_slice::<Value>(&captured).unwrap()["selected"],
             1
         );
+        drop(stage);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1106,6 +1109,7 @@ mod tests {
         .unwrap();
         assert_eq!(queue["selected"], 1);
         assert_eq!(window["rows"], duration["rows"]);
+        drop(stage);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1158,6 +1162,7 @@ mod tests {
         assert_eq!(header["groups"], 1);
         assert_eq!(group[11][1][6], 2);
         assert_eq!(group[12], json!(["-4:1", "-4:2"]));
+        drop(stage);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1258,6 +1263,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        drop(stage);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
