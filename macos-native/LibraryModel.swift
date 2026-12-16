@@ -450,6 +450,14 @@ final class LibraryModel: ObservableObject {
   @Published private(set) var metadataMatches: [[String: Any]] = []
   var currentMediaTitle: String? { mediaMetadata?["title"] as? String ?? activityMedia?.title }
   var currentMediaIsVideo: Bool { activityMedia?.video == true }
+  var currentMediaArtist: String? { mediaMetadata?["artist"] as? String ?? activityMedia?.artist }
+  var musicPlaybackSnapshot: (position: Int64, duration: Int64, playing: Bool) {
+    if mpvSource != nil {
+      return (mpvState?.position ?? 0, mpvState?.duration ?? 0, mpvState?.playing ?? false)
+    }
+    return (milliseconds(player.currentTime()), player.currentItem.map { milliseconds($0.duration) } ?? 0, player.rate > 0)
+  }
+
 
   func findMetadata(title: String, year: Int?, token: String, remember: Bool) async {
     let serial = activitySerial
