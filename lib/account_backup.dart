@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
 import 'data_backup.dart';
@@ -47,6 +48,10 @@ class TelegramAccount {
   }
 
   Map<String, dynamic> toJson() => {'credentials': credentials, 'files': files};
+
+  String get artifactScope => crypto.sha256.convert(
+    utf8.encode(credentials['databaseKey'] as String),
+  ).toString();
 
   static TelegramAccount fromJson(Object? value) {
     if (value is! Map ||
@@ -114,9 +119,10 @@ class TelegramAccount {
 }
 
 class AccountBackup {
-  AccountBackup(this.data, this.account);
+  AccountBackup(this.data, this.account, {this.nativeArtifacts});
   final DataBackup data;
   final TelegramAccount? account;
+  final Map<String, dynamic>? nativeArtifacts;
   static final _aad = utf8.encode('auralis-account-backup-v2');
   static final _cipher = AesGcm.with256bits();
   static final _kdf = Pbkdf2(
@@ -142,7 +148,11 @@ class AccountBackup {
       nonce: salt,
     );
     final plain = utf8.encode(
-      jsonEncode({'backup': data.encode(), 'telegram': account?.toJson()}),
+      jsonEncode({
+        'backup': data.encode(),
+        'telegram': account?.toJson(),
+        if (nativeArtifacts != null) 'native': nativeArtifacts,
+      }),
     );
     try {
       final box = await _cipher.encrypt(plain, secretKey: key, aad: _aad);
@@ -191,11 +201,16 @@ class AccountBackup {
         try {
           final payload =
               jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
+          final artifacts = payload['native'];
+          final native = artifacts is Map<String, dynamic> &&
+              utf8.encode(jsonEncode(artifacts)).length <= 4 * 1024 * 1024
+              ? artifacts : null;
           return AccountBackup(
             DataBackup.parse(payload['backup'] as String),
             payload['telegram'] == null
                 ? null
                 : TelegramAccount.fromJson(payload['telegram']),
+            nativeArtifacts: native,
           );
         } finally {
           plain.fillRange(0, plain.length, 0);
@@ -217,7 +232,8 @@ class AccountBackup {
 Future<String> encryptAccountBackup(
   DataBackup data,
   TelegramAccount account,
-  String password,
-) => Isolate.run(() => AccountBackup(data, account).encrypt(password));
+  String password, {
+  Map<String, dynamic>? nativeArtifacts,
+}) => Isolate.run(() => AccountBackup(data, account, nativeArtifacts: nativeArtifacts).encrypt(password));
 Future<AccountBackup> decryptAccountBackup(String text, String password) =>
     Isolate.run(() => AccountBackup.decrypt(text, password));
