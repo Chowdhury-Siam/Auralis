@@ -12,6 +12,7 @@ import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -226,8 +227,9 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
     androidx.compose.runtime.SideEffect { showingVideo(videoVisible) }
     val immersive = (fullscreen || pictureInPicture) && videoVisible
     BackHandler(enabled = immersive) { fullscreen = false }
-    DisposableEffect(immersive, context) {
-        val window = (context as? android.app.Activity)?.window
+    val activity = LocalActivity.current
+    DisposableEffect(immersive, activity) {
+        val window = activity?.window
         val insets = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
         if (immersive && !pictureInPicture) {
             insets?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -773,7 +775,8 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
         }
         return
     }
-    val window = (LocalContext.current as? android.app.Activity)?.window
+    val activity = LocalActivity.current
+    val window = activity?.window
     val savedBrightness = state.videoTimeline?.optJSONObject("channel_settings")?.optDouble("brightness")
     var brightness by remember(now.id, savedBrightness) {
         mutableFloatStateOf(savedBrightness?.takeIf { it.isFinite() }?.toFloat() ?: -1f)
@@ -786,7 +789,7 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
             }
         }
     }
-    LaunchedEffect(now.id, brightness) {
+    LaunchedEffect(now.id, brightness, window) {
         if (window != null && brightness >= 0 && now.video) {
             window.attributes = window.attributes.apply { screenBrightness = brightness }
         }
@@ -844,7 +847,6 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
     var displayOrientation by remember(now.id, state.videoTimeline?.optString("orientation")) {
         mutableStateOf(state.videoTimeline?.optString("orientation").orEmpty())
     }
-    val activity = LocalContext.current as? android.app.Activity
     val outputOrientation = when (displayOrientation) {
         "portrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         "reversePortrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
