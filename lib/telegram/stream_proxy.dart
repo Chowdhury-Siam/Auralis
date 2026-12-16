@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../models.dart';
+import '../native/core.dart';
 import 'td_transport.dart';
 import 'video_stream_cache.dart';
 
@@ -13,10 +14,18 @@ class ByteRange {
   final int start, end;
   int get length => end - start + 1;
 
+  static final _rangePattern = RegExp(r'^bytes=(\d*)-(\d*)$');
+
   static ByteRange parse(String? header, int size) {
     if (size <= 0) throw const FormatException('Unknown file size');
     if (header == null) return ByteRange(0, size - 1);
-    final match = RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(header);
+    if (NativeCore.instance?.parseRange(header, size) case (
+      final start,
+      final end,
+    )) {
+      return ByteRange(start, end);
+    }
+    final match = _rangePattern.firstMatch(header);
     if (match == null || (match[1]!.isEmpty && match[2]!.isEmpty)) {
       throw const FormatException('Only one byte range is supported');
     }
@@ -41,12 +50,36 @@ class ByteRange {
 class TelegramStreamProxy {
   TelegramStreamProxy(
     this.request, {
+    TdRequest? readPart,
     this.stallTimeout = const Duration(seconds: 45),
     this.releaseAudio,
     this.videoCache,
     this.cancelPreload,
-  });
+    this.jobs,
+  }) : _readPart = readPart ?? request {
+    _accountGeneration = jobs?.generation;
+    _applicationEvents = jobs?.events.listen((_) => _refreshAccount());
+  }
   final TdRequest request;
+  final TdRequest _readPart;
+  final ApplicationJobs? jobs;
+  int? _accountGeneration;
+  StreamSubscription<NativeApplicationEvent>? _applicationEvents;
+
+  void _refreshAccount() {
+    final current = jobs?.generation;
+    if (current == _accountGeneration) return;
+    _accountGeneration = current;
+    ++_sourceGeneration;
+    ++_preloadGeneration;
+    _tracks.clear();
+    _preloadId = null;
+    _preloadCacheKey = null;
+    _preloadWork = null;
+    _fileCleanups.clear();
+    _acceptReads = false;
+    _cancelRanges();
+  }
   final Duration stallTimeout;
   final VideoStreamCache? videoCache;
   final Future<void> Function(int fileId)? cancelPreload;
@@ -83,6 +116,8 @@ class TelegramStreamProxy {
       _tracks.values.any((track) => track.fileId == fileId);
 
   Future<Uri> uri(Track track, {bool warmStart = false}) async {
+    _refreshAccount();
+    final account = _accountGeneration;
     if (track.fileId == null || track.size <= 0) {
       throw StateError(
         'Telegram file size is unavailable. Refresh the Library.',
@@ -90,13 +125,13 @@ class TelegramStreamProxy {
     }
     final generation = ++_sourceGeneration;
     if (_interruption case final pending?) await pending;
-    if (_closing || generation != _sourceGeneration) {
+    if (_closing || generation != _sourceGeneration || account != jobs?.generation) {
       throw StateError('Playback request superseded');
     }
     if (_server == null) {
       await (_starting ??= _start().whenComplete(() => _starting = null));
     }
-    if (_closing || generation != _sourceGeneration) {
+    if (_closing || generation != _sourceGeneration || account != jobs?.generation) {
       throw StateError('Playback request superseded');
     }
     if (isPreloading(track.fileId!)) {
@@ -114,7 +149,7 @@ class TelegramStreamProxy {
     } else {
       await _fileCleanups[track.fileId];
     }
-    if (_closing || generation != _sourceGeneration) {
+    if (_closing || generation != _sourceGeneration || account != jobs?.generation) {
       throw StateError('Playback request superseded');
     }
     final key = '${++_sequence}';
@@ -140,12 +175,15 @@ class TelegramStreamProxy {
       final key = cache.keyFor(track);
       if (await cache.preloadedPrefix(key, limit) > 0) return;
       final offset = await cache.contiguousPrefix(key, limit);
-      if (_warmingVideoKey != sourceKey || offset >= limit) return;
+      if (_warmingVideoKey != sourceKey || _accountGeneration != jobs?.generation || offset >= limit) return;
       final downloaded = await _downloaded(id, offset);
       // Preserve bytes already held by TDLib and let the first GET take over
       // if it arrived while we were checking the cache.
       if (_warmingVideoKey != sourceKey || downloaded > 0) return;
-      _startupDownload = _download(id, offset, limit - offset).then<ByteRange?>(
+      _startupDownload = _download(
+        id, offset, limit - offset,
+        active: () => _warmingVideoKey == sourceKey && _accountGeneration == jobs?.generation,
+      ).then<ByteRange?>(
         (_) => ByteRange(offset, limit - 1),
         onError: (Object _) => null,
       );
@@ -157,6 +195,7 @@ class TelegramStreamProxy {
   /// TDLib takes a byte budget. Use the average bitrate for ten seconds,
   /// with a small fallback for unknown runtimes and a fixed disk budget.
   Future<void> preload(Track? track, {Duration? duration}) {
+    _refreshAccount();
     final runtime = duration ?? track?.duration ?? Duration.zero;
     final size = track?.size ?? 0;
     final estimate = runtime > Duration.zero
@@ -195,12 +234,14 @@ class TelegramStreamProxy {
     final id = _preloadId, limit = _preloadLimit;
     final cacheKey = _preloadCacheKey;
     final generation = ++_preloadGeneration;
+    final account = _accountGeneration;
     final pending = _preloadWork;
     final cleanup = release == null
         ? null
         : _releaseBuffer(release, after: pending);
     bool current(int fileId) =>
-        generation == _preloadGeneration && !_closing && !isStreaming(fileId);
+        generation == _preloadGeneration && account == jobs?.generation &&
+        !_closing && !isStreaming(fileId);
     late final Future<void> work;
     work =
         () async {
@@ -231,7 +272,7 @@ class TelegramStreamProxy {
             }
             final start = max(0, await _downloaded(id, 0));
             if (current(id) && start < limit) {
-              await _download(id, start, limit - start, priority: 2);
+              await _download(id, start, limit - start, priority: 2, active: () => current(id));
             }
           } catch (_) {
             // Foreground playback can still open the next video.
@@ -268,7 +309,7 @@ class TelegramStreamProxy {
         }
         if (availableEnd <= offset) {
           if (!requested) {
-            await _download(id, offset, limit - offset, priority: 2);
+            await _download(id, offset, limit - offset, priority: 2, active: current);
             requested = true;
           } else {
             await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -276,14 +317,11 @@ class TelegramStreamProxy {
           continue;
         }
         final length = min(count, availableEnd - offset);
-        final part = await request({
-          '@type': 'readFilePart',
-          'file_id': id,
-          'offset': offset,
-          'count': length,
-        });
+        final part = await _readMedia(
+          id, offset, length, preload: true, active: current,
+        );
         if (!current()) return;
-        bytes = base64Decode(part['data'] as String);
+        bytes = _partBytes(part);
         if (bytes.length != length) return;
       }
       if (!await cache.storePreloaded(key, offset, bytes, active: current)) {
@@ -309,15 +347,43 @@ class TelegramStreamProxy {
     return (result['size'] as num? ?? 0).toInt();
   }
 
-  Future<Json> _download(int id, int offset, int limit, {int priority = 32}) =>
-      request({
-        '@type': 'downloadFile',
-        'file_id': id,
-        'priority': priority,
-        'offset': offset,
-        'limit': limit,
-        'synchronous': false,
-      });
+  Future<Json> _readMedia(
+    int id, int offset, int count, {
+    bool preload = false,
+    required bool Function() active,
+  }) {
+    Future<Json> read() => _readPart({
+      '@type': 'readFilePart',
+      'file_id': id,
+      'offset': offset,
+      'count': count,
+    });
+    return jobs?.run(
+      preload ? ApplicationJobKind.preload : ApplicationJobKind.stream,
+      read,
+      active: active,
+    ) ?? read();
+  }
+
+  Future<Json> _download(
+    int id, int offset, int limit, {
+    int priority = 32,
+    bool Function()? active,
+  }) {
+    Future<Json> fetch() => request({
+      '@type': 'downloadFile',
+      'file_id': id,
+      'priority': priority,
+      'offset': offset,
+      'limit': limit,
+      'synchronous': false,
+    });
+    return jobs?.run(
+      priority == 2 ? ApplicationJobKind.preload : ApplicationJobKind.stream,
+      fetch,
+      active: active,
+    ) ?? fetch();
+  }
 
   static bool _invalidReference(Object failure) {
     if (failure is! TdException) return false;
@@ -339,6 +405,8 @@ class TelegramStreamProxy {
   }
 
   Future<void> _handle(HttpRequest incoming) async {
+    _refreshAccount();
+    final account = _accountGeneration;
     final response = incoming.response;
     final segments = incoming.uri.pathSegments;
     final track = segments.length == 2 && segments[0] == _token
@@ -417,6 +485,7 @@ class TelegramStreamProxy {
         !disconnected &&
         !_closing &&
         _acceptReads &&
+        account == jobs?.generation &&
         !cancelled.isCompleted &&
         _ranges[fileId] == cancelled &&
         _tracks[segments[1]] != null;
@@ -448,7 +517,7 @@ class TelegramStreamProxy {
       final cache = videoCache;
       final cacheKey = cache?.keyFor(track);
       if (cache == null) {
-        await current(_download(fileId, range.start, range.length));
+        await current(_download(fileId, range.start, range.length, active: active));
       }
       var offset = range.start;
       var pendingStartup = startupDownload;
@@ -462,7 +531,7 @@ class TelegramStreamProxy {
       var nextAudioCheck = DateTime.now().add(audioCheckInterval);
       Future<void> fillWindow() async {
         final length = min(_videoWindow, range.end - offset + 1);
-        await current(_download(fileId, offset, length));
+        await current(_download(fileId, offset, length, active: active));
         downloadStart = offset;
         downloadEnd = offset + length;
       }
@@ -550,15 +619,10 @@ class TelegramStreamProxy {
         Uint8List bytes;
         try {
           final data = await current(
-            request({
-              '@type': 'readFilePart',
-              'file_id': fileId,
-              'offset': offset,
-              'count': count,
-            }),
+            _readMedia(fileId, offset, count, active: active),
           );
           if (!active()) break;
-          bytes = base64Decode(data['data'] as String);
+          bytes = _partBytes(data);
           if (bytes.isEmpty ||
               bytes.length > count ||
               cache != null && bytes.length != count) {
@@ -623,8 +687,16 @@ class TelegramStreamProxy {
 
   Future<void> close() => _closeTask ??= _close();
 
+  Uint8List _partBytes(Json reply) {
+    final data = reply['data'];
+    return data is Uint8List ? data : base64Decode(data as String);
+  }
+
   Future<void> _close() async {
     _closing = true;
+    await _applicationEvents?.cancel();
+    _applicationEvents = null;
+    _refreshAccount();
     try {
       await interrupt().whenComplete(stop);
     } finally {
@@ -662,6 +734,7 @@ class TelegramStreamProxy {
   }
 
   Future<void> _stopDownloads() {
+    _refreshAccount();
     final files = _tracks.values.map((t) => t.fileId).whereType<int>().toSet();
     _tracks.clear();
     _cancelRanges();
@@ -674,16 +747,20 @@ class TelegramStreamProxy {
   Future<void> _releaseBuffer(int id, {Future<void>? after}) =>
       _fileCleanups[id] ??= _releaseBufferAfter(id, after);
 
-  Future<void> _releaseBufferAfter(int id, Future<void>? after) =>
-      (after ?? Future<void>.value())
-          .then((_) async {
-            if (!isStreaming(id) && !isPreloading(id)) await _releaseFile(id);
-          })
-          .whenComplete(() {
-            _fileCleanups.remove(id);
-          });
+  Future<void> _releaseBufferAfter(int id, Future<void>? after) {
+    final account = _accountGeneration;
+    late final Future<void> cleanup;
+    cleanup = (after ?? Future<void>.value()).then((_) async {
+      if (account == jobs?.generation && !isStreaming(id) && !isPreloading(id)) {
+        await _releaseFile(id, account);
+      }
+    }).whenComplete(() {
+      if (identical(_fileCleanups[id], cleanup)) _fileCleanups.remove(id);
+    });
+    return cleanup;
+  }
 
-  Future<void> _releaseFile(int id) async {
+  Future<void> _releaseFile(int id, int? account) async {
     if (releaseAudio case final release?) {
       try {
         await release(id);
@@ -696,6 +773,7 @@ class TelegramStreamProxy {
       {'@type': 'cancelDownloadFile', 'file_id': id, 'only_if_pending': false},
       {'@type': 'deleteFile', 'file_id': id},
     ]) {
+      if (account != jobs?.generation) return;
       try {
         await request(operation);
       } catch (_) {
