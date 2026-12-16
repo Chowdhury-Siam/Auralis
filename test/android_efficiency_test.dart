@@ -17,7 +17,7 @@ import 'fakes.dart';
 void main() {
   for (final mode in AppInterface.values) {
     testWidgets(
-      '${mode.label} has no device source or folder-management option',
+      '${mode.label} keeps On Device on Home without restoring legacy folder actions',
       (tester) async {
         final settings = MemorySettings()..defaultInterface = mode;
         final td = FakeTd();
@@ -38,6 +38,10 @@ void main() {
         });
         await tester.pumpWidget(AuralisApp(player: player, telegram: telegram));
         await tester.pumpAndSettle();
+        expect(
+          find.text('On Device'),
+          telegram.deviceLibrary.supported ? findsOneWidget : findsNothing,
+        );
         expect(find.byTooltip('Open video files'), findsNothing);
         expect(find.byIcon(Icons.folder_open_rounded), findsNothing);
         await tester.tap(find.byTooltip('Library').first);
