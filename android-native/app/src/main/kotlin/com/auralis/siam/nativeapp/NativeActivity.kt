@@ -4,8 +4,10 @@ import android.content.ComponentName
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.Window
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -142,11 +144,13 @@ class NativeActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { AuralisTheme { App(model, controller, updates, inPictureInPicture) { showingVideo = it } } }
-    }
-
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (showingVideo && currentFocus?.onCheckIsTextEditor() != true && model.videoKey(event)) return true
-        return super.dispatchKeyEvent(event)
+        val callback = checkNotNull(window.callback)
+        window.callback = object : Window.Callback by callback {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (showingVideo && currentFocus?.onCheckIsTextEditor() != true && model.videoKey(event)) return true
+                return callback.dispatchKeyEvent(event)
+            }
+        }
     }
 
     override fun onStart() {
