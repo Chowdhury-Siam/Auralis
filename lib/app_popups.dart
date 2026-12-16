@@ -475,9 +475,10 @@ class AuralisDialog extends StatelessWidget {
     final colors = theme.colorScheme;
     final motion = !AuralisMotion.disabledOf(context);
     final media = MediaQuery.of(context);
-    final compact =
-        media.size.height - media.viewInsets.vertical - media.padding.vertical <
-        420;
+    final availableHeight =
+        media.size.height - media.viewInsets.vertical - media.padding.vertical;
+    final textScale = media.textScaler.scale(14) / 14;
+    final compact = availableHeight < 420 * math.max(1, textScale);
     final surface = auralisDialogTheme(colors);
     final accent = auralisPopupAccent(colors, destructive: destructive);
     const buttonSize = Size(64, 40);
