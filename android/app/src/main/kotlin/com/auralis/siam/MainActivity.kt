@@ -16,9 +16,11 @@ import java.util.concurrent.Executors
 class MainActivity : AudioServiceActivity() {
     private companion object {
         const val ROOM_QR_REQUEST = 4103
+        const val DEVICE_TREE_REQUEST = 4104
     }
 
     private val io = Executors.newSingleThreadExecutor()
+    private val mediaIdentityIo = Executors.newSingleThreadExecutor()
     private val vault = VaultCipher()
     private val deepLVault = VaultCipher("auralis.deepl.v1")
     private val roomBotVault = VaultCipher("auralis.room.bot.v1")
@@ -26,6 +28,7 @@ class MainActivity : AudioServiceActivity() {
     private val telegramProxyVault = VaultCipher("auralis.telegram-proxy.v1")
     private val updates by lazy { AndroidUpdateInstaller(this, io) }
     private val setup by lazy { DeviceSetup(this) }
+    private val deviceTree by lazy { DeviceDocumentTree(contentResolver) }
     private var pending: MethodChannel.Result? = null
     private var pendingRoomQr: MethodChannel.Result? = null
     private var videoWindow: VideoWindow? = null
@@ -60,7 +63,27 @@ class MainActivity : AudioServiceActivity() {
                     try { result.success(updates.info()) }
                     catch (_: Exception) { result.error("update_cache", "Android update cache is unavailable.", null) }
                 }
-                "installUpdate" -> updates.install(call, result)
+                "installUpdate" -> updates.install(call.argument("path"), call.argument("version"),
+                    call.argument("sha256"), object : AndroidUpdateInstaller.Result {
+                        override fun success() { result.success(true) }
+                        override fun error(code: String, message: String) { result.error(code, message, null) }
+                    })
+                "localMediaIdentity" -> work(result, executor = mediaIdentityIo) {
+                    LocalMediaIdentity.read(this, android.net.Uri.parse(call.arguments as String))
+                }
+                "readTelegramVault" -> work(result) {
+                    val directory = java.io.File(requireNotNull(call.argument<String>("directory")))
+                    require(directory.isAbsolute)
+                    VaultCipher.readTelegramVault(directory, call.argument<Boolean>("proxy") == true)
+                }
+                "retireTelegramVault" -> work(result) {
+                    VaultCipher.retireTelegramVault(
+                        java.io.File(requireNotNull(call.argument<String>("directory"))),
+                        requireNotNull(call.argument<String>("account")),
+                        requireNotNull(call.argument<String>("scope")),
+                    )
+                    true
+                }
                 "resetCredentialKey" -> work(result) { vault.reset(); null }
                 "resetDeepLCredentialKey" -> work(result) { deepLVault.reset(); null }
                 "resetRoomBotCredentialKey" -> work(result) { roomBotVault.reset(); null }
@@ -82,6 +105,39 @@ class MainActivity : AudioServiceActivity() {
                     } finally {
                         bytes.fill(0)
                     }
+                }
+                "chooseDeviceTree" -> {
+                    if (pending != null) result.error("busy", "A file picker is already open.", null)
+                    else {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+                        try {
+                            pending = result
+                            startActivityForResult(intent, DEVICE_TREE_REQUEST)
+                        } catch (_: Exception) {
+                            pending = null
+                            result.error("picker", "No folder picker is available.", null)
+                        }
+                    }
+                }
+                "openDeviceTree" -> work(result) {
+                    deviceTree.open(requireNotNull(call.argument<String>("folder")))
+                }
+                "readDeviceTree" -> work(result) {
+                    deviceTree.read(requireNotNull(call.argument<Number>("scan")).toLong())
+                }
+                "openDeviceTreeFiles", "openDeviceTreeAssets" -> work(result) {
+                    deviceTree.openFiles(
+                        requireNotNull(call.argument<Number>("scan")).toLong(),
+                        requireNotNull(call.argument<List<String>>("uris")),
+                        ranges = call.method == "openDeviceTreeAssets",
+                    )
+                }
+                "closeDeviceTree" -> work(result) {
+                    deviceTree.close(requireNotNull(call.argument<Number>("scan")).toLong())
+                    null
                 }
                 "createDocument", "openDocument" -> {
                     if (pending != null) result.error("busy", "A file picker is already open.", null)
@@ -168,8 +224,9 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
-    private fun work(result: MethodChannel.Result, operation: String = "storage", action: () -> Any?) {
-        io.execute {
+    private fun work(result: MethodChannel.Result, operation: String = "storage",
+                     executor: java.util.concurrent.Executor = io, action: () -> Any?) {
+        executor.execute {
             try { val value = action(); runOnUiThread { result.success(value) } }
             catch (error: Exception) {
                 val (code, message) = if (operation == "document_read") {
@@ -202,6 +259,22 @@ class MainActivity : AudioServiceActivity() {
                 result?.error("qr_permission", "Allow camera access for Auralis to scan a QR code.", null)
             } else {
                 result?.success(if (resultCode == Activity.RESULT_OK) data?.getStringExtra(Intents.Scan.RESULT) else null)
+            }
+            return
+        }
+        if (requestCode == DEVICE_TREE_REQUEST) {
+            val result = pending
+            pending = null
+            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (uri == null || result == null) {
+                result?.success(null)
+                return
+            }
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                result.success(uri.toString())
+            } catch (_: SecurityException) {
+                result.error("folder_permission", "The folder did not grant lasting read access.", null)
             }
             return
         }
@@ -239,7 +312,9 @@ class MainActivity : AudioServiceActivity() {
         pendingRoomQr = null
         updates.close()
         setup.close()
+        io.execute { deviceTree.close() }
         io.shutdown()
+        mediaIdentityIo.shutdownNow()
         super.onDestroy()
     }
 
