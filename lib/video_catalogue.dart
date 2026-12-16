@@ -118,7 +118,9 @@ class VideoCatalogueEdits {
   int? seasonPin(String id) {
     final value = _read('seasonPin', id);
     if (value case [final String media, final int season]
-        when media == id && season >= 1 && season <= 999) return season;
+        when media == id && season >= 1 && season <= 999) {
+      return season;
+    }
     return null;
   }
 
