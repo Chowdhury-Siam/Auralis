@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -16,6 +17,7 @@ import 'backup_export_view.dart';
 import 'telegram/telegram_service.dart';
 import 'data_files.dart';
 import 'listening.dart';
+import 'listening_analysis.dart';
 import 'player.dart';
 
 class StatsDataDialog extends StatefulWidget {
@@ -40,6 +42,8 @@ class StatsDataDialog extends StatefulWidget {
 class _StatsDataDialogState extends State<StatsDataDialog> {
   late ListeningStats _stats, _sourceStats;
   List<MapEntry<String, ListeningTrack>>? _tracksByTime;
+  ListeningAnalysis? _analysis;
+  bool _analysisPending = false;
   final _rankingRows = <(bool, bool), List<(String, String, int)>>{};
   bool _busy = false, _error = false, _confirming = false;
   bool _showArtists = false, _chartPlays = false, _rankByTime = false;
@@ -86,7 +90,29 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     _stats = ListeningStats.fromJson(_sourceStats.toJson());
     _tracksByTime = null;
     _rankingRows.clear();
+    _analysis = null;
+    _analysisPending = ListeningAnalysis.supports(_stats);
+    if (_analysisPending) {
+      final stats = _stats;
+      unawaited(
+        ListeningAnalysis.prepare(stats).then(
+          (summary) => _applyAnalysis(stats, summary),
+          onError: (Object _) => _applyAnalysis(stats, null),
+        ),
+      );
+    }
   }
+
+  void _applyAnalysis(ListeningStats stats, ListeningAnalysis? analysis) {
+    if (!mounted || !identical(_stats, stats)) return;
+    setState(() {
+      _analysis = analysis;
+      _analysisPending = false;
+    });
+  }
+
+  int get _totalMilliseconds => _analysis?.milliseconds ?? _stats.milliseconds;
+  int get _totalPlays => _analysis?.plays ?? _stats.plays;
 
   Future<void> _run(
     Future<void> Function() action, {
@@ -309,7 +335,9 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
         // Pause streaming before closing TDLib to take a consistent snapshot.
         await player.setPlayback(false);
         final account = await telegram!.backupAccount();
-        text = await encryptAccountBackup(data, account, password);
+        final artifacts = player.settings.portableMedia['nativeAccountArtifacts']?[account.artifactScope];
+        text = await encryptAccountBackup(data, account, password,
+          nativeArtifacts: artifacts is Map<String, dynamic> ? artifacts : null);
       }
       await widget.files.write(path, text);
       saved = true;
@@ -330,12 +358,14 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     final text = await widget.files.read(path);
     TelegramAccount? account;
     DataBackup backup;
+    Map<String, dynamic>? nativeArtifacts;
     if (AccountBackup.isEncrypted(text)) {
       final password = await _password(creating: false);
       if (password == null) return;
       final bundle = await decryptAccountBackup(text, password);
       backup = bundle.data;
       account = bundle.account;
+      nativeArtifacts = bundle.nativeArtifacts;
       if (account != null && widget.telegram == null) {
         throw const FormatException('Telegram account restore is unavailable.');
       }
@@ -366,6 +396,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
         content: Text(
           'Created ${backup.createdAt.toLocal()}\n\n'
           '$summary\n\n'
+          '${nativeArtifacts != null && account != null ? 'Native media settings will be retained for encrypted export.\n' : ''}'
           '$restoreScope Playback and the queue will stop. '
           'Your current settings are saved as a recovery copy first. Music files are kept. '
           '${account != null ? 'Telegram sign-in: included. This replaces the local account with the saved session. Telegram may require reauthentication if that session has expired or been revoked.' : 'Telegram sign-in: not included. Your current sign-in is kept.'}',
@@ -388,7 +419,14 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
       await player.clear();
       await widget.telegram!.restoreAccount(
         account,
-        () => player.restoreBackup(backup),
+        () async {
+          await player.restoreBackup(backup);
+          if (nativeArtifacts != null) {
+            player.settings.portableMedia.putIfAbsent('nativeAccountArtifacts', () => {})[account!.artifactScope] =
+                nativeArtifacts;
+            await player.settings.save();
+          }
+        },
       );
     } else {
       await player.restoreBackup(backup);
@@ -480,7 +518,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     int amount(ListeningPoint point) =>
         _chartPlays ? point.day.plays : point.day.milliseconds;
     final datedTotal = points.fold<int>(0, (sum, point) => sum + amount(point));
-    final allTimeTotal = _chartPlays ? _stats.plays : _stats.milliseconds;
+    final allTimeTotal = _chartPlays ? _totalPlays : _totalMilliseconds;
     ListeningPoint? peak;
     for (final point in points) {
       if (amount(point) > (peak == null ? 0 : amount(peak))) peak = point;
@@ -632,15 +670,19 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     return _showArtists
         ? [
             for (final artist
-                in (_rankByTime ? _stats.topArtists : _stats.mostPlayedArtists)
+                in (_rankByTime
+                        ? (_analysis?.artistsByTime ?? _stats.topArtists)
+                        : (_analysis?.artistsByPlays ??
+                              _stats.mostPlayedArtists))
                     .take(10))
               if (artist.value > 0) (artist.key, '', artist.value),
           ]
         : [
             for (final track
-                in (_rankByTime ? tracksByTime : _stats.mostPlayedTracks).take(
-                  10,
-                ))
+                in (_rankByTime
+                        ? tracksByTime
+                        : (_analysis?.playOrder ?? _stats.mostPlayedTracks))
+                    .take(10))
               if (trackValue(track.value) > 0)
                 (
                   track.value.title,
@@ -854,15 +896,16 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
   }
 
   Widget _dashboard() {
-    final tracks = _tracksByTime ??= _stats.topTracks;
+    if (_analysisPending) return const LinearProgressIndicator();
+    final tracks = _tracksByTime ??= _analysis?.timeOrder ?? _stats.topTracks;
     final now = DateTime.now();
     final days = _range.days(_stats, now);
     final points = _range.points(_stats, days, now);
     final milliseconds = _range == _StatsRange.all
-        ? _stats.milliseconds
+        ? _totalMilliseconds
         : days.values.fold(0, (sum, day) => sum + day.milliseconds);
     final plays = _range == _StatsRange.all
-        ? _stats.plays
+        ? _totalPlays
         : days.values.fold(0, (sum, day) => sum + day.plays);
     final ranking = tracks.isEmpty
         ? PreferenceCard(
@@ -890,7 +933,7 @@ class _StatsDataDialogState extends State<StatsDataDialog> {
     final habits = _habits(days);
     final concentration = tracks.isEmpty
         ? null
-        : _concentration(tracks, _stats.milliseconds);
+        : _concentration(tracks, _totalMilliseconds);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
