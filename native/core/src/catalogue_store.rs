@@ -716,15 +716,26 @@ pub(crate) fn edit_collection_metadata(
     };
     // Keep the original manual rule alongside an in-place Flutter edit.
     let original_evidence: Vec<u8> = tx.query_row(
-        "SELECT evidence FROM catalogue WHERE scope=?1", [scope], |row| row.get(0),
+        "SELECT evidence FROM catalogue WHERE scope=?1",
+        [scope],
+        |row| row.get(0),
     )?;
     let mut provenance: Value = serde_json::from_slice(
-        evidence.as_ref().map_or(original_evidence.as_slice(), |(bytes, _)| bytes.as_slice()),
-    ).map_err(|_| SnapshotError::Input)?;
+        evidence
+            .as_ref()
+            .map_or(original_evidence.as_slice(), |(bytes, _)| bytes.as_slice()),
+    )
+    .map_err(|_| SnapshotError::Input)?;
     if let Some(edits) = provenance["edits"].as_object_mut() {
-        let (kind, target) = if rename.is_some() { ("name", request.group) }
-            else { ("title", request.reset_pin.unwrap_or(request.group)) };
-        let key = format!("video-catalogue-{kind}:{:x}", Sha256::digest(format!("{scope}:{target}")));
+        let (kind, target) = if rename.is_some() {
+            ("name", request.group)
+        } else {
+            ("title", request.reset_pin.unwrap_or(request.group))
+        };
+        let key = format!(
+            "video-catalogue-{kind}:{:x}",
+            Sha256::digest(format!("{scope}:{target}"))
+        );
         if let Some(value) = request.name.map(|name| json!(name)).or(request.title) {
             edits.insert(key, value);
         } else {
@@ -1636,47 +1647,80 @@ pub(crate) fn projection_revision(
 }
 
 pub(crate) fn stored_projection_revision(
-    path: &Path, scope: i64, rules: &str,
+    path: &Path,
+    scope: i64,
+    rules: &str,
 ) -> Result<Option<String>, SnapshotError> {
-    if !path.is_file() { return Ok(None); }
-    Ok(open(path, false)?.query_row(
-        "SELECT revision FROM catalogue WHERE scope=?1 AND rules=?2",
-        params![scope, rules], |row| row.get(0),
-    ).optional()?)
+    if !path.is_file() {
+        return Ok(None);
+    }
+    Ok(open(path, false)?
+        .query_row(
+            "SELECT revision FROM catalogue WHERE scope=?1 AND rules=?2",
+            params![scope, rules],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
-pub(crate) fn member_count(path: &Path, scope: i64, revision: &str, group: &str)
-    -> Result<Option<i64>, SnapshotError>
-{
+pub(crate) fn member_count(
+    path: &Path,
+    scope: i64,
+    revision: &str,
+    group: &str,
+) -> Result<Option<i64>, SnapshotError> {
     let db = open(path, false)?;
-    Ok(db.query_row(
-        "SELECT q.members FROM collection_query q JOIN catalogue c USING(scope)
+    Ok(db
+        .query_row(
+            "SELECT q.members FROM collection_query q JOIN catalogue c USING(scope)
          WHERE q.scope=?1 AND c.revision=?2 AND q.id=?3",
-        params![scope, revision, group], |row| row.get(0),
-    ).optional()?)
+            params![scope, revision, group],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
-pub(crate) fn installed_projection(path: &Path, scope: i64) -> Result<Option<(String, String)>, SnapshotError> {
-    if !path.is_file() { return Ok(None); }
+pub(crate) fn installed_projection(
+    path: &Path,
+    scope: i64,
+) -> Result<Option<(String, String)>, SnapshotError> {
+    if !path.is_file() {
+        return Ok(None);
+    }
     let db = open(path, false)?;
-    Ok(db.query_row(
-        "SELECT revision,fingerprint FROM catalogue WHERE scope=?1
+    Ok(db
+        .query_row(
+            "SELECT revision,fingerprint FROM catalogue WHERE scope=?1
          AND coalesce(CAST(evidence AS TEXT)->>'nativeExplicit',0)=1
          AND coalesce(CAST(evidence AS TEXT)->>'mixed',0)=1",
-        [scope], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?)
+            [scope],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
 }
 
 pub(crate) fn portable_edit_key(key: &str) -> bool {
     key.split_once(':').is_some_and(|(kind, id)| {
-        matches!(kind, "video-catalogue-video" | "video-catalogue-merge" |
-            "video-catalogue-name" | "video-catalogue-title")
-            && id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        matches!(
+            kind,
+            "video-catalogue-video"
+                | "video-catalogue-merge"
+                | "video-catalogue-name"
+                | "video-catalogue-title"
+        ) && id.len() == 64
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
     })
 }
 
-pub(crate) fn inherited_projection(path: &Path, scope: i64) -> Result<Option<(String, String)>, SnapshotError> {
-    if !path.is_file() { return Ok(None); }
+pub(crate) fn inherited_projection(
+    path: &Path,
+    scope: i64,
+) -> Result<Option<(String, String)>, SnapshotError> {
+    if !path.is_file() {
+        return Ok(None);
+    }
     let db = open(path, false)?;
     Ok(db.query_row(
         "SELECT revision,fingerprint FROM catalogue WHERE scope=?1 AND CAST(evidence AS TEXT)->>'mixed'=1",
@@ -1686,31 +1730,47 @@ pub(crate) fn inherited_projection(path: &Path, scope: i64) -> Result<Option<(St
 
 /// Current Flutter projections carry the source edits. Older caches retain
 /// explicit labels, pins and resolved membership for moves and merges.
-pub(crate) fn inherited_edits(path: &Path, scope: i64, revision: &str) -> Result<serde_json::Value, SnapshotError> {
+pub(crate) fn inherited_edits(
+    path: &Path,
+    scope: i64,
+    revision: &str,
+) -> Result<serde_json::Value, SnapshotError> {
     use serde_json::{Map, Value};
     let mut db = open(path, false)?;
     let tx = db.transaction()?;
     let evidence: Vec<u8> = tx.query_row(
         "SELECT evidence FROM catalogue WHERE scope=?1 AND revision=?2",
-        params![scope, revision], |row| row.get(0),
+        params![scope, revision],
+        |row| row.get(0),
     )?;
     let evidence: Value = serde_json::from_slice(&evidence).map_err(|_| SnapshotError::Input)?;
     if let Some(edits) = evidence.get("edits").filter(|edits| edits.is_object()) {
-        return Ok(serde_json::json!({"exact":true,"edits":edits,"pins":evidence["pins"].as_object().cloned().unwrap_or_default()}));
+        return Ok(
+            serde_json::json!({"exact":true,"edits":edits,"pins":evidence["pins"].as_object().cloned().unwrap_or_default()}),
+        );
     }
     let mut edits = Map::new();
     let mut put = |kind: &str, id: &str, value: Value| {
-        edits.insert(format!("video-catalogue-{kind}:{:x}", Sha256::digest(id)), value);
+        edits.insert(
+            format!("video-catalogue-{kind}:{:x}", Sha256::digest(id)),
+            value,
+        );
     };
-    let mut statement = tx.prepare("SELECT id,data FROM collection WHERE scope=?1 ORDER BY ordinal")?;
+    let mut statement =
+        tx.prepare("SELECT id,data FROM collection WHERE scope=?1 ORDER BY ordinal")?;
     let mut rows = statement.query([scope])?;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let body: Vec<u8> = row.get(1)?;
         let group: Value = serde_json::from_slice(&body).map_err(|_| SnapshotError::Input)?;
         let source = format!("{scope}:{}", group[6].as_str().unwrap_or(&id));
-        if group[5].is_string() { put("name", &source, group[5].clone()); }
-        if let Some(title) = group[4].as_u64().and_then(|index| evidence["titles"].get(index as usize)) {
+        if group[5].is_string() {
+            put("name", &source, group[5].clone());
+        }
+        if let Some(title) = group[4]
+            .as_u64()
+            .and_then(|index| evidence["titles"].get(index as usize))
+        {
             put("title", &source, title.clone());
         }
         if let Some(members) = group[11].as_array() {
@@ -1719,7 +1779,9 @@ pub(crate) fn inherited_edits(path: &Path, scope: i64, revision: &str) -> Result
                 // move, so keep the resolved destination until exact edits exist.
                 if let Some(media) = member[0].as_str()
                     && (member[2].as_str().is_some_and(|original| original != id)
-                        || id.starts_with("custom-") || group[5].is_string() || group[4].is_number())
+                        || id.starts_with("custom-")
+                        || group[5].is_string()
+                        || group[4].is_number())
                 {
                     put("video", media, Value::String(id.clone()));
                 }
