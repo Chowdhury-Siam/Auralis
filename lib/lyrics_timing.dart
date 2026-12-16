@@ -177,9 +177,74 @@ class _LyricCueBuilder {
   }
 }
 
+List<LyricLine>? _nativeWordTiming(
+  String text,
+  int offset, {
+  bool qrc = false,
+}) {
+  // The legacy parser handles tiny files and extreme offsets with the exact
+  // same integer semantics it used before the FFI path.
+  if (text.length < 512 ||
+      offset < -_maxLyricTime * 2 ||
+      offset > _maxLyricTime * 2) {
+    return null;
+  }
+  return NativeCore.instance?.readLyricTiming(
+    text,
+    qrc: qrc,
+    decode: (data) {
+      var position = 0;
+      int word() {
+        final value = data.getUint32(position, Endian.little);
+        position += 4;
+        return value;
+      }
+
+      final cues = <LyricLine>[];
+      const noTime = 0xffffffff;
+      while (position < data.lengthInBytes) {
+        final count = word(), pieces = word();
+        final starts = List.generate(count, (_) => word(), growable: false);
+        final parts = List.generate(pieces, (_) {
+          final from = word(), to = word(), start = word(), end = word();
+          return (text.substring(from, to), start, end);
+        }, growable: false);
+        for (final start in starts) {
+          final shift = qrc ? offset : offset + start - starts.first;
+          final cue = _LyricCueBuilder();
+          for (final (value, begin, end) in parts) {
+            cue.add(
+              value,
+              start: begin == noTime
+                  ? null
+                  : (begin + shift).clamp(0, _maxLyricTime),
+              end: end == noTime ? null : (end + shift).clamp(0, _maxLyricTime),
+            );
+          }
+          cues.add(cue.line(start + offset));
+        }
+      }
+      return _groupCues(cues);
+    },
+  );
+}
+
 List<LyricLine> _readLrc(String text) {
   final cues = <LyricLine>[];
   final offset = _offset(text);
+  if (text.contains('<')) {
+    final native = _nativeWordTiming(text, offset);
+    if (native != null) return native;
+  } else if (text.length >= 512) {
+    final native = NativeCore.instance?.scanLrc(
+      text,
+      (start, line) => LyricLine(
+        Duration(milliseconds: (start + offset).clamp(0, _maxLyricTime)),
+        line.trim(),
+      ),
+    );
+    if (native != null) return _groupCues(native);
+  }
   for (final row in _lyricRows(text)) {
     final source = row.trimLeft();
     final starts = <int>[];
@@ -262,6 +327,8 @@ List<LyricLine> _readQrc(String input) {
   }
   final cues = <LyricLine>[];
   final offset = _offset(text);
+  final native = _nativeWordTiming(text, offset, qrc: true);
+  if (native != null) return native;
   for (final row in _lyricRows(text)) {
     final raw = row.trimLeft();
     final numeric = _qrcLine.matchAsPrefix(raw);
