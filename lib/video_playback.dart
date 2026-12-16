@@ -639,14 +639,15 @@ class _VideoPlaybackState extends State<VideoPlayback>
     try {
       await _trackUpdates;
       if (!_canPlay) return;
-      final source = _source;
-      if (source.telegram == null && source.uri != null &&
-          !_data.localMediaLinks.containsKey(source.id)) {
-        final identity = await localMediaIdentity(source.uri!);
-        if (!_canPlay || !identical(source, _source)) return;
+      final initialSource = _source;
+      if (initialSource.telegram == null &&
+          initialSource.uri != null &&
+          !_data.localMediaLinks.containsKey(initialSource.id)) {
+        final identity = await localMediaIdentity(initialSource.uri!);
+        if (!_canPlay || !identical(initialSource, _source)) return;
         if (identity != null) {
-          _data.bindLocalMedia(source.id, identity);
-          if (resume) savedPosition = _data.resumePosition(source.id);
+          _data.bindLocalMedia(initialSource.id, identity);
+          if (resume) savedPosition = _data.resumePosition(initialSource.id);
           unawaited(widget.music.settings.save().catchError((_) {}));
         }
       }
