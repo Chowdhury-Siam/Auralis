@@ -5,7 +5,15 @@
 #ifndef MyAppName
   #define MyAppName "Auralis"
 #endif
-#define MyAppExeName "auralis.exe"
+#ifdef NativeStandalone
+  #define MyAppExeName "Auralis.Native.exe"
+  #define MyInstallDir "Auralis Standalone"
+  #define InstallerSuffix "native-windows-x64-setup"
+#else
+  #define MyAppExeName "auralis.exe"
+  #define MyInstallDir "Auralis"
+  #define InstallerSuffix "windows-x64-setup"
+#endif
 #ifndef AuralisVersion
   #error Run tool/package.ps1 -Installer to supply AuralisVersion.
 #endif
@@ -27,13 +35,17 @@
 #ifdef InstallerTestAppId
 AppId={#InstallerTestAppId}
 #else
+#ifdef NativeStandalone
+AppId={{18448482-1E51-4FF9-ADF1-C645597CD92A}
+#else
 AppId={{F86EBC1E-B48E-4A7B-BDF7-098A2336DAB8}
+#endif
 #endif
 AppName={#MyAppName}
 AppVersion={#AuralisVersion}
 AppPublisher=Auralis contributors
 AppPublisherURL=https://github.com/Chowdhury-Siam/Auralis
-DefaultDirName={localappdata}\Programs\Auralis
+DefaultDirName={localappdata}\Programs\{#MyInstallDir}
 DefaultGroupName={#MyAppName}
 UsePreviousAppDir=yes
 DisableStartupPrompt=yes
@@ -45,9 +57,13 @@ DisableProgramGroupPage=yes
 DisableReadyPage=yes
 DisableFinishedPage=yes
 OutputDir={#OutputDir}
-OutputBaseFilename=auralis-{#AuralisVersion}-windows-x64-setup
+OutputBaseFilename=auralis-{#AuralisVersion}-{#InstallerSuffix}
 SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\{#MyAppExeName}
+#ifdef NativeStandaloneSigned
+SignTool=AuralisNativeSign
+SignedUninstaller=yes
+#endif
 VersionInfoDescription=Auralis Installer
 VersionInfoProductName=Auralis
 VersionInfoCompany=Auralis
@@ -92,8 +108,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 [Run]
 ; Open once and let setup close automatically. Scripted non-update installs
 ; remain quiet; update installs retain their existing automatic restart.
-Filename: "{app}\auralis.exe"; Flags: nowait skipifsilent runasoriginaluser; Check: not IsAuralisUpdate
-Filename: "{app}\auralis.exe"; Flags: nowait; Check: IsAuralisUpdate
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifsilent runasoriginaluser; Check: not IsAuralisUpdate
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: IsAuralisUpdate
 
 [Code]
 const
