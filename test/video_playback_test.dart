@@ -480,6 +480,48 @@ void _expectVideoControls(Matcher matcher) {
 }
 
 void main() {
+  test(
+    'playback snapshot preserves selection across catalogue changes and edits',
+    () {
+      const first = Track(
+        id: '-100:1',
+        title: 'First',
+        artist: '',
+        source: 'TV',
+      );
+      const second = Track(
+        id: '-100:2',
+        title: 'Second',
+        artist: '',
+        source: 'TV',
+      );
+      const renewed = Track(
+        id: '-100:2',
+        title: 'Second',
+        artist: '',
+        source: 'TV',
+        fileId: 7,
+      );
+      final catalogue = [first, second];
+      final snapshot = VideoTrackQueue(catalogue);
+      final queue = VideoSessionQueue(snapshot);
+      final current = queue[1];
+      catalogue[1] = renewed;
+      expect(queue.indexOf(current), 1);
+      expect(queue[1].telegram, same(second));
+      queue[1] = const VideoSource.telegram(renewed);
+      final selected = queue[1];
+      queue.insert(0, queue.removeAt(1));
+      expect(queue.indexOf(selected), 0);
+      queue.remove(current);
+      expect(queue.length, 2);
+      expect(snapshot[1].telegram, same(second));
+      queue.reset(snapshot);
+      expect(queue[0].telegram, same(first));
+      expect(queue[1].telegram, same(second));
+    },
+  );
+
   testWidgets('saved local video references cannot open a player', (
     tester,
   ) async {
