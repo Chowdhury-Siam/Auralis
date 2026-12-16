@@ -105,6 +105,9 @@ final class LibraryModel: ObservableObject {
   @Published private(set) var busy = false
   @Published private(set) var error: String?
   @Published private(set) var repeatMode = "off"
+  @Published private(set) var navigationStyle = "fullWidth"
+  @Published private(set) var navigationRadius = 28.0
+  @Published private(set) var reducedMotion = false
   @Published private(set) var autoMix = false
   @Published private(set) var videoSeekSeconds = 10
   @Published private(set) var defaultVideoSpeed = 1.0
@@ -1634,6 +1637,9 @@ final class LibraryModel: ObservableObject {
   }
 
   private func refreshVideoPreferences() async {
+    if let chrome = try? await service.chromePreferences() {
+      navigationStyle = chrome.0; navigationRadius = chrome.1; reducedMotion = chrome.2
+    }
     videoAppearance = (try? await service.videoAppearance()) ?? videoAppearance
     guard let preferences = try? await service.videoPreferences() else { return }
     savedMusicOrder = preferences.musicOrder
@@ -1646,6 +1652,14 @@ final class LibraryModel: ObservableObject {
     videoAutoAdvance = preferences.advance
     videoAutoSkip = preferences.skip
     videoPitchCorrection = preferences.pitch
+  }
+
+  func setChrome(style: String? = nil, radius: Double? = nil, reduced: Bool? = nil) async {
+    do {
+      try await service.setChrome(style: style, radius: radius, reduced: reduced)
+      let chrome = try await service.chromePreferences()
+      navigationStyle = chrome.0; navigationRadius = chrome.1; reducedMotion = chrome.2
+    } catch { error = "Appearance preferences could not be saved." }
   }
 
   func setVideoAppearance(_ key: String, _ value: String) async {
@@ -2060,6 +2074,21 @@ private actor LibraryService {
 
   func setVideoAppearance(_ key: String, _ value: String) throws {
     try write(["op": "set_video_presentation", "key": key, "value": value])
+  }
+
+  func chromePreferences() throws -> (String, Double, Bool) {
+    let prefs = try session?.query(["op": "preferences"])
+    return (prefs?["navigation_style"] as? String ?? "fullWidth", prefs?["navigation_radius"] as? Double ?? 28,
+      prefs?["reduced_motion"] as? Bool ?? false)
+  }
+
+  func setChrome(style: String?, radius: Double?, reduced: Bool?) throws {
+    guard let session else { throw AuralisError(code: "application_unavailable") }
+    var prefs = try session.query(["op": "preferences"])
+    if let style { prefs["navigation_style"] = style }
+    if let radius { prefs["navigation_radius"] = min(40,max(0,radius)) }
+    if let reduced { prefs["reduced_motion"] = reduced }
+    try write(["op": "set_preferences", "preferences": prefs])
   }
 
   func videoPreferences() throws -> (autoMix: Bool, autoplay: Bool, advance: Bool, pitch: Bool, seek: Int, skip: Bool, speed: Double, startInVideo: Bool, musicOrder: String, videoOrder: String) {
