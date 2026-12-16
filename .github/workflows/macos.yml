@@ -55,7 +55,7 @@ jobs:
           TELEGRAM_API_HASH: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_HASH || '' }}
         run: python3 tool/telegram-build-config.py --output "$RUNNER_TEMP/auralis-telegram-build.json"
       - uses: ./.github/actions/cache-rust-core
-      - name: Test and build Rust core
+      - name: Test Rust core
         working-directory: native/core
         env:
           MACOSX_DEPLOYMENT_TARGET: '12.0'
@@ -64,8 +64,7 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-          cargo rustc --locked --release --lib -- -C link-arg=-Wl,-install_name,@rpath/libauralis_core.dylib
-          echo "AURALIS_CORE_PATH=$PWD/target/release/libauralis_core.dylib" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/build-rust-release
       - name: Check Flutter and release inputs
         run: |
           flutter config --enable-macos-arm64-only
@@ -73,8 +72,6 @@ jobs:
           flutter analyze --no-pub --fatal-infos
           python3 tool/release-notes.py
           flutter test --no-pub --reporter expanded
-      - name: Verify Library cache and timed lyrics
-        run: flutter test --no-pub --reporter expanded test/library_phase3_test.dart test/library_phase4_test.dart test/lyrics_timing_test.dart
       - name: Measure large Video queue setup and timed lyrics
         env:
           AURALIS_FINAL_BENCHMARK: '1'
