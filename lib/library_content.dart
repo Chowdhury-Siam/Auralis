@@ -19,6 +19,35 @@ class PortableContent {
   static String key(String kind, String id) =>
       '$kind:${sha256.convert(utf8.encode(id))}';
 
+  final _nativeRecords = <String, (String, Object?)>{};
+
+  /// Native extensions are keyed by content identity and checked by the same
+  /// bounded portable reader as Flutter-created records.
+  Object? nativeRecord(String kind, String identity, {int limit = 16 * 1024}) {
+    final id = key(kind, identity);
+    final version = revision(id, complete: true);
+    if (version == null) return null;
+    final cached = _nativeRecords[id];
+    if (cached?.$1 == version) return cached?.$2;
+    final bytes = readBounded(id, limit);
+    Object? value;
+    if (bytes != null) {
+      try { value = jsonDecode(utf8.decode(bytes)); } on FormatException { /* invalid optional record */ }
+    }
+    if (_nativeRecords.length >= 64) _nativeRecords.remove(_nativeRecords.keys.first);
+    _nativeRecords[id] = (version, value);
+    return value;
+  }
+
+  ({String? title, String? artist, String? album}) localMetadata(String? fingerprint, {required bool video}) {
+    final value = fingerprint == null ? null : nativeRecord('nativeLocalMetadata', '$video:$fingerprint');
+    String? text(String key) {
+      final text = value is Map ? value[key] : null;
+      return text is String && text.trim().isNotEmpty && text.length <= 512 ? text : null;
+    }
+    return (title: text('title'), artist: text('artist'), album: text('album'));
+  }
+
   String? trackKey(String kind, Track track, {String? variant}) {
     final fingerprint = settings.localMediaLinks[track.id];
     final identity = track.localUri == null
