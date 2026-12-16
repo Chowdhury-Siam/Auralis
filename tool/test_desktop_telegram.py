@@ -228,8 +228,10 @@ with TemporaryDirectory(prefix="auralis-desktop-") as directory:
         cache.write_bytes(b"audio")
         mpv("open", library=str(mpv_fixture))
         mpv("load", source=str(cache), position_ms=2300, volume=70)
-        assert mpv("poll") == {"active": True, "ready": True, "paused": False, "buffering": False,
-                               "position_ms": 2300, "duration_ms": 10000, "speed": 1, "outcome": None}
+        state = mpv("poll")
+        assert state == {"active": True, "ready": True, "paused": False, "buffering": False,
+                         "position_ms": 2300, "duration_ms": 10000, "speed": 1, "outcome": None,
+                         "shortcuts": [], "hdr_input": False, "hdr_window": False}, state
         assert mpv("subtitle_tracks")["tracks"] == [
             {"id": 8, "title": "Signs", "language": "eng", "selected": False}
         ]
