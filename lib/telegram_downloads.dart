@@ -17,8 +17,10 @@ class TelegramDownloads extends StatelessWidget {
   final bool video;
   final Future<void> Function(List<Track> queue, int index) onPlay;
 
-  Future<void> _open(BuildContext context, List<Track> tracks) async {
-    final selected = await showAuralisDialog<int>(
+  Future<void> _open(BuildContext context) async {
+    final windows = <int, List<Track>>{};
+    final catalogue = downloads.catalogue(video: video);
+    final selected = await showAuralisDialog<Track>(
       context: context,
       builder: (dialog) => AuralisDialog(
         icon: Icons.download_done_rounded,
@@ -28,9 +30,20 @@ class TelegramDownloads extends StatelessWidget {
           width: 440,
           height: MediaQuery.sizeOf(dialog).height * .48,
           child: ListView.builder(
-            itemCount: tracks.length,
+            itemCount: catalogue.count,
             itemBuilder: (context, index) {
-              final track = tracks[index];
+              final offset = index - index % 64;
+              final page =
+                  windows.remove(offset) ??
+                  downloads.page(
+                    video: video,
+                    offset: offset,
+                    revision: catalogue.revision,
+                  );
+              windows[offset] = page;
+              if (windows.length > 4) windows.remove(windows.keys.first);
+              if (index - offset >= page.length) return const SizedBox.shrink();
+              final track = page[index - offset];
               return AuralisChoiceTile(
                 leading: Icon(
                   video ? Icons.movie_rounded : Icons.music_note_rounded,
@@ -41,7 +54,7 @@ class TelegramDownloads extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: track.artist.isEmpty ? null : Text(track.artist),
-                onTap: () => Navigator.pop(dialog, index),
+                onTap: () => Navigator.pop(dialog, track),
               );
             },
           ),
@@ -54,21 +67,34 @@ class TelegramDownloads extends StatelessWidget {
         ],
       ),
     );
-    if (context.mounted && selected != null) await onPlay(tracks, selected);
+    if (!context.mounted || selected == null) return;
+    final queue = await downloads.playbackQueue(
+      video: video,
+      id: selected.id,
+      revision: catalogue.revision,
+    );
+    if (!context.mounted) return;
+    if (queue == null) {
+      showAuralisNotice(
+        context,
+        'Could not open the downloaded media. Reopen downloads and try again.',
+      );
+      return;
+    }
+    await onPlay(queue.tracks, queue.index);
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: downloads,
     builder: (context, _) {
-      final tracks = downloads.tracks(video: video);
-      if (tracks.isEmpty) return const SizedBox.shrink();
+      if (downloads.count(video: video) == 0) return const SizedBox.shrink();
       return PreferenceCard(
         child: ListTile(
           leading: const Icon(Icons.download_done_rounded),
           title: Text(video ? 'Downloaded videos' : 'Downloaded music'),
           subtitle: const Text('Telegram · Available offline'),
-          onTap: () => _open(context, tracks),
+          onTap: () => _open(context),
         ),
       );
     },
