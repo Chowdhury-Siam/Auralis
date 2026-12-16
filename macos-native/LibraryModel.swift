@@ -281,6 +281,20 @@ final class LibraryModel: ObservableObject {
     }
   }
 
+  // One row from the existing revision-stable queue; no library-wide fetch.
+  func nextMusicPreview() async -> (Media, Int, Data?)? {
+    guard var current = queue, !current.source.video, current.ticket.selected + 1 < current.ticket.count else { return nil }
+    let serial = activitySerial
+    let selected = current.ticket.selected
+    current.ticket.selected += 1
+    guard let item = try? await service.queueMedia(current) else { return nil }
+    let media = DesktopActivityMedia(id:item.id,title:item.title,artist:item.artist,telegram:current.source.saved,video:false,account:current.account)
+    let artwork = try? await service.artwork(media)
+    guard serial == activitySerial, queue?.ticket.queue == current.ticket.queue,
+      queue?.ticket.selected == selected, queue?.ticket.shuffled == current.ticket.shuffled else { return nil }
+    return (item, current.ticket.count-current.ticket.selected, artwork)
+  }
+
   func canAdvance(_ step: Int) -> Bool {
     guard let ticket = queue?.ticket else {
       if mpvSource == nil && fallbackVideoURL != nil { return step < 0 ? fallbackPrevious : fallbackNext }
@@ -1631,22 +1645,32 @@ final class LibraryModel: ObservableObject {
     syncUser = try? await service.syncUsername()
   }
 
+  @Published private(set) var lyricPreferences: [String:String] = [:]
+
+  func setLyricPreference(_ key:String,_ value:String) async {
+    do {
+      try await service.setLyricPreference(key,value)
+      lyricPreferences=try await service.lyricPreferences()
+    } catch { error="Lyrics preferences could not be saved." }
+  }
+
   @Published private(set) var savedMusicOrder = "title"
   @Published private(set) var savedVideoOrder = "title"
 
   var savedOrder: String { source.video ? savedVideoOrder : savedMusicOrder }
 
-  func setSavedOrder(_ order: String) async {
+  func setSavedOrder(_ order: String, video: Bool? = nil) async {
     let source = self.source
-    guard source.saved else { return }
+    guard video != nil || source.saved else { return }
     do {
-      try await service.setSavedOrder(order, video: source.video)
+      try await service.setSavedOrder(order, video: video ?? source.video)
       await refreshVideoPreferences()
-      if source == self.source { await browse(offset: 0, refresh: false) }
+      if source == self.source && source.saved && source.video == (video ?? source.video) { await browse(offset: 0, refresh: false) }
     } catch { error = "Saved library order could not be changed." }
   }
 
   private func refreshVideoPreferences() async {
+    lyricPreferences=(try? await service.lyricPreferences()) ?? lyricPreferences
     if let chrome = try? await service.chromePreferences() {
       navigationStyle = chrome.0; navigationRadius = chrome.1; reducedMotion = chrome.2
     }
@@ -2084,6 +2108,26 @@ private actor LibraryService {
 
   func setVideoAppearance(_ key: String, _ value: String) throws {
     try write(["op": "set_video_presentation", "key": key, "value": value])
+  }
+
+  func lyricPreferences() throws -> [String:String] {
+    let prefs = try session?.query(["op":"preferences"]) ?? [:]
+    return ["lyrics_first":prefs["lyrics_first"] as? String ?? "lrclib",
+      "lyrics_fallback":prefs["lyrics_fallback"] as? String ?? "none",
+      "translation_first":prefs["translation_first"] as? String ?? "google",
+      "translation_fallback":prefs["translation_fallback"] as? String ?? "none",
+      "translation_direction":prefs["translation_direction"] as? String ?? "japaneseEnglish"]
+  }
+
+  func setLyricPreference(_ key:String,_ value:String) throws {
+    guard let session else { throw AuralisError(code:"application_unavailable") }
+    var prefs=try session.query(["op":"preferences"])
+    let fallbackKey=key=="lyrics_first" ? "lyrics_fallback" : "translation_fallback"
+    if (key=="lyrics_first" || key=="translation_first"), prefs[fallbackKey] as? String == value {
+      prefs[fallbackKey]=prefs[key] ?? NSNull()
+    }
+    prefs[key]=value=="none" ? NSNull() : value as Any
+    try write(["op":"set_preferences","preferences":prefs])
   }
 
   func chromePreferences() throws -> (String, Double, Bool) {
