@@ -289,7 +289,7 @@ class VideoCatalogueEngine {
   final int channel;
   final _messages = ReceivePort();
   final _ready = Completer<SendPort?>();
-  Isolate? _isolate;
+  final _stopped = Completer<void>();
   SendPort? _commands;
   Completer<Object?>? _response;
   Future<void> _tail = Future.value();
@@ -300,30 +300,31 @@ class VideoCatalogueEngine {
 
   Future<void> _start() async {
     _messages.listen((message) {
-      if (message is SendPort && !_ready.isCompleted) {
-        _commands = message;
-        _ready.complete(message);
+      if (message is SendPort) {
+        if (_closed) {
+          message.send(#closeCatalogue);
+        } else {
+          _commands = message;
+          _ready.complete(message);
+        }
       } else if (message case (final response,)) {
-        _response?.complete(response);
+        if (!_closed) _response?.complete(response);
+      } else if (message == null) {
+        _finishClose();
       } else {
-        close();
+        unawaited(close());
       }
     });
     try {
-      final worker = await Isolate.spawn(
+      await Isolate.spawn(
         _runVideoCatalogue,
         (_messages.sendPort, channel),
         onExit: _messages.sendPort,
         onError: _messages.sendPort,
         debugName: 'Auralis video catalogue',
       );
-      if (_closed) {
-        worker.kill(priority: Isolate.immediate);
-      } else {
-        _isolate = worker;
-      }
     } catch (_) {
-      close();
+      _finishClose();
     }
   }
 
@@ -539,21 +540,33 @@ class VideoCatalogueEngine {
     alternateName: alternateName,
   ));
 
-  void close() {
-    if (_closed) return;
+  /// Cancels requests immediately and waits for the worker to release its files.
+  Future<void> close() {
+    if (!_closed) {
+      if (_started) {
+        _cancelRequests();
+        _commands?.send(#closeCatalogue);
+        _commands = null;
+      } else {
+        _finishClose();
+      }
+    }
+    return _stopped.future;
+  }
+
+  void _cancelRequests() {
     _closed = true;
     if (!_ready.isCompleted) _ready.complete(null);
     if (_response case final reply? when !reply.isCompleted) {
       reply.complete(null);
     }
-    _messages.close();
-    if (_commands case final commands?) {
-      commands.send(#closeCatalogue);
-    } else {
-      _isolate?.kill(priority: Isolate.immediate);
-    }
-    _isolate = null;
+  }
+
+  void _finishClose() {
+    _cancelRequests();
     _commands = null;
+    _messages.close();
+    _stopped.complete();
   }
 }
 
@@ -626,6 +639,7 @@ Future<void> _runVideoCatalogue((SendPort, int) args) async {
   await for (final command in input) {
     if (command == #closeCatalogue) {
       warm?.close();
+      search.clear();
       nativeOrder.close();
       input.close();
       return;
