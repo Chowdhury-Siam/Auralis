@@ -63,6 +63,10 @@ dist/
 
 # Android signing, generated files and locally compiled TDLib
 android/.gradle/
+android-native/.gradle/
+android-native/.kotlin/
+android-native/app/.cxx/
+android-native/app/build/
 android/.kotlin/
 android/local.properties
 android/key.properties
@@ -78,3 +82,6 @@ cloud/worker/.wrangler/
 **/node_modules/
 *.aesgcm
 cloud/worker/.dev.vars*
+
+# Rust build outputs
+/native/core/target/
