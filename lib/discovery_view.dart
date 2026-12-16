@@ -32,10 +32,36 @@ extension _DiscoveryPages on _PlayerShellState {
 
   Widget _home() {
     final settings = player.settings;
-    final recent = _tracksForIds(settings.recentIds).take(12).toList();
     final now = DateTime.now();
     final day = now.year * 10000 + now.month * 100 + now.day;
     final revision = library.trackRevision;
+    if (library.queryBacked) {
+      final key = (
+        library,
+        revision,
+        day,
+        Object.hashAll(settings.recentIds),
+        Object.hashAll(settings.favoriteIds),
+      );
+      if (_homeMusicKey != key) {
+        _homeMusicKey = key;
+        _homeMusicQuery = _queryHomeMusic(
+          day,
+          settings.recentIds,
+          settings.favoriteIds,
+        );
+      }
+      return FutureBuilder<(List<Track>, List<Track>, bool)>(
+        key: ValueKey(key),
+        future: _homeMusicQuery,
+        builder: (_, snapshot) {
+          final (recent, daily, familiar) =
+              snapshot.data ?? (const <Track>[], const <Track>[], false);
+          return _homeWithMusic(recent, daily, familiar);
+        },
+      );
+    }
+    final recent = _tracksForIds(settings.recentIds).take(12).toList();
     final cached = _dailyShuffle;
     final List<Track> mix;
     if (cached != null && cached.day == day && cached.revision == revision) {
@@ -58,16 +84,42 @@ extension _DiscoveryPages on _PlayerShellState {
       ...mix.where((track) => !picks.contains(track)).take(24 - picks.length),
     ];
 
+    return _homeWithMusic(recent, daily, familiar.isNotEmpty);
+  }
+
+  Future<(List<Track>, List<Track>, bool)> _queryHomeMusic(
+    int day,
+    List<String> recentIds,
+    Set<String> favoriteIds,
+  ) async {
+    final recent = await library.query<Track>({
+      'view': 'ordered',
+      'sort': 'title',
+      'search': '',
+      'ids': recentIds,
+      'offset': 0,
+      'limit': 12,
+    });
+    final mix = await library.query<Track>({
+      'view': 'mix',
+      'sort': 'title',
+      'search': '',
+      'ids': {...recentIds.take(12), ...favoriteIds}.toList(),
+      'offset': 0,
+      'limit': 24,
+      'mix_seed': day,
+      'revision': recent?.revision,
+    });
+    return (recent?.rows ?? [], mix?.rows ?? [], mix?.familiar ?? false);
+  }
+
+  Widget _homeWithMusic(List<Track> recent, List<Track> daily, bool familiar) {
     return LayoutBuilder(
       builder: (context, box) {
         final desktop =
             box.maxWidth >= 900 &&
             MediaQuery.textScalerOf(context).scale(16) <= 24;
-        final mixCard = _homeMix(
-          daily,
-          familiar: familiar.isNotEmpty,
-          desktop: desktop,
-        );
+        final mixCard = _homeMix(daily, familiar: familiar, desktop: desktop);
         final side = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 16,
@@ -87,7 +139,12 @@ extension _DiscoveryPages on _PlayerShellState {
               downloads: telegram.offline,
               video: false,
               onPlay: (tracks, index) =>
-                  player.play(tracks[index], from: tracks),
+                  player.playDownloads(telegram.offline, tracks, index),
+            ),
+            DeviceLibraryCard(
+              library: telegram.deviceLibrary,
+              video: false,
+              onPlay: (queue) => player.playDeviceQueue(telegram.deviceLibrary, queue),
             ),
             SizedBox(height: desktop ? 20 : 16),
             if (desktop)
@@ -807,7 +864,7 @@ extension _DiscoveryPages on _PlayerShellState {
     }
     final names = available.values.toList()
       ..sort((a, b) => ArtistMerges.key(a).compareTo(ArtistMerges.key(b)));
-    if (names.length < 2) {
+    if (!library.queryBacked && names.length < 2) {
       _notice('Add music from at least two artists first.');
       return;
     }
@@ -819,6 +876,26 @@ extension _DiscoveryPages on _PlayerShellState {
       builder: (dialog) => StatefulBuilder(
         builder: (context, update) {
           final matches = names.where((name) => ArtistMerges.key(name).contains(filter)).toList();
+          Widget option(String name) {
+            final checked = selected.contains(name);
+            return AuralisOptionCard(
+              selected: checked,
+              child: CheckboxListTile(
+                title: Text(name),
+                value: checked,
+                onChanged: (value) => update(() {
+                  if (value == true && selected.length < 41) {
+                    selected.add(name);
+                    target ??= name;
+                  } else if (value == false) {
+                    selected.remove(name);
+                    if (target == name) target = selected.firstOrNull;
+                  }
+                }),
+              ),
+            );
+          }
+
           return AuralisDialog(
             icon: Icons.merge_type_rounded,
             title: const Text('Merge artists'),
@@ -836,30 +913,39 @@ extension _DiscoveryPages on _PlayerShellState {
                     onChanged: (value) => update(() => filter = ArtistMerges.key(value)),
                   ),
                   Flexible(
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: matches.length,
-                      itemBuilder: (_, index) {
-                        final name = matches[index];
-                        final checked = selected.contains(name);
-                        return AuralisOptionCard(
-                          selected: checked,
-                          child: CheckboxListTile(
-                            title: Text(name),
-                            value: checked,
-                            onChanged: (value) => update(() {
-                              if (value == true && selected.length < 41) {
-                                selected.add(name);
-                                target ??= name;
-                              } else if (value == false) {
-                                selected.remove(name);
-                                if (target == name) target = selected.firstOrNull;
-                              }
+                    child: library.queryBacked
+                        ? MusicQueryView<MusicBrowseArtist>(
+                            queryKey: (library.trackRevision, filter),
+                            read: (offset, limit, revision) => library.query({
+                              'view': 'artists',
+                              'sort': 'title',
+                              'search': filter,
+                              'aliases': aliases,
+                              'offset': offset,
+                              'limit': limit,
+                              'revision': revision,
                             }),
+                            empty: (_) => const Center(
+                              child: Text('No matching artists'),
+                            ),
+                            fallback: (_) => const Center(
+                              child: Text('Could not load artists'),
+                            ),
+                            builder: (count, rowAt, _) => ListView.builder(
+                              itemCount: count,
+                              itemBuilder: (_, index) {
+                                final row = rowAt(index);
+                                return row == null
+                                    ? const SizedBox(height: 56)
+                                    : option(row.name);
+                              },
+                            ),
+                          )
+                        : ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: matches.length,
+                            itemBuilder: (_, index) => option(matches[index]),
                           ),
-                        );
-                      },
-                    ),
                   ),
                   if (selected.length >= 2)
                     AuralisPopupMenu<String>(
@@ -974,6 +1060,30 @@ extension _DiscoveryPages on _PlayerShellState {
     final artists = <String, ({String name, int? rank, int songCount})>{};
     final aliases = _artistMerges.resolve();
     final matching = <String>{};
+    final stats = player.settings.listening;
+    final indexKey = (library, library.trackRevision, stats, player.playCountRevision);
+    final useNative = MusicArtistIndex.supports(tracks);
+    final current = _artistIndexKey == indexKey && mapEquals(_artistIndexAliases, aliases);
+    if (useNative && !current) {
+      _prepareArtistIndex(tracks, aliases, indexKey);
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_artistIndex case final index? when useNative) {
+      for (final group in index) {
+        if (!group.key.contains(query) && !group.aliases.any((alias) => alias.contains(query))) continue;
+        matching.add(group.key);
+        artists[group.key] = (
+          name: group.name, songCount: group.count,
+          rank: switch (sort) {
+            LibrarySort.newest => group.latest == null ? null : -group.latest!,
+            LibrarySort.oldest => group.first,
+            LibrarySort.duration => group.duration,
+            LibrarySort.mostPlayed => -group.plays,
+            LibrarySort.title || LibrarySort.artist => 0,
+          },
+        );
+      }
+    } else {
     for (final track in tracks) {
       final name = _artistName(track, aliases);
       final key = name.toLowerCase();
@@ -1004,6 +1114,7 @@ extension _DiscoveryPages on _PlayerShellState {
         songCount: (previous?.songCount ?? 0) + 1,
       );
     }
+    }
     if (matching.isEmpty) {
       return _empty(
         Icons.person_search_rounded,
@@ -1032,6 +1143,10 @@ extension _DiscoveryPages on _PlayerShellState {
           onTap: () => _selectArtist(name),
         );
     }
+    return _musicArtistGrid(keys.length, tile);
+  }
+
+  Widget _musicArtistGrid(int count, IndexedWidgetBuilder tile) {
     if (player.settings.libraryScrollDirection == LibraryScrollDirection.horizontal) {
       return LayoutBuilder(builder: (context, box) => Padding(
         padding: EdgeInsets.only(bottom: _dockPadding),
@@ -1039,7 +1154,7 @@ extension _DiscoveryPages on _PlayerShellState {
           key: const PageStorageKey('horizontal-music-artists'),
           scrollDirection: Axis.horizontal,
           slivers: [libraryHorizontalRows(
-            itemCount: keys.length,
+            itemCount: count,
             width: box.maxWidth - 22,
             estimatedRowHeight: 132,
             itemBuilder: (context, index) => SizedBox(height: 116, child: tile(context, index)),
@@ -1049,7 +1164,7 @@ extension _DiscoveryPages on _PlayerShellState {
     }
     return _discoveryGrid(
       key: const PageStorageKey('music-artists-grid'),
-      count: keys.length,
+      count: count,
       itemBuilder: tile,
     );
   }
