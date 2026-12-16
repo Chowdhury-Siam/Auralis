@@ -149,9 +149,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// node_modules/promise-limit/index.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/promise-limit/index.js
 var require_promise_limit = __commonJS({
-  "node_modules/promise-limit/index.js"(exports, module) {
+  "../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/promise-limit/index.js"(exports, module) {
     function limiter(count) {
       var outstanding = 0;
       var jobs = [];
@@ -237,7 +237,7 @@ var require_promise_limit = __commonJS({
   }
 });
 
-// node_modules/@libsql/core/lib-esm/api.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/core/lib-esm/api.js
 var LibsqlError = class extends Error {
   static {
     __name(this, "LibsqlError");
@@ -257,7 +257,7 @@ var LibsqlError = class extends Error {
   }
 };
 
-// node_modules/@libsql/core/lib-esm/uri.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/core/lib-esm/uri.js
 function parseUri(text) {
   const match = URI_RE.exec(text);
   if (match === null) {
@@ -368,7 +368,7 @@ function encodeUserinfo(userinfo) {
 }
 __name(encodeUserinfo, "encodeUserinfo");
 
-// node_modules/js-base64/base64.mjs
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/js-base64/base64.mjs
 var version = "3.9.8";
 var VERSION = version;
 var _TD = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { ignoreBOM: true }) : void 0;
@@ -537,7 +537,7 @@ var gBase64 = {
   extendBuiltins
 };
 
-// node_modules/@libsql/core/lib-esm/util.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/core/lib-esm/util.js
 var supportedUrlLink = "https://github.com/libsql/libsql-client-ts#supported-urls";
 function transactionModeToBegin(mode) {
   if (mode === "write") {
@@ -592,7 +592,7 @@ function valueToJson(value) {
 }
 __name(valueToJson, "valueToJson");
 
-// node_modules/@libsql/core/lib-esm/config.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/core/lib-esm/config.js
 var inMemoryMode = ":memory:";
 function expandConfig(config, preferHttp) {
   if (typeof config !== "object") {
@@ -703,7 +703,7 @@ function expandConfig(config, preferHttp) {
 }
 __name(expandConfig, "expandConfig");
 
-// node_modules/@libsql/isomorphic-ws/web.mjs
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/isomorphic-ws/web.mjs
 var _WebSocket;
 if (typeof WebSocket !== "undefined") {
   _WebSocket = WebSocket;
@@ -715,7 +715,7 @@ if (typeof WebSocket !== "undefined") {
   _WebSocket = self.WebSocket;
 }
 
-// node_modules/@libsql/hrana-client/lib-esm/client.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/client.js
 var Client = class {
   static {
     __name(this, "Client");
@@ -732,7 +732,7 @@ var Client = class {
   intMode;
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/errors.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/errors.js
 var ClientError = class extends Error {
   static {
     __name(this, "ClientError");
@@ -847,7 +847,7 @@ var MisuseError = class extends ClientError {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/json/decode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/json/decode.js
 function string(value) {
   if (typeof value === "string") {
     return value;
@@ -914,7 +914,7 @@ function readJsonObject(value, fun) {
 }
 __name(readJsonObject, "readJsonObject");
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/json/encode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/json/encode.js
 var ObjectWriter = class {
   static {
     __name(this, "ObjectWriter");
@@ -991,13 +991,13 @@ function writeJsonObject(value, fun) {
 }
 __name(writeJsonObject, "writeJsonObject");
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/util.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/util.js
 var VARINT = 0;
 var FIXED_64 = 1;
 var LENGTH_DELIMITED = 2;
 var FIXED_32 = 5;
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/decode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/decode.js
 var MessageReader = class {
   static {
     __name(this, "MessageReader");
@@ -1149,7 +1149,7 @@ function readProtobufMessage(data, def) {
 }
 __name(readProtobufMessage, "readProtobufMessage");
 
-// node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/encode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/encoding/protobuf/encode.js
 var MessageWriter = class _MessageWriter {
   static {
     __name(this, "MessageWriter");
@@ -1249,7 +1249,7 @@ function writeProtobufMessage(value, fun) {
 }
 __name(writeProtobufMessage, "writeProtobufMessage");
 
-// node_modules/@libsql/hrana-client/lib-esm/id_alloc.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/id_alloc.js
 var IdAlloc = class {
   static {
     __name(this, "IdAlloc");
@@ -1287,13 +1287,13 @@ var IdAlloc = class {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/util.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/util.js
 function impossible(value, message) {
   throw new InternalError(message);
 }
 __name(impossible, "impossible");
 
-// node_modules/@libsql/hrana-client/lib-esm/value.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/value.js
 function valueToProto(value) {
   if (value === null) {
     return null;
@@ -1357,7 +1357,7 @@ function valueFromProto(value, intMode) {
 }
 __name(valueFromProto, "valueFromProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/result.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/result.js
 function stmtResultFromProto(result) {
   return {
     affectedRowCount: result.affectedRowCount,
@@ -1410,7 +1410,7 @@ function errorFromProto(error) {
 }
 __name(errorFromProto, "errorFromProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/sql.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/sql.js
 var Sql = class {
   static {
     __name(this, "Sql");
@@ -1458,7 +1458,7 @@ function sqlToProto(owner2, sql) {
 }
 __name(sqlToProto, "sqlToProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/queue.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/queue.js
 var Queue = class {
   static {
     __name(this, "Queue");
@@ -1487,7 +1487,7 @@ var Queue = class {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/stmt.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/stmt.js
 var Stmt = class {
   static {
     __name(this, "Stmt");
@@ -1562,7 +1562,7 @@ function stmtToProto(sqlOwner, stmt, wantRows) {
 }
 __name(stmtToProto, "stmtToProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/batch.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/batch.js
 var Batch = class {
   static {
     __name(this, "Batch");
@@ -1827,7 +1827,7 @@ function checkCondBatch(expectedBatch, cond) {
 }
 __name(checkCondBatch, "checkCondBatch");
 
-// node_modules/@libsql/hrana-client/lib-esm/describe.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/describe.js
 function describeResultFromProto(result) {
   return {
     paramNames: result.params.map((p) => p.name),
@@ -1838,7 +1838,7 @@ function describeResultFromProto(result) {
 }
 __name(describeResultFromProto, "describeResultFromProto");
 
-// node_modules/@libsql/hrana-client/lib-esm/stream.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/stream.js
 var Stream = class {
   static {
     __name(this, "Stream");
@@ -1894,14 +1894,14 @@ var Stream = class {
   intMode;
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/cursor.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/cursor.js
 var Cursor = class {
   static {
     __name(this, "Cursor");
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/cursor.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/cursor.js
 var fetchChunkSize = 1e3;
 var fetchQueueSize = 10;
 var WsCursor = class extends Cursor {
@@ -1982,7 +1982,7 @@ var WsCursor = class extends Cursor {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/stream.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/stream.js
 var WsStream = class _WsStream extends Stream {
   static {
     __name(this, "WsStream");
@@ -2187,7 +2187,7 @@ var WsStream = class _WsStream extends Stream {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/shared/json_encode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/shared/json_encode.js
 function Stmt2(w, msg) {
   if (msg.sql !== void 0) {
     w.string("sql", msg.sql);
@@ -2252,7 +2252,7 @@ function Value(w, msg) {
 }
 __name(Value, "Value");
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/json_encode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/json_encode.js
 function ClientMsg(w, msg) {
   w.stringRaw("type", msg.type);
   if (msg.type === "hello") {
@@ -2317,7 +2317,7 @@ function Request2(w, msg) {
 }
 __name(Request2, "Request");
 
-// node_modules/@libsql/hrana-client/lib-esm/shared/protobuf_encode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/shared/protobuf_encode.js
 function Stmt3(w, msg) {
   if (msg.sql !== void 0) {
     w.string(1, msg.sql);
@@ -2397,7 +2397,7 @@ function Empty(_w, _msg) {
 }
 __name(Empty, "Empty");
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/protobuf_encode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/protobuf_encode.js
 function ClientMsg2(w, msg) {
   if (msg.type === "hello") {
     w.message(1, msg, HelloMsg);
@@ -2513,7 +2513,7 @@ function GetAutocommitReq(w, msg) {
 }
 __name(GetAutocommitReq, "GetAutocommitReq");
 
-// node_modules/@libsql/hrana-client/lib-esm/shared/json_decode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/shared/json_decode.js
 function Error2(obj) {
   const message = string(obj["message"]);
   const code = stringOpt(obj["code"]);
@@ -2615,7 +2615,7 @@ function Value3(obj) {
 }
 __name(Value3, "Value");
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/json_decode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/json_decode.js
 function ServerMsg(obj) {
   const type = string(obj["type"]);
   if (type === "hello_ok") {
@@ -2674,7 +2674,7 @@ function Response2(obj) {
 }
 __name(Response2, "Response");
 
-// node_modules/@libsql/hrana-client/lib-esm/shared/protobuf_decode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/shared/protobuf_decode.js
 var Error3 = {
   default() {
     return { message: "", code: void 0 };
@@ -2885,7 +2885,7 @@ var Value4 = {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/protobuf_decode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/protobuf_decode.js
 var ServerMsg2 = {
   default() {
     return { type: "none" };
@@ -3014,7 +3014,7 @@ var GetAutocommitResp = {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/ws/client.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/ws/client.js
 var subprotocolsV2 = /* @__PURE__ */ new Map([
   ["hrana2", { version: 2, encoding: "json" }],
   ["hrana1", { version: 1, encoding: "json" }]
@@ -3303,12 +3303,12 @@ var WsClient = class extends Client {
   }
 };
 
-// node_modules/@libsql/isomorphic-fetch/web.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/isomorphic-fetch/web.js
 var _fetch = fetch;
 var _Request = Request;
 var _Headers = Headers;
 
-// node_modules/@libsql/hrana-client/lib-esm/queue_microtask.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/queue_microtask.js
 var _queueMicrotask;
 if (typeof queueMicrotask !== "undefined") {
   _queueMicrotask = queueMicrotask;
@@ -3319,7 +3319,7 @@ if (typeof queueMicrotask !== "undefined") {
   }, "_queueMicrotask");
 }
 
-// node_modules/@libsql/hrana-client/lib-esm/byte_queue.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/byte_queue.js
 var ByteQueue = class {
   static {
     __name(this, "ByteQueue");
@@ -3367,7 +3367,7 @@ var ByteQueue = class {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/http/json_decode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/json_decode.js
 function PipelineRespBody(obj) {
   const baton = stringOpt(obj["baton"]);
   const baseUrl = stringOpt(obj["base_url"]);
@@ -3422,7 +3422,7 @@ function CursorRespBody(obj) {
 }
 __name(CursorRespBody, "CursorRespBody");
 
-// node_modules/@libsql/hrana-client/lib-esm/http/protobuf_decode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/protobuf_decode.js
 var PipelineRespBody2 = {
   default() {
     return { baton: void 0, baseUrl: void 0, results: [] };
@@ -3521,7 +3521,7 @@ var CursorRespBody2 = {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/http/cursor.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/cursor.js
 var HttpCursor = class extends Cursor {
   static {
     __name(this, "HttpCursor");
@@ -3646,7 +3646,7 @@ var HttpCursor = class extends Cursor {
   }
 };
 
-// node_modules/@libsql/hrana-client/lib-esm/http/json_encode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/json_encode.js
 function PipelineReqBody(w, msg) {
   if (msg.baton !== void 0) {
     w.string("baton", msg.baton);
@@ -3694,7 +3694,7 @@ function CursorReqBody(w, msg) {
 }
 __name(CursorReqBody, "CursorReqBody");
 
-// node_modules/@libsql/hrana-client/lib-esm/http/protobuf_encode.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/protobuf_encode.js
 function PipelineReqBody2(w, msg) {
   if (msg.baton !== void 0) {
     w.string(1, msg.baton);
@@ -3775,7 +3775,7 @@ function CursorReqBody2(w, msg) {
 }
 __name(CursorReqBody2, "CursorReqBody");
 
-// node_modules/@libsql/hrana-client/lib-esm/http/stream.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/stream.js
 var HttpStream = class extends Stream {
   static {
     __name(this, "HttpStream");
@@ -4114,7 +4114,7 @@ async function errorFromResponse(resp) {
 }
 __name(errorFromResponse, "errorFromResponse");
 
-// node_modules/@libsql/hrana-client/lib-esm/http/client.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/http/client.js
 var checkEndpoints = [
   {
     versionPath: "v3-protobuf",
@@ -4233,7 +4233,7 @@ async function findEndpoint(customFetch, clientUrl) {
 }
 __name(findEndpoint, "findEndpoint");
 
-// node_modules/@libsql/hrana-client/lib-esm/index.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/hrana-client/lib-esm/index.js
 function openWs(url, jwt, protocolVersion = 2) {
   if (typeof _WebSocket === "undefined") {
     throw new WebSocketUnsupportedError("WebSockets are not supported in this environment");
@@ -4253,7 +4253,7 @@ function openHttp(url, jwt, customFetch, protocolVersion = 2) {
 }
 __name(openHttp, "openHttp");
 
-// node_modules/@libsql/client/lib-esm/hrana.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/hrana.js
 var HranaTransaction = class {
   static {
     __name(this, "HranaTransaction");
@@ -4507,7 +4507,7 @@ function mapHranaErrorCode(e) {
 }
 __name(mapHranaErrorCode, "mapHranaErrorCode");
 
-// node_modules/@libsql/client/lib-esm/sql_cache.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/sql_cache.js
 var SqlCache = class {
   static {
     __name(this, "SqlCache");
@@ -4597,7 +4597,7 @@ var Lru = class {
   }
 };
 
-// node_modules/@libsql/client/lib-esm/ws.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/ws.js
 var import_promise_limit = __toESM(require_promise_limit(), 1);
 function _createClient(config) {
   if (config.scheme !== "wss" && config.scheme !== "ws") {
@@ -4897,7 +4897,7 @@ var WsTransaction = class extends HranaTransaction {
   }
 };
 
-// node_modules/@libsql/client/lib-esm/http.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/http.js
 var import_promise_limit2 = __toESM(require_promise_limit(), 1);
 function _createClient2(config) {
   if (config.scheme !== "https" && config.scheme !== "http") {
@@ -5095,7 +5095,7 @@ var HttpTransaction = class extends HranaTransaction {
   }
 };
 
-// node_modules/@libsql/client/lib-esm/web.js
+// ../../../../../2fdb35dfc551/Auralis-main/cloud/worker/node_modules/@libsql/client/lib-esm/web.js
 function createClient(config) {
   return _createClient3(expandConfig(config, true));
 }
@@ -5901,13 +5901,13 @@ var ListenRoom = class {
             return new Response(null, { status: 101, webSocket: client });
           }
           case "GET member":
-            return json({ ok: true });
+            return json({ ok: true, snapshot: this.snapshot(room, member.id) });
           case "DELETE member":
             await this.remove(room, member);
             return json({ ok: true });
           case "POST command":
             await this.command(room, member, input);
-            return json({ ok: true });
+            return json({ ok: true, snapshot: this.snapshot(room, member.id) });
           default:
             throw new ApiError(404, "NOT_FOUND");
         }
