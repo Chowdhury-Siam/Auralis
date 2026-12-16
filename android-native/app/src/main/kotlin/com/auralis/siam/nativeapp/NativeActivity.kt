@@ -36,18 +36,28 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Shapes
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -242,13 +252,18 @@ private fun AuralisTheme(artwork: String?, content: @Composable () -> Unit) {
         }
     }
     val colors = darkColorScheme(
-        primary = accent ?: Color(0xFFC7B5FF), surface = Color(0xFF19171E),
+        primary = accent ?: Color(0xFFC7B5FF), onPrimary = Color(0xFF342359),
+        surfaceContainerLowest = Color(0xFF121017), surfaceContainer = Color(0xFF25222B),
+        surface = Color(0xFF19171E),
         background = Color(0xFF19171E), onSurface = Color(0xFFE7E0EA),
         primaryContainer = Color(0xFF4C397B), onPrimaryContainer = Color(0xFFEADDFF),
         secondaryContainer = Color(0xFF494253), onSecondaryContainer = Color(0xFFECE0F6),
         surfaceContainerLow = Color(0xFF211F27), surfaceContainerHigh = Color(0xFF302C38),
         surfaceContainerHighest = Color(0xFF3B3642), outlineVariant = Color(0xFF4B4554))
-    MaterialExpressiveTheme(colorScheme = colors, content = content)
+    MaterialExpressiveTheme(colorScheme = colors, shapes = Shapes(
+        extraSmall = RoundedCornerShape(12.dp), small = NativeDesign.field,
+        medium = NativeDesign.control, large = NativeDesign.card, extraLarge = NativeDesign.dialog),
+        content = content)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -320,60 +335,48 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
             notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    val destinations = listOf(Destination.Home, Destination.Browse, Destination.Library)
+    val primary = if (tab == Destination.Player) returnTab else tab
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val desktop = maxWidth >= 900.dp && !immersive
+        val narrow = maxWidth < 1180.dp
+        val short = maxHeight < 560.dp
+        Row(Modifier.fillMaxSize()) {
+            if (desktop) NativeSidebar(destinations.indexOf(primary), videoMode, narrow, short,
+                select = { tab = destinations[it] }, hold = ::switchMode,
+                settings = { tab = Destination.Settings }, settingsSelected = tab == Destination.Settings)
+            Box(Modifier.weight(1f).fillMaxHeight()) {
     Scaffold(bottomBar = {
-        if (!immersive && tab != Destination.Player) {
-            val full = state.navigationStyle == "fullWidth"
-            val destinations = listOf(Destination.Home, Destination.Browse, Destination.Library)
-            Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = if (full) 0.dp else 12.dp,
-                vertical = if (full) 0.dp else 8.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(if (full) 0.dp else state.navigationRadius.dp)) {
-                Row(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    destinations.forEach { destination ->
-                        val selected = tab == destination
-                        Column(Modifier.weight(1f).fillMaxSize().combinedClickable(
-                            onClick = { tab = destination },
-                            onLongClick = if (destination == Destination.Home) ({ switchMode() }) else null,
-                            onLongClickLabel = if (destination == Destination.Home) "Switch Music and Video" else null),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Box(Modifier.size(56.dp, 30.dp).clip(RoundedCornerShape(20.dp))
-                                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
-                                contentAlignment = Alignment.Center) {
-                                Icon(painterResource(when (destination) {
-                                    Destination.Home -> R.drawable.native_home
-                                    Destination.Browse -> R.drawable.native_browse
-                                    else -> if (videoMode) R.drawable.native_library_video else R.drawable.native_library_music
-                                }), contentDescription = null, modifier = Modifier.size(22.dp),
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Text(destination.label, style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
+        if (!desktop && !immersive && tab != Destination.Player) {
+            NativeNavigation(state.navigationStyle, state.navigationRadius, state.reducedMotion,
+                destinations.indexOf(primary).coerceAtLeast(0), videoMode,
+                select = { tab = destinations[it] }, hold = ::switchMode)
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!immersive) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (tab == Destination.Player || tab == Destination.Settings || tab == Destination.Telegram) {
-                    IconButton(onClick = { tab = if (tab == Destination.Player) returnTab else Destination.Home }) { Icon(painterResource(R.drawable.native_back), "Back") }
-                }
-                val title = if (tab == Destination.Home) "AURALIS" else tab.label
-                Box(Modifier.weight(1f)) {
-                    if (state.reducedMotion) Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    else Crossfade(title, label = "Destination title") {
-                        Text(it, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().padding(horizontal = if (narrow) 16.dp else 30.dp,
+                vertical = if (short) 6.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                val special = tab == Destination.Player || tab == Destination.Settings || tab == Destination.Telegram
+                if (special) {
+                    FilledTonalIconButton(onClick = { tab = if (tab == Destination.Player) returnTab else Destination.Home }) {
+                        Icon(painterResource(if (tab == Destination.Player) R.drawable.native_down else R.drawable.native_back), "Back")
                     }
+                    Spacer(Modifier.width(10.dp))
                 }
-                if (tab in listOf(Destination.Home, Destination.Browse, Destination.Library)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = ::switchMode) { Text(if (videoMode) "Video" else "Music") }
-                        IconButton(onClick = { tab = Destination.Settings }) { Icon(painterResource(R.drawable.native_settings), "Settings") }
+                Column(Modifier.weight(1f)) {
+                    if (tab == Destination.Settings && !short) Text("Music", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary)
+                    if (tab == Destination.Home) {
+                        Text("AURALIS", style = MaterialTheme.typography.labelLarge, letterSpacing = 2.sp,
+                            fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                    } else Text(if (tab == Destination.Player) "Now playing" else if (tab == Destination.Telegram) "Connect Telegram" else tab.label,
+                        fontSize = if (tab == Destination.Player || short) 22.sp else 24.sp,
+                        letterSpacing = (-.35).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!desktop && !special) {
+                    IconButton(onClick = { tab = Destination.Settings }) {
+                        Icon(painterResource(R.drawable.native_settings), "Settings")
                     }
                 }
             }
@@ -428,7 +431,11 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
             }
             val now = state.now
             if (now != null && tab != Destination.Player) {
-                NativeMiniPlayer(state, player, onOpen = ::openPlayer, next = { model.advance(1) })
+                NativeMiniPlayer(state, player, onOpen = ::openPlayer, previous = { model.advance(-1) },
+                    next = { model.advance(1) })
+            }
+        }
+    }
             }
         }
     }
@@ -462,18 +469,30 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
     val list = rememberLazyListState()
     LaunchedEffect(selection, state.offset) { if (list.layoutInfo.totalItemsCount > 0) list.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(NativeDesign.card).background(Brush.linearGradient(listOf(
+                lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.primaryContainer, .55f),
+                MaterialTheme.colorScheme.surfaceContainerLow)))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, NativeDesign.card).padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 5.dp)) {
         val sources = Source.entries.filter { it.video == selection.source.video }
-        SecondaryScrollableTabRow(selectedTabIndex = sources.indexOf(selection.source), edgePadding = 12.dp) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = .36f))) {
             sources.forEach { source ->
-                Tab(selected = selection.source == source, onClick = {
-                    model.select(Selection(source, sort = if (source.video && source.telegram) "newest" else "title"))
-                }, text = { Text(if (source.telegram) "Telegram" else if (source.saved) "Downloads" else "On Device") })
+                val selected = selection.source == source
+                Box(Modifier.weight(1f).height(44.dp).padding(3.dp).clip(RoundedCornerShape(16.dp))
+                    .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                    .clickable { model.select(Selection(source, sort = if (source.video && source.telegram) "newest" else "title")) },
+                    contentAlignment = Alignment.Center) {
+                    Text(if (source.telegram) "Telegram" else if (source.saved) "Downloads" else "On Device",
+                        style = MaterialTheme.typography.labelLarge, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         if (!selection.singleSeries && selection.collection == null) {
             OutlinedTextField(value = selection.search, onValueChange = { model.select(selection.copy(search = it.take(256))) },
-                label = { Text("Search ${selection.source.label.lowercase()}") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                label = { Text("Search ${selection.source.label.lowercase()}") }, singleLine = true, shape = NativeDesign.field,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
         }
         if (selection.source.telegram) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -489,7 +508,7 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
                 label = { Text("Saved order · ${selection.sort.replaceFirstChar(Char::uppercase)}") })
         }
         if (selection.source == Source.Music) {
-            SecondaryScrollableTabRow(selectedTabIndex = selection.view.ordinal, edgePadding = 16.dp) {
+            SecondaryScrollableTabRow(selectedTabIndex = selection.view.ordinal, edgePadding = 4.dp, containerColor = Color.Transparent) {
                 MusicView.entries.forEach { view ->
                     Tab(selected = view == selection.view,
                         onClick = { model.select(selection.copy(view = view, artist = null, album = null, playlist = null)) },
@@ -501,6 +520,8 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
                 onClick = { model.select(selection.copy(artist = null, album = null)) },
                 label = { Text(filter) }, modifier = Modifier.padding(start = 16.dp))
         }
+        }
+        Spacer(Modifier.height(4.dp))
         if (selection.view == MusicView.Playlists) {
             if (selection.playlist != null) {
                 TextButton(onClick = { model.select(selection.copy(playlist = null)) }) {
@@ -610,8 +631,8 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
                     modifier = Modifier.clickable(enabled = state.task == null) { play(media, index) },
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
                     headlineContent = { Text(media.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(media.artist.ifBlank { media.source }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = { Artwork(media.preview) },
+                    supportingContent = { Text(listOf(media.artist, media.source).filter { it.isNotBlank() }.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Artwork(media.preview, Modifier.size(42.dp), 12) },
                     trailingContent = {
                         Row {
                             if (selection.source == Source.Music) IconButton(onClick = { editTrack = media },
@@ -798,9 +819,15 @@ private fun Account(state: Screen, model: AuralisModel, stop: () -> Unit) {
     var apiId by androidx.compose.runtime.remember { mutableStateOf("") }
     var secret by androidx.compose.runtime.remember { mutableStateOf("") }
     var confirm by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.proxyIssue) Text("Telegram could not apply the saved proxy.", color = MaterialTheme.colorScheme.error)
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 500.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Telegram sign-in", Modifier.padding(start = 4.dp, top = 10.dp), color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(if (state.selection.source.video) "Connect Telegram to browse videos from your channels." else "Connect Telegram to browse music from your channels.",
+                Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Surface(shape = NativeDesign.control, color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (state.authorization) {
             "authorizationStateReady" -> {
                 Text("Connected", style = MaterialTheme.typography.titleLarge)
@@ -849,6 +876,9 @@ private fun Account(state: Screen, model: AuralisModel, stop: () -> Unit) {
                 Button(enabled = state.task == null && apiId.isNotBlank() && secret.length == 32, onClick = {
                     model.connect(apiId, secret); secret = ""
                 }) { Text("Connect") }
+            }
+        }
+                }
             }
         }
     }
@@ -1581,29 +1611,58 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
     BackHandler(enabled = category != null) { category = null }
     var settingsSearch by rememberSaveable { mutableStateOf("") }
     val categories = listOf(
-        Triple("Music playback", "Volume, repeat, Auto Mix and audio effects", "▶"),
-        Triple("Video player", "Gestures, speed and video presentation", "▷"),
-        Triple("Library", "Current media information and artwork", "♫"),
-        Triple("Appearance & startup", "Navigation, motion and visualizer", "◈"),
-        Triple("Lyrics management", "Lyrics sources and translation", "♫"),
+        Triple("Music playback", "Crossfade and repeat", "▶"),
+        Triple("Video player", "Autoplay, gestures and controls", "▷"),
+        Triple("Library", "Title metadata and artwork", "♫"),
+        Triple("Appearance & startup", "Navigation, animations and startup view", "◈"),
+        Triple("Lyrics & translation", "Sources, languages and DeepL", "♫"),
         Triple("Playback activity", "Listening and watching statistics", "▥"),
-        Triple("Accounts & sync", "Online sync and provider credentials", "↔"),
-        Triple("Listen Together", "Rooms and shared playback", "♫"),
-        Triple("Storage & backup", "Export, restore and migrate data", "↓"),
+        Triple("Accounts & sync", "Telegram, cloud sync and sign-in", "↔"),
+        Triple("Listen Together", "Telegram bot and track delivery", "♫"),
+        Triple("Storage & backup", "Caches, backups and activity", "↓"),
         Triple("About & updates", "Application version and updates", "↻"),
     )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (category == null) {
-            OutlinedTextField(settingsSearch, { settingsSearch = it.take(100) },
-                label = { Text("Search settings") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp))
-            categories.filter { (it.first != "About & updates" || !BuildConfig.DEBUG) &&
-                (it.first.contains(settingsSearch, ignoreCase = true) || it.second.contains(settingsSearch, ignoreCase = true)) }.forEach { (title, desc, symbol) ->
-                HomeShortcut(title, desc, symbol) { category = title }
+            androidx.compose.material3.TextField(settingsSearch, { settingsSearch = it.take(100) },
+                placeholder = { Text("Search settings") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(17.dp), colors = androidx.compose.material3.TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                leadingIcon = { Icon(painterResource(R.drawable.native_browse), null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary) })
+            val groups = listOf("Playback & library" to listOf("Music playback","Video player","Library","Lyrics & translation"),
+                "App & accounts" to listOf("Appearance & startup","Accounts & sync","Listen Together"),
+                "Storage & support" to listOf("Storage & backup","Playback activity","About & updates"))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth >= 720.dp) 2 else 1
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    groups.forEach { (heading, keys) ->
+                        val matches = keys.mapNotNull { key -> categories.firstOrNull { it.first == key } }
+                            .filter { (it.first != "About & updates" || !BuildConfig.DEBUG) &&
+                                (it.first.contains(settingsSearch, true) || it.second.contains(settingsSearch, true)) }
+                        if (matches.isNotEmpty()) {
+                            Text(heading, Modifier.padding(start = 4.dp, top = 10.dp, bottom = 7.dp),
+                                style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            matches.chunked(columns).forEach { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEach { (title, desc, _) ->
+                                        Box(Modifier.weight(1f)) { NativePreferenceTile(title, desc) { category = title } }
+                                    }
+                                    if (row.size < columns) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } else {
-        TextButton(onClick = { category = null }) { Text("‹  Settings / ${category.orEmpty()}") }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilledTonalIconButton(onClick = { category = null }) { Icon(painterResource(R.drawable.native_back), "Back to Settings") }
+                Column { Text("Settings", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                    Text(category.orEmpty(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, letterSpacing = (-.35).sp) }
+            }
         }
         if (category == "Music playback") {
         Text("Playback volume", style = MaterialTheme.typography.titleMedium)
@@ -1691,7 +1750,7 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
         FilterChip(selected = state.reducedMotion, onClick = { model.reducedMotion(!state.reducedMotion) },
             label = { Text("Reduce motion") })
         }
-        if (category == "Lyrics management") {
+        if (category == "Lyrics & translation") {
         Text("Lyrics management", style = MaterialTheme.typography.titleMedium)
         FilterChip(selected = state.automaticLyrics, onClick = { model.automaticLyrics(!state.automaticLyrics) },
             label = { Text("Look up lyrics when the panel opens") })
