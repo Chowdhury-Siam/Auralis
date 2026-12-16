@@ -25,7 +25,7 @@ jobs:
           printf '#include "auralis_core.h"\n' | cc -std=c11 -Werror -I include -x c -fsyntax-only -
           printf '#include "auralis_core.h"\n' | c++ -std=c++17 -Werror -I include -x c++ -fsyntax-only -
       - name: Verify native workflows, Music updates and interrupted recovery
-        run: ../../tool/test_application_host.sh
+        run: bash ../../tool/test_application_host.sh
       - name: Verify the desktop Telegram workflow
         run: python3 ../../tool/test_desktop_telegram.py target/release/libauralis_core.so
       - uses: actions/setup-java@v4
@@ -33,4 +33,4 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Verify native JNI entry points
-        run: ../../tool/test_native_bindings.sh
+        run: bash ../../tool/test_native_bindings.sh
