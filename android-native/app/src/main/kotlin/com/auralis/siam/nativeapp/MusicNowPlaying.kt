@@ -41,6 +41,7 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
     var speeds by remember(now.id) { mutableStateOf(false) }
     var queue by remember(now.id) { mutableStateOf(false) }
     var playlist by remember(now.id) { mutableStateOf(false) }
+    var nextActions by remember(now.id) { mutableStateOf<Track?>(null) }
     val session by AudioSessions.id.collectAsStateWithLifecycle()
     val editable = now.telegramAccount != null && now.telegramAccount == model.currentTelegramAccount()
     LaunchedEffect(player, now.id) {
@@ -55,6 +56,10 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
+        val previewAllowed = maxWidth >= 680.dp && maxHeight >= 440.dp
+        val next by produceState<Triple<Int, Int, Track>?>(null, now.id, state.shuffled, previewAllowed) {
+            value = if (previewAllowed) try { model.nextPreview(now.id) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } else null
+        }
         val compact = maxHeight < (if (wide) 550 else 520).dp
         val veryShort = wide && maxHeight < 360.dp
         val spacious = maxHeight >= 580.dp
@@ -131,20 +136,45 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
                 PlaybackPanels(now, position.toLong(), session, playing, state, model)
             }
         }
-        if (wide) {
-            Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 16.dp else 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 28.dp), verticalAlignment = Alignment.Top) {
-                cover(Modifier.weight(1f).widthIn(max = 410.dp))
-                details(Modifier.weight(1.1f))
-            }
-        } else {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 16.dp else 20.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                cover(Modifier.widthIn(max = 380.dp).fillMaxWidth())
-                details(Modifier.fillMaxWidth())
+        val nextCard: @Composable () -> Unit = {
+            next?.let { (index, remaining, track) ->
+                Surface(onClick = { model.openQueueItem(now.id, index) }, enabled = state.task == null,
+                    modifier = Modifier.fillMaxWidth().height(92.dp), shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .72f)) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Artwork(track.preview, Modifier.size(48.dp), 12)
+                        Column(Modifier.weight(1f)) {
+                            Text("UP NEXT · $remaining tracks", fontSize = 10.sp, letterSpacing = 1.sp,
+                                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(track.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (editable) IconButton(onClick = { nextActions = track }) { Icon(painterResource(R.drawable.native_more), "Track options") }
+                    }
+                }
             }
         }
+        Column(Modifier.fillMaxSize().padding(if (compact) 16.dp else if(wide) 24.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (wide) {
+                Row(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 28.dp), verticalAlignment = Alignment.Top) {
+                    cover(Modifier.weight(1f).widthIn(max = 410.dp))
+                    details(Modifier.weight(1.1f))
+                }
+            } else {
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    cover(Modifier.widthIn(max = 380.dp).fillMaxWidth())
+                    details(Modifier.fillMaxWidth())
+                }
+            }
+            nextCard()
+        }
     }
+    nextActions?.let { TrackActions(it, state.playlists, null, { nextActions = null }, model) }
     if (actions) TrackActions(now.track, state.playlists, null, { actions = false }, model)
     if (speeds) AlertDialog(onDismissRequest = { speeds = false }, title = { Text("Playback speed") },
         text = { Column { for (rate in listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)) {
