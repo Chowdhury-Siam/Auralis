@@ -128,8 +128,10 @@ void main() {
     final worker = VideoCatalogueEngine(_channel);
     final current = worker.update(upserts: [video(0, 1)]);
     final queued = worker.update(upserts: [video(0, 2)]);
-    worker.close();
+    final shutdown = worker.close();
     expect(await current, isNull);
     expect(await queued, isNull);
+    expect(worker.close(), same(shutdown));
+    await shutdown;
   });
 }
