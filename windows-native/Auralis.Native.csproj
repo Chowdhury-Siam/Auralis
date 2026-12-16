@@ -12,7 +12,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Jint" Version="4.2.1" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250606001" />
+    <Content Include="../native/ui-color/palette.js" Link="ui-color/palette.js"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../native/ui-color/node_modules/@material/material-color-utilities/LICENSE" Link="ui-color/LICENSE"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../native/bindings/csharp/Auralis.Core.csproj" />
     <Content Include="../assets/shaders/hdr-toys/**/*" Link="hdr-toys/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -24,6 +29,11 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
+  <Target Name="BuildNativePalette" BeforeTargets="PrepareForBuild"
+          Inputs="../native/ui-color/palette-entry.js;../native/ui-color/package.json" Outputs="../native/ui-color/palette.js">
+    <Exec WorkingDirectory="../native/ui-color" Command="npm install --no-audit --no-fund" />
+    <Exec WorkingDirectory="../native/ui-color" Command="npm run build" />
+  </Target>
   <Target Name="CheckCoreLibrary" BeforeTargets="Build">
     <Error Condition="!Exists('$(AuralisCoreLibrary)')" Text="Pass the absolute path to a 64-bit auralis_core.dll using -p:AuralisCoreLibrary=..." />
   </Target>
