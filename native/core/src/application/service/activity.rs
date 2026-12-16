@@ -186,14 +186,18 @@ pub fn record(
         && measured.milliseconds > 0
     {
         let transaction = connection.unchecked_transaction()?;
-        record_sample(&transaction, &scope, &Sample {
-            media: input.media.clone(),
-            at_ms: input.at_ms,
-            milliseconds: measured.milliseconds,
-            new_play: measured.new_play,
-            position_ms: frame.position_ms,
-            duration_ms: frame.duration_ms,
-        })?;
+        record_sample(
+            &transaction,
+            &scope,
+            &Sample {
+                media: input.media.clone(),
+                at_ms: input.at_ms,
+                milliseconds: measured.milliseconds,
+                new_play: measured.new_play,
+                position_ms: frame.position_ms,
+                duration_ms: frame.duration_ms,
+            },
+        )?;
         transaction.commit()?;
     }
     *session = Some(Session {
@@ -217,7 +221,12 @@ pub struct Sample {
     duration_ms: u64,
 }
 
-pub(super) fn record_samples(db: &Connection, scope: &str, batch: &str, samples: &[Sample]) -> Result<Value> {
+pub(super) fn record_samples(
+    db: &Connection,
+    scope: &str,
+    batch: &str,
+    samples: &[Sample],
+) -> Result<Value> {
     valid_key(batch, 128)?;
     if samples.is_empty() || samples.len() > 100 {
         return Err(Error::Limit);
@@ -230,8 +239,10 @@ pub(super) fn record_samples(db: &Connection, scope: &str, batch: &str, samples:
     if inserted != 0 {
         for sample in samples {
             valid_key(&sample.media.id, 512)?;
-            if sample.media.title.len() > 4096 || sample.media.artist.len() > 4096
-                || sample.at_ms > 8_640_000_000_000_000 || !(1..=5000).contains(&sample.milliseconds)
+            if sample.media.title.len() > 4096
+                || sample.media.artist.len() > 4096
+                || sample.at_ms > 8_640_000_000_000_000
+                || !(1..=5000).contains(&sample.milliseconds)
             {
                 return Err(Error::InvalidInput);
             }
@@ -369,10 +380,13 @@ pub(super) fn sync_video_fields(db: &Connection, scope: &str) -> Result<Vec<(Vec
             let channel: String = row.get(2)?;
             let clip = |value: &str, limit| {
                 let mut units = 0;
-                value.chars().take_while(|ch| {
-                    units += ch.len_utf16();
-                    units <= limit
-                }).collect::<String>()
+                value
+                    .chars()
+                    .take_while(|ch| {
+                        units += ch.len_utf16();
+                        units <= limit
+                    })
+                    .collect::<String>()
             };
             let value = json!({"title":clip(&title, 512),"channel":clip(&channel, 256),
                 "openedAt":row.get::<_, u64>(3)?.min(8_640_000_000_000_000),
@@ -393,29 +407,58 @@ pub(super) fn sync_video_fields(db: &Connection, scope: &str) -> Result<Vec<(Vec
     Ok(fields)
 }
 
-pub(super) fn project_video(db: &Connection, scope: &str, path: &[String], value: Option<&Value>) -> Result<()> {
+pub(super) fn project_video(
+    db: &Connection,
+    scope: &str,
+    path: &[String],
+    value: Option<&Value>,
+) -> Result<()> {
     let [kind, id] = path else { return Ok(()) };
-    if !matches!(kind.as_str(), "videoRecent" | "videoWatched") || !super::backup::telegram_message_id(id) {
+    if !matches!(kind.as_str(), "videoRecent" | "videoWatched")
+        || !super::backup::telegram_message_id(id)
+    {
         return Ok(());
     }
     if kind == "videoWatched" {
         if value == Some(&Value::Bool(true)) {
-            db.execute("INSERT OR IGNORE INTO synced_video_watched VALUES(?1,?2)", params![scope,id])?;
+            db.execute(
+                "INSERT OR IGNORE INTO synced_video_watched VALUES(?1,?2)",
+                params![scope, id],
+            )?;
         } else {
-            db.execute("DELETE FROM synced_video_watched WHERE scope=?1 AND id=?2", params![scope,id])?;
+            db.execute(
+                "DELETE FROM synced_video_watched WHERE scope=?1 AND id=?2",
+                params![scope, id],
+            )?;
         }
     } else if let Some(value) = value {
-        let item: super::backup::VideoRecent = serde_json::from_value(value.clone()).map_err(|_| Error::InvalidInput)?;
-        if item.title.encode_utf16().count() > 512 || item.channel.encode_utf16().count() > 256
-            || item.opened_at > 8_640_000_000_000_000 || item.position > 31_536_000_000 {
+        let item: super::backup::VideoRecent =
+            serde_json::from_value(value.clone()).map_err(|_| Error::InvalidInput)?;
+        if item.title.encode_utf16().count() > 512
+            || item.channel.encode_utf16().count() > 256
+            || item.opened_at > 8_640_000_000_000_000
+            || item.position > 31_536_000_000
+        {
             return Err(Error::Limit);
         }
-        db.execute("INSERT INTO synced_video_recent VALUES(?1,?2,?3,?4,?5,?6)
+        db.execute(
+            "INSERT INTO synced_video_recent VALUES(?1,?2,?3,?4,?5,?6)
             ON CONFLICT(scope,id) DO UPDATE SET title=excluded.title,channel=excluded.channel,
             opened_at=excluded.opened_at,position_ms=excluded.position_ms",
-            params![scope,id,item.title,item.channel,item.opened_at,item.position])?;
+            params![
+                scope,
+                id,
+                item.title,
+                item.channel,
+                item.opened_at,
+                item.position
+            ],
+        )?;
     } else {
-        db.execute("DELETE FROM synced_video_recent WHERE scope=?1 AND id=?2", params![scope,id])?;
+        db.execute(
+            "DELETE FROM synced_video_recent WHERE scope=?1 AND id=?2",
+            params![scope, id],
+        )?;
     }
     Ok(())
 }
