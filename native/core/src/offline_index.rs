@@ -490,6 +490,8 @@ fn publish_saved(
             .write_all(&body)
             .and_then(|()| record.sync_all())
             .map_err(bad)?;
+        // Windows requires the staged file to be closed before moving its directory.
+        drop(record);
         fs::rename(&stage, &target).map_err(bad)?;
         Ok(target.join("media"))
     })();
