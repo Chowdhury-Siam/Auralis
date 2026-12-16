@@ -7,6 +7,7 @@ import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/deepl_api.dart';
 import 'package:auralis/library_content.dart';
 import 'package:auralis/models.dart';
+import 'package:auralis/native/core.dart' show NativeApplication;
 import 'package:auralis/player.dart';
 import 'package:auralis/storage.dart';
 import 'package:auralis/playlist_photos.dart';
@@ -161,6 +162,7 @@ void main() {
   late _Worker worker;
   late Uri url;
   var actions = <OnlineSync>[];
+  final applications = <NativeApplication>[];
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('auralis-merge-test-');
@@ -173,6 +175,10 @@ void main() {
     for (final item in actions) {
       item.dispose();
     }
+    for (final application in applications) {
+      application.close();
+    }
+    applications.clear();
     await root.delete(recursive: true);
   });
 
@@ -185,8 +191,10 @@ void main() {
     AppSettings? savedSettings,
   }) {
     final folder = Directory('${root.path}/$name');
-    final settings =
-        savedSettings ?? AppSettings(File('${folder.path}/settings.json'));
+    final application = savedSettings == null ? NativeApplication.open() : null;
+    if (application != null) applications.add(application);
+    final settings = savedSettings ??
+        AppSettings(File('${folder.path}/settings.json'), application: application);
     final sync = OnlineSync(
       settings,
       _Vault(File('${folder.path}/vault')),
@@ -204,6 +212,31 @@ void main() {
     OnlineSync sync, [
     String passphrase = 'independent passphrase',
   ]) => sync.signIn(url, 'member', 'test-password', passphrase);
+
+  test('An offline edit checkpoints the same operation before the next sync', () async {
+    final (settings, sync) = device('offline-checkpoint');
+    final app = settings.application;
+    if (app == null || !app.supportsProduction) {
+      markTestSkipped('Production Rust application commands are unavailable.');
+      return;
+    }
+    await login(sync);
+    worker.offline = true;
+    settings.favoriteIds.add(track.id);
+    await settings.save();
+    final legacy = MergeReplica.parse(settings.syncState['mergeJournalV1'] as Json);
+    final id = MergeField(['favorite', track.id], true).id;
+    final reply = app.query({
+      'op': 'sync_checkpoint_page',
+      'account': legacy.account, 'device': legacy.device, 'limit': 25,
+    })!;
+    final rows = reply['records'] as List;
+    final favorite = rows.cast<Json>().singleWhere((row) => row['id'] == id);
+    expect(favorite['pending']['operationId'], legacy.pending[id]!.opId);
+    worker.offline = false;
+    await sync.sync();
+    expect(sync.queued, 0);
+  });
 
   test(
     'existing artist merges, independent edits and undo sync across devices',
@@ -617,8 +650,8 @@ void main() {
       await receiver.sync();
       expect(worker.pages, hasLength(syncedChanges));
       expect(source.offline.contains(another.id, video: true), isTrue);
-      expect(target.offline.tracks(video: false), isEmpty);
-      expect(target.offline.tracks(video: true), isEmpty);
+      expect(target.offline.count(video: false), 0);
+      expect(target.offline.count(video: true), 0);
       expect(
         transport.requests.where((call) => call['@type'] == 'getMessage'),
         isEmpty,
