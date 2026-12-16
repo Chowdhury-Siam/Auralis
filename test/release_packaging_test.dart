@@ -54,6 +54,7 @@ void main() {
         'libEGL.dll',
         'libGLESv2.dll',
         'native/tdjson.dll',
+        'native/auralis_core.dll',
       ]) {
         await write(
           'build/windows/x64/runner/Release/$name',
