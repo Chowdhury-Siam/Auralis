@@ -61,6 +61,12 @@ internal data class Page(val count: Int, val revision: Any?, val tracks: List<Tr
                          val series: SeriesTicket? = null, val groups: List<MusicGroup> = emptyList(),
                          val mixed: Boolean = false, val collections: List<VideoGroup> = emptyList(), val projection: String? = null)
 
+internal data class HomeContent(
+    val account: String, val video: Boolean, val channels: List<Channel>,
+    val revision: Any?, val featured: List<Track>, val recent: List<Track>,
+    val familiar: Boolean,
+)
+
 internal class PlayOrder(
     val source: Source, val count: Int, selected: Int,
     private val read: (Int) -> Track?,
@@ -300,6 +306,40 @@ internal class Library(private val context: Context) {
         )) ?: return null
         return SeriesTicket(response.getLong("ticket"), channel.revision,
             response.optJSONArray("editions").objects().map { it.getString("label") })
+    }
+
+    fun home(account: String, video: Boolean, recentIds: List<String>, day: Int, hidden: Set<Long>): HomeContent {
+        val channels = channels(account, video).filterNot { it.id in hidden }.take(512)
+        val path = repository(account, video)
+        if (channels.isEmpty() || !path.isFile) return HomeContent(account, video, channels, null, emptyList(), emptyList(), false)
+        val ids = JSONArray(channels.map(Channel::id))
+        fun query(view: String, sort: String, limit: Int, wanted: List<String> = emptyList(), membership: String? = null,
+                  revision: Any? = null): JSONObject? = MediaRepository.library(path.path, json(
+            "channels" to ids, "revision" to revision, "offset" to 0, "limit" to limit,
+            "view" to view, "sort" to sort, "search" to "", "ids" to JSONArray(wanted),
+            "membership" to membership, "mix_seed" to day))
+        val recentPage = if (recentIds.isEmpty()) null else query("ordered", "title", 12, recentIds)
+        val recent = recentPage?.optJSONArray("rows").objects().map(Track::decode)
+        val favorites = if (video) emptyList() else query("favorites", "title", 128, membership = "")
+            ?.optJSONArray("rows").objects().map { it.getString("id") }
+        val page = if (video) query("songs", "newest", 4)
+            else query("mix", "title", 24, (recentIds + favorites).distinct())
+        return HomeContent(account, video, channels, page?.opt("revision"),
+            page?.optJSONArray("rows").objects().map(Track::decode).distinctBy(Track::id),
+            recent.distinctBy(Track::id), page?.optBoolean("familiar") == true)
+    }
+
+    fun captureHome(home: HomeContent, tracks: List<Track>, selected: Int): PlayOrder {
+        require(tracks.isNotEmpty() && selected in tracks.indices)
+        val source = if (home.video) Source.Video else Source.Music
+        val read = queueCommands(source, home.account)
+        val query = json("channels" to JSONArray(home.channels.map(Channel::id)),
+            "revision" to home.revision, "offset" to 0, "limit" to 64,
+            "view" to "ordered", "sort" to "title", "search" to "",
+            "ids" to JSONArray(tracks.map(Track::id)))
+        val ticket = checkNotNull(read(json("operation" to "queue_create", "selected" to selected,
+            "id" to tracks[selected].id, "query" to query))) { "The library changed. Refresh Home." }
+        return playOrder(source, ticket, read)
     }
 
     fun capture(source: Source, account: String?, channel: Long?, sort: String, search: String,
