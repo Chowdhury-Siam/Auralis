@@ -14,6 +14,10 @@ cp native/macos/libtdjson.dylib "$bundle/Contents/Frameworks/libtdjson.dylib"
 cp native/macos/licenses/*.txt "$bundle/Contents/Resources/licenses/"
 ditto assets/shaders/hdr-toys "$bundle/Contents/Resources/hdr-toys"
 ditto assets/visualizer "$bundle/Contents/Resources/visualizer"
+(cd native/ui-color && npm install --no-audit --no-fund && npm run build)
+mkdir -p "$bundle/Contents/Resources/ui-color"
+cp native/ui-color/palette.js "$bundle/Contents/Resources/ui-color/"
+cp native/ui-color/node_modules/@material/material-color-utilities/LICENSE "$bundle/Contents/Resources/ui-color/"
 library="$bundle/Contents/Frameworks/libauralis_core.dylib"
 cp "$output/rust/release/libauralis_core.dylib" "$library"
 install_name_tool -id '@rpath/libauralis_core.dylib' "$library"
@@ -21,11 +25,11 @@ version="$(sed -nE 's/^version: ([0-9.]+)\+[0-9]+$/\1/p' pubspec.yaml)"
 build="$(sed -nE 's/^version: [0-9.]+\+([0-9]+)$/\1/p' pubspec.yaml)"
 test -n "$version" && test -n "$build"
 sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/$build/g" macos-native/Info.plist > "$bundle/Contents/Info.plist"
-swiftc -swift-version 5 -O -parse-as-library \
+swiftc -swift-version 5 -O -parse-as-library -framework JavaScriptCore \
   -I native/core/include -L "$bundle/Contents/Frameworks" -lauralis_core \
   -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
   native/bindings/swift/AuralisSession.swift macos/Runner/MainFlutterWindow.swift \
-  macos-native/AuralisApp.swift macos-native/NativeChrome.swift macos-native/NativeWorker.swift macos-native/NativeAccountBackup.swift macos-native/LibraryModel.swift macos-native/TelegramView.swift macos-native/MpvSurface.swift macos-native/VisualizerView.swift \
+  macos-native/AuralisApp.swift macos-native/NativeChrome.swift macos-native/NativeArtworkPalette.swift macos-native/NativeWorker.swift macos-native/NativeAccountBackup.swift macos-native/LibraryModel.swift macos-native/TelegramView.swift macos-native/MpvSurface.swift macos-native/VisualizerView.swift \
   -o "$bundle/Contents/MacOS/Auralis"
 codesign --force --sign - "$library"
 while IFS= read -r -d '' dependency; do
