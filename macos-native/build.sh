@@ -25,7 +25,7 @@ swiftc -swift-version 5 -O -parse-as-library \
   -I native/core/include -L "$bundle/Contents/Frameworks" -lauralis_core \
   -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
   native/bindings/swift/AuralisSession.swift macos/Runner/MainFlutterWindow.swift \
-  macos-native/AuralisApp.swift macos-native/NativeWorker.swift macos-native/NativeAccountBackup.swift macos-native/LibraryModel.swift macos-native/TelegramView.swift macos-native/MpvSurface.swift macos-native/VisualizerView.swift \
+  macos-native/AuralisApp.swift macos-native/NativeChrome.swift macos-native/NativeWorker.swift macos-native/NativeAccountBackup.swift macos-native/LibraryModel.swift macos-native/TelegramView.swift macos-native/MpvSurface.swift macos-native/VisualizerView.swift \
   -o "$bundle/Contents/MacOS/Auralis"
 codesign --force --sign - "$library"
 while IFS= read -r -d '' dependency; do
