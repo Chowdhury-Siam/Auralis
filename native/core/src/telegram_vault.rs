@@ -308,6 +308,24 @@ pub(super) fn open(path: &Path, expected_scope: &str) -> Option<Credentials> {
     with_dpapi(path, |bytes| decode(bytes, expected_scope))
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) fn write_private_document(path: &Path, bytes: &mut [u8]) -> Option<()> {
+    if !path.is_absolute() || bytes.len() > 32 * 1024 {
+        return None;
+    }
+    let protected = dpapi(bytes, true, |contents| Some(contents.to_vec()))?;
+    crate::cache::write(path, &protected).ok()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn write_private_document(_path: &Path, _bytes: &mut [u8]) -> Option<()> {
+    None
+}
+
+pub(crate) fn read_private_document(path: &Path) -> Option<serde_json::Value> {
+    with_dpapi(path, |contents| serde_json::from_slice(contents).ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,22 +369,4 @@ mod tests {
         assert_eq!(credentials.api_id, 23);
         assert_eq!(credentials.database_key, "key");
     }
-}
-
-#[cfg(target_os = "windows")]
-pub(crate) fn write_private_document(path: &Path, bytes: &mut [u8]) -> Option<()> {
-    if !path.is_absolute() || bytes.len() > 32 * 1024 {
-        return None;
-    }
-    let protected = dpapi(bytes, true, |contents| Some(contents.to_vec()))?;
-    crate::cache::write(path, &protected).ok()
-}
-
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn write_private_document(_path: &Path, _bytes: &mut [u8]) -> Option<()> {
-    None
-}
-
-pub(crate) fn read_private_document(path: &Path) -> Option<serde_json::Value> {
-    with_dpapi(path, |contents| serde_json::from_slice(contents).ok())
 }
