@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct AuralisApp: App {
   @StateObject private var library = LibraryModel()
+  @Environment(\.openWindow) private var openWindow
 
   var body: some Scene {
     Window("Auralis", id: "library") {
@@ -40,110 +41,14 @@ struct AuralisApp: App {
       }
     }
     Settings {
-      Form {
-        Section("Appearance & startup") {
-          Picker("App navigation", selection: Binding(get: { library.navigationStyle }, set: { value in
-            Task { await library.setChrome(style: value) }
-          })) {
-            Text("Classic").tag("classic"); Text("Expressive").tag("expressive"); Text("Full width").tag("fullWidth")
-          }
-          if library.navigationStyle != "fullWidth" {
-            Stepper("Corner radius · \(Int(library.navigationRadius))", value: Binding(get: { library.navigationRadius },
-              set: { value in Task { await library.setChrome(radius: value) } }), in: 0...40, step: 5)
-          }
-          Toggle("Reduce motion", isOn: Binding(get: { library.reducedMotion }, set: { value in
-            Task { await library.setChrome(reduced: value) }
-          }))
-        }
-        Section("Playback") {
-        Slider(value: $library.volume, in: 0...100, onEditingChanged: { editing in
-          if !editing { Task { await library.saveVolume() } }
-        }) { Text("Playback volume") }
-        Picker("Repeat", selection: Binding(get: { library.repeatMode }, set: { mode in
-          Task { await library.setRepeat(mode) }
-        })) {
-          Text("Off").tag("off")
-          Text("All").tag("all")
-          Text("One").tag("one")
-        }
-        Toggle("Auto Mix crossfade", isOn: Binding(get: { library.autoMix }, set: { enabled in
-          Task { await library.setAutoMix(enabled) }
-        }))
-        }
-        Section("Video playback") {
-        Stepper("Video seek step · \(library.videoSeekSeconds) s", value: Binding(
-          get: { library.videoSeekSeconds },
-          set: { value in Task { await library.setVideoBehavior(seek: value) } }), in: 1...60)
-        Stepper("Default video speed · ×\(library.defaultVideoSpeed.formatted())", value: Binding(
-          get: { library.defaultVideoSpeed },
-          set: { value in Task { await library.setVideoBehavior(speed: value) } }), in: 0.25...4, step: 0.25)
-        Toggle("Start in Video mode", isOn: Binding(get: { library.startInVideo }, set: { enabled in
-          Task { await library.setVideoBehavior(startInVideo: enabled) }
-        }))
-        Toggle("Play opened videos automatically", isOn: Binding(get: { library.videoAutoplay }, set: { value in
-          Task { await library.setVideoBehavior(autoplay: value) }
-        }))
-        Toggle("Automatically skip saved video segments", isOn: Binding(get: { library.videoAutoSkip }, set: { enabled in
-          Task { await library.setVideoBehavior(skip: enabled) }
-        }))
-        Toggle("Advance after a video ends", isOn: Binding(get: { library.videoAutoAdvance }, set: { value in
-          Task { await library.setVideoBehavior(advance: value) }
-        }))
-        Toggle("Preserve pitch when changing speed", isOn: Binding(get: { library.videoPitchCorrection }, set: { value in
-          Task { await library.setVideoBehavior(pitch: value) }
-        }))
-        Picker("Ambient frame effect", selection: Binding(get: { library.videoAppearance["ambientMode", default: "off"] },
-          set: { value in Task { await library.setVideoAppearance("ambientMode", value) } })) {
-          Text("Off").tag("off")
-          Text("Glow").tag("glow")
-          Text("Frame extension").tag("frame")
-        }
-        Picker("HDR processing", selection: Binding(get: { library.videoAppearance["hdrProfile", default: "off"] },
-          set: { value in Task { await library.setVideoAppearance("hdrProfile", value) } })) {
-          ForEach(["off", "pq", "hlg", "gamut", "linear"], id: \.self) { value in
-            Text(value == "off" ? "Automatic" : value.uppercased()).tag(value)
-          }
-        }
-        Button("Advanced Video Settings…") { library.editVideoTools() }
-        }
-        AudioProcessingSettings(library: library)
-        OnlineSyncSettings(library: library)
-        ListenTogetherSettings(library: library)
-        Section("Backup and migration") {
-        Button("Export Encrypted Account…") { Task { await library.transferAccount(exporting: true) } }
-          .disabled(library.busy)
-        Button("Restore Encrypted Account…") { Task { await library.transferAccount(exporting: false) } }
-          .disabled(library.busy)
-        Button("Recover Installed Flutter Account…") { Task { await library.handoverInstalledAccount() } }
-          .disabled(library.busy)
-        Button("Import Flutter Backup or Settings…") { Task { await library.restorePreferences(migrate: true) } }
-          .disabled(library.busy)
-        Button("Undo Account Media Import") { Task { await library.undoAccountArtifacts() } }
-          .disabled(library.busy)
-        Button("Export Preferences…") { Task { await library.exportBackup() } }
-          .disabled(library.busy)
-        Button("Restore Preferences…") { Task { await library.restorePreferences() } }
-          .disabled(library.busy)
-        Button("Undo Last Preference Restore") { Task { await library.undoPreferenceRestore() } }
-          .disabled(library.busy)
-        Button("Export Telegram Video History…") { Task { await library.exportBackup(video: true) } }
-          .disabled(library.busy)
-        Button("Import Telegram Video History into This Account…") { Task { await library.changeVideoHistory(importing: true) } }
-          .disabled(library.busy)
-        Button("Undo Last Video History Import") { Task { await library.changeVideoHistory(importing: false) } }
-          .disabled(library.busy)
-        Button("Export Playlists and Favorites…") { Task { await library.changeMusicCollections("export") } }
-          .disabled(library.busy)
-        Button("Merge Playlists and Favorites…") { Task { await library.changeMusicCollections("import") } }
-          .disabled(library.busy)
-        Button("Undo Last Playlists and Favorites Import") { Task { await library.changeMusicCollections("undo") } }
-          .disabled(library.busy)
-        }
-        if let message = library.error { Text(message).foregroundStyle(.secondary) }
-      }
-      .formStyle(.grouped)
-      .padding(20)
-      .frame(width: 560, height: 620)
+      NativeSettingsView(library: library, close: { NSApp.keyWindow?.close() }, switchMode: {
+        library.source = library.source.video ? .music : .video
+      }, account: {
+        NSApp.keyWindow?.close()
+        openWindow(id:"library")
+        NotificationCenter.default.post(name:Notification.Name("AuralisOpenTelegramSettings"),object:nil)
+      })
+      .frame(minWidth:560, minHeight:620)
       .preferredColorScheme(.dark)
     }
   }
@@ -162,19 +67,21 @@ struct LibraryView: View {
   @State private var fullscreenVideo = false
   @State private var destination: Destination = .home
   @State private var playerOrigin: Destination = .home
+  @State private var settingsOrigin: Destination = .home
   @State private var dailyMix: DesktopHomeMix?
   @State private var mixExpanded = false
   @State private var mixBusy = false
   @State private var mixError = false
 
   private enum Destination: String, CaseIterable {
-    case home = "Home", browse = "Browse", library = "Library", player = "Now Playing"
+    case home = "Home", browse = "Browse", library = "Library", player = "Now Playing", settings = "Settings"
     var icon: String {
       switch self {
       case .home: return "house.fill"
       case .browse: return "safari"
       case .library: return "music.note.list"
       case .player: return "play.circle"
+      case .settings: return "slider.horizontal.3"
       }
     }
   }
@@ -191,8 +98,7 @@ struct LibraryView: View {
 
   private var primaryDestination: Destination { destination == .player ? playerOrigin : destination }
   private func openSettings() {
-    if #available(macOS 14.0, *) { NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) }
-    else { NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil) }
+    if destination != .settings { settingsOrigin = destination; destination = .settings }
   }
   private func nav(_ item: Destination, compact: Bool, short: Bool) -> some View {
     let active = primaryDestination == item
@@ -414,7 +320,7 @@ struct LibraryView: View {
       }
       VStack(spacing:0) {
       VStack(alignment:.leading,spacing:10) {
-        HStack(spacing:10) {
+        if destination != .settings { HStack(spacing:10) {
           if destination == .player {
             Button { destination = playerOrigin } label: {
               NativeMaterialIcon(name:"Down",color:library.palette.onPrimaryContainer)
@@ -430,9 +336,9 @@ struct LibraryView: View {
             Button { openSettings() } label: { NativeMaterialIcon(name:"Settings",color:library.palette.variant).frame(width:40,height:40) }
               .buttonStyle(.plain).help("Settings")
           }
-        }
+        } }
         ZStack {
-          playerPage(wide: geometry.size.width >= 1020)
+          playerPage(wide: geometry.size.width >= 1020, preview: geometry.size.width - (mobile ? 0 : compact ? 72 : 202) - 32 >= 680 && geometry.size.height >= 440)
             .opacity(destination == .player ? 1 : 0)
             .allowsHitTesting(destination == .player)
             .accessibilityHidden(destination != .player)
@@ -447,6 +353,9 @@ struct LibraryView: View {
               .id(library.source.video)
           }
           if destination == .library { libraryPage }
+          if destination == .settings {
+            NativeSettingsView(library: library, close: { destination = settingsOrigin }, switchMode: { switchMode() }, account: { destination = .browse })
+          }
         }.frame(maxHeight: .infinity)
         if destination != .player && library.currentMediaTitle != nil { miniPlayer }
       }.padding(.horizontal, compact ? 16 : 30).padding(.top,short ? 12 : 26)
@@ -457,9 +366,10 @@ struct LibraryView: View {
     }
     .background(surface)
     .animation(library.reducedMotion ? nil : .easeInOut(duration:0.35), value:library.palette.roles)
-    .onChange(of: destination) { newValue in if newValue != .player { playerOrigin = newValue } }
+    .onChange(of: destination) { newValue in if newValue != .player && newValue != .settings { playerOrigin = newValue } }
     .preferredColorScheme(.dark)
     .tint(accent)
+    .onReceive(NotificationCenter.default.publisher(for:Notification.Name("AuralisOpenTelegramSettings"))) { _ in destination = .browse }
     .onChange(of: library.source) { _ in Task { await library.browse(offset: 0, refresh: false) } }
     .background(PlaybackKeyboard(library: library).frame(width: 0, height: 0))
     .sheet(isPresented: $telegram) { TelegramView(play: { url, media in
@@ -526,13 +436,14 @@ struct LibraryView: View {
     }
   }
 
-  private func playerPage(wide: Bool) -> some View {
+  private func playerPage(wide: Bool, preview: Bool) -> some View {
     let music = !library.playingVideo
     let artworkSize: CGFloat = wide ? 330 : 246
     let layout = wide && music
       ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
       : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-    return layout {
+    return VStack(spacing:12) {
+    layout {
       ZStack {
         MpvSurface(library: library)
           .opacity(library.mpvSource == nil ? 0 : 1)
@@ -667,8 +578,48 @@ struct LibraryView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    if music && preview && destination == .player { NativeNextMusicCard(library:library) }
+    }
   }
 
+}
+
+private struct NativeNextMusicCard: View {
+  @ObservedObject var library: LibraryModel
+  @State private var item: LibraryModel.Media?
+  @State private var remaining = 0
+  @State private var artwork: NSImage?
+  private var key: String {
+    let ticket=library.queue?.ticket
+    return "\(library.playbackIdentity)-\(ticket?.queue ?? 0)-\(ticket?.selected ?? 0)-\(ticket?.shuffled ?? false)"
+  }
+  var body: some View {
+    Group {
+      if let item {
+        Button { Task { await library.advance(1) } } label: {
+          HStack(spacing:14) {
+            Group {
+              if let artwork { Image(nsImage:artwork).resizable().scaledToFill() }
+              else { Image(systemName:"music.note").foregroundStyle(library.palette.primary).frame(maxWidth:.infinity,maxHeight:.infinity).background(library.palette.high) }
+            }.frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:12))
+            VStack(alignment:.leading,spacing:4) {
+              Text("UP NEXT · \(remaining) tracks").font(.system(size:10,weight:.semibold)).tracking(1).foregroundStyle(library.palette.primary)
+              Text(item.title).font(.system(size:14,weight:.bold)).lineLimit(1)
+              Text(item.artist).font(.system(size:11)).foregroundStyle(library.palette.variant).lineLimit(1)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            NativeMaterialIcon(name:"Next",size:20,color:library.palette.primary)
+          }.padding(.horizontal,16).padding(.vertical,10).frame(height:92)
+            .background(library.palette.low.opacity(0.72),in:RoundedRectangle(cornerRadius:22))
+            .contentShape(RoundedRectangle(cornerRadius:22))
+        }.buttonStyle(.plain).disabled(library.busy)
+      }
+    }.task(id:key) {
+      item=nil; artwork=nil
+      if let result=await library.nextMusicPreview(), !Task.isCancelled {
+        item=result.0; remaining=result.1; artwork=result.2.flatMap(NSImage.init(data:))
+      }
+    }
+  }
 }
 
 private struct NativeDesktopDock: View {
@@ -1120,6 +1071,265 @@ private struct MediaDetailsEditor: View {
     .onAppear {
       title = library.currentMediaTitle ?? ""
       if let value = library.mediaMetadata?["year"] as? Int { year = String(value) }
+    }
+  }
+}
+
+
+// The directory and subpage measure follow settings_view.dart / preference_widgets.dart.
+private struct NativeSettingsView: View {
+  @ObservedObject var library: LibraryModel
+  var close: () -> Void
+  var switchMode: () -> Void
+  var account: () -> Void
+  @State private var section: String?
+  @State private var search = ""
+  @State private var editMetadata = false
+  private let sections: [(title:String, description:String, keywords:String, group:String, icon:String)] = [
+    ("Music playback","Crossfade and repeat","automix audio queue song","Playback & library","waveform"),
+    ("Video player","Autoplay, gestures and controls","picture in picture pip preload next episode seek speed subtitles volume brightness snapshot gpu renderer refresh rate double tap touch shortcuts sensitivity zones swipe zoom space hold hide boost keyboard bindings command mpv decoder diagnostics","Playback & library","film"),
+    ("Library","Scrolling, sort orders and title metadata","horizontal vertical scroll alphabetical newest episodes most played sorting tmdb movie tv api token","Playback & library","line.3.horizontal.decrease"),
+    ("Lyrics & translation","Sources, languages and DeepL","lyrics management fallback translator usage google mymemory lrclib api key","Playback & library","captions.bubble"),
+    ("Appearance & startup","Navigation, animations and startup view","theme interface corners radius reduced motion access accessibility switch music video","App & accounts","paintpalette"),
+    ("Accounts & sync","Telegram, cloud sync and sign-in","privacy security logout worker cloudflare turso password device protection deploy proxy mtproto","App & accounts","person.crop.circle"),
+    ("Listen Together","Telegram bot and track delivery","rooms music invite bot token","App & accounts","person.3.fill"),
+    ("Storage & backup","Caches, backups and activity","data space cache management clear delete export restore stats watch history listening watching","Storage & support","internaldrive"),
+    ("About & updates","App version, releases and licenses","download install version changelog what’s new setup wizard automatic","Storage & support","info.circle"),
+  ]
+  private var palette: NativeArtworkPalette { library.palette }
+  private func heading(_ title: String) -> some View {
+    Text(title).font(.system(size:14,weight:.bold)).foregroundStyle(palette.primary)
+      .padding(.top,10).padding(.bottom,7).padding(.horizontal,4)
+      .frame(maxWidth:.infinity,alignment:.leading).accessibilityAddTraits(.isHeader)
+  }
+  private func tile(_ title:String, _ description:String? = nil, _ symbol:String, action:@escaping () -> Void) -> some View {
+    Button(action:action) {
+      HStack(spacing:10) {
+        Image(systemName:symbol).font(.system(size:20)).foregroundStyle(palette.primary)
+          .frame(width:34,height:34).background(palette.primaryContainer.opacity(0.55),in:RoundedRectangle(cornerRadius:12))
+        VStack(alignment:.leading,spacing:2) {
+          Text(title).font(.system(size:14,weight:.semibold)).foregroundStyle(palette.onSurface)
+          if let description { Text(description).font(.system(size:12)).foregroundStyle(palette.variant) }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+        Image(systemName:"chevron.right").font(.system(size:14,weight:.medium)).foregroundStyle(palette.primary).frame(width:18)
+      }.padding(.horizontal,12).padding(.vertical,2).frame(minHeight:52)
+        .background(palette.low,in:RoundedRectangle(cornerRadius:16))
+        .overlay { RoundedRectangle(cornerRadius:16).strokeBorder(palette.outline.opacity(0.55),lineWidth:1) }
+        .contentShape(RoundedRectangle(cornerRadius:16))
+    }.buttonStyle(.plain)
+  }
+  private func card<Content:View>(@ViewBuilder _ content: () -> Content) -> some View {
+    content().padding(.horizontal,12).padding(.vertical,8).frame(maxWidth:.infinity,minHeight:52,alignment:.leading)
+      .background(palette.low,in:RoundedRectangle(cornerRadius:16))
+      .overlay { RoundedRectangle(cornerRadius:16).strokeBorder(palette.outline.opacity(0.55),lineWidth:1) }
+  }
+  private func directory(width:CGFloat) -> some View {
+    VStack(alignment:.leading,spacing:5) {
+      HStack(spacing:12) {
+        Image(systemName:"magnifyingglass").font(.system(size:21)).foregroundStyle(palette.primary)
+        TextField("Search settings",text:$search).textFieldStyle(.plain)
+        if !search.isEmpty { Button { search="" } label: { Image(systemName:"xmark") }.buttonStyle(.plain).accessibilityLabel("Clear search") }
+      }.padding(.horizontal,16).frame(height:48).background(palette.high,in:Capsule()).padding(.bottom,3)
+      let terms=search.lowercased().split(whereSeparator:{$0.isWhitespace})
+      let matches=sections.filter { item in terms.allSatisfy { (item.title+" "+item.description+" "+item.keywords).lowercased().contains($0) } }
+      ForEach(["Playback & library","App & accounts","Storage & support"],id:\.self) { group in
+        let items=matches.filter{$0.group==group}
+        if !items.isEmpty {
+          heading(group)
+          LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:width>=720 ? 2 : 1),spacing:5) {
+            ForEach(items.indices,id:\.self) { i in
+              let item=items[i]
+              tile(item.title,item.description,item.icon) { section=item.title }
+            }
+          }
+        }
+      }
+      if matches.isEmpty { heading("No matching settings"); Text("Try a term like autoplay, lyrics or backups.").font(.system(size:12)).foregroundStyle(palette.variant) }
+    }
+  }
+  var body: some View {
+    GeometryReader { geometry in
+      let width=min(geometry.size.width, section == nil ? 1000 : 760)
+      VStack(alignment:.leading,spacing:9) {
+        HStack(spacing:10) {
+          Button { if section != nil { section=nil } else { close() } } label: {
+            Image(systemName:"arrow.left").font(.system(size:20,weight:.medium)).foregroundStyle(palette.onPrimaryContainer)
+              .frame(width:40,height:40).background(palette.primaryContainer,in:Circle())
+          }.buttonStyle(.plain).accessibilityLabel(section == nil ? "Back" : "Back to Settings")
+          VStack(alignment:.leading,spacing:1) {
+            if section != nil { Text("Settings").font(.system(size:12)).foregroundStyle(palette.primary) }
+            Text(section ?? "Settings").font(.system(size:24,weight:.bold)).tracking(-0.35)
+          }
+          Spacer()
+        }
+        ScrollView {
+          VStack(alignment:.leading,spacing:5) {
+            if let section { details(section) } else { directory(width:width) }
+            if let message=library.error { Text(message).foregroundStyle(palette.variant) }
+          }.id(section).frame(maxWidth:.infinity,alignment:.leading)
+              .transition(.offset(y:8).combined(with:.opacity))
+        }
+      }.frame(width:width,alignment:.leading).frame(maxWidth:.infinity,alignment:.leading)
+        .animation(library.reducedMotion ? nil : .easeOut(duration:0.15),value:section)
+    }.padding(.horizontal,16).padding(.top,8).background(palette.surface).tint(palette.primary)
+      .sheet(isPresented:$editMetadata) { MediaDetailsEditor(library:library) }
+  }
+  private func lyricChoice(_ title:String,_ key:String,_ options:[(String,String)],fallback:String) -> some View {
+    card {
+      Picker(title,selection:Binding(get:{library.lyricPreferences[key] ?? fallback},set:{value in Task { await library.setLyricPreference(key,value) }})) {
+        ForEach(options.indices,id:\.self) { i in Text(options[i].1).tag(options[i].0) }
+      }
+    }
+  }
+  @ViewBuilder private func details(_ section:String) -> some View {
+    switch section {
+    case "Music playback":
+      heading("Queue behavior")
+      card {
+        Toggle("AutoMix crossfade", isOn: Binding(get: { library.autoMix }, set: { enabled in Task { await library.setAutoMix(enabled) } }))
+      }
+      card {
+        Picker("Music repeat", selection: Binding(get: { library.repeatMode }, set: { mode in Task { await library.setRepeat(mode) } })) {
+          Text("Off").tag("off"); Text("Repeat queue").tag("all"); Text("Repeat one track").tag("one")
+        }
+      }
+      heading("Audio processing")
+      card {
+        Slider(value:$library.volume,in:0...100,onEditingChanged:{ editing in if !editing { Task { await library.saveVolume() } } }) { Text("Playback volume") }
+      }
+      AudioProcessingSettings(library:library)
+    case "Video player":
+      heading("Playback")
+      card {
+        Stepper("Video seek step · \(library.videoSeekSeconds) s", value: Binding(
+          get: { library.videoSeekSeconds },
+          set: { value in Task { await library.setVideoBehavior(seek: value) } }), in: 1...60)
+      }
+      card {
+        Stepper("Default video speed · ×\(library.defaultVideoSpeed.formatted())", value: Binding(
+          get: { library.defaultVideoSpeed },
+          set: { value in Task { await library.setVideoBehavior(speed: value) } }), in: 0.25...4, step: 0.25)
+      }
+      card {
+        Toggle("Play opened videos automatically", isOn: Binding(get: { library.videoAutoplay }, set: { value in
+          Task { await library.setVideoBehavior(autoplay: value) }
+        }))
+      }
+      card {
+        Toggle("Automatically skip saved video segments", isOn: Binding(get: { library.videoAutoSkip }, set: { enabled in
+          Task { await library.setVideoBehavior(skip: enabled) }
+        }))
+      }
+      card {
+        Toggle("Advance after a video ends", isOn: Binding(get: { library.videoAutoAdvance }, set: { value in
+          Task { await library.setVideoBehavior(advance: value) }
+        }))
+      }
+      card {
+        Toggle("Preserve pitch when changing speed", isOn: Binding(get: { library.videoPitchCorrection }, set: { value in
+          Task { await library.setVideoBehavior(pitch: value) }
+        }))
+      }
+      card {
+        Picker("Ambient frame effect", selection: Binding(get: { library.videoAppearance["ambientMode", default: "off"] },
+          set: { value in Task { await library.setVideoAppearance("ambientMode", value) } })) {
+          Text("Off").tag("off")
+          Text("Glow").tag("glow")
+          Text("Frame extension").tag("frame")
+        }
+      }
+      card {
+        Picker("HDR processing", selection: Binding(get: { library.videoAppearance["hdrProfile", default: "off"] },
+          set: { value in Task { await library.setVideoAppearance("hdrProfile", value) } })) {
+          ForEach(["off", "pq", "hlg", "gamut", "linear"], id: \.self) { value in
+            Text(value == "off" ? "Automatic" : value.uppercased()).tag(value)
+          }
+        }
+      }
+      card {
+        Button("Advanced Video Settings…") { library.editVideoTools() }
+      }
+    case "Library":
+      heading("Sorting")
+      ForEach([false,true],id:\.self) { video in
+        card {
+          Picker(video ? "Video library order":"Music library order",selection:Binding(get:{video ? library.savedVideoOrder : library.savedMusicOrder},set:{order in Task { await library.setSavedOrder(order,video:video) }})) {
+            ForEach(video ? ["title","artist","newest","oldest","duration"] : ["title","artist","newest","oldest","duration","mostPlayed"],id:\.self) { sort in
+              Text(sort=="mostPlayed" ? "Most played" : sort.capitalized).tag(sort)
+            }
+          }
+        }
+      }
+      heading("Movie and TV metadata")
+      tile("Media details",nil,"film") { editMetadata=true }
+      tile("Set artwork for current media",nil,"photo") { Task { await library.changeArtwork(remove:false) } }
+      tile("Remove custom artwork",nil,"photo") { Task { await library.changeArtwork(remove:true) } }
+    case "Appearance & startup":
+      heading("Startup & interface")
+      card {
+        Picker("Default interface",selection:Binding(get:{library.startInVideo},set:{value in Task { await library.setVideoBehavior(startInVideo:value) }})) {
+          Text("Music").tag(false); Text("Video").tag(true)
+        }
+      }
+      tile(library.source.video ? "Switch to Music now":"Switch to Video now",nil,"arrow.left.arrow.right",action:switchMode)
+      heading("Navigation")
+      card {
+        Picker("Navigation style",selection:Binding(get:{library.navigationStyle},set:{value in Task { await library.setChrome(style:value) }})) {
+          Text("Classic").tag("classic"); Text("Expressive").tag("expressive"); Text("Full width").tag("fullWidth")
+        }
+      }
+      if library.navigationStyle != "fullWidth" {
+        card {
+          Stepper("Navigation corner radius · \(Int(library.navigationRadius))",value:Binding(get:{library.navigationRadius},set:{value in Task { await library.setChrome(radius:value) }}),in:0...40,step:5)
+        }
+      }
+      heading("Accessibility")
+      card {
+        Toggle("Reduce animations",isOn:Binding(get:{library.reducedMotion},set:{value in Task { await library.setChrome(reduced:value) }}))
+      }
+    case "Lyrics & translation":
+      heading("Lyrics management")
+      let sources=[("lrclib","LRCLIB"),("lyricsOvh","lyrics.ovh"),("japaneseCatalogs","Japanese catalogues")]
+      let translators=[("google","Google Translate"),("myMemory","MyMemory")]
+      lyricChoice("Preferred lyrics source","lyrics_first",sources,fallback:"lrclib")
+      lyricChoice("Fallback lyrics source","lyrics_fallback",[("none","None")]+sources.filter{$0.0 != library.lyricPreferences["lyrics_first"]},fallback:"none")
+      heading("Translation")
+      lyricChoice("Preferred translation provider","translation_first",translators,fallback:"google")
+      lyricChoice("Fallback translation provider","translation_fallback",[("none","None")]+translators.filter{$0.0 != library.lyricPreferences["translation_first"]},fallback:"none")
+      tile("DeepL API keys","Use an API key or synced credential","key") { Task { await library.promptDeepL() } }
+      tile("Find and save lyrics",nil,"magnifyingglass") { Task { await library.findLyrics() } }
+      tile("Import lyrics",nil,"doc.badge.plus") { Task { await library.changeLyrics(importing:true) } }
+      tile("Remove saved lyrics",nil,"trash") { Task { await library.changeLyrics(importing:false) } }
+      tile("Translate lyrics",nil,"character.bubble") { Task { await library.translateLyrics() } }
+    case "Accounts & sync":
+      heading("Telegram account")
+      tile("Manage Telegram",nil,"paperplane",action:account)
+      heading("Online Sync")
+      OnlineSyncSettings(library:library)
+    case "Listen Together":
+      ListenTogetherSettings(library:library)
+    case "Storage & backup":
+      heading("Backups")
+      tile("Export Encrypted Account…",nil,"externaldrive") { Task { await library.transferAccount(exporting: true) } }.disabled(library.busy)
+      tile("Restore Encrypted Account…",nil,"externaldrive") { Task { await library.transferAccount(exporting: false) } }.disabled(library.busy)
+      tile("Recover Installed Flutter Account…",nil,"externaldrive") { Task { await library.handoverInstalledAccount() } }.disabled(library.busy)
+      tile("Import Flutter Backup or Settings…",nil,"externaldrive") { Task { await library.restorePreferences(migrate: true) } }.disabled(library.busy)
+      tile("Undo Account Media Import",nil,"externaldrive") { Task { await library.undoAccountArtifacts() } }.disabled(library.busy)
+      tile("Export Preferences…",nil,"externaldrive") { Task { await library.exportBackup() } }.disabled(library.busy)
+      tile("Restore Preferences…",nil,"externaldrive") { Task { await library.restorePreferences() } }.disabled(library.busy)
+      tile("Undo Last Preference Restore",nil,"externaldrive") { Task { await library.undoPreferenceRestore() } }.disabled(library.busy)
+      tile("Export Telegram Video History…",nil,"externaldrive") { Task { await library.exportBackup(video: true) } }.disabled(library.busy)
+      tile("Import Telegram Video History into This Account…",nil,"externaldrive") { Task { await library.changeVideoHistory(importing: true) } }.disabled(library.busy)
+      tile("Undo Last Video History Import",nil,"externaldrive") { Task { await library.changeVideoHistory(importing: false) } }.disabled(library.busy)
+      tile("Export Playlists and Favorites…",nil,"externaldrive") { Task { await library.changeMusicCollections("export") } }.disabled(library.busy)
+      tile("Merge Playlists and Favorites…",nil,"externaldrive") { Task { await library.changeMusicCollections("import") } }.disabled(library.busy)
+      tile("Undo Last Playlists and Favorites Import",nil,"externaldrive") { Task { await library.changeMusicCollections("undo") } }.disabled(library.busy)
+      heading("Activity")
+      tile("Playback activity","Listening time and video plays","chart.bar") { Task { await library.showActivity() } }
+    case "About & updates":
+      heading("Updates")
+      tile("Check for updates",nil,"arrow.clockwise") { Task { await library.checkUpdates() } }
+    default: EmptyView()
     }
   }
 }
