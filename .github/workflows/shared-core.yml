@@ -1,9 +1,9 @@
 name: Shared Rust core
 on:
   push:
-    paths: ['native/core/**', 'native/bindings/**', 'tool/test_native_bindings.sh', 'tool/fixtures/JniHost.java', 'tool/test_application_host.sh', 'tool/fixtures/application_host.c', 'tool/fixtures/td_media_fixture.c', 'tool/test_desktop_telegram.py', 'tool/fixtures/td_desktop_fixture.c', 'tool/fixtures/mpv_fixture.c', '.github/workflows/shared-core.yml']
+    paths: ['native/core/**', 'native/bindings/**', 'tool/test_native_bindings.sh', 'tool/fixtures/JniHost.java', 'tool/test_application_host.sh', 'tool/fixtures/application_host.c', 'tool/fixtures/td_media_fixture.c', 'tool/test_desktop_telegram.py', 'tool/fixtures/td_desktop_fixture.c', 'tool/fixtures/mpv_fixture.c', '.github/actions/cache-rust-core/**', '.github/workflows/shared-core.yml']
   pull_request:
-    paths: ['native/core/**', 'native/bindings/**', 'tool/test_native_bindings.sh', 'tool/fixtures/JniHost.java', 'tool/test_application_host.sh', 'tool/fixtures/application_host.c', 'tool/fixtures/td_media_fixture.c', 'tool/test_desktop_telegram.py', 'tool/fixtures/td_desktop_fixture.c', 'tool/fixtures/mpv_fixture.c', '.github/workflows/shared-core.yml']
+    paths: ['native/core/**', 'native/bindings/**', 'tool/test_native_bindings.sh', 'tool/fixtures/JniHost.java', 'tool/test_application_host.sh', 'tool/fixtures/application_host.c', 'tool/fixtures/td_media_fixture.c', 'tool/test_desktop_telegram.py', 'tool/fixtures/td_desktop_fixture.c', 'tool/fixtures/mpv_fixture.c', '.github/actions/cache-rust-core/**', '.github/workflows/shared-core.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,6 +15,7 @@ jobs:
         working-directory: native/core
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/cache-rust-core
       - run: rustup show
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
