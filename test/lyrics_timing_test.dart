@@ -106,6 +106,39 @@ void main() {
     },
   );
 
+  test('long enhanced LRC and QRC preserve text and timed UTF-16 spans', () {
+    final prefix = List.filled(64, '[ar:Padding]').join('\r\n');
+    final cases = [
+      (
+        '[offset:-50]\r\n[01:99][00:01][00:05]  🎵<00:01.2>日<00:01.5>本<00:02>',
+        '🎵日本',
+        4950,
+        [(2, 3, 5150, 5450), (3, 4, 5450, 5950)],
+      ),
+      (
+        '[offset:-50]\r\n[2400,1000]🎵(2400,200)日(2600,300) tail',
+        '🎵日 tail',
+        2350,
+        [(0, 2, 2350, 2550), (2, 3, 2550, 2850)],
+      ),
+      (
+        '[00:02.400](2400,200)🎵(2600,300)日',
+        '🎵日',
+        2400,
+        [(0, 2, 2400, 2600), (2, 3, 2600, 2900)],
+      ),
+    ];
+    for (final (row, text, time, expected) in cases) {
+      final line = Lyrics.parse('$prefix\r\n$row').lines.last;
+      expect(line.text, text);
+      expect(line.time.inMilliseconds, time);
+      expect(
+        line.segments.map((part) => (part.from, part.to, part.start, part.end)),
+        expected,
+      );
+    }
+  });
+
   test('detailed lookup uses genuine TTML and preserves its segments through cache reload', () async {
     final directory = await Directory.systemTemp.createTemp('auralis-timing-');
     addTearDown(() => directory.delete(recursive: true));
