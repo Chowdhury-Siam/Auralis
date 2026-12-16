@@ -28,7 +28,7 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: |
-            const {cleanupCandidates} = require('./tool/release-policy.cjs');
+            const {cleanupCandidates} = require(require('node:path').join(process.env.GITHUB_WORKSPACE, 'tool', 'release-policy.cjs'));
             const {owner,repo} = context.repo;
             const names = ['android.yml','windows.yml','macos.yml','publish-release.yml','deploy-sync.yml','android-signing.yml','cleanup-runs.yml'];
             const runs = [];
