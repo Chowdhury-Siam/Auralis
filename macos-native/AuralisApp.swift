@@ -179,9 +179,9 @@ struct LibraryView: View {
     }
   }
 
-  private let surface = NativeChrome.surface
-  private let container = NativeChrome.high
-  private let accent = NativeChrome.primary
+  private var surface: Color { library.palette.surface }
+  private var container: Color { library.palette.high }
+  private var accent: Color { library.palette.primary }
 
   private func switchMode() {
     library.search = ""
@@ -196,7 +196,7 @@ struct LibraryView: View {
   }
   private func nav(_ item: Destination, compact: Bool, short: Bool) -> some View {
     let active = primaryDestination == item
-    let color = active ? accent : NativeChrome.variant
+    let color = active ? accent : library.palette.variant
     return Button { destination = item } label: {
       HStack(spacing: 12) {
         NativeMaterialIcon(name: item == .library && library.source.video ? "Video" : item.rawValue, size: 23, color: color)
@@ -204,7 +204,7 @@ struct LibraryView: View {
       }
       .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
       .padding(.horizontal,14).padding(.vertical,short ? 10 : 16)
-      .background(active ? NativeChrome.primaryContainer : Color.clear, in: RoundedRectangle(cornerRadius:18))
+      .background(active ? library.palette.primaryContainer : Color.clear, in: RoundedRectangle(cornerRadius:18))
       .foregroundStyle(color)
     }
     .buttonStyle(.plain).help(item.rawValue)
@@ -219,12 +219,12 @@ struct LibraryView: View {
         Button { destination = item } label: {
           VStack(spacing: full ? 4 : 0) {
             NativeMaterialIcon(name: item == .library && library.source.video ? "Video" : item.rawValue,
-              size: full ? 24 : 21, color: active ? NativeChrome.onPrimaryContainer : NativeChrome.variant)
+              size: full ? 24 : 21, color: active ? library.palette.onPrimaryContainer : library.palette.variant)
               .frame(width: active || full ? 56 : 42, height: full ? 32 : expressive ? 28 : 40)
-              .background(active ? NativeChrome.primaryContainer : .clear, in: RoundedRectangle(cornerRadius:20))
+              .background(active ? library.palette.primaryContainer : .clear, in: RoundedRectangle(cornerRadius:20))
             if full || expressive {
               Text(item.rawValue).font(.system(size: full ? 12 : 11, weight: active && full ? .bold : .medium))
-                .foregroundStyle(active ? accent : NativeChrome.variant)
+                .foregroundStyle(active ? accent : library.palette.variant)
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -234,7 +234,7 @@ struct LibraryView: View {
       }
     }
     .frame(height: full ? 80 : 64)
-    .background(full ? NativeChrome.lowest : NativeChrome.high, in: RoundedRectangle(cornerRadius: full ? 0 : library.navigationRadius))
+    .background(full ? library.palette.lowest : library.palette.high, in: RoundedRectangle(cornerRadius: full ? 0 : library.navigationRadius))
     .padding(.horizontal, full ? 0 : 12).padding(.vertical, full ? 0 : 8)
     .animation(library.reducedMotion ? nil : .easeInOut(duration:0.2), value: primaryDestination)
   }
@@ -404,21 +404,21 @@ struct LibraryView: View {
           }
           ForEach([Destination.home,.browse,.library], id:\.self) { item in nav(item,compact:compact,short:short) }
           Spacer()
-          Button { openSettings() } label: { NativeMaterialIcon(name:"Settings",color:NativeChrome.variant).frame(width:40,height:40) }
+          Button { openSettings() } label: { NativeMaterialIcon(name:"Settings",color:library.palette.variant).frame(width:40,height:40) }
             .buttonStyle(.plain).help("Settings")
         }
         .padding(.horizontal,compact ? 8 : 14).padding(.vertical,short ? 8 : 16)
         .frame(width:compact ? 72 : 202).frame(maxHeight:.infinity)
-        .background(NativeChrome.lowest)
-        .overlay(alignment:.trailing) { Rectangle().fill(NativeChrome.high).frame(width:1) }
+        .background(library.palette.lowest)
+        .overlay(alignment:.trailing) { Rectangle().fill(library.palette.high).frame(width:1) }
       }
       VStack(spacing:0) {
       VStack(alignment:.leading,spacing:10) {
         HStack(spacing:10) {
           if destination == .player {
             Button { destination = playerOrigin } label: {
-              NativeMaterialIcon(name:"Down",color:NativeChrome.onPrimaryContainer)
-                .frame(width:40,height:40).background(NativeChrome.primaryContainer,in:Circle())
+              NativeMaterialIcon(name:"Down",color:library.palette.onPrimaryContainer)
+                .frame(width:40,height:40).background(library.palette.primaryContainer,in:Circle())
             }.buttonStyle(.plain).help("Close now playing")
           }
           Text(destination == .home ? "AURALIS" : destination == .player ? "Now playing" : destination.rawValue)
@@ -427,7 +427,7 @@ struct LibraryView: View {
             .foregroundStyle(destination == .home ? accent : Color.primary)
           Spacer()
           if mobile && destination != .player {
-            Button { openSettings() } label: { NativeMaterialIcon(name:"Settings",color:NativeChrome.variant).frame(width:40,height:40) }
+            Button { openSettings() } label: { NativeMaterialIcon(name:"Settings",color:library.palette.variant).frame(width:40,height:40) }
               .buttonStyle(.plain).help("Settings")
           }
         }
@@ -456,6 +456,7 @@ struct LibraryView: View {
     }
     }
     .background(surface)
+    .animation(library.reducedMotion ? nil : .easeInOut(duration:0.35), value:library.palette.roles)
     .onChange(of: destination) { newValue in if newValue != .player { playerOrigin = newValue } }
     .preferredColorScheme(.dark)
     .tint(accent)
@@ -571,16 +572,22 @@ struct LibraryView: View {
         videoPan.width = min(1, max(-1, origin.width + value.translation.width / 240))
         videoPan.height = min(1, max(-1, origin.height + value.translation.height / 180))
         transformVideo()
-      }.onEnded { _ in panOrigin = nil })
+      }.onEnded { value in
+        panOrigin = nil
+        if music, abs(value.translation.width) >= 48, abs(value.translation.width) > abs(value.translation.height), !library.busy {
+          let direction = value.translation.width < 0 ? 1 : -1
+          if library.canAdvance(direction) { Task { await library.advance(direction) } }
+        }
+      })
       .onChange(of: library.playbackIdentity) { _ in videoZoom = 0; videoPan = .zero; pinchOrigin = nil }
       ScrollView {
       VStack(alignment: .leading, spacing: 14) {
       if let title = library.currentMediaTitle {
-        Text(title).font(.system(size: 28, weight: .bold)).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+        Text(title).font(.system(size: 28, weight: .heavy)).tracking(-0.7).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
       }
       if music, library.currentMediaTitle != nil {
         if let artist = library.currentMediaArtist, !artist.isEmpty {
-          Text(artist).font(.title3).foregroundStyle(.secondary).lineLimit(2)
+          Text(artist).font(.system(size:14)).foregroundStyle(library.palette.variant).lineLimit(1)
         }
         DesktopMusicTransport(library: library)
       }
@@ -680,32 +687,35 @@ private struct NativeDesktopDock: View {
       HStack(spacing:10) {
         Group {
           if let art = library.artwork { Image(nsImage:art).resizable().scaledToFill() }
-          else { Image(systemName:library.playingVideo ? "film" : "music.note").frame(maxWidth:.infinity,maxHeight:.infinity).background(NativeChrome.skip) }
+          else { Image(systemName:library.playingVideo ? "film" : "music.note").frame(maxWidth:.infinity,maxHeight:.infinity).background(library.palette.skip) }
         }.frame(width:44,height:44).clipShape(Circle())
         VStack(alignment:.leading,spacing:0) {
           Text(library.currentMediaTitle ?? "").font(.system(size:14,weight:.bold)).lineLimit(1)
           Text(library.currentMediaArtist ?? "").font(.system(size:12)).opacity(0.8).lineLimit(1)
         }
         Spacer(minLength:0)
-      }.foregroundStyle(NativeChrome.onPrimaryContainer).contentShape(Rectangle())
+      }.foregroundStyle(library.palette.onPrimaryContainer).contentShape(Rectangle())
     }.buttonStyle(.plain)
+    .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
+      if value.translation.height < -48 && abs(value.translation.height) > abs(value.translation.width) { open() }
+    })
   }
   private func transport(_ icon: String, _ label: String, filled: Bool = false, action: @escaping () -> Void) -> some View {
     Button(action:action) {
-      NativeMaterialIcon(name:icon,color:filled ? NativeChrome.onPrimary : NativeChrome.onPrimaryContainer)
-        .frame(width:40,height:40).background(filled ? NativeChrome.primary : NativeChrome.skip,in:Circle())
+      NativeMaterialIcon(name:icon,color:filled ? library.palette.onPrimary : library.palette.onPrimaryContainer)
+        .frame(width:40,height:40).background(filled ? library.palette.primary : library.palette.skip,in:Circle())
     }.buttonStyle(.plain).help(label).accessibilityLabel(label)
   }
   private func timeline(inline: Bool) -> some View {
     HStack(spacing:0) {
-      if inline { Text(clock(position)).font(.system(size:11)).foregroundStyle(NativeChrome.onPrimaryContainer.opacity(0.8)) }
+      if inline { Text(clock(position)).font(.system(size:11)).foregroundStyle(library.palette.onPrimaryContainer.opacity(0.8)) }
       NativeWaveSeek(value:duration>0 ? position/duration : 0,enabled:duration>0,playing:playing,
-        reducedMotion:library.reducedMotion,active:NativeChrome.onPrimaryContainer,
-        inactive:NativeChrome.onPrimaryContainer.opacity(0.24)) { fraction in
+        reducedMotion:library.reducedMotion,active:library.palette.onPrimaryContainer,
+        inactive:library.palette.onPrimaryContainer.opacity(0.24)) { fraction in
           let target = fraction*duration
           library.seekPlayback(to:Int64(target)); position = target
         }.frame(height:inline ? 44 : 22)
-      if inline { Text(clock(duration)).font(.system(size:11)).foregroundStyle(NativeChrome.onPrimaryContainer.opacity(0.8)) }
+      if inline { Text(clock(duration)).font(.system(size:11)).foregroundStyle(library.palette.onPrimaryContainer.opacity(0.8)) }
     }
   }
   var body: some View {
@@ -721,8 +731,8 @@ private struct NativeDesktopDock: View {
       }
     }
     .padding(.horizontal,12).padding(.top,7).padding(.bottom,3)
-    .background(NativeChrome.primaryContainer,in:RoundedRectangle(cornerRadius:28))
-    .overlay { RoundedRectangle(cornerRadius:28).strokeBorder(NativeChrome.outline.opacity(0.45),lineWidth:1) }
+    .background(library.palette.primaryContainer,in:RoundedRectangle(cornerRadius:28))
+    .overlay { RoundedRectangle(cornerRadius:28).strokeBorder(library.palette.outline.opacity(0.45),lineWidth:1) }
     .shadow(color:.black.opacity(0.46),radius:8,y:3)
     .task(id:library.playbackIdentity) {
       while !Task.isCancelled {
@@ -757,7 +767,8 @@ private struct DesktopMusicTransport: View {
   var body: some View {
     VStack(spacing: 10) {
       NativeWaveSeek(value: duration > 0 ? position/duration : 0, enabled: duration > 0,
-        playing: playing, reducedMotion: library.reducedMotion) { fraction in
+        playing: playing, reducedMotion: library.reducedMotion, active: library.palette.primary,
+        inactive: library.palette.variant.opacity(0.24)) { fraction in
         let target = fraction * duration
         library.seekPlayback(to: Int64(target)); position = target
       }.frame(height:44)
@@ -766,20 +777,18 @@ private struct DesktopMusicTransport: View {
         Spacer()
         Text(time(duration))
       }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-      HStack(spacing: 22) {
+      HStack(spacing: 26) {
         Button { Task { await library.advance(-1) } } label: {
-          Image(systemName: "backward.end.fill").font(.title2).frame(width: 56, height: 56)
-            .background(.white.opacity(0.09), in: Circle())
+          NativeMaterialIcon(name:"Previous",size:30,color:library.palette.primary).frame(width:48,height:48)
         }.buttonStyle(.plain).disabled(library.busy || !library.canAdvance(-1)).accessibilityLabel("Previous track")
         Button { library.toggleVideoPlayback() } label: {
-          Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 32, weight: .semibold))
-            .frame(width: 78, height: 78)
-            .foregroundStyle(Color.black)
-            .background(Color(red: 199/255, green: 181/255, blue: 1), in: RoundedRectangle(cornerRadius: playing ? 26 : 39))
+          NativeMaterialIcon(name:playing ? "Pause" : "Play",size:32,color:library.palette.onPrimary)
+            .frame(width:64,height:64)
+            .background(library.palette.primary, in: RoundedRectangle(cornerRadius:playing ? 22 : 32))
+            .animation(library.reducedMotion ? nil : .easeInOut(duration:0.2),value:playing)
         }.buttonStyle(.plain).accessibilityLabel(playing ? "Pause" : "Play")
         Button { Task { await library.advance(1) } } label: {
-          Image(systemName: "forward.end.fill").font(.title2).frame(width: 56, height: 56)
-            .background(.white.opacity(0.09), in: Circle())
+          NativeMaterialIcon(name:"Next",size:30,color:library.palette.primary).frame(width:48,height:48)
         }.buttonStyle(.plain).disabled(library.busy || !library.canAdvance(1)).accessibilityLabel("Next track")
       }.frame(maxWidth: .infinity)
       HStack {
