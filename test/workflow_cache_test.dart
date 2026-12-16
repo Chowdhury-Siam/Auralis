@@ -122,7 +122,7 @@ void main() {
       expect(steps.indexOf(native), lessThan(steps.indexOf(save)));
       expect(
         id('tdlib-cache')['with']['key'],
-        startsWith('tdlib-windows-2022-x64-release-v3-'),
+        startsWith('tdlib-windows-2022-x64-release-v4-'),
       );
       expect(id('tdlib-cache')['with']['restore-keys'], isNull);
     },
@@ -138,11 +138,22 @@ void main() {
     final smoke = step(
       'Native encryption, TDLib, playback, proxy and seek smoke test',
     );
+    final key = cache['with']['key'] as String;
+    expect(key, isNot(contains('steps.tdlib-image.outputs.version')));
+    final legacyKey = key.replaceFirst(
+      '-v4-',
+      r'-v3-${{ steps.tdlib-image.outputs.version }}-',
+    );
+    expect(previous['with']['key'], legacyKey);
     expect(
-      previous['with']['key'],
-      (cache['with']['key'] as String).replaceFirst('-v3-', '-v2-'),
+      previous['with']['restore-keys'],
+      legacyKey.replaceFirst('-v3-', '-v2-'),
     );
     expect(previous['with']['path'], cache['with']['path']);
+    expect(
+      probe['if'],
+      contains("steps.tdlib-previous-cache.outputs.cache-matched-key != ''"),
+    );
     expect(probe['run'], contains('tool/td_core_smoke.dart'));
     expect(build['if'], "steps.tdlib-probe.outputs.usable != 'true'");
     expect(validate['if'], build['if']);
