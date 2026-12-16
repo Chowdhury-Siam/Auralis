@@ -8,18 +8,24 @@ import 'library_widgets.dart';
 import 'models.dart';
 import 'playlist_photos.dart';
 
+typedef MusicPlaylistContent = ({List<Track> tracks, int available});
+
 class MusicPlaylistPreview {
   const MusicPlaylistPreview({
     required this.name,
     required this.songCount,
     required this.tracks,
     this.photo,
+    this.revision,
+    this.load,
   });
 
   final String name;
   final int songCount;
   final List<Track> tracks;
   final String? photo;
+  final Object? revision;
+  final Future<MusicPlaylistContent?> Function()? load;
 }
 
 class MusicPlaylistsView extends StatelessWidget {
@@ -151,7 +157,7 @@ class MusicPlaylistsView extends StatelessWidget {
   }
 }
 
-class MusicPlaylistCard extends StatelessWidget {
+class MusicPlaylistCard extends StatefulWidget {
   const MusicPlaylistCard({
     super.key,
     required this.playlist,
@@ -167,10 +173,38 @@ class MusicPlaylistCard extends StatelessWidget {
   final Widget? cover, actions;
 
   @override
+  State<MusicPlaylistCard> createState() => _MusicPlaylistCardState();
+}
+
+class _MusicPlaylistCardState extends State<MusicPlaylistCard> {
+  late Future<MusicPlaylistContent?>? _pending = widget.playlist.load?.call();
+
+  @override
+  void didUpdateWidget(covariant MusicPlaylistCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.playlist.revision != oldWidget.playlist.revision) {
+      _pending = widget.playlist.load?.call();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_pending == null) return _card(context, null);
+    return FutureBuilder<MusicPlaylistContent?>(
+      key: ValueKey(widget.playlist.revision),
+      future: _pending,
+      builder: (context, snap) => _card(context, snap.data),
+    );
+  }
+
+  Widget _card(BuildContext context, MusicPlaylistContent? content) {
+    final playlist = widget.playlist;
+    final tracks = content?.tracks ?? playlist.tracks;
+    final available = content?.available ??
+        (playlist.load == null ? tracks.length : playlist.songCount);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final covers = playlist.tracks.take(4).map(artwork).toList();
+    final covers = tracks.take(4).map(widget.artwork).toList();
     Widget coverColumn(List<Widget> children) => Column(
       children: [for (final child in children) Expanded(child: child)],
     );
@@ -217,7 +251,7 @@ class MusicPlaylistCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           statesController: states,
-          onTap: onTap,
+          onTap: widget.onTap,
           child: Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 6, 6),
             child: Row(
@@ -229,7 +263,7 @@ class MusicPlaylistCard extends StatelessWidget {
                     child: ExcludeSemantics(
                       child: PlaylistPhoto(
                         token: playlist.photo,
-                        fallback: cover ?? fallback,
+                        fallback: widget.cover ?? fallback,
                       ),
                     ),
                   ),
@@ -253,16 +287,16 @@ class MusicPlaylistCard extends StatelessWidget {
                             : '${playlist.songCount} ${playlist.songCount == 1 ? 'song' : 'songs'}',
                         style: subtitle,
                       ),
-                      if (playlist.tracks.length < playlist.songCount)
+                      if (available < playlist.songCount)
                         Text(
-                          '${playlist.tracks.length} available in Library',
+                          '$available available in Library',
                           style: subtitle,
                         ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 4),
-                actions ??
+                widget.actions ??
                     Icon(Icons.chevron_right_rounded, color: colors.primary),
               ],
             ),
