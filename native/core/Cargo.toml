@@ -1,0 +1,22 @@
+[package]
+name = "auralis_core"
+version = "0.1.472"
+edition = "2024"
+rust-version = "1.88"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+memchr = "=2.7.5"
+base64 = "=0.22.1"
+sha2 = "=0.10.9"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.145", features = ["raw_value"] }
+rusqlite = { version = "=0.37.0", features = ["bundled", "functions"] }
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
