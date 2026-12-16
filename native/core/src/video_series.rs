@@ -153,7 +153,10 @@ pub(in crate::music_repository) fn request(path: &Path, input: Value) -> Result<
         {
             return Ok(None);
         }
-        let names: Vec<_> = names.iter().map(|name| super::catalogue::normalized_name(name)).collect();
+        let names: Vec<_> = names
+            .iter()
+            .map(|name| super::catalogue::normalized_name(name))
+            .collect();
         return prepare(path, chat, revision, &names, &providers, base, &pins);
     }
     let (ticket, capture) = match &action {
@@ -646,11 +649,17 @@ fn stage(
             };
             if let Some(&season) = pins.get(&row.id)
                 && let Some(number) = row.episode
-                && !row.is_movie && !row.is_special
+                && !row.is_movie
+                && !row.is_special
                 && row.season != Some(season)
             {
-                let source = episode(&record.title).map(|(name, _, _, _)| name)
-                    .unwrap_or_else(|| row.title.split_once(" - S").map_or(row.title.clone(), |(name, _)| name.into()));
+                let source = episode(&record.title)
+                    .map(|(name, _, _, _)| name)
+                    .unwrap_or_else(|| {
+                        row.title
+                            .split_once(" - S")
+                            .map_or(row.title.clone(), |(name, _)| name.into())
+                    });
                 row.title = format!("{source} - S{season:02}E{number:02}");
                 row.displayed = folded(&format!("{source} - S{season}E{number}"));
                 row.edition = format!("season:{season}:null:");
@@ -1244,9 +1253,18 @@ mod tests {
         assert_eq!(prepared["editions"][1]["key"], "season:2:null:");
         assert_eq!(prepared["editions"][2]["label"], "Season 2 · Part 2");
         assert_eq!(prepared["editions"][3]["is_movie"], true);
-        let pinned = read(json!({"operation":"video_series_prepare","chat":chat,"revision":revision,
-            "names":["archive adventure"],"providers":[],"pins":{(format!("{chat}:1")):4}})).unwrap();
-        assert!(pinned["editions"].as_array().unwrap().iter().any(|row| row["season"] == 4));
+        let pinned = read(
+            json!({"operation":"video_series_prepare","chat":chat,"revision":revision,
+            "names":["archive adventure"],"providers":[],"pins":{(format!("{chat}:1")):4}}),
+        )
+        .unwrap();
+        assert!(
+            pinned["editions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["season"] == 4)
+        );
 
         let ticket = &prepared["ticket"];
         let persisted = Connection::open(&path)
