@@ -12,6 +12,34 @@ class AndroidSecretVault extends SecretVault {
   final String _suffix;
   static const _channel = MethodChannel('app.auralis/platform');
   @override
+  Future<Uint8List?> readNativeTelegramVault() async {
+    if (_suffix.isNotEmpty && _suffix != 'TelegramProxy') return null;
+    try {
+      final result = await _channel.invokeMethod<Uint8List>('readTelegramVault', {
+        'directory': file.absolute.parent.path,
+        'proxy': _suffix == 'TelegramProxy',
+      });
+      return result == null ? null : Uint8List.fromList(result);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> retireNativeTelegramVault(String account, String scope) async {
+    if (_suffix.isNotEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>('retireTelegramVault', {
+        'directory': file.absolute.parent.path,
+        'account': account,
+        'scope': scope,
+      }) == true;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
   Future<void> resetProtection() =>
       _channel.invokeMethod<void>('reset${_suffix}CredentialKey');
 
