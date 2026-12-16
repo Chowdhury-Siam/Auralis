@@ -1155,7 +1155,9 @@ class PlayerController extends ChangeNotifier {
     if (_telegramTrack(track) && track.id != _savedQueueCurrent) return null;
     if (track.localUri != null &&
         settings.recentIds.contains(track.id) &&
-        settings.recentIds.firstOrNull != track.id) return null;
+        settings.recentIds.firstOrNull != track.id) {
+      return null;
+    }
     final id = _portableTrackId(track);
     if (id == null) return null;
     final ms = settings.portableMedia['musicPositions']?[id];
