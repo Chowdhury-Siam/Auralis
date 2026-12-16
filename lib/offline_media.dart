@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'native/core.dart';
+import 'native/library_queue.dart';
 
 typedef OfflineDownload = Future<void> Function(
   Future<void> Function(File) copy,
@@ -23,7 +25,8 @@ class OfflineMedia extends ChangeNotifier {
       <(bool, String), ({Future<void> job, ValueNotifier<double?> progress})>{};
   final _removing = <(bool, String), Future<void>>{};
   Future<void>? _loading;
-  bool _disposed = false;
+  bool _disposed = false, _native = false, _nativeQueues = false;
+  String get _root => directory.absolute.path;
 
   String _key(bool video, String id) => sha256
       .convert(utf8.encode('${video ? 'video' : 'music'}:$id'))
@@ -32,8 +35,13 @@ class OfflineMedia extends ChangeNotifier {
   Directory _folder(bool video, String id) =>
       Directory(p.join(directory.path, _key(video, id)));
 
-  bool contains(String id, {required bool video}) =>
-      _entries.containsKey((video, id));
+  bool contains(String id, {required bool video}) => _native
+      ? (_offlineRequest((
+              _root,
+              {'op': 'find', 'video': video, 'id': id},
+            ))?['found'] ==
+            true)
+      : _entries.containsKey((video, id));
 
   bool saving(String id, {required bool video}) =>
       _saving.containsKey((video, id));
@@ -43,10 +51,110 @@ class OfflineMedia extends ChangeNotifier {
     required bool video,
   }) => _saving[(video, id)]?.progress;
 
-  List<Track> tracks({required bool video}) => [
+  ({int count, int? revision}) catalogue({required bool video}) {
+    if (!_native) {
+      return (
+        count: _entries.keys.where((key) => key.$1 == video).length,
+        revision: null,
+      );
+    }
+    final header = _nativePage(video, 0, 0, null);
+    return (
+      count: header?['count'] as int? ?? 0,
+      revision: header?['revision'] as int?,
+    );
+  }
+
+  int count({required bool video}) => catalogue(video: video).count;
+
+  List<Track> page({required bool video, required int offset, int? revision}) {
+    if (!_native) return _legacyTracks(video).skip(offset).take(64).toList();
+    return _decodePage(_nativePage(video, offset, 64, revision));
+  }
+
+  Map<String, dynamic>? _nativePage(
+    bool video,
+    int offset,
+    int limit,
+    int? revision,
+  ) => _offlineRequest((
+    _root,
+    {
+      'op': 'page',
+      'video': video,
+      'offset': offset,
+      'limit': limit,
+      'revision': ?revision,
+    },
+  ));
+
+  List<Track> _decodePage(Map<String, dynamic>? page) => [
+    for (final row in (page?['rows'] as List? ?? const []))
+      _decodeTrack(row as Map<String, dynamic>),
+  ];
+
+  Map<String, dynamic>? queueCommand(Map<String, Object?> command) =>
+      _offlineRequest((_root, {'op': 'queue', 'command': command}));
+
+  Future<({List<Track> tracks, int index})?> playbackQueue({
+    required bool video,
+    required String id,
+    required int? revision,
+  }) async {
+    if (!_native) {
+      final tracks = _legacyTracks(video);
+      final index = tracks.indexWhere((track) => track.id == id);
+      return index < 0 ? null : (tracks: tracks, index: index);
+    }
+    if (!_nativeQueues) {
+      // Older cores can provide browse pages without the snapshot queue operation.
+      final tracks = <Track>[];
+      final count = this.count(video: video);
+      for (var offset = 0; offset < count; offset += 128) {
+        tracks.addAll(_decodePage(_nativePage(video, offset, 128, null)));
+      }
+      final index = tracks.indexWhere((track) => track.id == id);
+      return index < 0 ? null : (tracks: tracks, index: index);
+    }
+    if (revision == null) return null;
+    final info = await compute(_offlineRequest, (
+      _root,
+      <String, Object?>{
+        'op': 'capture',
+        'video': video,
+        'id': id,
+        'revision': revision,
+      },
+    ));
+    if (_disposed || info?['queue'] is! int) return null;
+    final queue = RepositoryQueue(queueCommand, info!, decode: _decodeTrack);
+    return (tracks: queue, index: queue.selected);
+  }
+
+  List<Track> _legacyTracks(bool video) => [
     for (final entry in _entries.entries)
       if (entry.key.$1 == video) entry.value,
   ]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+
+  static Track _decodeTrack(Map<String, dynamic> value) => Track(
+    id: value['id'] as String,
+    title: value['title'] as String,
+    artist: value['artist'] as String,
+    source: value['source'] as String,
+    mime: value['mime'] as String,
+    size: value['size'] as int,
+    duration: Duration(
+      milliseconds:
+          value['duration'] as int? ??
+          (value['duration_seconds'] as int) * 1000,
+    ),
+    date: value['date'] as int,
+    coverPreview: decodePreview(value['preview']),
+  );
+
+  static Map<String, dynamic>? _offlineRequest(
+    (String, Map<String, Object?>) input,
+  ) => NativeCore.instance?.offlineIndex(input.$1, input.$2);
 
   Future<Uri?> uri(String id, {required bool video}) async {
     await load();
@@ -62,6 +170,31 @@ class OfflineMedia extends ChangeNotifier {
   Future<void> load() => _loading ??= _read();
 
   Future<void> _read() async {
+    if (NativeCore.instance?.supportsOfflineIndex == true) {
+      final result = await compute(_offlineRequest, (
+        _root,
+        <String, Object?>{'op': 'refresh'},
+      ));
+      if (result != null) {
+        _native = true;
+        _nativeQueues = result['queues'] == true;
+        _changed();
+        return;
+      }
+    }
+    await _readLegacy();
+  }
+
+  Future<void> _refreshSavedTrack(bool video, String id) async {
+    if (!_native) return;
+    final result = await compute(_offlineRequest, (
+      _root,
+      <String, Object?>{'op': 'update', 'video': video, 'id': id},
+    ));
+    if (result == null) throw StateError('Could not update saved media index.');
+  }
+
+  Future<void> _readLegacy() async {
     try {
       if (!await directory.exists()) return;
       await for (final entity in directory.list(followLinks: false)) {
@@ -82,17 +215,7 @@ class OfflineMedia extends ChangeNotifier {
               await File(p.join(entity.path, 'media')).length() != size) {
             continue;
           }
-          _entries[(video, id)] = Track(
-            id: id,
-            title: value['title'] as String,
-            artist: value['artist'] as String,
-            source: value['source'] as String,
-            mime: value['mime'] as String,
-            size: size,
-            duration: Duration(milliseconds: value['duration'] as int),
-            date: value['date'] as int,
-            coverPreview: decodePreview(value['preview']),
-          );
+          _entries[(video, id)] = _decodeTrack(value);
         } catch (_) {
           // An unreadable entry must not hide other saved media.
         }
@@ -115,17 +238,19 @@ class OfflineMedia extends ChangeNotifier {
     final progress = ValueNotifier<double?>(null);
     final job =
         _save(
-          track,
-          video,
-          _removing[key],
-          (copy) => download(copy, (value) => progress.value = value),
-        ).then((_) {
-          if (recordSelection) onSelection?.call(track.id, video, true);
-        }).whenComplete(() {
-          _saving.remove(key);
-          progress.dispose();
-          _changed();
-        });
+              track,
+              video,
+              _removing[key],
+              (copy) => download(copy, (value) => progress.value = value),
+            )
+            .then((_) {
+              if (recordSelection) onSelection?.call(track.id, video, true);
+            })
+            .whenComplete(() {
+              _saving.remove(key);
+              progress.dispose();
+              _changed();
+            });
     _saving[key] = (job: job, progress: progress);
     _changed();
     return job;
@@ -167,7 +292,11 @@ class OfflineMedia extends ChangeNotifier {
         );
         if (await folder.exists()) await folder.delete(recursive: true);
         await stage.rename(folder.path);
-        _entries[(video, track.id)] = track;
+        if (_native) {
+          await _refreshSavedTrack(video, track.id);
+        } else {
+          _entries[(video, track.id)] = track;
+        }
       });
     } finally {
       await _delete(stage);
@@ -192,6 +321,7 @@ class OfflineMedia extends ChangeNotifier {
       await folder.rename(stage.path);
       await _delete(stage);
     }
+    await _refreshSavedTrack(video, id);
     _entries.remove((video, id));
     onSelection?.call(id, video, false);
     _changed();
