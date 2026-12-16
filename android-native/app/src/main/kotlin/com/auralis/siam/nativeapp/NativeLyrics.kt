@@ -74,6 +74,16 @@ internal enum class LyricSource(val preference: String, val wire: String, val la
     }
 }
 
+internal enum class LyricTranslator(val preference: String, val wire: String, val label: String) {
+    Google("google", "google", "Google Translate"),
+    MyMemory("myMemory", "my_memory", "MyMemory"),
+}
+
+private val lyricLanguageCode = Regex("[A-Za-z]{2,3}(?:-[A-Za-z]{2,8})*")
+
+internal fun validLanguage(code: String): Boolean =
+    code.length <= 10 && lyricLanguageCode.matches(code)
+
 internal suspend fun findLyrics(track: Track, primary: LyricSource, fallback: LyricSource?): String? {
     return AuralisSession(null, null).use { core ->
         val sources = core.query(json("op" to "lyrics_source_order", "first" to primary.wire,
