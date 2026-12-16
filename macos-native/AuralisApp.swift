@@ -41,6 +41,7 @@ struct AuralisApp: App {
     }
     Settings {
       Form {
+        Section("Playback") {
         Slider(value: $library.volume, in: 0...100, onEditingChanged: { editing in
           if !editing { Task { await library.saveVolume() } }
         }) { Text("Playback volume") }
@@ -54,6 +55,8 @@ struct AuralisApp: App {
         Toggle("Auto Mix crossfade", isOn: Binding(get: { library.autoMix }, set: { enabled in
           Task { await library.setAutoMix(enabled) }
         }))
+        }
+        Section("Video playback") {
         Stepper("Video seek step · \(library.videoSeekSeconds) s", value: Binding(
           get: { library.videoSeekSeconds },
           set: { value in Task { await library.setVideoBehavior(seek: value) } }), in: 1...60)
@@ -88,9 +91,11 @@ struct AuralisApp: App {
           }
         }
         Button("Advanced Video Settings…") { library.editVideoTools() }
+        }
         AudioProcessingSettings(library: library)
         OnlineSyncSettings(library: library)
         ListenTogetherSettings(library: library)
+        Section("Backup and migration") {
         Button("Export Encrypted Account…") { Task { await library.transferAccount(exporting: true) } }
           .disabled(library.busy)
         Button("Restore Encrypted Account…") { Task { await library.transferAccount(exporting: false) } }
@@ -119,10 +124,13 @@ struct AuralisApp: App {
           .disabled(library.busy)
         Button("Undo Last Playlists and Favorites Import") { Task { await library.changeMusicCollections("undo") } }
           .disabled(library.busy)
+        }
         if let message = library.error { Text(message).foregroundStyle(.secondary) }
       }
-      .padding(24)
-      .frame(width: 360)
+      .formStyle(.grouped)
+      .padding(20)
+      .frame(width: 560, height: 620)
+      .preferredColorScheme(.dark)
     }
   }
 }
@@ -138,6 +146,209 @@ struct LibraryView: View {
   @State private var videoPan = CGSize.zero
   @State private var panOrigin: CGSize?
   @State private var fullscreenVideo = false
+  @State private var destination: Destination = .home
+  @State private var dailyMix: DesktopHomeMix?
+  @State private var mixExpanded = false
+  @State private var mixBusy = false
+  @State private var mixError = false
+
+  private enum Destination: String, CaseIterable {
+    case home = "Home", browse = "Browse", library = "Library", player = "Now Playing"
+    var icon: String {
+      switch self {
+      case .home: return "house.fill"
+      case .browse: return "safari"
+      case .library: return "music.note.list"
+      case .player: return "play.circle"
+      }
+    }
+  }
+
+  private let surface = Color(red: 25/255, green: 23/255, blue: 30/255)
+  private let container = Color(red: 37/255, green: 34/255, blue: 44/255)
+  private let accent = Color(red: 199/255, green: 181/255, blue: 1)
+
+  private func switchMode() {
+    library.search = ""
+    library.source = library.source.video ? .music : .video
+    destination = .home
+  }
+
+  private func nav(_ item: Destination, compact: Bool) -> some View {
+    Button { destination = item } label: {
+      Group {
+        if compact { Image(systemName: item == .library && library.source.video ? "film" : item.icon) }
+        else { Label(item.rawValue, systemImage: item == .library && library.source.video ? "film" : item.icon) }
+      }
+        .font(.system(size: 14, weight: .semibold))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 13)
+        .background(destination == item ? accent.opacity(0.20) : Color.clear, in: RoundedRectangle(cornerRadius: 18))
+        .foregroundStyle(destination == item ? accent : Color.secondary)
+    }
+    .buttonStyle(.plain).help(item.rawValue)
+  }
+
+  private func shortcut(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        Image(systemName: icon).font(.system(size: 22, weight: .medium))
+          .foregroundStyle(accent).frame(width: 46, height: 46)
+          .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
+        Text(title).font(.headline)
+        Spacer()
+        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+      }
+      .padding(14).frame(maxWidth: .infinity)
+      .background(container, in: RoundedRectangle(cornerRadius: 24))
+    }.buttonStyle(.plain)
+  }
+
+  private func mediaRow(_ row: LibraryModel.Media) -> some View {
+    Button {
+      destination = .player
+      Task { await library.open(row) }
+    } label: {
+      HStack(spacing: 12) {
+        Image(systemName: library.source.video ? "film.fill" : "music.note")
+          .font(.system(size: 23)).foregroundStyle(accent)
+          .frame(width: 48, height: 48).background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+        VStack(alignment: .leading, spacing: 4) {
+          Text(row.title).fontWeight(.semibold).lineLimit(1)
+          if !row.artist.isEmpty { Text(row.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        }
+        Spacer()
+        Image(systemName: "play.fill").foregroundStyle(accent)
+      }
+      .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+      .background(container, in: RoundedRectangle(cornerRadius: 16))
+    }.buttonStyle(.plain).disabled(library.busy)
+  }
+
+  private func openMix(_ index: Int, shuffled: Bool = false) {
+    guard let mix = dailyMix, !mixBusy else { return }
+    mixBusy = true
+    Task {
+      defer { mixBusy = false }
+      do {
+        guard let (url, media) = try await library.telegram.playDailyMix(mix, selected: index, shuffle: shuffled) else {
+          mixError = true; return
+        }
+        await library.playTelegram(url, media: media)
+        destination = .player
+      } catch { mixError = true }
+    }
+  }
+
+  private var mixCard: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Daily Mix").font(.title2.bold())
+          Text(dailyMix?.familiar == true ? "Familiar artists and fresh picks" : "From your library")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        if dailyMix?.tracks.isEmpty == false {
+          Button { openMix(0) } label: { Label("Play", systemImage: "play.fill") }
+            .disabled(mixBusy)
+        }
+      }
+      if let mix = dailyMix, !mix.tracks.isEmpty {
+        ForEach(Array(mix.tracks.prefix(mixExpanded ? mix.tracks.count : 4).enumerated()), id: \.element.id) { entry in
+          Button { openMix(entry.offset) } label: {
+            HStack(spacing: 10) {
+              Image(systemName: "music.note").frame(width: 42, height: 42)
+                .background(accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+              VStack(alignment: .leading, spacing: 3) {
+                Text(entry.element.title).fontWeight(.semibold).lineLimit(1)
+                Text(entry.element.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+              }
+              Spacer()
+              Image(systemName: "play.fill").foregroundStyle(accent)
+            }.padding(6)
+          }.buttonStyle(.plain).disabled(mixBusy)
+        }
+        if mix.tracks.count > 4 {
+          Button(mixExpanded ? "Show fewer tracks" : "Show full mix") { mixExpanded.toggle() }.buttonStyle(.plain)
+        }
+      } else { Text("Tracks from your Telegram library will appear here.").foregroundStyle(.secondary) }
+      if mixError { Text("Daily Mix could not open.").foregroundStyle(.secondary) }
+    }
+    .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+    .background(container, in: RoundedRectangle(cornerRadius: 24))
+  }
+
+  private var homePage: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
+          Text(library.source.video ? "Watch something" : "Your Mix")
+            .font(.system(size: 48, weight: .heavy)).tracking(-2)
+          Text("Browse your Telegram library or open your saved media.").foregroundStyle(.secondary)
+          if !library.source.video && dailyMix?.tracks.isEmpty == false {
+            Button { openMix(0, shuffled: true) } label: { Label("Shuffle Daily Mix", systemImage: "shuffle") }
+              .buttonStyle(.borderedProminent).disabled(mixBusy)
+          } else {
+            Button { destination = .browse } label: { Label("Browse channels", systemImage: "safari") }
+              .buttonStyle(.borderedProminent)
+          }
+        }
+        .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+        .background(container, in: RoundedRectangle(cornerRadius: 30))
+        HStack(spacing: 12) {
+          shortcut("On Device", icon: "folder") {
+            library.source = library.source.video ? .video : .music
+            destination = .library
+          }
+          shortcut("Downloads", icon: "arrow.down.circle") {
+            library.source = library.source.video ? .savedVideo : .savedMusic
+            destination = .library
+          }
+        }
+        if !library.source.video { mixCard }
+        Text("In your library").font(.title2.bold())
+        if let page = library.page, page.source == library.source {
+          ForEach(Array(page.rows.prefix(6))) { row in mediaRow(row) }
+        }
+        shortcut(library.source.video ? "Watching activity" : "Listening activity", icon: "chart.bar.xaxis") {
+          Task { await library.showActivity() }
+        }
+      }
+      .padding(.bottom, 12)
+    }
+    .task(id: library.source.video) {
+      dailyMix = nil
+      mixError = false
+      if !library.source.video {
+        do { dailyMix = try await library.telegram.dailyMix() }
+        catch { if !Task.isCancelled { mixError = true } }
+      }
+    }
+  }
+
+  private var miniPlayer: some View {
+    HStack(spacing: 12) {
+      Button { destination = .player } label: {
+        HStack(spacing: 12) {
+          if let artwork = library.artwork {
+            Image(nsImage: artwork).resizable().scaledToFill().frame(width: 48, height: 48)
+              .clipShape(RoundedRectangle(cornerRadius: 12))
+          } else {
+            Image(systemName: library.playingVideo ? "film" : "music.note")
+              .frame(width: 48, height: 48).background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+          }
+          Text(library.currentMediaTitle ?? "").font(.headline).lineLimit(1)
+          Spacer()
+        }
+      }.buttonStyle(.plain)
+      Button { library.toggleVideoPlayback() } label: { Image(systemName: "playpause.fill").font(.title2) }
+        .buttonStyle(.plain).help("Play or pause")
+      Button { Task { await library.advance(1) } } label: { Image(systemName: "forward.end.fill").font(.title3) }
+        .buttonStyle(.plain).help("Next track").disabled(!library.canAdvance(1) || library.busy)
+    }
+    .padding(10).background(container, in: RoundedRectangle(cornerRadius: 21))
+  }
 
   @MainActor private func transformVideo() {
     library.mpvAction(["action": "video_transform", "zoom": videoZoom,
@@ -145,20 +356,91 @@ struct LibraryView: View {
   }
 
   var body: some View {
+    GeometryReader { geometry in
+    let compact = geometry.size.width < 850
+    HStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 8) {
+        Group {
+          if compact { Image(systemName: "waveform") }
+          else { Label("Auralis", systemImage: "waveform") }
+        }.font(.system(size: 26, weight: .bold))
+          .foregroundStyle(accent).padding(.bottom, 18)
+        ForEach(Destination.allCases, id: \.self) { item in nav(item, compact: compact) }
+        Spacer()
+        Button { switchMode() } label: {
+          Group {
+            if compact { Image(systemName: "arrow.left.arrow.right") }
+            else { Label(library.source.video ? "Video" : "Music", systemImage: "arrow.left.arrow.right") }
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+        }.buttonStyle(.plain).help("Switch Music and Video")
+        Button {
+          if #available(macOS 14.0, *) {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+          } else {
+            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+          }
+        } label: {
+          Group {
+            if compact { Image(systemName: "gearshape") }
+            else { Label("Settings", systemImage: "gearshape") }
+          }.padding(10)
+        }.buttonStyle(.plain).help("Settings")
+      }
+      .padding(compact ? 8 : 14).frame(width: compact ? 72 : 202)
+      .frame(maxHeight: .infinity, alignment: .topLeading)
+      .background(Color(red: 21/255, green: 19/255, blue: 26/255))
+      VStack(alignment: .leading, spacing: 12) {
+        Text(destination.rawValue).font(.title2.bold())
+        ZStack {
+          playerPage(wide: geometry.size.width >= 1020)
+            .opacity(destination == .player ? 1 : 0)
+            .allowsHitTesting(destination == .player)
+            .accessibilityHidden(destination != .player)
+          if destination == .home { homePage }
+          if destination == .browse {
+            TelegramView(play: { url, media in
+              await library.playTelegram(url, media: media); destination = .player
+            }, stopped: library.stopTelegram, worker: library.telegram, tmdbMatch: library.automaticCatalogueMatch,
+              embedded: true, initialVideo: library.source.video, onClose: {
+                if destination == .browse { destination = .home }
+              })
+              .id(library.source.video)
+          }
+          if destination == .library { libraryPage }
+        }.frame(maxHeight: .infinity)
+        if destination != .player && library.currentMediaTitle != nil { miniPlayer }
+      }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    }
+    .background(surface)
+    .preferredColorScheme(.dark)
+    .tint(accent)
+    .onChange(of: library.source) { _ in Task { await library.browse(offset: 0, refresh: false) } }
+    .background(PlaybackKeyboard(library: library).frame(width: 0, height: 0))
+    .sheet(isPresented: $telegram) { TelegramView(play: { url, media in
+      await library.playTelegram(url, media: media); destination = .player
+    }, stopped: library.stopTelegram, worker: library.telegram, tmdbMatch: library.automaticCatalogueMatch, initialVideo: library.source.video) }
+    .sheet(isPresented: $editingMetadata) { MediaDetailsEditor(library: library) }
+    .sheet(isPresented: $visualizer) { StandaloneVisualizerView(library: library) }
+    .onChange(of: phase) { next in
+      if next != .active { Task { await library.saveBookmark() } }
+    }
+  }
+
+  private var libraryPage: some View {
     VStack(alignment: .leading, spacing: 10) {
-      HStack {
+      ScrollView(.horizontal, showsIndicators: false) { HStack {
         Picker("Library", selection: $library.source) {
-          ForEach(LibraryModel.Source.allCases) { Text($0.rawValue).tag($0) }
+          ForEach(LibraryModel.Source.allCases.filter { $0.video == library.source.video }) { Text($0.saved ? "Downloads" : "On Device").tag($0) }
         }
         .pickerStyle(.segmented)
-        .onChange(of: library.source) { _ in Task { await library.browse(offset: 0, refresh: false) } }
         Button("Choose Folder…") { Task { await library.chooseFolder() } }
           .disabled(library.source.saved)
         Button("Refresh") { Task { await library.browse(offset: 0, refresh: true) } }
         Button("Telegram") { telegram = true }
         Button("Activity") { Task { await library.showActivity() } }
         Button("Visualizer") { visualizer = true }
-      }
+      } }
       .disabled(library.busy)
       if library.source.saved {
         Picker("Saved library order", selection: Binding(get: { library.savedOrder }, set: { order in
@@ -180,19 +462,12 @@ struct LibraryView: View {
       }
       if library.busy { ProgressView().controlSize(.small) }
       if let error = library.error { Text(error).foregroundStyle(.secondary) }
-      List(library.page?.rows ?? []) { row in
-        Button { Task { await library.open(row) } } label: {
-          HStack {
-            VStack(alignment: .leading) {
-              Text(row.title)
-              if !row.artist.isEmpty { Text(row.artist).foregroundStyle(.secondary) }
-            }
-            Spacer()
-            Image(systemName: "play.circle").accessibilityHidden(true)
+      ScrollView {
+        LazyVStack(spacing: 4) {
+          if let page = library.page, page.source == library.source {
+            ForEach(page.rows) { row in mediaRow(row) }
           }
-          .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
       }
       .disabled(library.busy)
       HStack {
@@ -203,20 +478,38 @@ struct LibraryView: View {
           .disabled(library.busy || !library.hasNextPage)
         Spacer()
       }
-      Divider()
-      HStack {
-        if let artwork = library.artwork {
-          Image(nsImage: artwork).resizable().scaledToFit().frame(width: 48, height: 48)
-        }
-        if let title = library.currentMediaTitle { Text(title).font(.headline).lineLimit(1) }
-      }
+    }
+  }
+
+  private func playerPage(wide: Bool) -> some View {
+    let music = !library.playingVideo
+    let artworkSize: CGFloat = wide ? 330 : 246
+    let layout = wide && music
+      ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+    return layout {
       ZStack {
         MpvSurface(library: library)
           .opacity(library.mpvSource == nil ? 0 : 1)
           .accessibilityHidden(library.mpvSource == nil)
-        if library.mpvSource == nil { VideoView(player: library.player) }
+        if library.mpvSource == nil && library.playingVideo { VideoView(player: library.player) }
+        if !library.playingVideo {
+          if let artwork = library.artwork {
+            Image(nsImage: artwork).resizable().scaledToFill().frame(width: artworkSize, height: artworkSize)
+              .clipShape(RoundedRectangle(cornerRadius: 24))
+          } else {
+            Image(systemName: "music.note").font(.system(size: 60)).foregroundStyle(accent)
+              .frame(width: artworkSize, height: artworkSize).background(container, in: RoundedRectangle(cornerRadius: 24))
+          }
+        }
       }
-      .frame(minHeight: 180, maxHeight: fullscreenVideo ? .infinity : 240)
+      .frame(minHeight: music ? artworkSize : 250, maxHeight: fullscreenVideo && !music ? .infinity : music ? artworkSize + 12 : 300)
+      .overlay {
+        if music {
+          RoundedRectangle(cornerRadius: 28).strokeBorder(Color.white.opacity(0.13), lineWidth: 1)
+            .frame(width: artworkSize + 10, height: artworkSize + 10).allowsHitTesting(false)
+        }
+      }
       .contentShape(Rectangle())
       .gesture(MagnificationGesture().onChanged { value in
         guard library.playingVideo, library.mpvSource != nil, library.gestureEnabled("pinchZoom"),
@@ -236,6 +529,20 @@ struct LibraryView: View {
         transformVideo()
       }.onEnded { _ in panOrigin = nil })
       .onChange(of: library.playbackIdentity) { _ in videoZoom = 0; videoPan = .zero; pinchOrigin = nil }
+      ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+      if let title = library.currentMediaTitle {
+        Text(title).font(.system(size: 28, weight: .bold)).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if music, library.currentMediaTitle != nil {
+        if let artist = library.currentMediaArtist, !artist.isEmpty {
+          Text(artist).font(.title3).foregroundStyle(.secondary).lineLimit(2)
+        }
+        DesktopMusicTransport(library: library)
+      }
+      if !library.playingVideo && library.mpvSource == nil && library.currentMediaTitle != nil {
+        VideoView(player: library.player).frame(height: 72)
+      }
       if let state = library.mpvState, library.mpvSource != nil {
         MpvControls(library: library, state: state)
         if library.playingVideo {
@@ -256,7 +563,7 @@ struct LibraryView: View {
         ScrollView { Text(library.lyricText).frame(maxWidth: .infinity, alignment: .center) }
           .frame(maxHeight: 110)
       }
-      HStack {
+      ScrollView(.horizontal, showsIndicators: false) { HStack {
         Toggle("Shuffle", isOn: Binding(get: { library.queue?.ticket.shuffled ?? false }, set: { _ in
           Task { await library.changeShuffle() }
         }))
@@ -284,6 +591,8 @@ struct LibraryView: View {
           .disabled(library.currentMediaTitle == nil)
         Button("Forward \(library.videoSeekSeconds) s") { library.seekPlayback(by: 1) }
           .disabled(library.currentMediaTitle == nil)
+        Button { library.toggleVideoPlayback() } label: { Image(systemName: "playpause.fill") }
+          .help("Play or pause").disabled(library.currentMediaTitle == nil)
         Button("Previous Track") { Task { await library.advance(-1) } }
           .disabled(library.busy || !library.canAdvance(-1))
         Button("Next Track") { Task { await library.advance(1) } }
@@ -301,15 +610,86 @@ struct LibraryView: View {
           Button("Translate with DeepL API…") { Task { await library.promptDeepL() } }
           Button("Remove Saved Lyrics") { Task { await library.changeLyrics(importing: false) } }
         }.disabled(library.busy || !library.lyricsEnabled)
+      } }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
-    .padding(16)
-    .background(PlaybackKeyboard(library: library).frame(width: 0, height: 0))
-    .sheet(isPresented: $telegram) { TelegramView(play: { await library.playTelegram($0, media: $1) }, stopped: library.stopTelegram, worker: library.telegram, tmdbMatch: library.automaticCatalogueMatch) }
-    .sheet(isPresented: $editingMetadata) { MediaDetailsEditor(library: library) }
-    .sheet(isPresented: $visualizer) { StandaloneVisualizerView(library: library) }
-    .onChange(of: phase) { next in
-      if next != .active { Task { await library.saveBookmark() } }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+  }
+
+}
+
+private struct DesktopMusicTransport: View {
+  @ObservedObject var library: LibraryModel
+  @State private var scrub: Double?
+  @State private var position = 0.0
+  @State private var duration = 0.0
+  @State private var playing = false
+
+  private func time(_ ms: Double) -> String {
+    let seconds = Int(max(0, ms) / 1000)
+    return seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+      : String(format: "%d:%02d", seconds / 60, seconds % 60)
+  }
+
+  var body: some View {
+    VStack(spacing: 10) {
+      Slider(value: Binding(get: { min(max(0, scrub ?? position), max(1, duration)) }, set: { value in
+        scrub = value
+      }), in: 0...max(1, duration), onEditingChanged: { editing in
+        if !editing, let target = scrub {
+          library.seekPlayback(to: Int64(target))
+          position = target
+          scrub = nil
+        }
+      }).disabled(duration <= 0).accessibilityLabel("Playback position")
+      HStack {
+        Text(time(scrub ?? position))
+        Spacer()
+        Text(time(duration))
+      }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+      HStack(spacing: 22) {
+        Button { Task { await library.advance(-1) } } label: {
+          Image(systemName: "backward.end.fill").font(.title2).frame(width: 56, height: 56)
+            .background(.white.opacity(0.09), in: Circle())
+        }.buttonStyle(.plain).disabled(library.busy || !library.canAdvance(-1)).accessibilityLabel("Previous track")
+        Button { library.toggleVideoPlayback() } label: {
+          Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 32, weight: .semibold))
+            .frame(width: 78, height: 78)
+            .foregroundStyle(Color.black)
+            .background(Color(red: 199/255, green: 181/255, blue: 1), in: RoundedRectangle(cornerRadius: playing ? 26 : 39))
+        }.buttonStyle(.plain).accessibilityLabel(playing ? "Pause" : "Play")
+        Button { Task { await library.advance(1) } } label: {
+          Image(systemName: "forward.end.fill").font(.title2).frame(width: 56, height: 56)
+            .background(.white.opacity(0.09), in: Circle())
+        }.buttonStyle(.plain).disabled(library.busy || !library.canAdvance(1)).accessibilityLabel("Next track")
+      }.frame(maxWidth: .infinity)
+      HStack {
+        Button { Task { await library.changeShuffle() } } label: {
+          Label("Shuffle", systemImage: "shuffle")
+            .foregroundStyle(library.queue?.ticket.shuffled == true ? Color.accentColor : Color.secondary)
+        }.disabled(library.busy || library.queue?.source.video != false)
+        Spacer()
+        Button {
+          let mode = library.repeatMode == "off" ? "all" : library.repeatMode == "all" ? "one" : "off"
+          Task { await library.setRepeat(mode) }
+        } label: {
+          Label(library.repeatMode == "one" ? "Repeat 1" : "Repeat", systemImage: library.repeatMode == "one" ? "repeat.1" : "repeat")
+            .foregroundStyle(library.repeatMode == "off" ? Color.secondary : Color.accentColor)
+        }
+      }
+    }
+    .padding(14).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 24))
+    .task(id: library.playbackIdentity) {
+      scrub = nil
+      while !Task.isCancelled {
+        let snapshot = library.musicPlaybackSnapshot
+        position = Double(snapshot.position)
+        duration = Double(snapshot.duration)
+        playing = snapshot.playing
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
+      }
     }
   }
 }
