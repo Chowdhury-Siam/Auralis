@@ -113,6 +113,7 @@ tasks.matching { it.name == "packageRelease" }.configureEach {
 
 dependencies {
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.material:material:1.13.0")
     implementation("androidx.activity:activity-compose:1.12.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
