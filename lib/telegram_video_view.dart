@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:media_kit_video/media_kit_video.dart' show VideoController;
 
 import 'models.dart';
+import 'native/core.dart';
+import 'native/library_queue.dart';
+import 'native/video_publication.dart';
 import 'channel_metadata.dart';
 import 'channel_metadata_view.dart';
 import 'library_widgets.dart';
@@ -24,6 +28,7 @@ import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
 import 'telegram/library_index_cache.dart';
 import 'telegram_downloads.dart';
+import 'device_library.dart';
 import 'video_playback.dart';
 import 'video_anime.dart';
 import 'video_catalogue.dart';
@@ -65,7 +70,61 @@ class _VideoRescan {
   final replacements = <String, Track>{};
 }
 
+class _PagedVideoCatalogue {
+  _PagedVideoCatalogue(
+    this.relations, {
+    required this.hasPosters,
+    required this.nativeExplicit,
+    required this.mixed,
+    this.plainTitles = false,
+    this.plainSingleSeason = false,
+  });
+
+  final Map<String, AnimeEditions> relations;
+  final bool hasPosters;
+  final bool nativeExplicit;
+  final bool mixed;
+  final bool plainTitles;
+  final bool plainSingleSeason;
+  final posterPages = <int, List<VideoCataloguePoster>>{};
+  (VideoPlaybackData, int, int)? playbackKey;
+
+  VideoCataloguePoster? poster(String id) {
+    for (final page in posterPages.values) {
+      for (final row in page) {
+        if (row.id == id) return row;
+      }
+    }
+    return null;
+  }
+
+  final pages = <int, List<String>>{};
+  final posters = <String, (VideoCatalogueGroup, ChannelTitle?)>{};
+  var pendingPages = <int>{};
+  final pendingPosters = <String>{};
+  (_CatalogueSort, CatalogueType?, String)? filter;
+  int? total;
+  String? opening;
+  int members = 0;
+
+  void rememberPoster(VideoCatalogueGroup group, ChannelTitle? title) {
+    members += group.entries.length;
+    posters[group.id] = (group, title);
+    while (posters.length > 64 || (posters.length > 24 && members > 4096)) {
+      members -= posters.remove(posters.keys.first)!.$1.entries.length;
+    }
+  }
+}
+
 class _VideoResults {
+  final pendingNativeChanges = <String, Track?>{};
+  bool pendingPublicationRefresh = false;
+  bool pendingPublicationDeletion = false;
+  Future<void>? flushingNativeChanges;
+
+  bool get hasPendingNativeChanges =>
+      pendingPublicationRefresh || pendingNativeChanges.isNotEmpty;
+
   _VideoResults(this.channel, this.metadata, VideoCatalogueEdits edits)
     : metadataSources = edits.metadataSources,
       workerEditsRevision = edits.content.settings.catalogueEditsRevision,
@@ -79,7 +138,11 @@ class _VideoResults {
   Future<void> _catalogueWrites = Future.value();
   int workerEditsRevision;
   Timer? cataloguePublishTimer;
+  Timer? catalogueSaveTimer;
+  (String, int, int)? catalogueSaved;
   bool catalogueOrdering = false;
+  _PagedVideoCatalogue? pagedCatalogue;
+  Future<bool>? materializingCatalogue;
 
   Future<void> writeCatalogue(Future<void> Function() write) {
     final task = _catalogueWrites.then((_) => write());
@@ -93,6 +156,7 @@ class _VideoResults {
   void disposeCatalogue() {
     clearCatalogueRetries();
     cataloguePublishTimer?.cancel();
+    catalogueSaveTimer?.cancel();
     catalogueScrollIdle?.cancel();
     startingEngine?.close();
     engine?.close();
@@ -163,16 +227,24 @@ class _VideoResults {
         })
       >{};
   bool get mixed =>
-      catalogue.mixed ||
-      (loading &&
-          mixedDuringRefresh &&
-          catalogue.mode == VideoChannelMode.automatic);
+      pagedCatalogue?.mixed ??
+      (catalogue.mixed ||
+          (loading &&
+              mixedDuringRefresh &&
+              catalogue.mode == VideoChannelMode.automatic));
   Future<MetadataMatch>? metadata;
-  final videos = <String, Track>{};
+  Map<String, Track> videos = <String, Track>{};
+  int catalogueMediaRevision = 0;
   _VideoRescan? rescan;
   Track? latest;
   final cursors = <bool, int>{false: 0, true: 0};
   List<Track>? sorted;
+  VideoPublicationOrder? publicationOrder;
+  VideoSeriesView? nativeSeries;
+  VideoPublicationOrder? nativeEditionOrder;
+  int seriesGeneration = 0;
+  bool preparingSeries = false;
+  Future<void>? seriesPreparation;
   LibrarySort? sortOrder;
   MetadataMatch? editionMatch;
   Map<String, AnimeEditions> editionRelations = const {};
@@ -202,11 +274,15 @@ class _VideoResults {
         cached.key == key) {
       return cached.videos;
     }
-    final selected = List<Track>.unmodifiable(
-      sorted.where(
-        (video) => (groups.byVideo[video.id]?.key ?? ungroupedKey) == key,
-      ),
-    );
+    final selected = groups.editions.length == 1 &&
+            groups.editions.single.key == key &&
+            groups.byVideo.length == sorted.length
+        ? sorted
+        : List<Track>.unmodifiable(
+            sorted.where(
+              (video) => (groups.byVideo[video.id]?.key ?? ungroupedKey) == key,
+            ),
+          );
     _editionSelection = (
       sorted: sorted,
       groups: groups,
@@ -278,8 +354,10 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
   late final bool Function(int) _previousStreaming, _isStreaming;
   late final bool Function(int) _previousPreloading, _isPreloading;
   late final bool Function() _previousActive, _hasActiveStream;
-  late bool _ready;
-  late final StreamSubscription<({int chatId, Track video})> _postSubscription;
+  late bool _ready, _connected;
+  late final StreamSubscription<MusicChange> _committedVideoSubscription;
+  late final StreamSubscription<int?> _videoSyncProblemsSubscription;
+  late final StreamSubscription<TelegramVideoPost> _postSubscription;
   _VideoResults? _library;
   int? _checkedSavedChannel;
   bool _showSearchChannel = false;
@@ -322,6 +400,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         widget.createStreamProxy?.call() ??
         TelegramStreamProxy(
           _telegram.request,
+          readPart: _telegram.readPlaybackPart,
+          jobs: _telegram.application?.jobs,
           releaseAudio: _telegram.releaseAudio,
           videoCache: _telegram.videoStreamCache,
           cancelPreload: _telegram.cancelVideoPreload,
@@ -337,10 +417,21 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     _telegram.isStreaming = _isStreaming;
     _telegram.hasActiveStream = _hasActiveStream;
     _ready = _telegram.ready;
+    _connected = _telegram.connection == 'Connected';
     WidgetsBinding.instance.addObserver(this);
     _telegram.addListener(_authorizationChanged);
     widget.channelMetadata?.tmdbChanges.addListener(_tmdbChanged);
     widget.music.viewChanges.addListener(_catalogueSettingsChanged);
+    _committedVideoSubscription = _telegram.committedVideoChanges.listen(
+      _onCommittedVideoChanges,
+    );
+    _videoSyncProblemsSubscription = _telegram.videoSyncProblems.listen((chat) {
+      if (mounted &&
+          _library != null &&
+          (chat == null || _library!.channel.id == chat)) {
+        setState(() => _library!.failed = true);
+      }
+    });
     _postSubscription = _telegram.videoPosts.listen(_onVideoPost);
     _restoreLibraryChannel();
     if (_ready) unawaited(_refreshChannels());
@@ -374,6 +465,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       results.catalogueEditions.clear();
       results.sorted = null;
       _setEditionMatch(results, null);
+      results.nativeSeries = null;
+      results.nativeEditionOrder = null;
+      _prepareSingleSeries(results);
       results.metadata = _readVideoMetadata(
         results.channel.id,
         widget.channelMetadata?.identifyFromSources(
@@ -399,25 +493,28 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
             !widget.music.settings.hiddenVideoChannelIds.contains(savedId)) {
       _checkedSavedChannel = savedId;
       unawaited(() async {
-        final snapshot = await disk.readVideo(savedId);
+        final header = await disk.readVideoHeader(savedId);
+        final snapshot = header == null ? await disk.readVideo(savedId) : null;
+        final title = header?.title ?? snapshot?.title;
         if (!mounted ||
             !_ready ||
             _library != null ||
-            snapshot == null ||
+            title == null ||
             !identical(disk, _telegram.libraryIndex) ||
             widget.music.settings.videoChannelId != savedId) {
           return;
         }
-        await _browseChannel(
-          MusicChat(savedId, snapshot.title),
-          snapshot: snapshot,
-        );
+        await _browseChannel(MusicChat(savedId, title), snapshot: snapshot);
       }());
     }
   }
 
   void _authorizationChanged() {
+    final connected = _telegram.connection == 'Connected';
+    final returnedOnline = connected && !_connected;
+    _connected = connected;
     if (_telegram.ready != _ready) {
+      widget.channelMetadata?.trimVideoArtworkMemory();
       setState(() {
         _ready = _telegram.ready;
         _library?.disposeCatalogue();
@@ -443,11 +540,120 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       _selectBrowseFolder(null);
     }
     _restoreLibraryChannel();
+    final results = _library;
+    if (returnedOnline &&
+        !_telegram.transport.schedulesReconnectRepairs &&
+        _ready &&
+        results != null &&
+        !results.loading &&
+        results.videos is VideoPublicationTracks &&
+        _telegram.usesNativeVideoRepair) {
+      unawaited(_rescanVideoLibrary(results));
+    }
   }
 
-  void _onVideoPost(({int chatId, Track video}) post) {
+  void _onCommittedVideoChanges(MusicChange change) {
+    if (!mounted || !_ready) return;
+    final results = _library;
+    if (results == null || results.channel.id != change.chat) {
+      if (_videoCounts.containsKey(change.chat)) {
+        setState(() => _videoCounts.remove(change.chat));
+      }
+      return;
+    }
+    if (results.videos case final VideoPublicationTracks publication) {
+      if (change.revision case final revision? when revision <= publication.revision) {
+        return;
+      }
+      results.pendingPublicationRefresh = true;
+      results.pendingPublicationDeletion |= change.removed.isNotEmpty;
+    } else {
+      for (final id in change.removed) {
+        results.pendingNativeChanges[id] = null;
+      }
+      for (final track in change.tracks) {
+        results.pendingNativeChanges[track.id] = track;
+      }
+    }
+    if (!results.loading) unawaited(_flushCommittedVideos(results));
+  }
+
+  Future<void> _flushCommittedVideos(_VideoResults results) =>
+      results.flushingNativeChanges ??= _drainCommittedVideos(results)
+          .whenComplete(() => results.flushingNativeChanges = null);
+
+  Future<void> _drainCommittedVideos(_VideoResults results) async {
+    bool pending() => _isCurrentCatalogue(results) &&
+        !results.loading &&
+        results.hasPendingNativeChanges;
+    try {
+      while (pending()) {
+        await results.writeCatalogue(() async {
+          if (pending()) await _applyCommittedVideos(results);
+        });
+      }
+    } catch (_) {
+      if (_isCurrentCatalogue(results)) setState(() => results.failed = true);
+    }
+  }
+
+  Future<void> _applyCommittedVideos(_VideoResults results) async {
+    final publicationChanged = results.pendingPublicationRefresh;
+    final publicationDeleted = results.pendingPublicationDeletion;
+    final pending = Map.of(results.pendingNativeChanges);
+    results.pendingPublicationRefresh = false;
+    results.pendingPublicationDeletion = false;
+    results.pendingNativeChanges.clear();
+    if (results.videos case final VideoPublicationTracks publication) {
+      final rebound = !publicationDeleted && !pending.values.contains(null) &&
+          await _rebindSavedVideoCatalogue(results, publication);
+      if (!_isCurrentCatalogue(results)) return;
+      if (!rebound && results.pagedCatalogue?.nativeExplicit == true) {
+        await _browseChannel(results.channel);
+        return;
+      }
+      if (!rebound && !await _materializePagedCatalogue(results)) {
+        throw StateError('Could not reconcile the changed Video publication.');
+      }
+      if (_isCurrentCatalogue(results)) _reloadActiveCatalogue(results);
+      // Both paths read the effective publication, including later revisions.
+      return;
+    }
+    if (publicationChanged) {
+      // Materialization may have started before the latest repository commit.
+      // Reopen the current publication instead of keeping stale track bodies.
+      await _browseChannel(results.channel);
+      return;
+    }
+    final upserts = <Track>[];
+    final removed = <String>{};
+    for (final entry in pending.entries) {
+      final previous = results.videos[entry.key];
+      if (entry.value case final track?) {
+        if (previous == null || !_sameVideo(previous, track)) upserts.add(track);
+      } else if (previous != null) {
+        removed.add(entry.key);
+      }
+    }
+    await _reconcileVideos(results, upserts, removed);
+    if (_isCurrentCatalogue(results)) {
+      setState(() => _videoCounts[results.channel.id] = results.videos.length);
+      _reloadActiveCatalogue(results);
+    }
+  }
+
+  void _onVideoPost(TelegramVideoPost post) {
     if (!mounted || !_ready) return;
     final library = _library;
+    if (library != null &&
+        library.channel.id == post.chatId &&
+        library.videos is VideoPublicationTracks &&
+        !library.failed &&
+        _telegram.usesNativeVideoRepair &&
+        post.fromMessageUpdate) {
+      // The native writer emits this post after committing it.
+      return;
+    }
     final showPost =
         library != null &&
         library.channel.id == post.chatId &&
@@ -472,6 +678,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
   Future<void> _browseChannel(
     MusicChat channel, {
     LibrarySnapshot? snapshot,
+    String? catalogueAnchor,
   }) async {
     final settings = widget.music.settings;
     if (settings.hiddenVideoChannelIds.contains(channel.id)) {
@@ -516,7 +723,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         results.catalogueSearchOpen = _library!.catalogueSearchOpen;
         results.catalogueTitles.addAll(_library!.catalogueTitles);
         results.catalogueRelationUpdates.addAll(
-          _library!.catalogue.animeRelations,
+          _library!.pagedCatalogue?.relations ??
+              _library!.catalogue.animeRelations,
         );
         results.catalogueRelationSeen.addAll(
           results.catalogueRelationUpdates.entries
@@ -539,6 +747,88 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       _library = results;
     });
     if (disk != null) {
+      final client = _telegram.transport;
+      if (client.schedulesReconnectRepairs) {
+        unawaited(client.watchMedia([(channel.id, channel.title)], video: true)
+            .catchError((Object _) {}));
+      }
+      if (snapshot == null) {
+        if (await _restoreSavedCatalogue(results, disk)) {
+          if (!_isCurrentCatalogue(results)) return;
+          if (results.cataloguePage case final page?
+              when catalogueAnchor != null) {
+            final destination = await results.engine?.collectionIdForMedia(
+              catalogueAnchor,
+            );
+            if (!_isCurrentCatalogue(results)) return;
+            if (destination != null &&
+                destination != page &&
+                page == results.cataloguePage) {
+              setState(() {
+                results.cataloguePage = destination;
+                final edition = results.catalogueEditionAnchors.remove(page);
+                results.catalogueEditionAnchors[destination] = edition ?? catalogueAnchor;
+              });
+            }
+          }
+          if (client.schedulesReconnectRepairs) {
+            unawaited(client.watchMedia(
+              [(channel.id, channel.title)],
+              video: true,
+              catchUp: true,
+            ).catchError((Object _) {}));
+          }
+          results.metadata = metadata(cachedOnly: true);
+          await _flushCommittedVideos(results);
+          if (!_isCurrentCatalogue(results)) return;
+          _reloadActiveCatalogue(results);
+          _startCatalogueRelations(results);
+          return;
+        }
+        if (!_isCurrentCatalogue(results)) return;
+        var received = false;
+        final batch = <Track>[];
+        try {
+          await for (final page in disk.videoPages(channel.id)) {
+            if (!_isCurrentCatalogue(results) ||
+                !identical(disk, _telegram.libraryIndex)) {
+              return;
+            }
+            if (!received) {
+              received = true;
+              results.metadata = metadata(cachedOnly: true);
+              results.cursors.clear();
+              results.recentPending = false;
+            }
+            batch.addAll(page.tracks);
+            final done = page.offset + page.tracks.length == page.total;
+            if (done || page.offset == 0 || batch.length >= 4096) {
+              await _addVideoPage(results, batch);
+              batch.clear();
+              if (!_isCurrentCatalogue(results)) return;
+            }
+            if (done) {
+              setState(() {
+                results.loading = false;
+                _videoCounts[channel.id] = results.videos.length;
+              });
+              await _flushCommittedVideos(results);
+              if (!_isCurrentCatalogue(results)) return;
+              _reloadActiveCatalogue(results);
+              return;
+            }
+          }
+        } catch (_) {
+          if (!_isCurrentCatalogue(results)) return;
+          if (received) {
+            final recovered = await disk.readVideo(channel.id);
+            if (!_isCurrentCatalogue(results)) return;
+            return recovered == null
+                ? _rescanVideoLibrary(results..loading = false)
+                : _browseChannel(channel, snapshot: recovered);
+          }
+        }
+      }
       final cached = snapshot ?? await disk.readVideo(channel.id);
       if (!_isCurrentCatalogue(results)) return;
       results.metadata = metadata(cachedOnly: cached != null);
@@ -552,6 +842,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
             results.loading = false;
             _videoCounts[channel.id] = results.videos.length;
           });
+          await _flushCommittedVideos(results);
+          if (!_isCurrentCatalogue(results)) return;
           _reloadActiveCatalogue(results);
           return;
         } catch (_) {
@@ -562,6 +854,306 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       results.loading = false;
     }
     await _load(results);
+  }
+
+  String _catalogueRules(_VideoResults results, CataloguePortableEdits edits) {
+    final repository = widget.channelMetadata;
+    return videoCatalogueRules(
+      edits,
+      sources: results.metadataSources,
+      providerRevision: repository?.tmdbCredential.updatedAt ?? 0,
+      providerConfigured: repository?.tmdbConfigured ?? false,
+      providersAvailable: repository != null,
+    );
+  }
+
+  Future<bool> _restoreSavedCatalogue(
+    _VideoResults results,
+    LibraryIndexCache disk,
+  ) async {
+    if (!_isCurrentCatalogue(results)) {
+      return false;
+    }
+    final engine = VideoCatalogueEngine(results.channel.id);
+    results.startingEngine = engine;
+    final editState = results.catalogue.edits;
+    final revision = widget.music.settings.catalogueEditsRevision;
+    final edits = editState.workerEdits();
+    final rules = _catalogueRules(results, edits);
+    final mode = editState.mode;
+    final policy = editState.nativePolicy(
+      edits,
+      matches: results.catalogueTitles,
+      relations: results.catalogueRelationUpdates,
+    );
+    bool active() =>
+        _isCurrentCatalogue(results) &&
+        identical(disk, _telegram.libraryIndex) &&
+        revision == widget.music.settings.catalogueEditsRevision;
+    try {
+      final saved =
+          await disk.hasCatalogueDatabase() &&
+          await engine.hasSavedCatalogue(disk.catalogueDatabase, rules) == true;
+      if (!active()) {
+        return false;
+      }
+      var publication = saved
+          ? await disk.videoPublication(results.channel.id)
+          : await disk.buildVideoCatalogue(
+              results.channel.id,
+              rules,
+              forceMixed: mode == VideoChannelMode.mixedMedia,
+              policy: policy,
+            );
+      if (!active() || (!saved && publication == null)) return false;
+      if (publication != null && publication.isNotEmpty) {
+        var header = await engine.openPublicationCatalogue(
+          disk.catalogueDatabase,
+          rules,
+          publication,
+          edits,
+        );
+        if (!active()) return false;
+        if (header == null && saved) {
+          final updated = await disk.buildVideoCatalogue(
+            results.channel.id,
+            rules,
+            forceMixed: mode == VideoChannelMode.mixedMedia,
+            policy: policy,
+          );
+          if (!active()) return false;
+          if (updated != null) {
+            publication = updated;
+            header = await engine.openPublicationCatalogue(
+              disk.catalogueDatabase,
+              rules,
+              updated,
+              edits,
+            );
+          }
+        }
+        if (!active()) return false;
+        if (header != null && _catalogueRules(results, edits) == rules) {
+          final projection = header;
+          final currentPublication = publication;
+          final order = await _prepareVideoPublicationOrder(
+            results,
+            currentPublication,
+            projection.mixed,
+            plainTitles: projection.plainTitles,
+            plainSingleSeason: projection.plainSingleSeason,
+          );
+          if (!active() || _catalogueRules(results, edits) != rules) {
+            return false;
+          }
+          setState(() {
+            results.publicationOrder = order;
+            results.engine = engine;
+            results.workerEditsRevision = revision;
+            results.catalogueTitles.addAll(projection.matches);
+            results.cursors.clear();
+            results.recentPending = false;
+            results.loading = false;
+            results.pagedCatalogue = _PagedVideoCatalogue(
+              projection.relations,
+              hasPosters: projection.hasPosters,
+              nativeExplicit: projection.nativeExplicit,
+              mixed: projection.mixed,
+              plainTitles: projection.plainTitles,
+              plainSingleSeason: projection.plainSingleSeason,
+            );
+            results.videos = currentPublication;
+            results.latest = currentPublication.latest;
+            results.catalogueSaved = (
+              rules,
+              results.catalogue.revision,
+              results.catalogueMetadataRevision,
+            );
+            _videoCounts[results.channel.id] = currentPublication.length;
+          });
+          _prepareSingleSeries(results);
+          return true;
+        }
+        // The native fingerprint already compared every grouping field. A
+        // stale projection cannot be restored by reading the same rows in Dart.
+        if (await engine.hasSavedCatalogue(
+                  disk.catalogueDatabase,
+                  rules,
+                  fingerprint: publication.fingerprint,
+                ) !=
+                true ||
+            !active()) {
+          return false;
+        }
+      }
+      final tracks = <Track>[];
+      await for (final page in disk.videoPages(results.channel.id)) {
+        if (!active()) return false;
+        tracks.addAll(page.tracks);
+      }
+      if (tracks.isEmpty || !active()) return false;
+      final header = await engine.openCatalogue(
+        disk.catalogueDatabase,
+        rules,
+        tracks,
+        edits,
+      );
+      final restored = header == null
+          ? await engine.restoreCatalogue(
+              disk.catalogueDatabase,
+              rules,
+              tracks,
+              edits,
+            )
+          : null;
+      if ((header == null && restored == null) ||
+          !active() ||
+          _catalogueRules(results, edits) != rules) {
+        return false;
+      }
+      setState(() {
+        results.engine = engine;
+        results.workerEditsRevision = revision;
+        results.catalogueTitles.addAll(header?.matches ?? restored!.matches);
+        results.cursors.clear();
+        results.recentPending = false;
+        results.loading = false;
+        if (header != null) {
+          results.pagedCatalogue = _PagedVideoCatalogue(
+            header.relations,
+            hasPosters: header.hasPosters,
+            nativeExplicit: header.nativeExplicit,
+            mixed: header.mixed,
+            plainTitles: header.plainTitles,
+            plainSingleSeason: header.plainSingleSeason,
+          );
+          for (final track in tracks) {
+            results.videos[track.id] = track;
+            if (results.latest == null || track.date > results.latest!.date) {
+              results.latest = track;
+            }
+          }
+        } else {
+          _addVideos(
+            results,
+            tracks,
+            delta: restored!.delta,
+            seed: true,
+            relations: restored.relations,
+          );
+        }
+        results.catalogueSaved = (
+          rules,
+          results.catalogue.revision,
+          results.catalogueMetadataRevision,
+        );
+        _videoCounts[results.channel.id] = results.videos.length;
+      });
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (identical(results.startingEngine, engine)) {
+        results.startingEngine = null;
+      }
+      if (!identical(results.engine, engine)) engine.close();
+    }
+  }
+
+  Future<bool> _materializePagedCatalogue(_VideoResults results) {
+    if (results.pagedCatalogue == null) return Future.value(true);
+    if (results.materializingCatalogue case final pending?) return pending;
+    return results.materializingCatalogue = _materializeCatalogue(results)
+        .whenComplete(() => results.materializingCatalogue = null);
+  }
+
+  Future<bool> _materializeCatalogue(_VideoResults results) async {
+    if (results.videos is VideoPublicationTracks) {
+      final disk = _telegram.libraryIndex;
+      if (disk == null) return false;
+      final tracks = <String, Track>{};
+      Track? latest;
+      var loaded = false;
+      await for (final page in disk.videoPages(results.channel.id)) {
+        if (!_isCurrentCatalogue(results) || !identical(disk, _telegram.libraryIndex)) {
+          return false;
+        }
+        loaded = true;
+        for (final track in page.tracks) {
+          tracks[track.id] = track;
+          if (latest == null || track.date > latest.date) latest = track;
+        }
+      }
+      if (!loaded || !_isCurrentCatalogue(results)) return false;
+      results.videos = tracks;
+      results.nativeSeries = null;
+      results.nativeEditionOrder = null;
+      results.preparingSeries = false;
+      results.latest = latest;
+      _videoCounts[results.channel.id] = tracks.length;
+    }
+    final restored = await results.engine?.materializeCatalogue();
+    if (!_isCurrentCatalogue(results)) return false;
+    if (restored == null) {
+      final recovered = await _recoverCatalogue(results);
+      if (recovered && _isCurrentCatalogue(results)) {
+        _updateBrowse(() => results.pagedCatalogue = null);
+      }
+      return recovered;
+    }
+    _updateBrowse(() {
+      results.pagedCatalogue = null;
+      _applyCatalogueDelta(
+        results,
+        restored.delta,
+        seed: true,
+        relations: restored.relations,
+      );
+    });
+    return true;
+  }
+
+  void _scheduleCatalogueSave(_VideoResults results) {
+    final disk = _telegram.libraryIndex;
+    final engine = results.engine;
+    if (disk == null ||
+        engine == null ||
+        results.pagedCatalogue != null ||
+        results.loading ||
+        results.hasMore ||
+        results.failed ||
+        !_isCurrentCatalogue(results)) {
+      return;
+    }
+    final edits = results.catalogue.edits.workerEdits();
+    final rules = _catalogueRules(results, edits);
+    final version = (
+      rules,
+      results.catalogue.revision,
+      results.catalogueMetadataRevision,
+    );
+    if (results.catalogueSaved == version) return;
+    results.catalogueSaveTimer?.cancel();
+    results.catalogueSaveTimer = Timer(const Duration(seconds: 1), () {
+      results.catalogueSaveTimer = null;
+      unawaited(
+        results.writeCatalogue(() async {
+          if (_isCurrentCatalogue(results) &&
+              identical(results.engine, engine) &&
+              identical(_telegram.libraryIndex, disk) &&
+              !results.loading &&
+              results.catalogue.revision == version.$2 &&
+              results.catalogueMetadataRevision == version.$3 &&
+              results.workerEditsRevision ==
+                  widget.music.settings.catalogueEditsRevision &&
+              _catalogueRules(results, edits) == rules &&
+              await engine.saveCatalogue(disk.catalogueDatabase, rules) ==
+                  true) {
+            results.catalogueSaved = version;
+          }
+        }),
+      );
+    });
   }
 
   MetadataSources _metadataSourcesFor(int channel) {
@@ -596,6 +1188,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       _videoMetadata[channel] = (future: future, match: match);
       if (_library case final results? when results.channel.id == channel) {
         _setEditionMatch(results, match);
+        _prepareSingleSeries(results);
       }
       _episodePresentationChanged();
     }());
@@ -614,7 +1207,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       if (results?.sortOrder == LibrarySort.title) {
         final previous = results!.sorted;
         results.sorted = null;
-        if (_playbackSources != null) {
+        final sources = _playbackSources;
+        if (sources != null && sources is! VideoTrackQueue) {
           final sorted = _sortedVideos(results);
           if (!listEquals(previous, sorted)) _playbackLibraryOrder = sorted;
         }
@@ -643,10 +1237,200 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     _readVideoMetadata(channel, saved);
   }
 
-  List<Track> _sortedVideos(_VideoResults results) => results.sortedVideos(
-    widget.music.settings.videoPlayback,
-    (source) => _episodePresentation(source, lookup: false).title,
-  );
+  bool _needsChannelEditions(
+    _VideoResults results, {
+    required bool plainSingleSeason,
+  }) =>
+      widget.channelMetadata != null &&
+      !(plainSingleSeason &&
+          results.metadataSources == MetadataSources.tmdb &&
+          results.editionMatch?.selected == null);
+
+  VideoPublicationOrder? _videoPublicationOrder(
+    _VideoResults results,
+    VideoPublicationTracks publication,
+    bool mixed, {
+    required bool plainTitles,
+    required bool plainSingleSeason,
+  }) {
+    final data = widget.music.settings.videoPlayback;
+    final sort = data.librarySort;
+    if ((sort == LibrarySort.title || sort == LibrarySort.duration) &&
+        publication.browseProtocol < 2) {
+      return null;
+    }
+    if (mixed ||
+        (sort == LibrarySort.title &&
+            _needsChannelEditions(results, plainSingleSeason: plainSingleSeason)) ||
+        !VideoPublicationOrder.supports(sort, plainTitles: plainTitles)) {
+      return null;
+    }
+    final cached = results.publicationOrder;
+    if (cached?.sortOrder == sort &&
+        identical(cached?.publication, publication)) {
+      return cached;
+    }
+    return VideoPublicationOrder(
+      publication,
+      sort,
+      durations: sort == LibrarySort.duration
+          ? data.libraryDurationOverrides(results.channel.id)
+          : const {},
+    );
+  }
+
+  Future<VideoPublicationOrder?> _prepareVideoPublicationOrder(
+    _VideoResults results,
+    VideoPublicationTracks publication,
+    bool mixed, {
+    required bool plainTitles,
+    required bool plainSingleSeason,
+  }) async {
+    final order = _videoPublicationOrder(
+      results,
+      publication,
+      mixed,
+      plainTitles: plainTitles,
+      plainSingleSeason: plainSingleSeason,
+    );
+    return order != null &&
+            await order.prepare() &&
+            _isCurrentCatalogue(results)
+        ? order
+        : null;
+  }
+
+  void _prepareSingleSeries(_VideoResults results) {
+    final generation = ++results.seriesGeneration;
+    final publication = results.videos;
+    final paged = results.pagedCatalogue;
+    if (publication is! VideoPublicationTracks ||
+        publication.seriesProtocol < 1 ||
+        paged == null ||
+        paged.mixed ||
+        results.metadataSources == MetadataSources.tmdb ||
+        (results.editionMatch?.selected?.provider ?? 'AniList') != 'AniList' ||
+        !(paged.plainTitles || paged.nativeExplicit) ||
+        !_needsChannelEditions(results, plainSingleSeason: paged.plainSingleSeason)) {
+      results
+        ..nativeSeries = null
+        ..nativeEditionOrder = null
+        ..preparingSeries = false;
+      return;
+    }
+    results.preparingSeries = true;
+    final (:providers, :policy) = publishedVideoSeriesPolicy(
+      results.channel,
+      results.editionMatch,
+      results.editionRelations,
+      results.editionTitles,
+    );
+    final previous = results.seriesPreparation;
+    final nextBuild = () async {
+      await previous;
+      if (!_isCurrentCatalogue(results) ||
+          generation != results.seriesGeneration ||
+          !identical(results.videos, publication)) {
+        return;
+      }
+      VideoSeriesView? next;
+      try {
+        next = await VideoSeriesView.prepare(publication, providers, {
+          ...policy, 'pins': results.catalogue.edits.seasonPins(),
+        });
+      } catch (_) {
+        // The compatibility view can still read a publication without a ticket.
+      }
+      if (!_isCurrentCatalogue(results) ||
+          !identical(results.videos, publication) ||
+          generation != results.seriesGeneration) {
+        return;
+      }
+      results
+        ..preparingSeries = false
+        ..nativeSeries = next
+        ..nativeEditionOrder = null
+        ..publicationOrder = null
+        ..sorted = null;
+      _episodePresentationChanged();
+    }();
+    results.seriesPreparation = nextBuild;
+    unawaited(nextBuild.whenComplete(() {
+      if (identical(results.seriesPreparation, nextBuild)) {
+        results.seriesPreparation = null;
+      }
+    }));
+  }
+
+  VideoPublicationOrder _seriesOrder(
+    _VideoResults results, VideoSeriesView view, [String? key]
+  ) {
+    final data = widget.music.settings.videoPlayback;
+    final sort = data.librarySort;
+    final slot = key == null ? null : view.slot(key);
+    final cached = slot == null ? results.publicationOrder : results.nativeEditionOrder;
+    if (cached?.sortOrder == sort && identical(cached?.series, view) &&
+        cached?.edition == slot) {
+      return cached!;
+    }
+    final order = VideoPublicationOrder(
+      view.publication,
+      sort,
+      series: view,
+      edition: slot,
+      durations: sort == LibrarySort.duration
+          ? data.libraryDurationOverrides(results.channel.id) : const {},
+    );
+    if (slot == null) {
+      results.publicationOrder = order;
+    } else {
+      results.nativeEditionOrder = order;
+    }
+    results.sortOrder = sort;
+    return order;
+  }
+
+  List<Track> _sortedVideos(_VideoResults results) {
+    if (results.nativeSeries case final view?) {
+      return _seriesOrder(results, view);
+    }
+    if (results.preparingSeries && results.videos is VideoPublicationTracks) {
+      final publication = results.videos as VideoPublicationTracks;
+      final data = widget.music.settings.videoPlayback;
+      final sort = data.librarySort == LibrarySort.title &&
+              results.pagedCatalogue?.plainTitles != true
+          ? LibrarySort.newest
+          : data.librarySort;
+      final cached = results.publicationOrder;
+      if (cached?.sortOrder == sort && identical(cached?.publication, publication)) {
+        return cached!;
+      }
+      return results.publicationOrder = VideoPublicationOrder(
+        publication, sort,
+        durations: sort == LibrarySort.duration
+            ? data.libraryDurationOverrides(results.channel.id) : const {},
+      );
+    }
+    if (results.pagedCatalogue case final paged?) {
+      if (results.videos case final VideoPublicationTracks publication) {
+        final order = _videoPublicationOrder(
+          results,
+          publication,
+          paged.mixed,
+          plainTitles: paged.plainTitles,
+          plainSingleSeason: paged.plainSingleSeason,
+        );
+        if (order != null) {
+          results.sortOrder = order.sortOrder;
+          return results.publicationOrder = order;
+        }
+      }
+    }
+    return results.sortedVideos(
+      widget.music.settings.videoPlayback,
+      (source) => _episodePresentation(source, lookup: false).title,
+    );
+  }
 
   void _setEditionMatch(_VideoResults results, MetadataMatch? match) {
     results.editionRetry?.cancel();
@@ -666,11 +1450,12 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         results.editionMatch,
         results.editionRelations,
         additionalTitles: results.editionTitles,
+        pins: results.catalogue.edits.seasonPins(),
       );
 
   void _ensureEditionMetadata(
     _VideoResults results,
-    VideoEditionGroups groups,
+    VideoEditionGroups? groups,
   ) {
     final repository = widget.channelMetadata;
     final match = results.editionMatch;
@@ -680,18 +1465,21 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         results.metadataSources == MetadataSources.tmdb) {
       return;
     }
-    if (groups == results.checkedEditions) return;
+    final series = results.nativeSeries;
+    if (series == null && (groups == null || groups == results.checkedEditions)) {
+      return;
+    }
     results.checkedEditions = groups;
     final base = match.selected;
     final seasons = base?.provider == 'AniList' && results.videos.length > 1
-        ? groups.editions
+        ? (series?.editions ?? groups!.editions)
               .map((edition) => edition.season)
               .whereType<int>()
               .toSet()
         : <int>{};
-    final named = [
+    final named = series?.candidates ?? [
       for (final video in results.videos.values)
-        if (groups.byVideo[video.id]?.title == null &&
+        if (groups!.byVideo[video.id]?.title == null &&
             needsNamedVideoEdition(video, results.channel, base))
           video,
     ];
@@ -737,15 +1525,23 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       if (relations.isNotEmpty) {
         results.editionRelations = relations;
         results.editionGroups = null;
+        _prepareSingleSeries(results);
         _episodePresentationChanged();
       }
-      final found = _editions(results).byVideo;
-      final standalone = await searchNamedVideoEditions(
-        repository,
-        named.where((video) => found[video.id]?.title == null),
-        active: active,
-        onUnavailable: () => unavailable = true,
-      );
+      final found = named.isEmpty
+          ? null
+          : groupVideoChannelEditions(
+              results.channel, named, match, relations,
+              additionalTitles: results.editionTitles,
+            ).byVideo;
+      final standalone = found == null
+          ? const <ChannelTitle>[]
+          : await searchNamedVideoEditions(
+              repository,
+              named.where((video) => found[video.id]?.title == null),
+              active: active,
+              onUnavailable: () => unavailable = true,
+            );
       if (!active()) return;
       if (standalone.isNotEmpty) {
         results.editionTitles = {
@@ -753,6 +1549,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
             title.key: title,
         }.values.toList();
         results.editionGroups = null;
+        _prepareSingleSeries(results);
         _episodePresentationChanged();
       }
       if (!unavailable) {
@@ -769,7 +1566,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
             results.editionRequest = null;
             results.checkedEditions = null;
             if (_tab == 2 && _libraryCollection == 0 && !results.mixed) {
-              _ensureEditionMetadata(results, _editions(results));
+              _ensureEditionMetadata(
+                results, results.nativeSeries == null ? _editions(results) : null,
+              );
             }
           },
         );
@@ -792,10 +1591,24 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         when _catalogueModeFor(channel) == VideoChannelMode.mixedMedia) {
       return (title: formatVideoTitle(source.title), cover: null);
     }
+    if (library != null && source.channelId == library.channel.id.toString()) {
+      if (library.nativeSeries?.entry(source.telegram?.id)
+          case (_, final title, final cover)) {
+        return (title: title, cover: cover);
+      }
+    }
     final parsed = parseAnimeEpisode(source.title);
-    final grouped = library == null
-        ? null
-        : _editions(library).byVideo[source.telegram?.id];
+    final grouped =
+        library != null &&
+            library.nativeSeries == null &&
+            !library.preparingSeries &&
+            _needsChannelEditions(
+              library,
+              plainSingleSeason:
+                  library.pagedCatalogue?.plainSingleSeason == true,
+            )
+        ? _editions(library).byVideo[source.telegram?.id]
+        : null;
     if (grouped?.title case final title?
         when title.id != library?.editionMatch?.selected?.id) {
       final season = grouped!.season ?? parsed?.title.season;
@@ -1026,8 +1839,30 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       results.loading = true;
       results.failed = false;
     });
+    final streamed = results.cursors.isEmpty
+        ? null
+        : await _telegram.scanVideoHistory(
+            results.channel, restart: results.rescan != null,
+          );
+    if (!current()) return;
+    var published = false;
     await Future.wait([
       if (results.recentPending) _loadRecent(results),
+      if (streamed != null)
+        () async {
+          try {
+            await for (final page in streamed) {
+              if (!current()) return;
+              await _addVideoPage(results, page);
+            }
+            if (!current()) return;
+            results.cursors.clear();
+            published = true;
+          } catch (_) {
+            if (current()) results.failed = true;
+          }
+        }()
+      else
       for (final documents in results.cursors.keys.toList())
         () async {
           try {
@@ -1068,7 +1903,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         }
         if (!current()) return;
       }
-      if (!results.failed && !results.hasMore) {
+      if (!published && !results.failed && !results.hasMore) {
         await disk?.writeVideo(results.channel, results.videos.values.toList());
         if (!current()) return;
       }
@@ -1079,13 +1914,21 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
           _videoCounts[results.channel.id] = results.videos.length;
         }
       });
+      await _flushCommittedVideos(results);
+      if (!current()) return;
       // All raw keys are now present. Reconcile cached matches and relations
       // together instead of rebuilding the catalogue against every page.
-      for (final title in results.catalogueTitles.entries) {
-        results.catalogueTitleUpdates.putIfAbsent(title.key, () => title.value);
+      if (results.pagedCatalogue == null) {
+        for (final title in results.catalogueTitles.entries) {
+          results.catalogueTitleUpdates.putIfAbsent(
+            title.key,
+            () => title.value,
+          );
+        }
       }
       _publishCatalogueTitles(results);
       _startCatalogueRelations(results);
+      _scheduleCatalogueSave(results);
       _reloadActiveCatalogue(results);
     }
   }
@@ -1098,6 +1941,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     List<Track> tracks,
   ) => results.writeCatalogue(() async {
     if (!_isCurrentCatalogue(results)) return;
+    if (results.videos is VideoPublicationTracks &&
+        !await _materializePagedCatalogue(results)) {
+      throw StateError('Could not load the Video publication for editing.');
+    }
+    if (!_isCurrentCatalogue(results)) return;
     final fresh = [
       for (final track in tracks)
         if (!results.videos.containsKey(track.id)) track,
@@ -1106,6 +1954,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       _addVideos(results, tracks);
       return;
     }
+    if (results.pagedCatalogue != null &&
+        !await _materializePagedCatalogue(results)) {
+      throw StateError('Could not restore catalogue before adding videos.');
+    }
+    if (!_isCurrentCatalogue(results)) return;
     final existing = results.engine;
     if (existing != null || results.videos.length + fresh.length >= 192) {
       final seed = existing == null;
@@ -1159,7 +2012,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     final edits = results.catalogue.edits;
     final revision = edits.content.settings.catalogueEditsRevision;
     final relations = Map<String, AnimeEditions>.of(
-      results.catalogue.animeRelations,
+      results.pagedCatalogue?.relations ?? results.catalogue.animeRelations,
     );
     final delta = await engine.update(
       upserts: results.videos.values.toList(),
@@ -1192,7 +2045,20 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     final removed = results.videos.keys
         .where((id) => !scanned.seen.contains(id))
         .toSet();
+    await _reconcileVideos(results, replacements, removed);
+  }
+
+  Future<void> _reconcileVideos(
+    _VideoResults results, List<Track> replacements, Set<String> removed,
+  ) async {
     if (replacements.isEmpty && removed.isEmpty) return;
+    if (results.pagedCatalogue != null &&
+        !await _materializePagedCatalogue(results)) {
+      throw StateError(
+        'Could not restore catalogue before reconciling videos.',
+      );
+    }
+    if (!_isCurrentCatalogue(results)) return;
     final engine = results.engine;
     final delta = engine == null
         ? null
@@ -1211,7 +2077,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       final checkLatest =
           latest == null ||
           removed.contains(latest.id) ||
-          scanned.replacements.containsKey(latest.id);
+          replacements.any((video) => video.id == latest.id);
+      results.catalogueMediaRevision++;
       for (final id in removed) {
         results.videos.remove(id);
       }
@@ -1231,6 +2098,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       }
       results.sorted = null;
       results.editionGroups = null;
+      results.nativeSeries = null;
+      results.nativeEditionOrder = null;
       results.catalogueArtworkCount = null;
       if (checkLatest) results.latest = null;
       for (final video in checkLatest ? results.videos.values : replacements) {
@@ -1295,6 +2164,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     PreparedVideoCatalogueBatch? prepared,
     VideoCatalogueDelta? delta,
     bool seed = false,
+    Map<String, AnimeEditions>? relations,
   }) {
     final incoming = <Track>[];
     for (final video in videos) {
@@ -1316,6 +2186,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       results.sorted = null;
     }
     if (incoming.isEmpty) return false;
+    results.catalogueMediaRevision++;
     if (results.editionGroups case final editions?) {
       results.editionGroups = groupVideoChannelEditions(
         results.channel,
@@ -1323,11 +2194,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         results.editionMatch,
         results.editionRelations,
         additionalTitles: results.editionTitles,
-        previous: editions,
+        previous: editions, pins: results.catalogue.edits.seasonPins(),
       );
     }
     if (delta != null) {
-      _applyCatalogueDelta(results, delta, seed: seed);
+      _applyCatalogueDelta(results, delta, seed: seed, relations: relations);
     } else {
       _updateCatalogueGroups(results, () {
         if (prepared == null) {
@@ -1387,7 +2258,11 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         if (data.rememberDuration(resolved, runtime)) {
           if (_library?.sortOrder == LibrarySort.duration &&
               _library?.videos.containsKey(resolved.telegram?.id) == true) {
-            setState(() => _library?.sorted = null);
+            setState(() {
+              _library?.sorted = null;
+              _library?.publicationOrder = null;
+              _library?.nativeEditionOrder = null;
+            });
           }
           _saveDurations?.cancel();
           _saveDurations = Timer(
@@ -1503,11 +2378,92 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
 
   bool _available(VideoSource source) =>
       source.canPlay &&
-      (_ready || _telegram.offline.contains(source.telegram!.id, video: true));
+      (source.device != null || _ready ||
+          _telegram.offline.contains(source.telegram!.id, video: true));
 
   Future<void> _play(Track video, {List<Track>? editionVideos}) async {
     if (!_available(VideoSource.telegram(video))) return;
     final library = _library;
+    if (library != null &&
+        library.pagedCatalogue != null &&
+        library.videos.containsKey(video.id)) {
+      final saved = library.pagedCatalogue!;
+      bool current() => mounted && identical(library, _library);
+      if (!saved.mixed && library.videos is VideoPublicationTracks) {
+        final disk = _telegram.libraryIndex;
+        final publication = library.videos as VideoPublicationTracks;
+        final order = editionVideos ?? _sortedVideos(library);
+        final info = disk == null
+            ? null
+            : order is VideoPublicationOrder
+            ? await order.capture(video)
+            : await publication.captureOrder(video.id, order);
+        if (!current() || !identical(disk, _telegram.libraryIndex)) return;
+        if (info != null && identical(saved, library.pagedCatalogue)) {
+          final queue = RepositoryQueue(disk!.videoQueueCommand, info);
+          if (queue.change('queue_activate', {})) {
+            await _launchPlayer(
+              VideoTrackQueue(queue, followsLibraryOrder: true),
+              queue.selected,
+            );
+            return;
+          }
+        }
+        editionVideos ??= _sortedVideos(library);
+      }
+      if (saved.mixed && saved.hasPosters) {
+        final disk = _telegram.libraryIndex;
+        final repository = await disk?.existingVideoRepository();
+        if (!current()) return;
+        if (disk != null &&
+            repository != null &&
+            identical(disk, _telegram.libraryIndex)) {
+          final info = await library.engine?.capturePlaybackQueue(
+            video.id,
+            repository,
+            expectedOrder: editionVideos == null
+                ? null
+                : videoCataloguePlaybackOrder(editionVideos),
+          );
+          if (!current() || !identical(disk, _telegram.libraryIndex)) return;
+          if (info != null && identical(saved, library.pagedCatalogue)) {
+            final queue = RepositoryQueue(disk.videoQueueCommand, info);
+            if (queue.change('queue_activate', {})) {
+              await _launchPlayer(VideoTrackQueue(queue), queue.selected);
+              return;
+            }
+          }
+        }
+      }
+      if (editionVideos == null && library.catalogue.entry(video.id) == null) {
+        if (saved.hasPosters) {
+          final ticket = await library.engine?.playbackQueue(video.id);
+          if (!current()) return;
+          if (ticket != null && identical(saved, library.pagedCatalogue)) {
+            final sources = VideoTrackQueue(
+              ticket.ids.map((id) => library.videos[id]).nonNulls,
+            );
+            if (sources.length == ticket.ids.length &&
+                sources[ticket.index].telegram!.id == ticket.selected) {
+              await _launchPlayer(sources, ticket.index);
+              return;
+            }
+          }
+        }
+        final delta = saved.hasPosters && identical(saved, library.pagedCatalogue)
+            ? await library.engine?.collectionForMedia(video.id)
+            : null;
+        if (!current()) return;
+        if (delta != null && identical(saved, library.pagedCatalogue)) {
+          final resolved = VideoCatalogueIndex(library.catalogue.edits)
+            ..applyWorkerDelta(delta, tracks: library.videos);
+          editionVideos = _catalogueQueue(resolved, video);
+        } else {
+          await _materializePagedCatalogue(library);
+          if (!mounted || !identical(library, _library)) return;
+        }
+      }
+    }
     final videos =
         editionVideos ??
         (library != null &&
@@ -1518,7 +2474,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
             ? _sortedVideos(library)
             : [video]);
     await _launchPlayer(
-      videos.map(VideoSource.telegram).toList(),
+      VideoTrackQueue(videos),
       videos.indexWhere((item) => item.id == video.id),
     );
   }
@@ -1527,6 +2483,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     if (!mounted || _openingPlayer || index < 0 || index >= videos.length) {
       return;
     }
+    // The active player owns this order and selection, even if Library
+    // replaces track maps or moves the selected media during a refresh.
+    if (videos is! VideoTrackQueue) videos = List.unmodifiable(videos);
     _openingPlayer = true;
     try {
       if (_closingPlayer case final closing?) await closing;
@@ -1586,7 +2545,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     }
     if (library != null &&
         library.mixed &&
-        library.catalogue.entry(current.telegram?.id ?? '') != null) {
+        (library.catalogue.entry(current.telegram?.id ?? '') != null ||
+            (library.pagedCatalogue?.hasPosters == true &&
+                library.videos.containsKey(current.telegram?.id)))) {
       await _play(current.telegram!);
       return;
     }
@@ -1603,7 +2564,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         if (index.mixed || (library?.channel.id == id && library!.mixed)) {
           final videos = _catalogueQueue(index, current.telegram!);
           await _launchPlayer(
-            videos.map(VideoSource.telegram).toList(),
+            VideoTrackQueue(videos),
             videos.indexWhere((track) => track.id == current.telegram!.id),
           );
           return;
@@ -1628,7 +2589,16 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     ]);
   }
 
-  Future<void> _rescanVideoLibrary(_VideoResults results) {
+  Future<void> _rescanVideoLibrary(_VideoResults results) async {
+    if (!_isCurrentCatalogue(results)) return;
+    if (results.videos case final VideoPublicationTracks publication
+        when _telegram.usesNativeVideoRepair) {
+      return _repairPublishedVideo(results, publication);
+    }
+    if (results.videos is VideoPublicationTracks) {
+      if (!await _materializePagedCatalogue(results)) return;
+      if (!_isCurrentCatalogue(results)) return;
+    }
     results.rescan = _VideoRescan();
     results.recentPending = true;
     results.cursors
@@ -1641,6 +2611,126 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
       results.checkedEditions = null;
     }
     return _load(results);
+  }
+
+  Future<bool> _rebindSavedVideoCatalogue(
+    _VideoResults results,
+    VideoPublicationTracks publication,
+  ) async {
+    final disk = _telegram.libraryIndex;
+    final paged = results.pagedCatalogue;
+    final engine = results.engine;
+    if (disk == null || paged == null || engine == null) return false;
+    bool current() =>
+        _isCurrentCatalogue(results) &&
+        identical(disk, _telegram.libraryIndex) &&
+        identical(paged, results.pagedCatalogue) &&
+        identical(publication, results.videos);
+    final next = await disk.videoPublication(results.channel.id);
+    if (next == null || !current()) return false;
+    if (next.revision == publication.revision) return true;
+    if (!await engine.rebindPublication(next) || !current()) return false;
+    final order = await _prepareVideoPublicationOrder(
+      results,
+      next,
+      paged.mixed,
+      plainTitles: paged.plainTitles,
+      plainSingleSeason: paged.plainSingleSeason,
+    );
+    if (!current()) return false;
+
+    _updateBrowse(() {
+      results.publicationOrder = order;
+      results.videos = next;
+      results.latest = next.latest;
+      results.sorted = null;
+      results.editionGroups = null;
+      results.nativeSeries = null;
+      results.nativeEditionOrder = null;
+      results.catalogue = VideoCatalogueIndex(results.catalogue.edits);
+      results.pagedCatalogue = _PagedVideoCatalogue(
+        paged.relations,
+        hasPosters: paged.hasPosters,
+        nativeExplicit: paged.nativeExplicit,
+        mixed: paged.mixed,
+        plainTitles: paged.plainTitles,
+        plainSingleSeason: paged.plainSingleSeason,
+      );
+      results.cataloguePreviews.clear();
+      results.catalogueDetails.clear();
+      results.catalogueEditions.clear();
+      results.catalogueOptions.clear();
+      results.catalogueArtworkCount = null;
+      results.catalogueMediaRevision++;
+      results.catalogueDetailsRevision++;
+      _historyCovers.clear();
+      _videoCounts[results.channel.id] = next.length;
+    });
+    _prepareSingleSeries(results);
+    return true;
+  }
+
+  Future<void> _repairPublishedVideo(
+    _VideoResults results,
+    VideoPublicationTracks publication,
+  ) async {
+    if (results.loading) return;
+    final disk = _telegram.libraryIndex!;
+    final channel = results.channel;
+    bool current() =>
+        _isCurrentCatalogue(results) && identical(disk, _telegram.libraryIndex);
+    setState(() {
+      results.loading = true;
+      results.failed = false;
+    });
+    var failed = false;
+    int? revision;
+    try {
+      await _telegram.repairVideoHistory(channel);
+    } catch (_) {
+      failed = true;
+    }
+    if (!current()) return;
+    try {
+      revision = await disk.videoPublicationRevision(channel.id);
+    } catch (_) {
+      failed = true;
+    }
+    if (!current()) return;
+    failed = failed || results.failed;
+    if (revision != null && revision != publication.revision) {
+      var rebound = false;
+      try {
+        await results.writeCatalogue(() async {
+          if (!current()) return;
+          if (results.videos case final VideoPublicationTracks currentBinding) {
+            rebound = currentBinding.revision == revision ||
+                await _rebindSavedVideoCatalogue(results, currentBinding);
+          }
+        });
+      } catch (_) {
+        failed = true;
+      }
+      if (!current()) return;
+      if (!rebound) {
+        await _browseChannel(channel);
+      } else {
+        _reloadActiveCatalogue(results);
+      }
+      if (failed &&
+          mounted &&
+          identical(disk, _telegram.libraryIndex) &&
+          _library?.channel.id == channel.id) {
+        setState(() => _library!.failed = true);
+      }
+      if (!rebound) return;
+    }
+    setState(() {
+      results.loading = false;
+      results.failed = failed || revision == null;
+      _videoCounts[channel.id] = results.videos.length;
+    });
+    await _flushCommittedVideos(results);
   }
 
   Future<void> _refreshChannels({bool reportError = false}) async {
@@ -1668,6 +2758,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     _library?.disposeCatalogue();
     _flushDurations();
     unawaited(_postSubscription.cancel());
+    unawaited(_committedVideoSubscription.cancel());
+    unawaited(_videoSyncProblemsSubscription.cancel());
     _telegram.removeListener(_authorizationChanged);
     widget.channelMetadata?.tmdbChanges.removeListener(_tmdbChanged);
     widget.music.viewChanges.removeListener(_catalogueSettingsChanged);
@@ -2088,8 +3180,21 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
     final allVideos = results == null
         ? const <Track>[]
         : _sortedVideos(results);
-    final groups = !searching && results != null ? _editions(results) : null;
-    if (_tab == 2 && _libraryCollection == 0 && groups != null) {
+    final series = searching ? null : results?.nativeSeries;
+    final groups =
+        !searching &&
+            results != null &&
+            series == null &&
+            !results.preparingSeries &&
+            _needsChannelEditions(
+              results,
+              plainSingleSeason:
+                  results.pagedCatalogue?.plainSingleSeason == true,
+            )
+        ? _editions(results)
+        : null;
+    if (_tab == 2 && _libraryCollection == 0 &&
+        (groups != null || series != null)) {
       _ensureEditionMetadata(results!, groups);
     }
     final repository = widget.channelMetadata;
@@ -2099,9 +3204,9 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
             groups.byVideo.length < allVideos.length
         ? const VideoChannelEdition(key: 'other', label: 'Other videos')
         : null;
-    final options = [...?groups?.editions, ?otherEdition];
+    final options = [...?(series?.editions ?? groups?.editions), ?otherEdition];
     VideoChannelEdition? videoEdition(String? id) =>
-        groups?.byVideo[id] ??
+        series?.editionFor(id) ?? groups?.byVideo[id] ??
         (results?.videos.containsKey(id) == true ? otherEdition : null);
 
     final showOptions = repository != null && options.length > 1;
@@ -2114,6 +3219,8 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
         : null;
     final videos = selectedEdition == null
         ? allVideos
+        : series != null
+        ? _seriesOrder(results!, series, selectedEdition.key)
         : results!.videosForEdition(
             allVideos,
             groups!,
@@ -2180,7 +3287,7 @@ class _TelegramVideoViewState extends State<TelegramVideoView>
                         ? null
                         : _videoThumbnailFallback(film),
                     onEditionSelected: (edition) => setState(() {
-                      results.editionAnchor = allVideos
+                      results.editionAnchor = series?.first(edition.key) ?? allVideos
                           .firstWhere(
                             (video) =>
                                 videoEdition(video.id)?.key == edition.key,
@@ -2346,6 +3453,8 @@ Future<Uint8List?> _loadTelegramVideoThumbnail(
   bool restore = false,
   bool persistOnly = false,
 }) {
+  final scope = repository?.thumbnailScope?.call();
+  bool currentScope() => repository?.thumbnailScope?.call() == scope;
   if (!restore &&
       track.coverFileId == null &&
       track.coverPreview == null &&
@@ -2355,11 +3464,22 @@ Future<Uint8List?> _loadTelegramVideoThumbnail(
   }
 
   Future<Uint8List?> download(Track reference) async {
+    if (!currentScope()) return null;
     final legacy = reference.remoteFileUniqueId;
     if (repository != null && legacy != null && legacy != track.id) {
       final cached = await repository.videoThumbnailArtwork(legacy);
       if (cached != null && cached.isNotEmpty) return cached;
     }
+    if (repository != null &&
+        telegram.ready &&
+        reference.fileId != null &&
+        repository.thumbnailScope != null) {
+      for (final id in {?legacy, track.id}) {
+        final cached = await repository.recoverVerifiedVideoThumbnail(id);
+        if (cached != null && cached.isNotEmpty) return cached;
+      }
+    }
+    if (!currentScope()) return null;
     final id = reference.coverFileId;
     final full = id == null
         ? null
