@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import '../native/core.dart' show NativeApplication, keepLocalSyncEdit;
+
 typedef Json = Map<String, dynamic>;
 
 String mergeId(Object value) =>
@@ -178,7 +180,12 @@ class MergeReplica {
 
   // Apply only complete pages. The receiver works on a copy and publishes the
   // cursor, records and queued changes in the same local settings write.
-  Set<String> receive(Json page, void Function(MergeField, bool) validate) {
+  Set<String> receive(
+    Json page,
+    void Function(MergeField, bool) validate, {
+    NativeApplication? application,
+    bool durable = false,
+  }) {
     final list = page['changes'];
     final end = page['cursor'];
     final more = page['hasMore'];
@@ -190,14 +197,15 @@ class MergeReplica {
         (list.isEmpty && more)) {
       throw const FormatException('Invalid sync page.');
     }
-    final affected = <String>{};
+    var position = cursor;
+    final changes = <_Incoming>[];
     for (final raw in list) {
       if (raw is! Json) throw const FormatException('Invalid sync change.');
       final sequence = raw['sequence'], version = raw['version'];
       final actor = raw['deviceId'], opId = raw['operationId'];
       final operation = raw['operation'];
       if (sequence is! int ||
-          sequence <= cursor ||
+          sequence <= position ||
           version is! int ||
           actor is! String ||
           opId is! String ||
@@ -239,11 +247,162 @@ class MergeReplica {
         throw const FormatException('Unsupported sync change.');
       }
       validate(field, deleted);
-      final id = field.id;
-      if (version != (versions[id] ?? 0) + 1) {
+      position = sequence;
+      changes.add((
+        field: field, sequence: sequence, version: version,
+        actor: actor, opId: opId, time: time, deleted: deleted,
+      ));
+    }
+    if (position != end) throw const FormatException('Invalid sync cursor.');
+    if (application != null) {
+      return _receiveShared(application, changes, end, durable);
+    }
+    return _receiveLegacy(changes, end);
+  }
+
+  static Json _fieldValue(MergeField field) => {
+    'path': field.path, 'value': field.value,
+  };
+  static Json _editValue(MergeEdit edit) => {
+    'field': _fieldValue(edit.field),
+    'time': edit.time,
+    'deleted': edit.deleted,
+    'seed': edit.seed,
+    'op_id': edit.opId,
+  };
+
+  int? checkpoint(
+    NativeApplication application, {
+    MergeReplica? previous,
+    int? revision,
+  }) {
+    final ids = {
+      ...records.keys, ...pending.keys, ...versions.keys,
+      if (previous != null) ...previous.records.keys,
+      if (previous != null) ...previous.pending.keys,
+      if (previous != null) ...previous.versions.keys,
+    };
+    final rows = <Json>[];
+    for (final id in ids) {
+      final record = records[id];
+      final edit = pending[id];
+      final version = versions[id] ?? 0;
+      if (previous != null &&
+          identical(previous.records[id], record) &&
+          identical(previous.pending[id], edit) &&
+          (previous.versions[id] ?? 0) == version) {
+        continue;
+      }
+      rows.add({
+        'id': id,
+        'version': version,
+        'field': record == null ? null : _fieldValue(record),
+        'pending': edit == null ? null : _editValue(edit),
+      });
+    }
+    if (previous != null && rows.isEmpty && previous.cursor == cursor &&
+        previous.clock == clock) {
+      return revision;
+    }
+    return application.command({
+      'op': 'sync_checkpoint',
+      'checkpoint': {
+        'account': account, 'device': device,
+        'revision': revision, 'cursor': cursor, 'clock': clock,
+        'rows': rows,
+      },
+    })?['revision'] as int?;
+  }
+
+  Set<String> _receiveShared(
+    NativeApplication application,
+    List<_Incoming> changes,
+    int end,
+    bool durable,
+  ) {
+    final request = {
+      'device': device,
+      'cursor': cursor,
+      'end': end,
+      'changes': [
+        for (final change in changes)
+          {
+            'id': change.field.id,
+            'sequence': change.sequence,
+            'version': change.version,
+            'actor': change.actor,
+            'op_id': change.opId,
+            'time': change.time,
+            'deleted': change.deleted,
+            'field': _fieldValue(change.field),
+            'base_version': versions[change.field.id] ?? 0,
+            if (pending[change.field.id] case final local?) ...{
+              'local': _editValue(local),
+              'retry_id': mergeNonce(),
+            },
+          },
+      ],
+    };
+    final preview = durable ? application.command({
+      'op': 'sync_preview', 'account': account, ...request,
+    }) : null;
+    final result = preview ?? application.command({
+      'op': 'sync_reconcile', ...request,
+    });
+    final decisions = result?['decisions'] as List?;
+    if (decisions == null || decisions.length != changes.length) {
+      throw const FormatException('Missing or invalid sync changes.');
+    }
+    final affected = <String>{};
+    for (final (index, change) in changes.indexed) {
+      final id = change.field.id;
+      final decision = decisions[index] as Json;
+      versions[id] = change.version;
+      switch (decision['action']) {
+        case 'apply':
+          pending.remove(id);
+          if (change.deleted) {
+            records.remove(id);
+          } else {
+            records[id] = change.field;
+          }
+          affected.add(id);
+        case 'keep_local':
+        case 'counter':
+          final edit = decision['pending'] as Json;
+          final data = edit['field'] as Json;
+          final local = MergeEdit(
+            MergeField((data['path'] as List).cast<String>(), data['value']),
+            edit['time'] as int,
+            deleted: edit['deleted'] as bool,
+            seed: edit['seed'] as bool,
+            opId: edit['op_id'] as String,
+          );
+          pending[id] = local;
+          if (decision['action'] == 'counter') {
+            records[id] = local.field;
+            affected.add(id);
+          }
+        default:
+          throw const FormatException('Invalid sync decision.');
+      }
+    }
+    cursor = end;
+    return affected;
+  }
+
+  Set<String> _receiveLegacy(List<_Incoming> changes, int end) {
+    final affected = <String>{};
+    final checked = <String, int>{};
+    for (final change in changes) {
+      final id = change.field.id;
+      if (change.version != (checked[id] ?? versions[id] ?? 0) + 1) {
         throw const FormatException('Missing or outdated sync record version.');
       }
-      cursor = sequence;
+      checked[id] = change.version;
+    }
+    for (final (:field, :version, :actor, :opId, :time, :deleted, sequence: _) in changes) {
+      final id = field.id;
       versions[id] = version;
       final local = pending[id];
       if (local != null && local.opId != opId) {
@@ -255,13 +414,15 @@ class MergeReplica {
             affected.add(id);
             continue;
           }
-        } else if (!local.seed &&
-            (actor == device ||
-                (!deleted &&
-                    (local.deleted ||
-                        local.time > time ||
-                        (local.time == time &&
-                            device.compareTo(actor) > 0))))) {
+        } else if (keepLocalSyncEdit(
+          local.time,
+          time,
+          seed: local.seed,
+          sameDevice: actor == device,
+          remoteDeleted: deleted,
+          localDeleted: local.deleted,
+          deviceAfterActor: local.time == time && device.compareTo(actor) > 0,
+        )) {
           pending[id] = MergeEdit(
             local.field,
             local.time,
@@ -278,7 +439,7 @@ class MergeReplica {
       }
       affected.add(id);
     }
-    if (cursor != end) throw const FormatException('Invalid sync cursor.');
+    cursor = end;
     return affected;
   }
 
@@ -298,3 +459,13 @@ class MergeReplica {
     });
   }
 }
+
+typedef _Incoming = ({
+  MergeField field,
+  int sequence,
+  int version,
+  String actor,
+  String opId,
+  int time,
+  bool deleted,
+});
