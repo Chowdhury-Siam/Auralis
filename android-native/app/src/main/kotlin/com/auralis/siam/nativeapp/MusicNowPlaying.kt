@@ -67,10 +67,9 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
                 IconButton(onClick = { actions = true }, enabled = editable) { Icon(painterResource(R.drawable.native_more), "More options") }
             }
             Column {
-                Slider(value = position.coerceIn(0f, duration.coerceAtLeast(1f)), enabled = duration > 0,
-                    onValueChange = { dragging = true; position = it },
-                    valueRange = 0f..duration.coerceAtLeast(1f),
-                    onValueChangeFinished = { player.seekTo(position.toLong()); dragging = false })
+                NativeWaveSeek(if (duration > 0f) position / duration else 0f, duration > 0f,
+                    playing, state.reducedMotion, onSeek = { player.seekTo((it * duration).toLong()) },
+                    modifier = Modifier.height(44.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(musicTime(position), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (buffering) Text("Buffering…", style = MaterialTheme.typography.labelMedium)
