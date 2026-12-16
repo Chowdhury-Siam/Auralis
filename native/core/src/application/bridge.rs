@@ -71,10 +71,13 @@ unsafe fn account_request<T: serde::de::DeserializeOwned>(
     length: usize,
     allow: impl FnOnce(&T) -> bool,
 ) -> Result<T> {
+    if data.is_null() || length > isize::MAX as usize {
+        return Err(Error::InvalidInput);
+    }
     if length <= INPUT_LIMIT {
         return unsafe { request(data, length) };
     }
-    if data.is_null() || length > 130 * 1024 * 1024 {
+    if length > 130 * 1024 * 1024 {
         return Err(Error::Limit);
     }
     let bytes = unsafe { slice::from_raw_parts(data, length) };
@@ -147,11 +150,16 @@ pub unsafe extern "C" fn auralis_app_command(
         return ptr::null_mut();
     };
     let result = (|| {
-        let envelope: Envelope = unsafe { account_request(data, length, |envelope: &Envelope| {
-            matches!(envelope.command, super::service::Command::InstallAccountBackup { .. }
-                | super::service::Command::RestoreAccountData { .. }
-                | super::service::Command::MigrateFlutterData { .. })
-        }) }?;
+        let envelope: Envelope = unsafe {
+            account_request(data, length, |envelope: &Envelope| {
+                matches!(
+                    envelope.command,
+                    super::service::Command::InstallAccountBackup { .. }
+                        | super::service::Command::RestoreAccountData { .. }
+                        | super::service::Command::MigrateFlutterData { .. }
+                )
+            })
+        }?;
         access(handle, |app| {
             let generation = app.application.generation()?;
             let result = app.application.command(envelope);
@@ -176,10 +184,16 @@ pub unsafe extern "C" fn auralis_app_query(
         return ptr::null_mut();
     };
     let result = (|| {
-        let query: Query = unsafe { account_request(data, length, |query| {
-            matches!(query, Query::WrapAccountBackup { .. } | Query::UnwrapAccountBackup { .. }
-                | Query::InspectAccountBackup { .. })
-        }) }?;
+        let query: Query = unsafe {
+            account_request(data, length, |query| {
+                matches!(
+                    query,
+                    Query::WrapAccountBackup { .. }
+                        | Query::UnwrapAccountBackup { .. }
+                        | Query::InspectAccountBackup { .. }
+                )
+            })
+        }?;
         access(handle, |app| app.application.query(query))
     })();
     finish(Some(output_length), result)
