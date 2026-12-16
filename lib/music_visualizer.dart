@@ -11,6 +11,7 @@ import 'music_visualizer_capture.dart';
 import 'music_visualizer_data.dart';
 import 'music_visualizer_preset_pack.dart';
 import 'music_visualizer_webview.dart';
+import 'native/core.dart';
 import 'player.dart';
 import 'preference_widgets.dart';
 
@@ -43,6 +44,8 @@ class MusicVisualizerPane extends StatefulWidget {
 class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
     with WidgetsBindingObserver {
   late final _web = widget.webController ?? MusicVisualizerWebController();
+  NativeSpectrum? _nativeSpectrum;
+  int? _spectrumRate;
   late final _capture = MusicVisualizerCapture(
     canRead: () => !_sending && _ready && _active,
     sessionId: () => widget.player.audio.visualizerSessionId(),
@@ -53,8 +56,27 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
       final gain = _windows
           ? pow(widget.player.settings.volume / 100, 3).toDouble()
           : frame.gain ?? 1.0;
+      final targetRate = _spectrumRate;
+      final powers =
+          widget.mode == MusicPanel.spectrum &&
+              targetRate != null &&
+              frame.samples.length >= 4096 &&
+              const bool.fromEnvironment('AURALIS_NATIVE_SPECTRUM')
+          ? (_nativeSpectrum ??= NativeCore.instance?.openSpectrum())?.analyze(
+              frame.samples,
+              frame.format,
+              frame.rate,
+              targetRate,
+              gain,
+              base64Encode,
+            )
+          : null;
       final input = jsonEncode({
-        'format': frame.format,
+        'format': powers == null ? frame.format : 'power32le',
+        if (powers != null) ...{
+          'targetRate': targetRate,
+          'quantized': frame.format == 'uint8',
+        },
         'gain': gain,
         if (frame.deviceVolume != null) 'deviceVolume': frame.deviceVolume,
       });
@@ -62,7 +84,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
       unawaited(
         _web
             .execute(
-              'window.auralisVisuals?.feed(${jsonEncode(base64Encode(frame.samples))},${frame.rate},$input)',
+              'window.auralisVisuals?.feed(${jsonEncode(powers ?? base64Encode(frame.samples))},${frame.rate},$input)',
             )
             .catchError(
               (_) => _failed('Could not send output audio to the visualizer.'),
@@ -310,6 +332,9 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
           .toList();
       setState(() => _ready = true);
       _sync(force: true);
+    } else if (message case {'type': 'spectrumRate', 'rate': final int rate}
+        when rate >= 8000 && rate <= 192000) {
+      _spectrumRate = rate;
     } else if (message['type'] == 'presets' && message['presets'] is List) {
       setState(
         () => _presets = (message['presets'] as List)
@@ -351,6 +376,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
     setState(() {
       _error = null;
       _ready = false;
+      _spectrumRate = null;
       _renderer = null;
       _configuredSong = null;
       _rendererGeneration++;
@@ -565,6 +591,7 @@ class _MusicVisualizerPaneState extends State<MusicVisualizerPane>
     widget.player.viewChanges.removeListener(_playback);
     widget.player.visualizerSeekChanges.removeListener(_playback);
     _readyTimeout?.cancel();
+    _nativeSpectrum?.close();
     unawaited(_capture.dispose());
     super.dispose();
   }
