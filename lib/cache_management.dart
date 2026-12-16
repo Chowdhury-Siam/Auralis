@@ -44,24 +44,46 @@ class CacheEntry {
 /// together so that deleting a song's cache cannot restore it from an old key.
 Future<List<CacheEntry>> musicCacheEntries(
   MediaCache cache,
-  Iterable<Track> tracks,
+  Stream<List<Track>> tracks,
   bool Function() isCurrent,
 ) async {
   final directory = cache.directory;
   if (directory == null || !await directory.exists()) return [];
-  final byKey = {
-    for (final track in tracks)
-      for (final key in cache.keys(track)) key: track,
-  };
   final pattern = RegExp(
     r'^([a-f0-9]{64})\.(art(?:-checked)?|lyrics|translation-[a-z]+-[a-f0-9]{64})(?:\.\d+\.tmp)?$',
   );
-  final groups = <(CacheCategory, String), (Track?, List<File>, int)>{};
+  final cachedFiles = <(File, String, String)>[];
+  final cacheKeys = <String>{};
   await for (final entity in directory.list(followLinks: false)) {
     if (entity is! File) continue;
     final match = pattern.firstMatch(p.basename(entity.path));
     if (match == null) continue;
-    final key = match[1]!, kind = match[2]!;
+    cacheKeys.add(match[1]!);
+    cachedFiles.add((entity, match[1]!, match[2]!));
+  }
+  final byKey = <String, ({String key, String title, String artist})>{};
+  if (cacheKeys.isNotEmpty) {
+    await for (final page in tracks) {
+      if (!isCurrent()) return [];
+      for (final track in page) {
+        for (final key in cache.keys(track)) {
+          if (cacheKeys.contains(key)) {
+            byKey[key] = (
+              key: cache.key(track),
+              title: track.title,
+              artist: track.artist,
+            );
+          }
+        }
+      }
+    }
+  }
+  final groups =
+      <
+        (CacheCategory, String),
+        (({String key, String title, String artist})?, List<File>, int)
+      >{};
+  for (final (entity, key, kind) in cachedFiles) {
     final category = switch (kind) {
       'art' || 'art-checked' => CacheCategory.artwork,
       'lyrics' => CacheCategory.lyrics,
@@ -70,7 +92,7 @@ Future<List<CacheEntry>> musicCacheEntries(
     final track = byKey[key];
     // Translation variants remain independently selectable.
     final id =
-        '${track == null ? key : cache.key(track)}:${category == CacheCategory.translations ? kind : ''}';
+        '${track?.key ?? key}:${category == CacheCategory.translations ? kind : ''}';
     final stat = await entity.stat();
     if (stat.type != FileSystemEntityType.file) continue;
     final group = (category, id);
