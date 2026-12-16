@@ -13,7 +13,9 @@ import '../media_cache.dart';
 import 'package:path/path.dart' as p;
 
 import '../models.dart';
+import '../native/core.dart' show NativeApplication, ApplicationJobKind;
 import '../offline_media.dart';
+import '../device_library.dart';
 import '../release_notes.dart' show currentReleaseVersion;
 import '../video_duration.dart';
 import '../account_backup.dart';
@@ -26,6 +28,15 @@ import 'mtproto_proxy.dart';
 import 'phone_login.dart';
 import 'synced_profile.dart';
 import 'video_stream_cache.dart';
+
+typedef MusicChange = ({
+  int chat,
+  List<Track> tracks,
+  List<String> removed,
+  int? revision,
+});
+
+typedef TelegramVideoPost = ({int chatId, Track video, bool fromMessageUpdate});
 
 typedef _Cover = ({Uint8List bytes, int shortEdge});
 
@@ -40,11 +51,15 @@ class TelegramService extends ChangeNotifier {
     TdTransport? transport,
     TdTransport Function()? createTransport,
     this._proxyVault,
+    this.application,
     this.applicationApiId = const int.fromEnvironment('TELEGRAM_API_ID'),
     this.applicationApiHash = const String.fromEnvironment('TELEGRAM_API_HASH'),
-  }) : _createTransport = createTransport ?? TdTransport.new,
-       _transport = transport ?? (createTransport ?? TdTransport.new)();
+  }) : _createTransport =
+           createTransport ?? (() => TdTransport(application: application)),
+       _transport =
+           transport ?? (createTransport ?? (() => TdTransport(application: application)))();
   final Directory directory;
+  final NativeApplication? application;
   final SecretVault vault;
   final SecretVault? _proxyVault;
   Future<MtprotoProxy?>? _proxyPreference;
@@ -58,43 +73,53 @@ class TelegramService extends ChangeNotifier {
               state != 'authorizationStateWaitTdlibParameters'));
   late final videoStreamCache = VideoStreamCache(
     File(p.join(directory.path, 'video-resume.cache')),
-    namespace: () => _secrets['databaseKey']?.toString() ?? '',
+    namespace: () => _mediaScope ?? '',
   );
+  late final deviceLibrary = DeviceLibrary(directory);
   late final offline = OfflineMedia(
     Directory(p.join(directory.path, 'offline')),
   )..addListener(notifyListeners);
   String? _mediaCacheKey;
   MediaCache _mediaCache = MediaCache(null);
   String? _libraryIndexScope;
+  int? _libraryIndexGeneration;
   LibraryIndexCache? _libraryIndex;
 
+  ({String account, String media})? _protectedSession;
+
+  String? _scopeDigest(Object? data) => data is String && data.isNotEmpty
+      ? sha256.convert(utf8.encode(data)).toString()
+      : null;
+
+  String? get _accountScope => _protectedSession?.account ??
+      _scopeDigest(_secrets['libraryIndexScope'] ?? _secrets['databaseKey']);
+
+  String? get _mediaScope =>
+      _protectedSession?.media ?? _scopeDigest(_secrets['databaseKey']);
+
   LibraryIndexCache? get libraryIndex {
-    final scope = _secrets['libraryIndexScope'] ?? _secrets['databaseKey'];
-    if (scope is! String || scope.isEmpty) return null;
-    if (scope != _libraryIndexScope) {
+    final scope = _accountScope;
+    if (scope == null) return null;
+    if (scope != _libraryIndexScope ||
+        _libraryIndexGeneration != application?.generation) {
       _libraryIndexScope = scope;
-      _libraryIndex = LibraryIndexCache(Directory(p.join(
-        directory.path, 'library-index', sha256.convert(utf8.encode(scope)).toString(),
-      )));
+      _libraryIndexGeneration = application?.generation;
+      _libraryIndex = LibraryIndexCache(
+        Directory(p.join(directory.path, 'library-index', scope)),
+        application: application,
+      );
     }
     return _libraryIndex;
   }
 
   MediaCache get mediaCache {
-    final key = _secrets['databaseKey'];
-    final databaseKey = key is String && key.isNotEmpty ? key : null;
-    if (databaseKey != _mediaCacheKey) {
-      _mediaCacheKey = databaseKey;
+    final scope = _mediaScope;
+    if (scope != _mediaCacheKey) {
+      _mediaCacheKey = scope;
       _mediaCache = MediaCache(
-        databaseKey == null
+        scope == null
             ? null
-            : Directory(
-                p.join(
-                  directory.path,
-                  'media-cache',
-                  sha256.convert(utf8.encode(databaseKey)).toString(),
-                ),
-              ),
+            : Directory(p.join(directory.path, 'media-cache', scope)),
       );
     }
     return _mediaCache;
@@ -229,6 +254,7 @@ class TelegramService extends ChangeNotifier {
   // Resolve the current client even when the playback proxy keeps this tear-off.
   Future<Json> request(Json json) async {
     final client = transport;
+    final generation = application?.generation;
     if (json['@type'] == 'cancelDownloadFile' &&
         _fullFileUsers.containsKey(json['file_id'])) {
       return const {'@type': 'ok'};
@@ -247,11 +273,15 @@ class TelegramService extends ChangeNotifier {
         return const {};
       }
     }
-    if (!identical(client, transport)) {
+    if (!identical(client, transport) || generation != application?.generation) {
       throw StateError('The Telegram session changed.');
     }
     return client.request(json);
   }
+
+  Future<Json> readPlaybackPart(Json value) => transport.usesRust
+      ? transport.requestMediaPart(value)
+      : request(value);
 
   StreamSubscription<Json>? _subscription;
   Json _secrets = {};
@@ -306,7 +336,11 @@ class TelegramService extends ChangeNotifier {
     _channelDiscoveries.clear();
   }
 
-  Future<void> _discoverListedChat(int id, {int? folderId, required bool showInBrowse}) async {
+  Future<void> _discoverListedChat(
+    int id, {
+    int? folderId,
+    required bool showInBrowse,
+  }) async {
     void include() {
       if (!_channels.containsKey(id)) return;
       final added = showInBrowse && _liveBrowseChannels.add(id);
@@ -320,32 +354,39 @@ class TelegramService extends ChangeNotifier {
       return;
     }
     final client = transport;
-    final job = _channelDiscoveries.putIfAbsent(id, () => () async {
-      try {
-        await channel(id);
-      } catch (_) {
-        // A later list update or manual refresh can retry the lookup.
-      } finally {
-        if (identical(client, transport)) _channelDiscoveries.remove(id);
-      }
-    }());
+    final job = _channelDiscoveries.putIfAbsent(
+      id,
+      () => () async {
+        try {
+          await channel(id);
+        } catch (_) {
+          // A later list update or manual refresh can retry the lookup.
+        } finally {
+          if (identical(client, transport)) _channelDiscoveries.remove(id);
+        }
+      }(),
+    );
     await job;
-    if (ready && identical(client, transport)) include();
+    if (ready && identical(client, transport) && !client.hasNativeChatState) {
+      include();
+    }
   }
 
-  final _videoPosts = StreamController<({int chatId, Track video})>.broadcast(
-    sync: true,
-  );
-  Stream<({int chatId, Track video})> get videoPosts => _videoPosts.stream;
+  final _videoPosts = StreamController<TelegramVideoPost>.broadcast(sync: true);
+  Stream<TelegramVideoPost> get videoPosts => _videoPosts.stream;
 
-  void _publishVideo(Object? message) {
+  void _publishVideo(Object? message, {bool fromMessageUpdate = false}) {
     if (!ready || !_videoPosts.hasListener || message is! Json) return;
     final id = message['chat_id'];
     final channel = _channels[id];
     if (channel == null) return;
     final video = Track.fromVideoMessage(message, channel.title);
     if (video == null) return;
-    _videoPosts.add((chatId: channel.id, video: video));
+    _videoPosts.add((
+      chatId: channel.id,
+      video: video,
+      fromMessageUpdate: fromMessageUpdate,
+    ));
     final key = (channel.id, true);
     if (_browseChannelChecks[key]?.matches != true) {
       _browseChannelChecks[key] = _BrowseChannelCheck()..matches = true;
@@ -407,7 +448,12 @@ class TelegramService extends ChangeNotifier {
 
   Future<void> _purgeOldMedia() async {
     try {
-      await _optimizeMedia(const []);
+      final client = transport;
+      Future<Json> purge() => _optimizeMedia(const []);
+      await (application?.jobs.run(
+        ApplicationJobKind.background, purge,
+        active: () => ready && identical(client, transport) && !hasActiveStream(),
+      ) ?? purge());
     } catch (_) {
       // Offline cleanup must not prevent sign-in or streaming. Retry next login.
     }
@@ -482,6 +528,7 @@ class TelegramService extends ChangeNotifier {
     }
     if (_audioDeletes[fileId] case final pending?) return pending;
     final client = transport;
+    final generation = application?.generation;
     final cleanup = () async {
       try {
         await client.request({
@@ -492,7 +539,7 @@ class TelegramService extends ChangeNotifier {
       } catch (_) {
         /* The download may already have ended. Still try to delete its copy. */
       }
-      if (inUse()) return;
+      if (inUse() || !identical(client, transport) || generation != application?.generation) return;
       try {
         await client.request({'@type': 'deleteFile', 'file_id': fileId});
       } catch (_) {
@@ -1006,10 +1053,16 @@ class TelegramService extends ChangeNotifier {
   }
 
   Future<void> saveOffline(
-    Track track, {required bool video, bool recordSelection = true}
-  ) async {
+    Track track, {
+    required bool video,
+    bool recordSelection = true,
+  }) async {
     final client = transport;
-    bool current() => ready && identical(client, transport);
+    final generation = application?.generation;
+    bool current() =>
+        ready &&
+        identical(client, transport) &&
+        generation == application?.generation;
     if (!current()) throw StateError('Connect Telegram to save this media.');
     final resolved = video && track.fileId == null
         ? await restoreVideo(track)
@@ -1023,7 +1076,7 @@ class TelegramService extends ChangeNotifier {
       video: video,
       recordSelection: recordSelection,
       download: (copy, reportProgress) async {
-        final saved = await _withTemporaryFile(
+        Future<bool?> work() => _withTemporaryFile(
           id,
           _imageGeneration,
           () => _withFullFile(id, () async {
@@ -1040,6 +1093,14 @@ class TelegramService extends ChangeNotifier {
           }),
           isCurrent: current,
         );
+        final jobs = application?.jobs;
+        final saved = jobs == null
+            ? await work()
+            : await jobs.run(
+                ApplicationJobKind.download,
+                work,
+                active: current,
+              );
         if (saved != true) {
           throw StateError('Connect Telegram to finish saving this media.');
         }
@@ -1054,6 +1115,8 @@ class TelegramService extends ChangeNotifier {
     bool Function() current,
     ValueChanged<double?> reportProgress,
   ) async {
+    final clock = Stopwatch()..start();
+    Json? nativeState;
     var streaming = false;
     var requested = false;
     var downloaded = -1;
@@ -1069,16 +1132,38 @@ class TelegramService extends ChangeNotifier {
       final bytes = local?['downloaded_size'] as int? ?? 0;
       final total = size > 0 ? size : file['size'] as int? ?? 0;
       final expected = total > 0 ? total : file['expected_size'] as int? ?? 0;
-      reportProgress(
-        bytes > 0 && expected > 0 ? (bytes / expected).clamp(0.0, .99) : null,
-      );
-      if (isStreaming(id)) {
+      final ownsTransfer = isStreaming(id);
+      final plan = application?.query({
+        'op': 'download_poll',
+        'input': {
+          'previous': nativeState,
+          'now_ms': clock.elapsedMilliseconds,
+          'streaming': ownsTransfer,
+          'downloaded': bytes,
+          'expected': expected,
+        },
+      });
+      if (plan != null) {
+        nativeState = plan['state'] as Json;
+        reportProgress((plan['progress'] as num?)?.toDouble());
+        if (plan['action'] == 'stalled') {
+          throw StateError(
+            'The download stalled. Check Telegram and try again.',
+          );
+        }
+      } else {
+        reportProgress(
+          bytes > 0 && expected > 0 ? (bytes / expected).clamp(0.0, .99) : null,
+        );
+      }
+      if (plan == null && ownsTransfer) {
         // TDLib has one download offset per file. Let playback own it first.
         streaming = true;
-      } else if (!requested || streaming) {
+      } else if (plan?['action'] == 'request' ||
+          (plan == null && (!requested || streaming))) {
         requested = true;
         streaming = false;
-        await client.request({
+        final request = await client.request({
           '@type': 'downloadFile',
           'file_id': id,
           'priority': 8,
@@ -1086,10 +1171,15 @@ class TelegramService extends ChangeNotifier {
           'limit': 0,
           'synchronous': false,
         });
-      } else if (DateTime.now().isAfter(deadline)) {
+        if (!current()) break;
+        if (_completeMedia(request, size) case final complete?) {
+          reportProgress(.99);
+          return complete;
+        }
+      } else if (plan == null && DateTime.now().isAfter(deadline)) {
         throw StateError('The download stalled. Check Telegram and try again.');
       }
-      if (streaming || bytes != downloaded) {
+      if (plan == null && (streaming || bytes != downloaded)) {
         downloaded = bytes;
         deadline = DateTime.now().add(const Duration(minutes: 2));
       }
@@ -1357,32 +1447,32 @@ class TelegramService extends ChangeNotifier {
 
   Future<Uint8List?> _downloadImage(int fileId, bool Function() current) async {
     try {
-      final bytes = await _withTemporaryFile(
-        fileId,
-        _imageGeneration,
-        () async {
-          final result = await transport.request({
-            '@type': 'downloadFile',
-            'file_id': fileId,
-            'priority': 1,
-            'offset': 0,
-            'limit': 0,
-            'synchronous': true,
-          }, timeout: const Duration(seconds: 20));
-          final local = result['local'] as Json?;
-          final path = local?['path'];
-          if (local?['is_downloading_completed'] != true ||
-              path is! String ||
-              path.isEmpty ||
-              !current()) {
-            return null;
-          }
-          final file = File(path);
-          if (await file.length() > maxCoverBytes) return null;
-          return file.readAsBytes();
-        },
-        isCurrent: current,
-      );
+      Future<Uint8List?> fetch() =>
+          _withTemporaryFile(fileId, _imageGeneration, () async {
+            final result = await transport.request({
+              '@type': 'downloadFile',
+              'file_id': fileId,
+              'priority': 1,
+              'offset': 0,
+              'limit': 0,
+              'synchronous': true,
+            }, timeout: const Duration(seconds: 20));
+            final local = result['local'] as Json?;
+            final path = local?['path'];
+            if (local?['is_downloading_completed'] != true ||
+                path is! String ||
+                path.isEmpty ||
+                !current()) {
+              return null;
+            }
+            final file = File(path);
+            if (await file.length() > maxCoverBytes) return null;
+            return file.readAsBytes();
+          }, isCurrent: current);
+      final jobs = application?.jobs;
+      final bytes = jobs == null
+          ? await fetch()
+          : await jobs.run(ApplicationJobKind.artwork, fetch, active: current);
       return current() ? bytes : null;
     } catch (_) {
       // Artwork failure must not interrupt playback or channel selection.
@@ -1400,9 +1490,9 @@ class TelegramService extends ChangeNotifier {
       final revision = _authorizationRevision;
       try {
         // This reads TDLib's local state even while the network is offline.
-        final auth = await client.request({
-          '@type': 'getAuthorizationState',
-        }, timeout: const Duration(seconds: 3));
+        final auth = await client.authorizationStatus(
+          timeout: const Duration(seconds: 3),
+        );
         if (_foreground &&
             _resumeSavedSession &&
             !busy &&
@@ -1422,21 +1512,21 @@ class TelegramService extends ChangeNotifier {
     await _reopenClosedSession();
   }
 
+  bool get _canReopenClosedSession {
+    if (!_foreground || !_clientClosed || busy || credentialRecoveryRequired) {
+      return false;
+    }
+    final session = application?.query({'op': 'telegram_session'});
+    return session?['reopen_closed_session'] as bool? ?? _resumeSavedSession;
+  }
+
   Future<void> _reopenClosedSession() async {
     if (_sessionRecovery case final pending?) return pending;
-    if (!_foreground ||
-        !_resumeSavedSession ||
-        !_clientClosed ||
-        busy ||
-        credentialRecoveryRequired) {
-      return;
-    }
+    if (!_canReopenClosedSession) return;
     // Let the close update finish clearing transient state before reopening.
     await (_sessionRecovery =
         Future<void>.microtask(() async {
-          if (_foreground && _resumeSavedSession && _clientClosed && !busy) {
-            await action(_connectClient);
-          }
+          if (_canReopenClosedSession) await action(_connectClient);
         }).whenComplete(() {
           _sessionRecovery = null;
           notifyListeners();
@@ -1462,14 +1552,54 @@ class TelegramService extends ChangeNotifier {
     final client = transport;
     final identity = await client.request({'@type': 'getMe'}, timeout: const Duration(seconds: 4));
     if (!ready || !identical(client, transport) || revision != _authorizationRevision) return null;
+    final credentials = _protectedSession == null ? _secrets : await vault.read();
+    if (!ready || !identical(client, transport) || revision != _authorizationRevision) return null;
     final profile = SyncedTelegramProfile.fromJson({
       'userId': identity['id'],
       'phone': identity['phone_number'],
-      'apiId': _secrets['apiId'],
-      'apiHash': _secrets['apiHash'],
+      'apiId': credentials['apiId'],
+      'apiHash': credentials['apiHash'],
     });
     _lastSyncProfileAuthorization = revision;
     return _lastSyncProfile = profile;
+  }
+
+  bool get _windowsVault => Platform.isWindows && vault.runtimeType == SecretVault;
+
+  Future<String?> _unsealNative(SecretVault source) async {
+    final bytes = await source.readNativeTelegramVault();
+    if (bytes == null) return null;
+    try {
+      return utf8.decode(bytes);
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  Future<bool> _bootstrapProtectedSession() async {
+    final core = application;
+    if (core == null ||
+        core.query({'op': 'telegram_session'})?['protected_bootstrap'] != true ||
+        !await vault.file.exists()) {
+      return false;
+    }
+    final credentials = _windowsVault ? null : await _unsealNative(vault);
+    if (!_windowsVault && credentials == null) return false;
+    final response = core.command({
+      'op': 'bootstrap_telegram_account',
+      if (_windowsVault) 'windows_vault': vault.file.absolute.path,
+      'credentials': ?credentials,
+    });
+    final account = response?['account'];
+    final media = response?['media_cache'];
+    if (account is! String || media is! String) {
+      // A legacy vault without saved API details still supports fresh sign-in.
+      return false;
+    }
+    _protectedSession = (account: account, media: media);
+    _secrets = {};
+    _resumeSavedSession = true;
+    return true;
   }
 
   Future<void> start({
@@ -1482,15 +1612,60 @@ class TelegramService extends ChangeNotifier {
       if (state != 'disconnected') {
         throw StateError('Finish signing out before connecting again.');
       }
-      _resumeSavedSession = false;
+      _protectedSession = null;
+      var protected = false;
       try {
-        _secrets = await vault.read();
+        protected = restoreOnly && apiId == null && apiHash == null &&
+            await _bootstrapProtectedSession();
+        if (!protected) {
+          _setResumeSavedSession(false);
+          _secrets = await vault.read();
+        }
         credentialRecoveryRequired = false;
       } catch (_) {
         credentialRecoveryRequired = true;
         throw const FormatException(
           'Saved Telegram credentials cannot be unlocked on this device. Restore a password-protected account backup to recover your sign-in, or choose Sign in again to create a new local session.',
         );
+      }
+      if (protected) {
+        await _connectClient();
+        return;
+      }
+      final core = application;
+      if (core?.query({'op': 'telegram_session'})?['prepare_sign_in'] == true) {
+        final plan = core!.command({
+          'op': 'prepare_telegram_sign_in',
+          'request': {
+            'existing': _secrets,
+            'api_id': apiId,
+            'api_hash': apiHash,
+            'default_api_id': hasApplicationCredentials
+                ? applicationApiId
+                : null,
+            'default_api_hash': hasApplicationCredentials
+                ? applicationApiHash
+                : null,
+            'database_key': _secrets.containsKey('databaseKey')
+                ? null
+                : SecretVault.newDatabaseKey(),
+            'prefer_saved_identity': preferSavedIdentity,
+            'restore_only': restoreOnly,
+          },
+        });
+        if (plan == null) {
+          throw const FormatException(
+            'Enter valid Telegram API credentials or restore a password-protected account backup.',
+          );
+        }
+        if (plan['configure'] == false) return;
+        final credentials = plan['credentials'] as Json;
+        await vault.write(credentials);
+        _secrets = credentials;
+        _bindApplicationAccount();
+        _setResumeSavedSession(plan['resume'] == true);
+        await _connectClient();
+        return;
       }
       final savedKey = _secrets['databaseKey'];
       final hadSavedSession =
@@ -1533,7 +1708,8 @@ class TelegramService extends ChangeNotifier {
       }
       _secrets.putIfAbsent('databaseKey', SecretVault.newDatabaseKey);
       await vault.write(_secrets);
-      _resumeSavedSession = hadSavedSession;
+      _bindApplicationAccount();
+      _setResumeSavedSession(hadSavedSession);
       await _connectClient();
     });
   }
@@ -1564,8 +1740,39 @@ class TelegramService extends ChangeNotifier {
     state = 'connecting';
     try {
       final revision = _authorizationRevision;
-      await transport.start(native);
-      final auth = await transport.request({'@type': 'getAuthorizationState'});
+      final client = transport;
+      final boot = client.start(native);
+      final restoresInCore =
+          _resumeSavedSession &&
+          application?.query({'op': 'telegram_session'})?['restore_protocol'] ==
+              1;
+      if (restoresInCore) {
+        // Assign before TDLib can deliver WaitTdlibParameters. The ordered
+        // update and the startup caller must await the same configuration.
+        final parameters = boot.then((_) async {
+          if (client.usesNativeAuthorization) {
+            return _setTdlibParameters(restore: true);
+          }
+          if (state == 'authorizationStateWaitTdlibParameters') {
+            return _setTdlibParameters();
+          }
+          _parametersRequest = null;
+          return <String, dynamic>{};
+        });
+        _parametersRequest = parameters;
+        unawaited(
+          parameters.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        );
+      }
+      await boot;
+      final repository = await libraryIndex?.prepareMusicRepository();
+      if (repository != null) client.attachMusicRepository(repository);
+      final videoRepository = await libraryIndex?.existingVideoRepository();
+      if (videoRepository != null) {
+        client.attachVideoRepository(videoRepository);
+      }
+      if (restoresInCore) await _parametersRequest;
+      final auth = await client.authorizationStatus();
       if (revision == _authorizationRevision) {
         await _onAuthorization(auth);
       } else {
@@ -1580,14 +1787,127 @@ class TelegramService extends ChangeNotifier {
       } catch (_) {
         /* Preserve the original initialization error. */
       } finally {
-        _resumeSavedSession = resumeSavedSession;
+        _setResumeSavedSession(resumeSavedSession);
       }
       rethrow;
     }
   }
 
+  final _musicChanges = StreamController<MusicChange>.broadcast();
+  Stream<MusicChange> get musicChanges =>
+      _musicChanges.stream;
+
+  final _committedVideoChanges = StreamController<MusicChange>.broadcast();
+  Stream<MusicChange> get committedVideoChanges => _committedVideoChanges.stream;
+  final _videoSyncProblems = StreamController<int?>.broadcast();
+  Stream<int?> get videoSyncProblems => _videoSyncProblems.stream;
+
+  final _musicSyncProblems = StreamController<int?>.broadcast();
+  Stream<int?> get musicSyncProblems => _musicSyncProblems.stream;
+
+  bool get usesNativeMusicPublication =>
+      transport.usesNativeMusicPublication && libraryIndex != null;
+
+  Future<void> publishMusic(MusicChat channel, {required bool restart}) async {
+    final client = transport;
+    final cache = libraryIndex;
+    final path = await cache?.prepareMusicRepository();
+    if (!identical(client, transport) || !identical(cache, libraryIndex)) {
+      throw StateError('The Telegram session changed.');
+    }
+    if (path == null) {
+      throw TdException(507, 'Could not open the Music repository.');
+    }
+    await client.scanMusic(
+      channel.id,
+      channel.title,
+      run: (request) => _runLibraryWork(client, request),
+      repository: path,
+      publishOnly: true,
+      restart: restart,
+    ).drain<void>();
+  }
+
+  MusicChat? _applyNativeChat(Json event) {
+    final state = event['auralis_chat_state'];
+    if (state is! Json || state['id'] is! int || state['title'] is! String) {
+      return null;
+    }
+    final id = state['id'] as int;
+    final channel = MusicChat(
+      id,
+      state['title'] as String,
+      photoFileId: state['photo'] as int?,
+      photoPreview: decodePreview(state['preview']),
+    );
+    _channels[id] = channel;
+    final folders = (state['folders'] as List).cast<int>().toSet();
+    if (folders.isEmpty) {
+      _channelFolders.remove(id);
+    } else {
+      _channelFolders[id] = folders;
+    }
+    final projection = event['auralis_chat_projection'] as Json?;
+    if (state['listed'] != true) {
+      _liveBrowseChannels.remove(id);
+    } else if (ready && _chatRefresh == null &&
+        (event['@type'] == 'updateNewChat' ||
+            event['@type'] == 'auralisChatResolved' ||
+            (event['@type'] == 'chat' && _channelDiscoveries.containsKey(id)) ||
+            (projection?['folder'] == null &&
+                (projection?['operation'] == 'add' ||
+                    projection?['operation'] == 'position')))) {
+      _liveBrowseChannels.add(id);
+    }
+    return channel;
+  }
+
   void _onUpdate(Json json) {
-    switch (json['@type']) {
+    final type = json['@type'];
+    if (type != 'chat' && _applyNativeChat(json) != null) {
+      if (type == 'updateNewChat') _publishVideo(json['chat']?['last_message']);
+      if (type == 'updateChatLastMessage') _publishVideo(json['last_message']);
+      notifyListeners();
+      return;
+    }
+    switch (type) {
+      case 'auralisTelegramStartupProxyError':
+        _proxyStartupError = 'Telegram could not apply the saved proxy setting.';
+        notifyListeners();
+      case 'auralisReconnectRepair':
+        if (_disposed || json['chat'] is! int) return;
+        final chat = json['chat'] as int;
+        if (json['ok'] == true) {
+          final changes = json['video'] == true
+              ? _committedVideoChanges
+              : _musicChanges;
+          changes.add((chat: chat, revision: null, tracks: [], removed: []));
+        } else {
+          (json['video'] == true ? _videoSyncProblems : _musicSyncProblems)
+              .add(chat);
+        }
+      case 'auralisMusicSyncError':
+        if (!_disposed) _musicSyncProblems.add(json['chat'] as int?);
+      case 'auralisVideoSyncError':
+        if (!_disposed) _videoSyncProblems.add(json['chat'] as int?);
+      case 'auralisVideoChanges':
+        if (!_disposed && json['chat'] is int) {
+          _committedVideoChanges.add((
+            chat: json['chat'] as int,
+            revision: json['revision'] as int?,
+            tracks: (json['tracks'] as List).cast<Json>().map(Track.fromTelegramMusicRecord).toList(),
+            removed: (json['removed'] as List).cast<String>(),
+          ));
+        }
+      case 'auralisMusicChanges':
+        if (!_disposed && json['chat'] is int) {
+          _musicChanges.add((
+            chat: json['chat'] as int,
+            revision: json['revision'] as int?,
+            tracks: (json['tracks'] as List).cast<Json>().map(Track.fromTelegramMusicRecord).toList(),
+            removed: (json['removed'] as List).cast<String>(),
+          ));
+        }
       case 'updateAuthorizationState':
         final client = transport;
         unawaited(
@@ -1599,17 +1919,32 @@ class TelegramService extends ChangeNotifier {
               }),
         );
       case 'updateNewChat':
+        final projection = json['auralis_chat_projection'] as Json?;
         final chat = json['chat'] as Json;
         final id = chat['id'] as int;
-        final channel = MusicChat.fromChat(chat);
+        final channel = projection?['channel'] == false
+            ? null
+            : MusicChat.fromChat(chat);
         if (channel != null) {
-          if (ready && _chatRefresh == null && !_channels.containsKey(id) &&
-              ((chat['chat_lists'] as List?)?.isNotEmpty == true ||
-                  (chat['positions'] as List?)?.isNotEmpty == true)) {
+          if (ready &&
+              _chatRefresh == null &&
+              !_channels.containsKey(id) &&
+              ((projection?['listed'] as bool?) ??
+                  ((chat['chat_lists'] as List?)?.isNotEmpty == true ||
+                      (chat['positions'] as List?)?.isNotEmpty == true))) {
             _liveBrowseChannels.add(id);
           }
           _channels[id] = channel;
-          _rememberChannelFolders(chat);
+          if (projection?['folders'] case final List ids) {
+            final folders = ids.cast<int>().toSet();
+            if (folders.isEmpty) {
+              _channelFolders.remove(id);
+            } else {
+              _channelFolders[id] = folders;
+            }
+          } else {
+            _rememberChannelFolders(chat);
+          }
           _publishVideo(chat['last_message']);
         } else {
           _channels.remove(id);
@@ -1618,12 +1953,15 @@ class TelegramService extends ChangeNotifier {
         }
         notifyListeners();
       case 'updateChatFolders':
-        final folders = (json['chat_folders'] as List).whereType<Json>().map(
-          (folder) => (
-            id: folder['id'] as int,
-            name: folder['name']['text']['text'] as String,
-          ),
-        );
+        final projection = json['auralis_chat_projection'] as Json?;
+        final folders = ((projection?['folders'] ?? json['chat_folders']) as List)
+            .whereType<Json>()
+            .map((folder) => (
+              id: folder['id'] as int,
+              name: (projection == null
+                  ? folder['name']['text']['text']
+                  : folder['name']) as String,
+            ));
         final next = List<({int id, String name})>.unmodifiable(folders);
         final removed = _chatFolders.map((folder) => folder.id).toSet()
           ..removeAll(next.map((folder) => folder.id));
@@ -1639,30 +1977,48 @@ class TelegramService extends ChangeNotifier {
         _chatFolders = next;
         notifyListeners();
       case 'updateChatPosition':
+        if (transport.hasNativeChatState) return;
+        final projection = json['auralis_chat_projection'] as Json?;
         final position = json['position'];
-        if (ready && position is Json &&
-            (int.tryParse('${position['order']}') ?? 0) > 0 &&
+        if (ready &&
+            position is Json &&
+            ((projection?['listed'] as bool?) ??
+                ((int.tryParse('${position['order']}') ?? 0) > 0)) &&
             !_channels.containsKey(json['chat_id'])) {
           final list = position['list'];
-          unawaited(_discoverListedChat(
-            json['chat_id'] as int,
-            folderId: list is Json ? _folderId(list) : null,
-            showInBrowse: _chatRefresh == null,
-          ));
+          unawaited(
+            _discoverListedChat(
+              json['chat_id'] as int,
+              folderId: projection != null
+                  ? projection['folder'] as int?
+                  : list is Json
+                  ? _folderId(list)
+                  : null,
+              showInBrowse: _chatRefresh == null,
+            ),
+          );
         }
       case 'updateChatAddedToList':
-        if (!ready) return;
+        if (!ready || transport.hasNativeChatState) return;
         final id = json['chat_id'] as int;
         final list = json['chat_list'] as Json;
-        final folderId = _folderId(list);
-        unawaited(_discoverListedChat(
-          id,
-          folderId: folderId,
-          showInBrowse: _chatRefresh == null && folderId == null,
-        ));
+        final projection = json['auralis_chat_projection'] as Json?;
+        final folderId = projection != null
+            ? projection['folder'] as int?
+            : _folderId(list);
+        unawaited(
+          _discoverListedChat(
+            id,
+            folderId: folderId,
+            showInBrowse: _chatRefresh == null && folderId == null,
+          ),
+        );
       case 'updateChatRemovedFromList':
         final id = json['chat_id'] as int;
-        final folderId = _folderId(json['chat_list'] as Json);
+        final projection = json['auralis_chat_projection'] as Json?;
+        final folderId = projection != null
+            ? projection['folder'] as int?
+            : _folderId(json['chat_list'] as Json);
         if (folderId == null) {
           if (_liveBrowseChannels.remove(id)) notifyListeners();
           return;
@@ -1672,35 +2028,42 @@ class TelegramService extends ChangeNotifier {
         if (changed) notifyListeners();
       case 'updateNewMessage':
       case 'updateMessageSendSucceeded':
-        _publishVideo(json['message']);
+        _publishVideo(json['message'], fromMessageUpdate: true);
       case 'updateChatLastMessage':
         _publishVideo(json['last_message']);
       case 'updateChatTitle':
-        final id = json['chat_id'] as int;
+        final projection = json['auralis_chat_projection'] as Json?;
+        final id = (projection?['id'] ?? json['chat_id']) as int;
         if (_channels.containsKey(id)) {
           _channels[id] = MusicChat(
             id,
-            json['title'] as String,
+            (projection?['title'] ?? json['title']) as String,
             photoFileId: _channels[id]!.photoFileId,
             photoPreview: _channels[id]!.photoPreview,
           );
           notifyListeners();
         }
       case 'updateChatPhoto':
-        final id = json['chat_id'] as int;
+        final projection = json['auralis_chat_projection'] as Json?;
+        final id = (projection?['id'] ?? json['chat_id']) as int;
         if (_channels[id] case final channel?) {
           _channels[id] = MusicChat(
             id,
             channel.title,
-            photoFileId: json['photo']?['small']?['id'] as int?,
+            photoFileId: (projection != null
+                ? projection['photo']
+                : json['photo']?['small']?['id']) as int?,
             photoPreview: decodePreview(
-              json['photo']?['minithumbnail']?['data'],
+              projection != null
+                  ? projection['preview']
+                  : json['photo']?['minithumbnail']?['data'],
             ),
           );
           notifyListeners();
         }
       case 'updateConnectionState':
-        connection = switch (json['state']?['@type']) {
+        final projection = json['auralis_chat_projection'] as Json?;
+        connection = (projection?['state'] as String?) ?? switch (json['state']?['@type']) {
           'connectionStateReady' => 'Connected',
           'connectionStateUpdating' => 'Syncing',
           'connectionStateWaitingForNetwork' => 'Waiting for network',
@@ -1727,6 +2090,25 @@ class TelegramService extends ChangeNotifier {
     }
   }
 
+  void _bindApplicationAccount({bool clear = false}) {
+    final core = application;
+    if (core == null || !core.supportsProduction) return;
+    if (clear &&
+        core.query({'op': 'telegram_session'})?['protected_bootstrap'] == true) {
+      core.command({'op': 'forget_telegram_account'});
+    } else {
+      core.command({
+        'op': 'set_telegram_account',
+        'account': clear ? null : _accountScope,
+      });
+    }
+  }
+
+  void _setResumeSavedSession(bool enabled) {
+    _resumeSavedSession = enabled;
+    application?.command({'op': 'telegram_resume', 'enabled': enabled});
+  }
+
   Future<Json>? _parametersRequest;
   Future<void> _onAuthorization(Json auth) async {
     _authorizationRevision++;
@@ -1736,15 +2118,23 @@ class TelegramService extends ChangeNotifier {
         waitingForQrLogin && link is String && _qrLoginLink.hasMatch(link)
         ? link
         : null;
-    switch (state) {
-      case 'authorizationStateReady':
-        _resumeSavedSession = true;
-      case 'authorizationStateWaitTdlibParameters':
-      case 'authorizationStateClosing':
-      case 'authorizationStateClosed':
-        break;
-      default:
-        _resumeSavedSession = false;
+    final shared = application?.command({
+      'op': 'telegram_authorization',
+      'state': state,
+    });
+    if (shared?['resume_saved_session'] case final bool resume) {
+      _resumeSavedSession = resume;
+    } else {
+      switch (state) {
+        case 'authorizationStateReady':
+          _resumeSavedSession = true;
+        case 'authorizationStateWaitTdlibParameters':
+        case 'authorizationStateClosing':
+        case 'authorizationStateClosed':
+          break;
+        default:
+          _resumeSavedSession = false;
+      }
     }
     if (state == 'authorizationStateWaitCode') {
       final info = auth['code_info'];
@@ -1774,6 +2164,7 @@ class TelegramService extends ChangeNotifier {
       _channels.clear();
       _clearChatFolders();
       state = 'disconnected';
+      if (!_resumeSavedSession) _bindApplicationAccount(clear: true);
     }
     if (!ready) {
       if (state == 'authorizationStateLoggingOut') {
@@ -1805,44 +2196,145 @@ class TelegramService extends ChangeNotifier {
     }
   }
 
-  Future<Json> _setTdlibParameters() async {
+  Future<Json> _restoreProtectedParameters(String account) async {
+    final target = {
+      'account': account,
+      'database_directory': p.join(directory.path, 'database'),
+      'files_directory': p.join(directory.path, 'cache'),
+      'device_model': Platform.isAndroid ? 'Auralis Android' : 'Auralis',
+      'system_version': Platform.operatingSystem,
+      'application_version': currentReleaseVersion,
+    };
+    final proxy = _proxyVault;
+    final hasProxy = proxy != null && await proxy.file.exists();
+    _proxyStartupError = null;
+    if (_windowsVault) {
+      return transport.authorize({
+        'op': 'restore_windows_vault',
+        if (!hasProxy && proxy != null) 'startup_proxy': {'mode': 'direct'},
+        'vault': {
+          ...target,
+          'path': vault.file.absolute.path,
+          if (hasProxy) 'proxy_path': proxy.file.absolute.path,
+        },
+      });
+    }
+    final credentials = await _unsealNative(vault);
+    if (credentials == null) throw StateError('The native credential vault is unavailable.');
+    String? proxyDocument;
+    if (hasProxy) {
+      try {
+        proxyDocument = await _unsealNative(proxy);
+        if (proxyDocument == null) throw StateError('Saved proxy unavailable.');
+      } catch (_) {
+        _proxyStartupError = 'The saved Telegram proxy could not be read. Select a proxy or use a direct connection.';
+      }
+    }
+    return transport.authorize({
+      'op': 'restore_platform_vault',
+      'vault': target,
+      'credentials': credentials,
+      'proxy_credentials': ?proxyDocument,
+      if (!hasProxy && proxy != null) 'startup_proxy': {'mode': 'direct'},
+    });
+  }
+
+  Future<Json> _setTdlibParameters({bool restore = false}) async {
     final client = transport;
+    if (_protectedSession case final session?) {
+      if (client.usesNativeAuthorization) {
+        return _restoreProtectedParameters(session.account);
+      }
+      // Compatibility for a transport without the native authorization export.
+      _secrets = await vault.read();
+      _protectedSession = null;
+    }
+    final scope = _secrets['libraryIndexScope'] ?? _secrets['databaseKey'];
+    final vaultRestore = restore && scope is String;
+    final brokerProxy = vaultRestore &&
+        client.usesNativeAuthorization &&
+        application?.query({'op': 'telegram_session'})?['restore_startup_proxy'] == true;
     Future<void>? proxyRequest;
+    Map<String, Object?>? startupProxy;
     if (supportsMtprotoProxy) {
       _proxyStartupError = null;
       try {
         final proxy = await readMtprotoProxy();
         // TDLib queues proxy changes until the database opens. Sending the
         // request first puts it in place before Telegram starts connecting.
-        proxyRequest = _applyMtprotoProxy(client, proxy).onError((_, _) {
-          _proxyStartupError =
-              'Telegram could not apply the saved proxy setting.';
-        });
+        if (brokerProxy) {
+          startupProxy = proxy == null
+              ? {'mode': 'direct'}
+              : {'mode': 'mtproto', ...proxy.toStorage()};
+        } else {
+          proxyRequest = _applyMtprotoProxy(client, proxy).onError((_, _) {
+            _proxyStartupError =
+                'Telegram could not apply the saved proxy setting.';
+          });
+        }
       } on FormatException catch (e) {
         _proxyStartupError = e.message;
       }
     }
     try {
-      return await client
-          .request({
-            '@type': 'setTdlibParameters',
-            'use_test_dc': false,
-            'database_directory': p.join(directory.path, 'database'),
-            'files_directory': p.join(directory.path, 'cache'),
-            'database_encryption_key': _secrets['databaseKey'],
-            'use_file_database': true,
-            'use_chat_info_database': true,
-            'use_message_database': true,
-            'use_secret_chats': false,
-            'api_id': _secrets['apiId'],
-            'api_hash': _secrets['apiHash'],
-            'system_language_code': 'en',
-            'device_model': Platform.isAndroid
-                ? 'Auralis Android'
-                : 'Auralis Windows x64',
-            'system_version': Platform.operatingSystem,
-            'application_version': currentReleaseVersion,
-          })
+      final configuration = {
+        'database_directory': p.join(directory.path, 'database'),
+        'files_directory': p.join(directory.path, 'cache'),
+        'database_encryption_key': _secrets['databaseKey'],
+        'api_id': _secrets['apiId'],
+        'api_hash': _secrets['apiHash'],
+        'device_model': Platform.isAndroid
+            ? 'Auralis Android'
+            : 'Auralis Windows x64',
+        'system_version': Platform.operatingSystem,
+        'application_version': currentReleaseVersion,
+      };
+      final target = {
+        if (scope is String)
+          'account': sha256.convert(utf8.encode(scope)).toString(),
+        for (final key in [
+          'database_directory',
+          'files_directory',
+          'device_model',
+          'system_version',
+          'application_version',
+        ])
+          key: configuration[key],
+      };
+      final request = client.usesNativeAuthorization
+          ? client.authorize(
+              vaultRestore
+                  ? Platform.isWindows && vault.runtimeType == SecretVault
+                        ? {
+                            'op': 'restore_windows_vault',
+                            'startup_proxy': ?startupProxy,
+                            'vault': {...target, 'path': vault.file.absolute.path},
+                          }
+                        : {
+                            'op': 'restore_platform_vault',
+                            'startup_proxy': ?startupProxy,
+                            'vault': target,
+                            'credentials': jsonEncode({
+                              'apiId': _secrets['apiId'],
+                              'apiHash': _secrets['apiHash'],
+                              'databaseKey': _secrets['databaseKey'],
+                              if (_secrets.containsKey('libraryIndexScope'))
+                                'libraryIndexScope': _secrets['libraryIndexScope'],
+                            }),
+                          }
+                  : {'op': 'configure', 'configuration': configuration},
+            )
+          : client.request({
+              '@type': 'setTdlibParameters',
+              'use_test_dc': false,
+              'use_file_database': true,
+              'use_chat_info_database': true,
+              'use_message_database': true,
+              'use_secret_chats': false,
+              'system_language_code': 'en',
+              ...configuration,
+            });
+      return await request
           .onError<TdException>((e, _) {
             throw FormatException(
               'Telegram could not open the saved session (TDLib ${e.code}). Restore a valid account backup or retry connecting.',
@@ -1856,6 +2348,10 @@ class TelegramService extends ChangeNotifier {
   Future<void> submit(String value) => action(() async {
     if (state == 'authorizationStateWaitPhoneNumber') {
       await _sendLoginPhoneNumber(value);
+      return;
+    }
+    if (transport.usesNativeAuthorization) {
+      await transport.authorize({'op': 'submit', 'value': value});
       return;
     }
     final request = switch (state) {
@@ -1892,6 +2388,10 @@ class TelegramService extends ChangeNotifier {
       PhoneCountry.fromResponse(await request({'@type': 'getCountries'}));
 
   Future<void> requestQrLogin() => action(() async {
+    if (transport.usesNativeAuthorization) {
+      await transport.authorize({'op': 'request_qr'});
+      return;
+    }
     if (!canRequestQrLogin) {
       throw StateError('Start Telegram sign-in before requesting a QR code.');
     }
@@ -1915,7 +2415,11 @@ class TelegramService extends ChangeNotifier {
     });
     try {
       // TDLib requires a new client to switch an unconfirmed QR login back to phone sign-in.
-      await client.request({'@type': 'logOut'});
+      if (client.usesNativeAuthorization) {
+        await client.authorize({'op': 'cancel_qr'});
+      } else {
+        await client.request({'@type': 'logOut'});
+      }
       await closed.future.timeout(const Duration(seconds: 15));
     } finally {
       await updates.cancel();
@@ -1923,15 +2427,22 @@ class TelegramService extends ChangeNotifier {
     if (identical(client, transport) && _clientClosed) await _connectClient();
   });
 
-  Future<void> _sendLoginPhoneNumber(String input) async {
+  Future<void> _sendLoginPhoneNumber(String input, {bool edit = false}) async {
     final number = internationalLoginNumber(input),
         previous = authenticationPhoneNumber;
     authenticationPhoneNumber = number;
     try {
-      await transport.request({
-        '@type': 'setAuthenticationPhoneNumber',
-        'phone_number': number,
-      });
+      if (transport.usesNativeAuthorization) {
+        await transport.authorize({
+          'op': edit ? 'change_phone' : 'submit',
+          'value': number,
+        });
+      } else {
+        await transport.request({
+          '@type': 'setAuthenticationPhoneNumber',
+          'phone_number': number,
+        });
+      }
       if (ready || state == 'disconnected') authenticationPhoneNumber = null;
     } catch (_) {
       authenticationPhoneNumber = previous;
@@ -1940,12 +2451,12 @@ class TelegramService extends ChangeNotifier {
   }
 
   Future<void> changeLoginPhoneNumber(String number) => action(() async {
-    if (state != 'authorizationStateWaitCode') {
+    if (!transport.usesNativeAuthorization && state != 'authorizationStateWaitCode') {
       throw StateError(
         'The number can be edited while waiting for a login code.',
       );
     }
-    await _sendLoginPhoneNumber(number);
+    await _sendLoginPhoneNumber(number, edit: true);
   });
 
   Future<void>? _chatRefresh;
@@ -1963,7 +2474,32 @@ class TelegramService extends ChangeNotifier {
     return _chatRefresh = refresh;
   }
 
-  Future<void> _refreshChatList(TdTransport client, Json list, bool discoverMissing) async {
+  Future<void> _refreshChatList(
+    TdTransport client,
+    Json list,
+    bool discoverMissing,
+  ) async {
+    if (client.usesNativeVideoScan) {
+      await for (final chats in client.discoverChats(
+        list,
+        collect: discoverMissing,
+        known: discoverMissing ? _channels.keys : const <int>[],
+        run: (request) => _runLibraryWork(client, request),
+      )) {
+        if (!ready || !identical(client, transport)) return;
+        for (final chat in chats.cast<Json>()) {
+          final channel = _applyNativeChat(chat) ?? MusicChat.fromChat(chat);
+          if (channel == null) continue;
+          if (!_channels.containsKey(channel.id)) {
+            _channels[channel.id] = channel;
+            _rememberChannelFolders(chat);
+          }
+          _liveBrowseChannels.add(channel.id);
+        }
+        if (chats.isNotEmpty) notifyListeners();
+      }
+      return;
+    }
     final known = discoverMissing ? _channels.keys.toSet() : const <int>{};
     await _loadChatList(client, list);
     if (!discoverMissing || !ready || !identical(client, transport)) return;
@@ -1994,6 +2530,20 @@ class TelegramService extends ChangeNotifier {
     final list = {'@type': 'chatListFolder', 'chat_folder_id': id};
     late final Future<void> loading;
     Future<void> load() async {
+      if (client.usesNativeVideoScan) {
+        await for (final _ in client.discoverChats(
+          list,
+          collect: false,
+          known: const <int>[],
+          run: (request) => _runLibraryWork(client, request),
+        )) {
+          if (!ready || !identical(client, transport) ||
+              !identical(_folderLoads[id], loading)) {
+            return;
+          }
+        }
+        return;
+      }
       // TDLib sends membership updates while loading each page.
       while (await _loadChatList(client, list)) {
         if (!ready || !identical(_folderLoads[id], loading)) return;
@@ -2026,10 +2576,11 @@ class TelegramService extends ChangeNotifier {
     final chat = await client.request({'@type': 'getChat', 'chat_id': id});
     if (!identical(client, transport) || !ready) return null;
     if (_channels[id] case final known?) return known;
-    final channel = MusicChat.fromChat(chat);
+    final native = _applyNativeChat(chat);
+    final channel = native ?? MusicChat.fromChat(chat);
     if (channel != null) {
       _channels[id] = channel;
-      _rememberChannelFolders(chat);
+      if (native == null) _rememberChannelFolders(chat);
       notifyListeners();
     }
     return channel;
@@ -2150,6 +2701,104 @@ class TelegramService extends ChangeNotifier {
     parse: (message) => Track.fromMessage(message, title),
   );
 
+  Stream<List<Track>> scanMusic(MusicChat channel) async* {
+    final client = transport;
+    if (client.usesNativeMusicScan) {
+      final cache = libraryIndex;
+      final repository = await cache?.prepareMusicRepository();
+      Stream<List<Track>> pages(String? path) => client
+          .scanMusic(
+            channel.id,
+            channel.title,
+            run: (request) => _runLibraryWork(client, request),
+            repository: path,
+          )
+          .map(
+            (page) =>
+                page.cast<Json>().map(Track.fromTelegramMusicRecord).toList(),
+          );
+      try {
+        yield* pages(repository);
+        if (repository != null) cache?.noteCompletedMusicScan(channel.id);
+      } on TdException catch (error) {
+        if (repository == null || error.code != 507) rethrow;
+        cache?.markMusicRepositoryUnavailable();
+        yield* pages(null);
+      }
+      return;
+    }
+    for (final documents in [false, true]) {
+      var cursor = 0;
+      final cursors = <int>{0};
+      do {
+        final page = await music(
+          channel.id,
+          channel.title,
+          before: cursor,
+          documents: documents,
+        );
+        yield page.tracks;
+        cursor = page.nextMessageId;
+        if (cursor != 0 && !cursors.add(cursor)) {
+          throw StateError('Telegram repeated a page cursor');
+        }
+      } while (cursor != 0);
+    }
+  }
+
+  bool get usesNativeVideoRepair =>
+      transport.usesNativeVideoRepair && libraryIndex != null;
+
+  Future<void> repairVideoHistory(MusicChat channel) async {
+    final client = transport;
+    final disk = libraryIndex;
+    final path = await disk?.existingVideoRepository();
+    if (!ready ||
+        path == null ||
+        !identical(client, transport) ||
+        !identical(disk, libraryIndex)) {
+      throw StateError('The Video publication is no longer available.');
+    }
+    await client.scanMusic(
+      channel.id,
+      channel.title,
+      run: (send) => _runLibraryWork(client, send),
+      repository: path,
+      restart: true,
+      publishOnly: true,
+      video: true,
+    ).drain<void>();
+  }
+
+  /// The Rust scanner owns the filter, cursor, parsing and publication.
+  /// Returning null leaves callers on the previously supported transport.
+  Future<Stream<List<Track>>?> scanVideoHistory(
+    MusicChat channel, {
+    required bool restart,
+  }) async {
+    final client = transport;
+    final disk = libraryIndex;
+    if (!ready || !client.usesNativeVideoScan || disk == null) return null;
+    final path = await disk.prepareVideoRepository();
+    if (path == null || !ready || !identical(client, transport) ||
+        !identical(disk, libraryIndex)) {
+      return null;
+    }
+    return client
+        .scanMusic(
+          channel.id,
+          channel.title,
+          run: (send) => _runLibraryWork(client, send),
+          repository: path,
+          restart: restart,
+          video: true,
+        )
+        .map(
+          (rows) =>
+              rows.cast<Json>().map(Track.fromTelegramMusicRecord).toList(),
+        );
+  }
+
   Future<({List<Track> tracks, int nextMessageId})> videos(
     MusicChat channel, {
     int before = 0,
@@ -2168,7 +2817,7 @@ class TelegramService extends ChangeNotifier {
 
   Future<List<Track>> recentVideos(MusicChat channel) async {
     final client = transport;
-    final response = await client.request({
+    final response = await _libraryRequest(client, {
       '@type': 'getChatHistory',
       'chat_id': channel.id,
       'from_message_id': 0,
@@ -2232,6 +2881,24 @@ class TelegramService extends ChangeNotifier {
     return Track.fromVideoMessage(message, reference.source);
   }
 
+  Future<Json> _libraryRequest(TdTransport client, Json request) =>
+      _runLibraryWork(client, () => client.request(request));
+
+  Future<Json> _runLibraryWork(
+    TdTransport client,
+    Future<Json> Function() send,
+  ) {
+    final generation = application?.generation;
+    return application?.jobs.run(
+          ApplicationJobKind.telegramScan,
+          send,
+          active: () =>
+              identical(client, transport) &&
+              generation == application?.generation,
+        ) ??
+        send();
+  }
+
   Future<({List<Track> tracks, int nextMessageId})> _searchMedia(
     int chatId, {
     required int before,
@@ -2240,7 +2907,7 @@ class TelegramService extends ChangeNotifier {
     String query = '',
     int limit = 100,
   }) async {
-    final result = await transport.request({
+    final result = await _libraryRequest(transport, {
       '@type': 'searchChatMessages',
       'chat_id': chatId,
       'topic_id': null,
@@ -2271,16 +2938,17 @@ class TelegramService extends ChangeNotifier {
     try {
       await shutdown(); // close must finish successfully before reading the database.
       _clientClosed = true;
+      final credentials = _protectedSession == null ? _secrets : await vault.read();
       return await TelegramAccount.capture(
         Directory(p.join(directory.path, 'database')),
         {
           for (final key in ['apiId', 'apiHash', 'databaseKey'])
-            key: _secrets[key],
+            key: credentials[key],
         },
       );
     } finally {
       busy = false;
-      await start();
+      await start(restoreOnly: true);
     }
   }
 
@@ -2389,6 +3057,8 @@ class TelegramService extends ChangeNotifier {
       rethrow;
     }
     _secrets = {};
+    _protectedSession = null;
+    _bindApplicationAccount(clear: true);
     _channels.clear();
     _clearChannelMediaCounts();
     clearImageCache();
@@ -2398,8 +3068,12 @@ class TelegramService extends ChangeNotifier {
   });
 
   Future<void> logout() => action(() async {
-    await transport.request({'@type': 'logOut'});
-    _resumeSavedSession = false;
+    if (transport.usesNativeAuthorization) {
+      await transport.authorize({'op': 'sign_out'});
+    } else {
+      await transport.request({'@type': 'logOut'});
+    }
+    _setResumeSavedSession(false);
     authenticationPhoneNumber = null;
     state = _clientClosed ? 'disconnected' : 'authorizationStateLoggingOut';
     connection = _clientClosed ? 'Offline' : 'Signing out';
@@ -2408,13 +3082,35 @@ class TelegramService extends ChangeNotifier {
     _clearChannelMediaCounts();
     clearImageCache();
     await videoStreamCache.clear();
-    _secrets = {..._secrets}
-      ..remove('apiId')
-      ..remove('apiHash')
-      ..['libraryIndexScope'] = SecretVault.newDatabaseKey();
     try {
+      final scope = SecretVault.newDatabaseKey();
+      final account = _accountScope;
+      if (_protectedSession != null && account != null) {
+        final retired = _windowsVault
+            ? application?.command({
+                'op': 'retire_windows_telegram_vault',
+                'path': vault.file.absolute.path,
+                'account': account,
+                'scope': scope,
+              }) != null
+            : await vault.retireNativeTelegramVault(account, scope);
+        if (retired) {
+          _protectedSession = null;
+          _secrets = {};
+          _bindApplicationAccount(clear: true);
+          return;
+        }
+        if (_windowsVault) throw StateError('The native vault could not be retired.');
+      }
+      final secrets = _protectedSession == null ? _secrets : await vault.read();
+      _secrets = {...secrets}
+        ..remove('apiId')
+        ..remove('apiHash')
+        ..['libraryIndexScope'] = scope;
       // Keep the database key until TDLib finishes closing its encrypted store.
       await vault.write(_secrets);
+      _protectedSession = null;
+      _bindApplicationAccount(clear: true);
     } catch (_) {
       throw StateError(
         hasApplicationCredentials
@@ -2455,6 +3151,10 @@ class TelegramService extends ChangeNotifier {
     _resumeSavedSession = false;
     unawaited(_videoPosts.close());
     _clearChannelMediaCounts();
+    unawaited(_musicChanges.close());
+    unawaited(_musicSyncProblems.close());
+    unawaited(_committedVideoChanges.close());
+    unawaited(_videoSyncProblems.close());
     browseMediaChanges.dispose();
     _structureChanges.dispose();
     _coverChanges.dispose();
@@ -2462,10 +3162,23 @@ class TelegramService extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> shutdown() async {
-    _resumeSavedSession = false;
+  Future<void> shutdown() => _shutdown(preserveSavedSession: false);
+
+  Future<void> shutdownPreservingSession() => _shutdown(preserveSavedSession: true);
+
+  Future<void> _shutdown({required bool preserveSavedSession}) async {
+    if (preserveSavedSession) {
+      _foreground = false;
+      _resumeSavedSession = false;
+    } else {
+      _setResumeSavedSession(false);
+    }
     _authorizationRevision++;
     state = 'disconnected';
+    application?.command({
+      'op': 'telegram_authorization',
+      'state': preserveSavedSession ? 'authorizationStateClosed' : state,
+    });
     authenticationPhoneNumber = null;
     _authenticationQrLink = null;
     _clearChatFolders();
