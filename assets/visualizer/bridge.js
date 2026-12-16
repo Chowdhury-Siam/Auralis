@@ -151,30 +151,7 @@
       }
     }
     if (options.mode==='spectrum') {
-      // A missed renderer frame cannot make the reaction slower or hold a
-      // previous frequency. Attack and fall use elapsed capture time.
-      const attack=1-Math.exp(-elapsed/6), release=1-Math.exp(-elapsed/42);
-      const lastVisibleBin=Math.min(511,Math.floor(16000*1024/spectrumRate));
-      let strongest=-100, bandPower=0;
-      for (let i=0;i<512;i++) {
-        const power=real[i]*real[i]+imag[i]*imag[i];
-        spectrumDb[i]=power<=.0000065536?-100:10*Math.log10(power/65536);
-        if (i>0 && i<=lastVisibleBin) {
-          strongest=Math.max(strongest,spectrumDb[i]);
-          bandPower+=power;
-        }
-      }
-      // Keep headroom for loud music. Lift quiet material gradually, and
-      // taper bins around the floor so that quantization noise cannot fill the ring.
-      const noise=quantized && strongest<-54 && bandPower/196416<.00010;
-      const lift=!noise && strongest>-68?Math.min(12,Math.max(0,(-36-strongest)*.55)):0;
-      spectrumLift+=(lift-spectrumLift)*(1-Math.exp(-elapsed/180));
-      const floor=noise?0:Math.max(-78,strongest-56);
-      for (let i=0;i<512;i++) {
-        const visible=Math.min(1,Math.max(0,(spectrumDb[i]-floor)/12));
-        const db=-100+visible*(100+spectrumDb[i]+spectrumLift);
-        smooth[i]+=(db>smooth[i]?attack:release)*(db-smooth[i]);
-      }
+      smoothSpectrum(elapsed,quantized);
       return;
     }
     bandRms.fill(0);
@@ -194,6 +171,32 @@
     for (let i=0;i<3;i++) {
       bandRms[i]=Math.sqrt(bandRms[i]);
       flux[i]/=bandMagnitude[i]+.02;
+    }
+  }
+  function smoothSpectrum(elapsed,quantized,prepared=false) {
+    // A missed renderer frame cannot make the reaction slower or hold a
+    // previous frequency. Attack and fall use elapsed capture time.
+    const attack=1-Math.exp(-elapsed/6), release=1-Math.exp(-elapsed/42);
+    const lastVisibleBin=Math.min(511,Math.floor(16000*1024/spectrumRate));
+    let strongest=-100, bandPower=0;
+    for (let i=0;i<512;i++) {
+      const power=prepared ? captureView.getFloat32(i*4,true) : real[i]*real[i]+imag[i]*imag[i];
+      spectrumDb[i]=power<=.0000065536?-100:10*Math.log10(power/65536);
+      if (i>0 && i<=lastVisibleBin) {
+        strongest=Math.max(strongest,spectrumDb[i]);
+        bandPower+=power;
+      }
+    }
+    // Keep headroom for loud music. Lift quiet material gradually, and
+    // taper bins around the floor so that quantization noise cannot fill the ring.
+    const noise=quantized && strongest<-54 && bandPower/196416<.00010;
+    const lift=!noise && strongest>-68?Math.min(12,Math.max(0,(-36-strongest)*.55)):0;
+    spectrumLift+=(lift-spectrumLift)*(1-Math.exp(-elapsed/180));
+    const floor=noise?0:Math.max(-78,strongest-56);
+    for (let i=0;i<512;i++) {
+      const visible=Math.min(1,Math.max(0,(spectrumDb[i]-floor)/12));
+      const db=-100+visible*(100+spectrumDb[i]+spectrumLift);
+      smooth[i]+=(db>smooth[i]?attack:release)*(db-smooth[i]);
     }
   }
   function react(time,mean,elapsed,captureGap) {
@@ -407,6 +410,7 @@
     });
     // Samples come from native output capture, not a Web Audio graph.
     audioContext.suspend().catch(()=>{});
+    send({type:'spectrumRate',rate:spectrumRate});
     // Pinned library adapter. The graph remains disconnected from speakers.
     for (const [name, colors] of Object.entries(palettes)) {
       analyzer.registerGradient(name, {dir:'h',colorStops:[...colors]});
@@ -842,13 +846,16 @@
       if (!options.active || destroyed || !Number.isFinite(rate) || rate<8000 || rate>192000) return;
       if (!input || typeof input!=='object') return;
       const format=input.format ?? 'uint8';
-      if (format!=='uint8' && format!=='float32le') return;
+      const prepared=format==='power32le';
+      if (!prepared && format!=='uint8' && format!=='float32le') return;
+      if (prepared && (options.mode!=='spectrum' || input.targetRate!==spectrumRate)) return;
       const gain=input.gain ?? 1;
       if (!Number.isFinite(gain) || gain<0 || gain>1) return;
       const bytes=atob(encoded);
-      const stride=format==='float32le'?4:1;
+      const stride=format==='float32le' || prepared ? 4 : 1;
       const count=bytes.length/stride;
-      if (!Number.isInteger(count) || count<128 || count>4096) return;
+      if (!Number.isInteger(count) || count<128 || count>4096 ||
+          (prepared && count!==512)) return;
       if (stride===4) {
         for (let i=0;i<bytes.length;i++) captureBytes[i]=bytes.charCodeAt(i);
       }
@@ -884,6 +891,13 @@
         energyAverage=bassAverage=highAverage=0;
         bandAverage.fill(0);
         sectionShiftMs=sectionSwitchDeadline=0;
+      }
+      if (prepared) {
+        audioRevision++;
+        silent=false;
+        smoothSpectrum(elapsed,input.quantized===true,true);
+        lastAudio=time;
+        return;
       }
       let sum=0;
       if (stride===1 && rate===targetRate && gain===1 && count>=1024) {
