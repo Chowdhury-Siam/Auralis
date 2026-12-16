@@ -2235,6 +2235,7 @@ mod tests {
         assert!(posters(&db, 5, &after, request).unwrap().is_none());
         assert!(posters(&db, 5, &revision(), request).unwrap().is_none());
         assert!(group(&db, 5, &revision(), "a").unwrap().is_some());
+        drop((stage, refresh));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
