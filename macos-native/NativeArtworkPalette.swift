@@ -22,6 +22,7 @@ struct NativeArtworkPalette: Sendable {
   var primaryContainer: Color { color("primaryContainer",NativeChrome.primaryContainer) }
   var onPrimary: Color { color("onPrimary",NativeChrome.onPrimary) }
   var onPrimaryContainer: Color { color("onPrimaryContainer",NativeChrome.onPrimaryContainer) }
+  var onSurface: Color { color("onSurface",Color(red:231/255,green:224/255,blue:234/255)) }
   var variant: Color { color("onSurfaceVariant",NativeChrome.variant) }
   var outline: Color { color("outlineVariant",NativeChrome.outline) }
   var skip: Color {
