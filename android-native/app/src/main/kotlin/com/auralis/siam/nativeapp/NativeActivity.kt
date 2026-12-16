@@ -19,13 +19,28 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -43,6 +58,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -57,8 +75,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryScrollableTabRow
@@ -66,9 +82,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -105,6 +118,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.auralis.siam.AndroidUpdateInstaller
 import com.auralis.siam.BuildConfig
+import com.auralis.siam.R
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -144,7 +158,12 @@ class NativeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { AuralisTheme { App(model, controller, updates, inPictureInPicture) { showingVideo = it } } }
+        setContent {
+            val visualState by model.screen.collectAsStateWithLifecycle()
+            AuralisTheme(visualState.artwork ?: visualState.now?.track?.preview) {
+                App(model, controller, updates, inPictureInPicture) { showingVideo = it }
+            }
+        }
         val callback = checkNotNull(window.callback)
         window.callback = object : Window.Callback by callback {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -189,20 +208,50 @@ class NativeActivity : ComponentActivity() {
 }
 
 private enum class Destination(val label: String) {
-    Library("Library"), Telegram("Telegram"), Player("Player"), Settings("Settings")
+    Home("Home"), Browse("Browse"), Library("Library"), Telegram("Telegram"), Player("Now Playing"), Settings("Settings")
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AuralisTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val colors = if (android.os.Build.VERSION.SDK_INT >= 31) {
-        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else if (dark) darkColorScheme() else lightColorScheme()
+private fun AuralisTheme(artwork: String?, content: @Composable () -> Unit) {
+    val accent by produceState<Color?>(null, artwork) {
+        value = withContext(Dispatchers.Default) {
+            artwork?.takeIf { it.length <= 700000 }?.let { raw ->
+                runCatching {
+                    val bytes = Base64.decode(raw, Base64.DEFAULT)
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    if (opts.outWidth !in 1..4096 || opts.outHeight !in 1..4096) return@runCatching null
+                    opts.inJustDecodeBounds = false
+                    opts.inSampleSize = 1
+                    while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 32) opts.inSampleSize *= 2
+                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@runCatching null
+                    try {
+                        val hsv = FloatArray(3)
+                        var best = 0f
+                        var hue: Float? = null
+                        for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
+                            android.graphics.Color.colorToHSV(bitmap.getPixel(x, y), hsv)
+                            val score = hsv[1] * hsv[2]
+                            if (score > best) { best = score; hue = hsv[0] }
+                        }
+                        hue?.let { Color(android.graphics.Color.HSVToColor(floatArrayOf(it, .26f, .98f))) }
+                    } finally { bitmap.recycle() }
+                }.getOrNull()
+            }
+        }
+    }
+    val colors = darkColorScheme(
+        primary = accent ?: Color(0xFFC7B5FF), surface = Color(0xFF19171E),
+        background = Color(0xFF19171E), onSurface = Color(0xFFE7E0EA),
+        primaryContainer = Color(0xFF4C397B), onPrimaryContainer = Color(0xFFEADDFF),
+        secondaryContainer = Color(0xFF494253), onSecondaryContainer = Color(0xFFECE0F6),
+        surfaceContainerLow = Color(0xFF211F27), surfaceContainerHigh = Color(0xFF302C38),
+        surfaceContainerHighest = Color(0xFF3B3642), outlineVariant = Color(0xFF4B4554))
     MaterialExpressiveTheme(colorScheme = colors, content = content)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun App(model: AuralisModel, player: MediaController?, updates: NativeUpdates, pictureInPicture: Boolean,
                 showingVideo: (Boolean) -> Unit) {
@@ -221,12 +270,26 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { updates.check(manual = false) }
         }
     }
-    var tab by rememberSaveable { mutableStateOf(Destination.Library) }
+    var tab by rememberSaveable { mutableStateOf(Destination.Home) }
+    var returnTab by rememberSaveable { mutableStateOf(Destination.Home) }
+    val videoMode = state.selection.source.video
+    fun openPlayer() {
+        if (tab != Destination.Player) returnTab = tab
+        tab = Destination.Player
+    }
+    fun switchMode() {
+        model.select(Selection(if (videoMode) Source.Music else Source.Video,
+            sort = if (videoMode) "title" else "newest"))
+        tab = Destination.Home
+    }
     var fullscreen by rememberSaveable(state.now?.id) { mutableStateOf(false) }
     val videoVisible = tab == Destination.Player && state.now?.video == true
     androidx.compose.runtime.SideEffect { showingVideo(videoVisible) }
     val immersive = (fullscreen || pictureInPicture) && videoVisible
-    BackHandler(enabled = immersive) { fullscreen = false }
+    BackHandler(enabled = immersive || tab !in listOf(Destination.Home, Destination.Browse, Destination.Library)) {
+        if (immersive) fullscreen = false
+        else tab = if (tab == Destination.Player) returnTab else Destination.Home
+    }
     val activity = LocalActivity.current
     DisposableEffect(immersive, activity) {
         val window = activity?.window
@@ -258,37 +321,61 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
         }
     }
     Scaffold(bottomBar = {
-        if (!immersive) {
-        val inset = when (state.navigationStyle) {
-            "classic" -> 0.dp
-            "expressive" -> 16.dp
-            else -> 6.dp
-        }
-        val radius = if (state.navigationStyle == "classic") 0.dp else state.navigationRadius.dp
-        NavigationBar(Modifier.padding(horizontal = inset).clip(
-            androidx.compose.foundation.shape.RoundedCornerShape(topStart = radius, topEnd = radius))) {
-            Destination.entries.forEach { destination ->
-                NavigationBarItem(selected = tab == destination, onClick = { tab = destination },
-                    icon = { Text(when (destination) {
-                        Destination.Library -> "♫"
-                        Destination.Telegram -> "↗"
-                        Destination.Player -> "▶"
-                        Destination.Settings -> "⚙"
-                    }, Modifier.clearAndSetSemantics {}) }, label = { Text(destination.label) })
+        if (!immersive && tab != Destination.Player) {
+            val full = state.navigationStyle == "fullWidth"
+            val destinations = listOf(Destination.Home, Destination.Browse, Destination.Library)
+            Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = if (full) 0.dp else 12.dp,
+                vertical = if (full) 0.dp else 8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(if (full) 0.dp else state.navigationRadius.dp)) {
+                Row(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    destinations.forEach { destination ->
+                        val selected = tab == destination
+                        Column(Modifier.weight(1f).fillMaxSize().combinedClickable(
+                            onClick = { tab = destination },
+                            onLongClick = if (destination == Destination.Home) ({ switchMode() }) else null,
+                            onLongClickLabel = if (destination == Destination.Home) "Switch Music and Video" else null),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            Box(Modifier.size(56.dp, 30.dp).clip(RoundedCornerShape(20.dp))
+                                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
+                                contentAlignment = Alignment.Center) {
+                                Icon(painterResource(when (destination) {
+                                    Destination.Home -> R.drawable.native_home
+                                    Destination.Browse -> R.drawable.native_browse
+                                    else -> if (videoMode) R.drawable.native_library_video else R.drawable.native_library_music
+                                }), contentDescription = null, modifier = Modifier.size(22.dp),
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(destination.label, style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
             }
-        }
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!immersive) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                val title = if (tab == Destination.Library) "Auralis" else tab.label
-                if (state.reducedMotion) Text(title, style = MaterialTheme.typography.headlineMedium)
-                else Crossfade(title, label = "Destination title") {
-                    Text(it, style = MaterialTheme.typography.headlineMedium)
+                if (tab == Destination.Player || tab == Destination.Settings || tab == Destination.Telegram) {
+                    IconButton(onClick = { tab = if (tab == Destination.Player) returnTab else Destination.Home }) { Icon(painterResource(R.drawable.native_back), "Back") }
                 }
-                if (tab == Destination.Library) TextButton(onClick = model::refresh) { Text("Refresh") }
+                val title = if (tab == Destination.Home) "AURALIS" else tab.label
+                Box(Modifier.weight(1f)) {
+                    if (state.reducedMotion) Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    else Crossfade(title, label = "Destination title") {
+                        Text(it, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (tab in listOf(Destination.Home, Destination.Browse, Destination.Library)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = ::switchMode) { Text(if (videoMode) "Video" else "Music") }
+                        IconButton(onClick = { tab = Destination.Settings }) { Icon(painterResource(R.drawable.native_settings), "Settings") }
+                    }
+                }
             }
             state.task?.let {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -317,10 +404,22 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
             }
             Box(Modifier.weight(1f)) {
                 when (tab) {
+                    Destination.Home -> NativeHome(state, model, videoMode,
+                        openBrowse = { tab = Destination.Browse },
+                        openAccount = { tab = Destination.Telegram },
+                        openLibrary = { source -> model.select(Selection(source)); tab = Destination.Library },
+                        openPlayer = { playbackPermission(); openPlayer() })
+                    Destination.Browse -> NativeChannelBrowse(state, model, videoMode,
+                        onAccount = { tab = Destination.Telegram },
+                        onChannel = { channel ->
+                            model.select(Selection(if (videoMode) Source.Video else Source.Music, channel = channel.id,
+                                sort = if (videoMode) "newest" else "title"))
+                            tab = Destination.Library
+                        })
                     Destination.Library -> Browse(state, model, { picker.launch(null) }) { track, index ->
                         playbackPermission()
                         model.play(track, index)
-                        tab = Destination.Player
+                        openPlayer()
                     }
                     Destination.Telegram -> Account(state, model) { player?.stop(); player?.clearMediaItems() }
                     Destination.Player -> Playback(state, player, model, immersive, pictureInPicture) { fullscreen = !immersive }
@@ -329,10 +428,7 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
             }
             val now = state.now
             if (now != null && tab != Destination.Player) {
-                HorizontalDivider()
-                ListItem(headlineContent = { Text(now.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = { Artwork(state.artwork ?: now.track.preview) },
-                    trailingContent = { TextButton(onClick = { tab = Destination.Player }) { Text("Open player") } })
+                NativeMiniPlayer(state, player, onOpen = ::openPlayer, next = { model.advance(1) })
             }
         }
     }
@@ -366,11 +462,12 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
     val list = rememberLazyListState()
     LaunchedEffect(selection, state.offset) { if (list.layoutInfo.totalItemsCount > 0) list.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
-        SecondaryScrollableTabRow(selectedTabIndex = selection.source.ordinal, edgePadding = 12.dp) {
-            Source.entries.forEach { source ->
+        val sources = Source.entries.filter { it.video == selection.source.video }
+        SecondaryScrollableTabRow(selectedTabIndex = sources.indexOf(selection.source), edgePadding = 12.dp) {
+            sources.forEach { source ->
                 Tab(selected = selection.source == source, onClick = {
                     model.select(Selection(source, sort = if (source.video && source.telegram) "newest" else "title"))
-                }, text = { Text(source.label) })
+                }, text = { Text(if (source.telegram) "Telegram" else if (source.saved) "Downloads" else "On Device") })
             }
         }
         if (!selection.singleSeries && selection.collection == null) {
@@ -471,25 +568,25 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
                 }
             }
         } else if (state.page.collections.isNotEmpty()) {
-            LazyColumn(state = list, modifier = Modifier.weight(1f)) {
+            LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.page.collections, key = VideoGroup::id) { collection ->
-                    ListItem(headlineContent = { Text(collection.title) },
-                        supportingContent = { Text("${collection.count} items") },
-                        trailingContent = { TextButton(onClick = {
-                            model.select(selection.copy(collection = collection, search = ""))
-                        }) { Text("Open") } })
+                    LibraryCollectionCard(collection.title, "${collection.count} items", R.drawable.native_library_video) {
+                        model.select(selection.copy(collection = collection, search = ""))
+                    }
                 }
             }
         } else if (state.page.groups.isNotEmpty()) {
-            LazyColumn(state = list, modifier = Modifier.weight(1f)) {
+            LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.page.groups, key = MusicGroup::name) { group ->
-                    ListItem(headlineContent = { Text(group.name) },
-                        supportingContent = { Text("${group.count} songs") },
-                        trailingContent = { TextButton(onClick = {
-                            model.select(selection.copy(view = MusicView.Songs, search = "",
-                                artist = group.name.takeIf { selection.view == MusicView.Artists },
-                                album = group.name.takeIf { selection.view == MusicView.Albums }))
-                        }) { Text("Open") } })
+                    LibraryCollectionCard(group.name, "${group.count} songs", R.drawable.native_library_music) {
+                        model.select(selection.copy(view = MusicView.Songs, search = "",
+                            artist = group.name.takeIf { selection.view == MusicView.Artists },
+                            album = group.name.takeIf { selection.view == MusicView.Albums }))
+                    }
                 }
             }
         } else if (state.page.tracks.isEmpty()) {
@@ -506,23 +603,28 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
             }
         } else LazyColumn(state = list, modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
             itemsIndexed(state.page.tracks, key = { _, item -> item.id }) { index, media ->
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 ListItem(
+                    modifier = Modifier.clickable(enabled = state.task == null) { play(media, index) },
+                    colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
                     headlineContent = { Text(media.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     supportingContent = { Text(media.artist.ifBlank { media.source }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingContent = { Artwork(media.preview) },
                     trailingContent = {
                         Row {
-                            if (selection.source == Source.Music) TextButton(onClick = { editTrack = media },
-                                enabled = state.task == null) { Text("More") }
+                            if (selection.source == Source.Music) IconButton(onClick = { editTrack = media },
+                                enabled = state.task == null) { Icon(painterResource(R.drawable.native_more), "More options") }
                             else if (selection.source == Source.Video) TextButton(onClick = { model.save(media) },
                                 enabled = state.task == null) { Text("Save") }
                             else if (selection.source == Source.SavedMusic || selection.source == Source.SavedVideo) {
                                 TextButton(onClick = { removeDownload = media }, enabled = state.task == null) { Text("Remove") }
                             }
-                            TextButton(onClick = { play(media, index) }, enabled = state.task == null) { Text("Play") }
                         }
                     },
                 )
+                }
             }
         }
         if (state.page.count > 64) {
@@ -614,7 +716,22 @@ private fun PlaylistName(heading: String, initial: String, close: () -> Unit, ap
 }
 
 @Composable
-private fun TrackActions(track: Track, lists: List<String>, activeList: String?, close: () -> Unit,
+private fun LibraryCollectionCard(title: String, subtitle: String, icon: Int, open: () -> Unit) {
+    Card(onClick = open, shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                Icon(painterResource(icon), null, Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+internal fun TrackActions(track: Track, lists: List<String>, activeList: String?, close: () -> Unit,
                          model: AuralisModel) {
     var edit by androidx.compose.runtime.remember { mutableStateOf(false) }
     var title by androidx.compose.runtime.remember(track.id) { mutableStateOf(track.title) }
@@ -648,7 +765,7 @@ private fun TrackActions(track: Track, lists: List<String>, activeList: String?,
 }
 
 @Composable
-private fun Artwork(preview: String?) {
+internal fun Artwork(preview: String?, modifier: Modifier = Modifier.size(48.dp), corner: Int = 12) {
     val image by produceState<ImageBitmap?>(null, preview) {
         value = withContext(Dispatchers.Default) {
             preview?.takeIf { it.length <= 700000 }?.let { value ->
@@ -668,8 +785,11 @@ private fun Artwork(preview: String?) {
             }
         }
     }
-    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-        if (image != null) Image(checkNotNull(image), contentDescription = null) else Text("♫")
+    Box(modifier.clip(RoundedCornerShape(corner.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center) {
+        if (image != null) Image(checkNotNull(image), contentDescription = null, modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop)
+        else Text("♫", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -773,6 +893,10 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
                 if (!state.savedQueue && model.currentTelegramAccount() == null) Text("Choose an item from the library")
             }
         }
+        return
+    }
+    if (!now.video) {
+        MusicNowPlaying(state, player, model, now)
         return
     }
     val activity = LocalActivity.current
@@ -1121,9 +1245,11 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
                     }
                 }
             }
-        } else Artwork(state.artwork ?: now.track.preview)
+        } else Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            Artwork(state.artwork ?: now.track.preview, Modifier.widthIn(max = 380.dp).fillMaxWidth().aspectRatio(1f), 24)
+        }
         if (!fullscreen) {
-        Text(state.metadata?.optString("title") ?: now.track.title, style = MaterialTheme.typography.headlineSmall)
+        Text(state.metadata?.optString("title") ?: now.track.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         val artist = (state.metadata?.opt("artist") as? String) ?: now.track.artist
         if (artist.isNotBlank()) Text(artist)
         if (buffering) Text("Buffering…", style = MaterialTheme.typography.bodySmall)
@@ -1131,12 +1257,19 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
             onValueChange = { dragging = true; position = it }, valueRange = 0f..duration.coerceAtLeast(1f),
             onValueChangeFinished = { player.seekTo(position.toLong()); dragging = false })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = { model.advance(-1) }, enabled = state.task == null) { Text("Previous") }
+            IconButton(onClick = { model.advance(-1) }, enabled = state.task == null, modifier = Modifier.size(58.dp)) {
+                Icon(painterResource(R.drawable.native_previous), "Previous track", Modifier.size(30.dp))
+            }
             Button(onClick = { if (player.isPlaying) player.pause() else {
                 if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
                 player.play()
-            } }) { Text(if (playing) "Pause" else "Play") }
-            TextButton(onClick = { model.advance(1) }, enabled = state.task == null) { Text("Next") }
+            } }, modifier = Modifier.size(80.dp), shape = RoundedCornerShape(28.dp), contentPadding = PaddingValues(0.dp)) {
+                Icon(painterResource(if (playing) R.drawable.native_pause else R.drawable.native_play),
+                    if (playing) "Pause" else "Play", Modifier.size(36.dp))
+            }
+            IconButton(onClick = { model.advance(1) }, enabled = state.task == null, modifier = Modifier.size(58.dp)) {
+                Icon(painterResource(R.drawable.native_next), "Next track", Modifier.size(30.dp))
+            }
         }
         if (now.video) {
             val watched = state.videoTimeline?.optBoolean("watched") == true
@@ -1444,8 +1577,35 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
     val importVideoHistory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(model::importVideoHistory)
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = category != null) { category = null }
+    var settingsSearch by rememberSaveable { mutableStateOf("") }
+    val categories = listOf(
+        Triple("Music playback", "Volume, repeat, Auto Mix and audio effects", "▶"),
+        Triple("Video player", "Gestures, speed and video presentation", "▷"),
+        Triple("Library", "Current media information and artwork", "♫"),
+        Triple("Appearance & startup", "Navigation, motion and visualizer", "◈"),
+        Triple("Lyrics management", "Lyrics sources and translation", "♫"),
+        Triple("Playback activity", "Listening and watching statistics", "▥"),
+        Triple("Accounts & sync", "Online sync and provider credentials", "↔"),
+        Triple("Listen Together", "Rooms and shared playback", "♫"),
+        Triple("Storage & backup", "Export, restore and migrate data", "↓"),
+        Triple("About & updates", "Application version and updates", "↻"),
+    )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (category == null) {
+            OutlinedTextField(settingsSearch, { settingsSearch = it.take(100) },
+                label = { Text("Search settings") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp))
+            categories.filter { (it.first != "About & updates" || !BuildConfig.DEBUG) &&
+                (it.first.contains(settingsSearch, ignoreCase = true) || it.second.contains(settingsSearch, ignoreCase = true)) }.forEach { (title, desc, symbol) ->
+                HomeShortcut(title, desc, symbol) { category = title }
+            }
+        } else {
+        TextButton(onClick = { category = null }) { Text("‹  Settings / ${category.orEmpty()}") }
+        }
+        if (category == "Music playback") {
         Text("Playback volume", style = MaterialTheme.typography.titleMedium)
         Slider(value = state.volume, onValueChange = model::volume, onValueChangeFinished = model::persistVolume)
         Text("Repeat", style = MaterialTheme.typography.titleMedium)
@@ -1456,6 +1616,9 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
             }
         }
         FilterChip(state.autoMix, onClick = { model.autoMix(!state.autoMix) }, label = { Text("Auto Mix crossfade") })
+        AudioProcessingSettings(state, model)
+        }
+        if (category == "Video player") {
         FilterChip(state.videoAutoSkip, onClick = { model.videoAutoSkip(!state.videoAutoSkip) },
             label = { Text("Automatically skip saved video segments") })
         Text("Video seek step")
@@ -1474,7 +1637,9 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
             TextButton(onClick = { model.defaultVideoSpeed(1f) }) { Text("Reset") }
         }
         VideoPresentationSettings(state, model)
-        AudioProcessingSettings(state, model)
+        }
+        if (category == "Library") {
+        if (state.now == null) Text("Play media to edit its information or artwork.")
         state.now?.let { item ->
             MediaMetadataSettings(state, model, item)
             var artworkItem by androidx.compose.runtime.remember { mutableStateOf<NowPlaying?>(null) }
@@ -1491,6 +1656,8 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
                 Text("Remove custom artwork")
             }
         }
+        }
+        if (category == "Appearance & startup") {
         Text("Library and appearance", style = MaterialTheme.typography.titleMedium)
         Text("Navigation style")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1523,7 +1690,8 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
             label = { Text("Preload next video") })
         FilterChip(selected = state.reducedMotion, onClick = { model.reducedMotion(!state.reducedMotion) },
             label = { Text("Reduce motion") })
-        HorizontalDivider()
+        }
+        if (category == "Lyrics management") {
         Text("Lyrics management", style = MaterialTheme.typography.titleMedium)
         FilterChip(selected = state.automaticLyrics, onClick = { model.automaticLyrics(!state.automaticLyrics) },
             label = { Text("Look up lyrics when the panel opens") })
@@ -1538,9 +1706,11 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
                     label = { Text(provider.label) })
             }
         }
-        HorizontalDivider()
+        }
+        if (category == "Playback activity") {
         ActivitySummary(state.authorization == "authorizationStateReady")
-        HorizontalDivider()
+        }
+        if (category == "Accounts & sync") {
         Text("Online Sync", style = MaterialTheme.typography.titleMedium)
         if (state.syncUser == null) {
             TextButton(onClick = { syncDialog = true }, enabled = state.task == null) { Text("Connect Online Sync") }
@@ -1550,9 +1720,11 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
             TextButton(onClick = { model.sync() }, enabled = state.task == null) { Text("Merge settings now") }
             TextButton(onClick = { model.sync(logout = true) }, enabled = state.task == null) { Text("Sign out of sync") }
         }
-        HorizontalDivider()
+        }
+        if (category == "Listen Together") {
         ListenTogetherSettings(state, model)
-        HorizontalDivider()
+        }
+        if (category == "Storage & backup") {
         Text("Backup", style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = { encryptedAction = "Export" },
             enabled = state.task == null && state.authorization == "authorizationStateReady") {
@@ -1609,7 +1781,8 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates)
         TextButton(onClick = { model.currentTelegramAccount()?.let { model.changeMusicCollections(null, it) } },
             enabled = canBackUpCollections) { Text("Undo last playlists and favorites import") }
 
-        if (!BuildConfig.DEBUG) {
+        }
+        if (category == "About & updates" && !BuildConfig.DEBUG) {
             HorizontalDivider()
             Text("Updates", style = MaterialTheme.typography.titleMedium)
             FilterChip(selected = state.automaticUpdates, onClick = { model.automaticUpdates(!state.automaticUpdates) },
