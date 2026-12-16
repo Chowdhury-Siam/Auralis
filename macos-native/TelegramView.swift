@@ -25,7 +25,14 @@ struct TelegramView: View {
   let stopped: (Bool) -> Void
   let worker: TelegramWorker
   let tmdbMatch: (String, Int?) async -> [String: Any]?
+  var embedded = false
+  var initialVideo = false
+  var onClose: (() -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
+
+  private func closeView() {
+    if let onClose { onClose() } else { dismiss() }
+  }
   @State private var streamToken: String?
   @State private var streamMedia: DesktopActivityMedia?
   @State private var savedMedia: DesktopActivityMedia?
@@ -192,7 +199,18 @@ struct TelegramView: View {
         Button("Show Saved Files") { Task { saved = true; await browse(next: false) } }
           .disabled(!connected || busy || pending)
       }
-      List(items, selection: $track) { Text($0.title).tag($0.id) }
+      List(items, selection: $track) { item in
+        HStack(spacing: 12) {
+          Image(systemName: video ? "film" : "music.note")
+            .frame(width: 42, height: 42)
+            .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
+          VStack(alignment: .leading, spacing: 4) {
+            Text(item.title).fontWeight(.semibold).lineLimit(2)
+            if let artist = item.artist, !artist.isEmpty { Text(artist).font(.caption).foregroundStyle(.secondary) }
+          }
+          Spacer()
+        }.padding(.vertical, 5).tag(item.id)
+      }
       HStack {
         Button("Edit Music…") {
           guard let item = items.first(where: { $0.id == track }) else { return }
@@ -216,7 +234,7 @@ struct TelegramView: View {
             let request: [String: Any] = ["action": "saved_path", "video": video, "id": track]
             if let result = try? await worker.call(request), let path = result["path"] as? String {
               await play(URL(fileURLWithPath: path), media)
-              dismiss()
+              closeView()
             } else { status = "The saved file is unavailable." }
             return
           }
@@ -288,15 +306,15 @@ struct TelegramView: View {
         Button("Play Saved File") { Task {
           guard let path else { return }
           await play(URL(fileURLWithPath: path), savedMedia)
-          dismiss()
+          closeView()
         } }
         .disabled(path == nil)
         Spacer()
-        Button("Close") { dismiss() }
+        Button("Close") { closeView() }
       }
     }
     .padding(20)
-    .frame(width: 720, height: 580)
+    .frame(width: embedded ? nil : 720, height: embedded ? nil : 580)
     .sheet(isPresented: $editing) {
       Form {
         TextField("Title", text: $editTitle)
@@ -322,6 +340,7 @@ struct TelegramView: View {
       }
     }
     .task {
+      video = initialVideo
       if let snapshot = try? await worker.call(["action": "poll"]) { apply(snapshot) }
       while !Task.isCancelled {
         try? await Task.sleep(nanoseconds: 450_000_000)
@@ -536,7 +555,7 @@ struct TelegramView: View {
     if let token = streamToken, let text = result["stream_url"] as? String,
        let url = URL(string: text), url.path == "/\(token)/media" {
       streamToken = nil
-      Task { await play(url, streamMedia); dismiss() }
+      Task { await play(url, streamMedia); closeView() }
     }
     if let error = result["error"] as? String {
       status = error == "telegram_download_stalled" ? "Download stalled. Select the file to retry." : "Telegram request failed."
@@ -564,6 +583,17 @@ struct TelegramView: View {
     default: status = "Connecting to Telegram…"
     }
   }
+}
+
+struct DesktopHomeMix: Decodable, Sendable {
+  struct Track: Decodable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let artist: String
+  }
+  let account: String
+  let tracks: [Track]
+  let familiar: Bool
 }
 
 actor TelegramWorker {
@@ -725,6 +755,47 @@ actor TelegramWorker {
     let result = try call(request)
     revision = result["revision"]
     return result
+  }
+
+  func dailyMix() throws -> DesktopHomeMix? {
+    guard let core, transportOpen else { return nil }
+    let state = try call(["action": "poll"])
+    guard state["state"] as? String == "authorizationStateReady",
+          let account = state["account"] as? String else { return nil }
+    let recent = try core.query(["op": "playback_activity_history", "telegram": true,
+      "video": false, "limit": 12, "expected_account": account])["recent"] as? [[String: Any]] ?? []
+    let date = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+    let day = (date.year ?? 2026) * 10000 + (date.month ?? 1) * 100 + (date.day ?? 1)
+    let hidden = (try? core.query(["op": "channel_preferences", "expected_account": account,
+      "video": false])["hidden"] as? [Int64]) ?? []
+    let result = try call(["action": "home_mix", "day": day,
+      "recent_ids": recent.compactMap { $0["id"] as? String }, "hidden_channels": hidden, "expected_account": account])
+    return try JSONDecoder().decode(DesktopHomeMix.self, from: JSONSerialization.data(withJSONObject: result))
+  }
+
+  func playDailyMix(_ mix: DesktopHomeMix, selected: Int, shuffle: Bool) async throws -> (URL, DesktopActivityMedia)? {
+    let tracks = shuffle ? mix.tracks.shuffled() : mix.tracks
+    guard tracks.indices.contains(selected) else { return nil }
+    let state = try call(["action": "poll"])
+    guard state["account"] as? String == mix.account else { return nil }
+    let token = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+    let seed = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+    let queue: [String: Any] = ["tracks": tracks.map { ["id": $0.id, "title": $0.title, "artist": $0.artist] },
+      "selected": selected, "shuffled": shuffle]
+    var result = try call(["action": "resume_music", "queue": queue, "token": token, "seed": seed])
+    for _ in 0..<40 {
+      guard result["account"] as? String == mix.account else { return nil }
+      if let value = result["stream_url"] as? String, let url = URL(string: value),
+         url.path == "/\(token)/media" {
+        let track = tracks[selected]
+        return (url, DesktopActivityMedia(id: track.id, title: track.title, artist: track.artist,
+          telegram: true, video: false, account: mix.account))
+      }
+      guard result["busy"] as? Bool == true else { return nil }
+      try await Task.sleep(nanoseconds: 250_000_000)
+      result = try call(["action": "poll"])
+    }
+    return nil
   }
 
   func portableMusicQueue(account: String) throws -> [String: Any]? {
