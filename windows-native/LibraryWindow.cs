@@ -6,6 +6,10 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Text;
 using Windows.System;
 using System.Text.Json;
 using Windows.Media.Core;
@@ -116,6 +120,24 @@ internal sealed class LibraryWindow : Window
     private bool activityWaiting;
     private bool activityPaused = true;
     private readonly DispatcherQueueTimer activityTimer;
+    private StackPanel? homeTracks;
+    private StackPanel? mixTracks;
+    private string? mixAccount;
+    private int mixDay;
+    private bool mixLoading;
+    private JsonElement? mixData;
+    private TextBlock? homeTitle;
+    private Button? modeButton;
+    private Border? miniDock;
+    private Grid? videoArea;
+    private Image? playerArtwork;
+    private Border? musicArtworkFrame;
+    private StackPanel? musicTransport;
+    private Slider? musicPosition;
+    private TextBlock? musicElapsed, musicDuration, musicArtist;
+    private Button? musicPrevious, musicNext, musicPlay;
+    private bool updatingMusicPosition, scrubbingMusic;
+    private Action? arrangePlayerHeader;
     private bool busy;
     private bool closed;
 
@@ -125,18 +147,9 @@ internal sealed class LibraryWindow : Window
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var control in new UIElement[] { source, chooseFolder, refresh, search }) controls.Children.Add(control);
         var telegramButton = new Button { Content = "Telegram" };
-        telegramButton.Click += (_, _) =>
-        {
-            if (session == null) return;
-            if (telegram == null)
-            {
-                telegram = new TelegramWindow(session, root, (path, media) => Run(() => PlayTelegram(path, media)),
-                    () => StopTelegram(false), ApplyTelegramSnapshot);
-                telegram.Closed += (_, _) => telegram = null;
-                if (telegramSnapshot is { } snapshot) telegram.Apply(snapshot);
-            }
-            telegram.Activate();
-        };
+        Action? navigateBrowse = null;
+        Action? navigatePlayer = null;
+        telegramButton.Click += (_, _) => navigateBrowse?.Invoke();
         controls.Children.Add(telegramButton);
         var actions = new MenuFlyout();
         foreach (var (label, handler) in new (string, Func<Task>)[] {
@@ -365,22 +378,291 @@ internal sealed class LibraryWindow : Window
         mpvControls.Children.Add(videoShortcuts);
         mpvControls.Children.Add(mpvTimeline);
         mpvControls.Children.Add(mpvButtons);
-        var layout = new Grid { Padding = new Thickness(20), RowSpacing = 8 };
-        Add(layout, controls);
-        Add(layout, folder);
-        Add(layout, rows, new GridLength(1, GridUnitType.Star));
-        Add(layout, pages);
-        Add(layout, message);
-        var mediaHeading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        mediaHeading.Children.Add(coverArtwork);
-        mediaHeading.Children.Add(nowPlaying);
-        Add(layout, mediaHeading);
-        Add(layout, new ScrollViewer { MaxHeight = 110, Content = lyricText });
-        Add(layout, nativeOutput);
-        Add(layout, mpvControls);
-        Add(layout, transport);
+        var layout = new Grid { RequestedTheme = ElementTheme.Dark };
+        layout.Background = Ink(0x19, 0x17, 0x1e);
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(202) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var side = new Grid { Padding = new Thickness(14), Background = Ink(0x15, 0x13, 0x1a), RowSpacing = 8 };
+        var brand = new TextBlock { Text = "♫  Auralis", FontSize = 27, FontWeight = FontWeights.Bold,
+            Foreground = Ink(0xc7, 0xb5, 0xff), Margin = new Thickness(8, 8, 0, 12) };
+        Add(side, brand);
+        var homeNav = NavButton("⌂", "Home");
+        var browseNav = NavButton("◈", "Browse");
+        var libraryNav = NavButton("♫", "Library");
+        var playerNav = NavButton("▶", "Now Playing");
+        foreach (var nav in new[] { homeNav, browseNav, libraryNav, playerNav }) Add(side, nav);
+        Add(side, new Border(), new GridLength(1, GridUnitType.Star));
+        modeButton = NavButton("↔", "Music");
+        Add(side, modeButton);
+        var settingsNav = NavButton("⚙", "Settings");
+        Add(side, settingsNav);
+        layout.Children.Add(side);
+        var main = new Grid { Padding = new Thickness(20), RowSpacing = 12 };
+        Grid.SetColumn(main, 1);
+        layout.Children.Add(main);
+        var title = new TextBlock { Text = "Home", FontSize = 26, FontWeight = FontWeights.SemiBold };
+        Add(main, title);
+        var content = new Grid();
+        Add(main, content, new GridLength(1, GridUnitType.Star));
+        var home = new StackPanel { Spacing = 14 };
+        var hero = new StackPanel { Spacing = 10 };
+        homeTitle = new TextBlock { Text = "Your Mix", FontSize = 49, FontWeight = FontWeights.Bold,
+            TextWrapping = TextWrapping.Wrap };
+        hero.Children.Add(homeTitle);
+        hero.Children.Add(new TextBlock { Text = "Browse your Telegram library or open your saved media.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Ink(0xca, 0xc3, 0xd1) });
+        var connect = new Button { Content = "Browse Telegram", CornerRadius = new CornerRadius(16), Padding = new Thickness(16,10,16,10) };
+        var openTelegram = new Action(() => navigateBrowse?.Invoke());
+        connect.Click += (_, _) => openTelegram();
+        hero.Children.Add(connect);
+        home.Children.Add(Card(hero, 30));
+        var shortcuts = new Grid { ColumnSpacing = 12 };
+        shortcuts.ColumnDefinitions.Add(new ColumnDefinition());
+        shortcuts.ColumnDefinitions.Add(new ColumnDefinition());
+        var device = NavButton("♫", "On Device");
+        var downloads = NavButton("↓", "Downloads");
+        Grid.SetColumn(downloads, 1);
+        shortcuts.Children.Add(device); shortcuts.Children.Add(downloads);
+        home.Children.Add(shortcuts);
+        mixTracks = new StackPanel { Spacing = 6 };
+        home.Children.Add(Card(mixTracks, 24));
+        home.Children.Add(new TextBlock { Text = "In your library", FontSize = 20, FontWeight = FontWeights.SemiBold });
+        homeTracks = new StackPanel { Spacing = 6 };
+        home.Children.Add(homeTracks);
+        var homePage = new ScrollViewer { Content = home };
+        content.Children.Add(homePage);
+        var browsePanel = new Grid();
+        var browseHint = Card(new TextBlock { Text = "Open Telegram channels", TextWrapping = TextWrapping.Wrap }, 24);
+        browsePanel.Children.Add(browseHint);
+        content.Children.Add(browsePanel);
+        void EnsureTelegram()
+        {
+            if (session == null) return;
+            if (telegram == null)
+            {
+                telegram = new TelegramWindow(this, session, root, (path, media) => Run(async () => { await PlayTelegram(path, media); navigatePlayer?.Invoke(); }),
+                    () => StopTelegram(false), ApplyTelegramSnapshot);
+                browsePanel.Children.Clear();
+                browsePanel.Children.Add(telegram.Content);
+                if (telegramSnapshot is { } snapshot) telegram.Apply(snapshot);
+            }
+            telegram.SetVideoMode(source.SelectedIndex % 2 == 1);
+        }
+        var libraryPane = new Grid { RowSpacing = 10 };
+        Add(libraryPane, new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled, Content = controls });
+        Add(libraryPane, folder);
+        rows.ItemTemplate = (DataTemplate)XamlReader.Load("""
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+              <Border CornerRadius="16" Padding="12" Margin="0,3" Background="#25222C">
+                <Grid ColumnSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Border Width="48" Height="48" CornerRadius="12" Background="#4C397B">
+                    <TextBlock Text="♫" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding Artist}" Foreground="#CAC3D1" TextTrimming="CharacterEllipsis" FontSize="12"/>
+                  </StackPanel>
+                  <TextBlock Grid.Column="2" Text="▶" Foreground="#C7B5FF" VerticalAlignment="Center"/>
+                </Grid>
+              </Border>
+            </DataTemplate>
+            """);
+        Add(libraryPane, rows, new GridLength(1, GridUnitType.Star));
+        Add(libraryPane, pages);
+        content.Children.Add(libraryPane);
+        var settings = new StackPanel { Spacing = 10 };
+        foreach (var (label, handler) in new (string, Func<Task>)[] {
+            ("Playback and audio processing", () => Run(ShowAudioProfile)),
+            ("Video playback", () => Run(EditVideoBehavior)),
+            ("Advanced video controls", () => Run(EditVideoTools)),
+            ("Playback activity", ShowActivity),
+            ("Account & sync", () => Run(ShowSync)),
+            ("Listen Together", () => Run(ShowRoom)),
+            ("Check for updates", () => Run(CheckUpdates))
+        })
+        {
+            var item = NavButton("›", label);
+            item.Click += async (_, _) => await handler();
+            settings.Children.Add(Card(item, 18));
+        }
+        var settingsMore = NavButton("⚙", "More settings");
+        settingsMore.Flyout = actions;
+        settings.Children.Add(Card(settingsMore, 18));
+        var settingsBackup = NavButton("↓", "Backup and migration");
+        settingsBackup.Flyout = backup;
+        settings.Children.Add(Card(settingsBackup, 18));
+        var settingsPage = new ScrollViewer { Content = settings };
+        content.Children.Add(settingsPage);
+        var playbackPanel = new StackPanel { Spacing = 18 };
+        var playerHeader = new Grid { ColumnSpacing = 24, RowSpacing = 18 };
+        playerHeader.ColumnDefinitions.Add(new ColumnDefinition());
+        playerHeader.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        playerHeader.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        playerArtwork = new Image { Stretch = Stretch.UniformToFill };
+        playerArtwork.SetBinding(Image.SourceProperty, new Binding { Source = coverArtwork, Path = new PropertyPath("Source") });
+        musicArtworkFrame = Card(playerArtwork, 30);
+        musicArtworkFrame.Width = musicArtworkFrame.Height = 300;
+        musicArtworkFrame.HorizontalAlignment = HorizontalAlignment.Center;
+        playerHeader.Children.Add(musicArtworkFrame);
+        var playerDetails = new StackPanel { Spacing = 15, VerticalAlignment = VerticalAlignment.Center };
+        var playerTitle = new TextBlock { FontSize = 30, FontWeight = FontWeights.Bold,
+            TextWrapping = TextWrapping.Wrap };
+        playerTitle.SetBinding(TextBlock.TextProperty, new Binding { Source = nowPlaying, Path = new PropertyPath("Text") });
+        playerDetails.Children.Add(playerTitle);
+        musicArtist = new TextBlock { FontSize = 17, TextWrapping = TextWrapping.Wrap, Opacity = .75 };
+        playerDetails.Children.Add(musicArtist);
+        musicTransport = new StackPanel { Spacing = 12 };
+        musicPosition = new Slider { Minimum = 0, Maximum = 1, StepFrequency = 1000, SmallChange = 1000, LargeChange = 10000 };
+        AutomationProperties.SetName(musicPosition, "Playback position");
+        musicPosition.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => scrubbingMusic = true), true);
+        musicPosition.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) =>
+        {
+            if (scrubbingMusic) SeekPlaybackTo((long)musicPosition.Value);
+            scrubbingMusic = false;
+        }), true);
+        musicPosition.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) =>
+        {
+            if (scrubbingMusic) SeekPlaybackTo((long)musicPosition.Value);
+            scrubbingMusic = false;
+        }), true);
+        musicPosition.ValueChanged += (_, _) =>
+        {
+            if (!updatingMusicPosition && !scrubbingMusic) SeekPlaybackTo((long)musicPosition.Value);
+        };
+        musicTransport.Children.Add(musicPosition);
+        var times = new Grid();
+        musicElapsed = new TextBlock { Text = "0:00", Opacity = .75 };
+        musicDuration = new TextBlock { Text = "0:00", Opacity = .75, HorizontalAlignment = HorizontalAlignment.Right };
+        times.Children.Add(musicElapsed); times.Children.Add(musicDuration);
+        musicTransport.Children.Add(times);
+        var musicButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, HorizontalAlignment = HorizontalAlignment.Center };
+        Button MediaButton(Symbol symbol, string label, double size)
+        {
+            var button = new Button { Content = new SymbolIcon(symbol), Width = size, Height = size,
+                CornerRadius = new CornerRadius(size / 2), Padding = new Thickness(0) };
+            AutomationProperties.SetName(button, label);
+            return button;
+        }
+        musicPrevious = MediaButton(Symbol.Previous, "Previous track", 58);
+        musicPrevious.Click += async (_, _) => await Run(() => Advance(-1));
+        musicPlay = MediaButton(Symbol.Play, "Play or pause", 78);
+        musicPlay.Background = Ink(0x4c, 0x39, 0x7b);
+        musicPlay.Click += (_, _) =>
+        {
+            if (mpvPlaying && mpvStatus is { Ready: true } status) MpvAction(new { action = "pause", paused = !status.Paused });
+            else if (player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing) player.Pause();
+            else if (activityMedia != null) player.Play();
+            RefreshMusicTransport();
+        };
+        musicNext = MediaButton(Symbol.Next, "Next track", 58);
+        musicNext.Click += async (_, _) => await Run(() => Advance(1));
+        musicButtons.Children.Add(musicPrevious); musicButtons.Children.Add(musicPlay); musicButtons.Children.Add(musicNext);
+        musicTransport.Children.Add(musicButtons);
+        playerDetails.Children.Add(musicTransport);
+        Grid.SetRow(playerDetails, 1);
+        playerHeader.Children.Add(playerDetails);
+        arrangePlayerHeader = () =>
+        {
+            bool wide = playerHeader.ActualWidth >= 680 && activityMedia?.Video != true;
+            if (!wide && playerHeader.ColumnDefinitions.Count > 1) playerHeader.ColumnDefinitions.RemoveAt(1);
+            if (wide && playerHeader.ColumnDefinitions.Count == 1) playerHeader.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(playerDetails, wide ? 1 : 0);
+            Grid.SetRow(playerDetails, wide || activityMedia?.Video == true ? 0 : 1);
+            double size = Math.Clamp(wide ? playerHeader.ActualWidth / 2 - 36 : playerHeader.ActualWidth - 24, 180, 350);
+            if (Math.Abs(musicArtworkFrame.Width - size) > 1) musicArtworkFrame.Width = musicArtworkFrame.Height = size;
+        };
+        playerHeader.SizeChanged += (_, _) => arrangePlayerHeader?.Invoke();
+        playbackPanel.Children.Add(playerHeader);
+        videoArea = new Grid();
+        videoArea.Children.Add(nativeOutput);
+        playbackPanel.Children.Add(videoArea);
+        playbackPanel.Children.Add(mpvControls);
+        playbackPanel.Children.Add(new ScrollViewer { MaxHeight = 160, Content = lyricText });
+        playbackPanel.Children.Add(new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled, Content = transport });
+        var playbackPage = new ScrollViewer { Content = Card(playbackPanel, 24) };
+        content.Children.Add(playbackPage);
+        Add(main, message);
+        var mini = new Grid { ColumnSpacing = 12 };
+        mini.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        mini.ColumnDefinitions.Add(new ColumnDefinition());
+        mini.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        mini.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        mini.Children.Add(coverArtwork);
+        var openPlayer = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+            Content = nowPlaying };
+        Grid.SetColumn(openPlayer, 1); mini.Children.Add(openPlayer);
+        var toggle = new Button { Content = "▶ / Ⅱ", CornerRadius = new CornerRadius(16) };
+        AutomationProperties.SetName(toggle, "Play or pause");
+        toggle.Click += (_, _) =>
+        {
+            if (mpvPlaying && mpvStatus is { Ready: true } status) MpvAction(new { action = "pause", paused = !status.Paused });
+            else if (player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing) player.Pause();
+            else if (activityMedia != null) player.Play();
+        };
+        Grid.SetColumn(toggle, 2); mini.Children.Add(toggle);
+        var miniNext = new Button { Content = "▶▏", CornerRadius = new CornerRadius(16) };
+        AutomationProperties.SetName(miniNext, "Next track");
+        miniNext.Click += async (_, _) => await Run(() => Advance(1));
+        Grid.SetColumn(miniNext, 3); mini.Children.Add(miniNext);
+        miniDock = Card(mini, 21);
+        Add(main, miniDock);
+        void Navigate(string destination)
+        {
+            title.Text = destination;
+            if (destination == "Browse") EnsureTelegram();
+            homePage.Visibility = destination == "Home" ? Visibility.Visible : Visibility.Collapsed;
+            browsePanel.Visibility = destination == "Browse" ? Visibility.Visible : Visibility.Collapsed;
+            libraryPane.Visibility = destination == "Library" ? Visibility.Visible : Visibility.Collapsed;
+            playbackPage.Visibility = destination == "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
+            settingsPage.Visibility = destination == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var pair in new[] { (homeNav, "Home"), (browseNav, "Browse"), (libraryNav, "Library"), (playerNav, "Now Playing"), (settingsNav, "Settings") })
+                pair.Item1.Background = destination == pair.Item2 ? Ink(0x4c, 0x39, 0x7b) :
+                    new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            RefreshHome();
+        }
+        navigateBrowse = () => Navigate("Browse");
+        navigatePlayer = () => Navigate("Now Playing");
+        homeNav.Click += (_, _) => { Navigate("Home"); _ = LoadDailyMix(force: true); };
+        browseNav.Click += (_, _) => Navigate("Browse");
+        libraryNav.Click += (_, _) => Navigate("Library");
+        playerNav.Click += (_, _) => Navigate("Now Playing");
+        settingsNav.Click += (_, _) => Navigate("Settings");
+        openPlayer.Click += (_, _) => Navigate("Now Playing");
+        void SwitchMode()
+        {
+            source.SelectedIndex = source.SelectedIndex % 2 == 0 ? 1 : 0;
+            Navigate("Home");
+        }
+        modeButton.Click += (_, _) => { SwitchMode(); _ = LoadDailyMix(); };
+        homeNav.RightTapped += (_, _) => SwitchMode();
+        device.Click += (_, _) => { source.SelectedIndex %= 2; Navigate("Library"); };
+        downloads.Click += (_, _) => { source.SelectedIndex = 2 + source.SelectedIndex % 2; Navigate("Library"); };
+        Navigate("Home");
         Content = layout;
-        layout.SizeChanged += (_, _) => ApplyPlayerLayout();
+        layout.SizeChanged += (_, _) =>
+        {
+            bool compact = layout.ActualWidth < 850;
+            layout.ColumnDefinitions[0].Width = new GridLength(compact ? 72 : 202);
+            brand.Text = compact ? "♫" : "♫  Auralis";
+            homeNav.Content = compact ? "⌂" : "⌂  Home";
+            browseNav.Content = compact ? "◈" : "◈  Browse";
+            libraryNav.Content = compact ? "♫" : "♫  Library";
+            playerNav.Content = compact ? "▶" : "▶  Now Playing";
+            settingsNav.Content = compact ? "⚙" : "⚙  Settings";
+            AutomationProperties.SetName(homeNav, "Home");
+            AutomationProperties.SetName(browseNav, "Browse");
+            AutomationProperties.SetName(libraryNav, "Library");
+            AutomationProperties.SetName(playerNav, "Now Playing");
+            AutomationProperties.SetName(settingsNav, "Settings");
+            ApplyPlayerLayout();
+        };
+        browsePanel.Loaded += (_, _) => { if (browsePanel.Visibility == Visibility.Visible) EnsureTelegram(); };
+        browseHint.Tapped += (_, _) => EnsureTelegram();
         layout.KeyDown += PlaybackKeyDown;
         layout.KeyUp += PlaybackKeyUp;
         Activated += (_, args) =>
@@ -557,7 +839,7 @@ internal sealed class LibraryWindow : Window
         mpvTimer.Tick += async (_, _) =>
         {
             await PollMpv();
-            if (!closed) UpdateLyricText();
+            if (!closed) { UpdateLyricText(); RefreshMusicTransport(); }
         };
         mpvTimer.Start();
         previous.IsEnabled = next.IsEnabled = false;
@@ -583,6 +865,14 @@ internal sealed class LibraryWindow : Window
         bool disconnected = snapshot.GetProperty("state").GetString() == "authorizationStateClosed";
         telegramSnapshot = disconnected ? null : snapshot;
         telegram?.Apply(snapshot);
+        if (disconnected)
+        {
+            mixAccount = null;
+            mixData = null;
+            RenderDailyMix();
+        }
+        else if (snapshot.GetProperty("state").GetString() == "authorizationStateReady")
+            _ = LoadDailyMix();
         if (!disconnected || session is not { } active) return;
         if (snapshot.GetProperty("signed_out").GetBoolean())
         {
@@ -2002,6 +2292,136 @@ internal sealed class LibraryWindow : Window
         }
     }
 
+    private static SolidColorBrush Ink(byte r, byte g, byte b) =>
+        new(Windows.UI.Color.FromArgb(255, r, g, b));
+
+    private static Border Card(UIElement child, double radius) => new()
+    {
+        Child = child, CornerRadius = new CornerRadius(radius), Padding = new Thickness(16),
+        Background = Ink(0x25, 0x22, 0x2c), BorderBrush = Ink(0x3b, 0x36, 0x42),
+        BorderThickness = new Thickness(1)
+    };
+
+    private static Button NavButton(string icon, string title) => new()
+    {
+        Content = $"{icon}  {title}", HorizontalAlignment = HorizontalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 12, 14, 12),
+        CornerRadius = new CornerRadius(18), BorderThickness = new Thickness(0),
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+    };
+
+    private async Task LoadDailyMix(bool force = false)
+    {
+        if (closed || mixLoading || session is not { } active || telegramSnapshot is not { } snapshot ||
+            snapshot.GetProperty("state").GetString() != "authorizationStateReady") return;
+        var owner = snapshot.GetProperty("account").GetString();
+        if (owner == null) return;
+        int day = DateTime.Now.Year * 10000 + DateTime.Now.Month * 100 + DateTime.Now.Day;
+        if (!force && mixAccount == owner && mixDay == day) return;
+        mixLoading = true;
+        mixAccount = owner;
+        mixDay = day;
+        mixData = null;
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                var history = active.Query(new { op = "playback_activity_history", telegram = true, video = false,
+                    limit = 12, expected_account = owner });
+                var recent_ids = history.GetProperty("recent").EnumerateArray()
+                    .Select(row => row.GetProperty("id").GetString()).Where(id => id != null).ToArray();
+                var prefs = active.Query(new { op = "channel_preferences", expected_account = owner, video = false });
+                long[] hidden_channels = prefs.GetProperty("hidden").EnumerateArray().Select(row => row.GetInt64()).ToArray();
+                return Write(active, new { op = "desktop_telegram",
+                    request = new { action = "home_mix", day, recent_ids, hidden_channels, expected_account = owner } });
+            });
+            if (!closed && telegramSnapshot is { } current && current.GetProperty("account").GetString() == owner)
+                mixData = result;
+        }
+        catch (Exception) { if (!closed) message.Text = "Daily Mix could not load. Open Home to retry."; }
+        finally { mixLoading = false; if (!closed) RenderDailyMix(); }
+    }
+
+    private void RenderDailyMix()
+    {
+        if (mixTracks == null) return;
+        mixTracks.Children.Clear();
+        if (mixTracks.Parent is Border holder)
+            holder.Visibility = source.SelectedIndex % 2 == 1 ? Visibility.Collapsed : Visibility.Visible;
+        mixTracks.Children.Add(new TextBlock { Text = "Daily Mix", FontSize = 23, FontWeight = FontWeights.Bold });
+        if (mixData is not { } data || !data.TryGetProperty("tracks", out var tracks) || tracks.GetArrayLength() == 0)
+        {
+            mixTracks.Children.Add(new TextBlock { Text = "Tracks from your Telegram library will appear here.",
+                TextWrapping = TextWrapping.Wrap });
+            var refreshMix = new Button { Content = "Refresh Mix" };
+            refreshMix.Click += async (_, _) => await LoadDailyMix(force: true);
+            mixTracks.Children.Add(refreshMix);
+            return;
+        }
+        string owner = data.GetProperty("account").GetString()!;
+        var playMix = new Button { Content = "▶  Play Daily Mix" };
+        playMix.Click += async (_, _) => await Run(() => PlayDailyMix(owner, tracks, 0));
+        mixTracks.Children.Add(playMix);
+        int index = 0;
+        foreach (var track in tracks.EnumerateArray())
+        {
+            int selected = index++;
+            var button = NavButton("♫", track.GetProperty("title").GetString() ?? "");
+            button.Click += async (_, _) => await Run(() => PlayDailyMix(owner, tracks, selected));
+            mixTracks.Children.Add(button);
+        }
+    }
+
+    private async Task PlayDailyMix(string owner, JsonElement tracks, int selected)
+    {
+        if (session is not { } active || telegramSnapshot is not { } snapshot ||
+            snapshot.GetProperty("account").GetString() != owner) return;
+        var track = tracks[selected];
+        string token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        string seed = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var queue = new { tracks, selected, shuffled = false };
+        var result = await Task.Run(() => Write(active, new { op = "desktop_telegram",
+            request = new { action = "resume_music", queue, token, seed } }));
+        for (int attempt = 0; attempt < 40 && !closed; attempt++)
+        {
+            if (result.GetProperty("account").GetString() != owner) return;
+            if (result.TryGetProperty("stream_url", out var stream) && stream.GetString() is { } url &&
+                url.Contains(token, StringComparison.Ordinal))
+            {
+                await PlayTelegram(url, new ActivityMedia(track.GetProperty("id").GetString()!,
+                    track.GetProperty("title").GetString()!, track.GetProperty("artist").GetString()!, true, false, owner));
+                return;
+            }
+            if (!result.GetProperty("busy").GetBoolean()) break;
+            await Task.Delay(250);
+            result = await Task.Run(() => Write(active, new { op = "desktop_telegram", request = new { action = "poll" } }));
+        }
+        throw new InvalidOperationException("Daily Mix stream could not open.");
+    }
+
+    private void RefreshHome()
+    {
+        bool video = source.SelectedIndex % 2 == 1;
+        if (homeTitle != null) homeTitle.Text = video ? "Watch something" : "Your Mix";
+        if (modeButton != null) modeButton.Content = video ? "↔  Video" : "↔  Music";
+        UpdatePlayerPresentation();
+        RenderDailyMix();
+        if (homeTracks == null) return;
+        homeTracks.Children.Clear();
+        if (page == null || page.Video != video || page.Rows.Length == 0)
+        {
+            homeTracks.Children.Add(Card(new TextBlock { Text = "Choose a folder or open Telegram to add media.",
+                TextWrapping = TextWrapping.Wrap }, 24));
+            return;
+        }
+        foreach (var track in page.Rows.Take(6))
+        {
+            var item = NavButton(video ? "▣" : "♫", track.Label);
+            item.Click += async (_, _) => await Run(() => Open(track));
+            homeTracks.Children.Add(Card(item, 16));
+        }
+    }
+
     private static void Add(Grid grid, FrameworkElement child, GridLength? height = null)
     {
         Grid.SetRow(child, grid.RowDefinitions.Count);
@@ -2024,8 +2444,49 @@ internal sealed class LibraryWindow : Window
         }
     }
 
+    private void UpdatePlayerPresentation()
+    {
+        if (miniDock != null) miniDock.Visibility = activityMedia == null ? Visibility.Collapsed : Visibility.Visible;
+        if (videoArea != null) videoArea.Visibility = activityMedia != null ? Visibility.Visible : Visibility.Collapsed;
+        nativeOutput.MinHeight = activityMedia?.Video == true ? 128 : 72;
+        nativeOutput.MaxHeight = activityMedia?.Video == true ? 320 : 100;
+        if (musicArtworkFrame != null) musicArtworkFrame.Visibility = activityMedia?.Video == true ? Visibility.Collapsed : Visibility.Visible;
+        if (musicTransport != null) musicTransport.Visibility = activityMedia is { Video: false } ? Visibility.Visible : Visibility.Collapsed;
+        if (musicArtist != null) musicArtist.Text = activityMedia?.Artist ?? "";
+        arrangePlayerHeader?.Invoke();
+        RefreshMusicTransport();
+    }
+
+    private void RefreshMusicTransport()
+    {
+        if (musicPosition == null || musicPlay == null || activityMedia is not { Video: false }) return;
+        var duration = mpvPlaying ? mpvStatus?.Duration ?? 0L : (long)Math.Max(0, player.PlaybackSession.NaturalDuration.TotalMilliseconds);
+        var position = PlaybackPosition;
+        bool playing = mpvPlaying ? mpvStatus is { Playing: true } : player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+        updatingMusicPosition = true;
+        if (!scrubbingMusic)
+        {
+            musicPosition.Maximum = Math.Max(1, duration);
+            musicPosition.Value = Math.Clamp(position, 0, Math.Max(1, duration));
+        }
+        musicPosition.IsEnabled = duration > 0;
+        musicElapsed!.Text = FormatMusicTime(scrubbingMusic ? (long)musicPosition.Value : position);
+        musicDuration!.Text = FormatMusicTime(duration);
+        if (musicPlay.Content is SymbolIcon playIcon) playIcon.Symbol = playing ? Symbol.Pause : Symbol.Play;
+        musicPrevious!.IsEnabled = previous.IsEnabled;
+        musicNext!.IsEnabled = next.IsEnabled;
+        updatingMusicPosition = false;
+    }
+
+    private static string FormatMusicTime(long position)
+    {
+        var value = TimeSpan.FromMilliseconds(Math.Max(0, position));
+        return value.TotalHours >= 1 ? value.ToString(@"h\:mm\:ss") : value.ToString(@"m\:ss");
+    }
+
     private void UpdateControls()
     {
+        UpdatePlayerPresentation();
         shuffle.IsEnabled = !busy && queue is { Video: false };
         shuffle.IsChecked = queue?.Shuffled ?? false;
         source.IsEnabled = refresh.IsEnabled = rows.IsEnabled = search.IsEnabled = !busy;
@@ -2084,9 +2545,10 @@ internal sealed class LibraryWindow : Window
         if (closed) return;
         page = result;
         rows.ItemsSource = result.Rows;
-        rows.DisplayMemberPath = nameof(Media.Label);
+
         folder.Text = result.Saved ? "Saved media" : result.Location ?? "Choose a media folder to get started.";
         pageLabel.Text = result.Count == 0 ? "No media" : $"{result.Offset + 1}–{result.Offset + result.Rows.Length} of {result.Count}";
+        RefreshHome();
     }
 
     private async Task Open(Media media)
