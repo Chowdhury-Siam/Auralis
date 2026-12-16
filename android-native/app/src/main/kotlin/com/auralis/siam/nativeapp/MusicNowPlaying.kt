@@ -1,6 +1,12 @@
 package com.auralis.siam.nativeapp
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,80 +53,93 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
             delay(200)
         }
     }
-    val cover: @Composable (Modifier) -> Unit = { modifier ->
-        Surface(modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(32.dp)),
-            shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Artwork(state.artwork ?: now.track.preview, Modifier.padding(5.dp).aspectRatio(1f), 27)
-        }
-    }
-    val details: @Composable (Modifier) -> Unit = { modifier ->
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(state.metadata?.optString("title") ?: now.track.title,
-                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val artist = (state.metadata?.opt("artist") as? String) ?: now.track.artist
-                    if (artist.isNotBlank()) Text(artist, style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onClick = { actions = true }, enabled = editable) { Icon(painterResource(R.drawable.native_more), "More options") }
-            }
-            Column {
-                NativeWaveSeek(if (duration > 0f) position / duration else 0f, duration > 0f,
-                    playing, state.reducedMotion, onSeek = { player.seekTo((it * duration).toLong()) },
-                    modifier = Modifier.height(44.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(musicTime(position), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (buffering) Text("Buffering…", style = MaterialTheme.typography.labelMedium)
-                    Text(musicTime(duration), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(onClick = { model.advance(-1) }, enabled = state.task == null, modifier = Modifier.size(60.dp)) {
-                    Icon(painterResource(R.drawable.native_previous), "Previous track", Modifier.size(28.dp))
-                }
-                Button(onClick = {
-                    if (player.isPlaying) player.pause() else {
-                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-                        player.play()
-                    }
-                }, modifier = Modifier.size(84.dp), shape = RoundedCornerShape(if (playing) 28.dp else 42.dp), contentPadding = PaddingValues(0.dp)) {
-                    Icon(painterResource(if (playing) R.drawable.native_pause else R.drawable.native_play),
-                        if (playing) "Pause" else "Play", Modifier.size(38.dp))
-                }
-                FilledTonalIconButton(onClick = { model.advance(1) }, enabled = state.task == null, modifier = Modifier.size(60.dp)) {
-                    Icon(painterResource(R.drawable.native_next), "Next track", Modifier.size(28.dp))
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                FilterChip(state.shuffled, model::shuffle, label = { Text("Shuffle") }, enabled = state.task == null)
-                FilterChip(state.repeat != "off", { model.repeat(when (state.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" }) },
-                    label = { Text(if (state.repeat == "one") "Repeat 1" else "Repeat") }, enabled = state.task == null)
-                TextButton(onClick = { model.favorite(now.track) }, enabled = editable && state.task == null) { Text("Favorite") }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { queue = true }, modifier = Modifier.weight(1f)) { Text("Queue") }
-                FilledTonalButton(onClick = { playlist = true }, enabled = editable && state.playlists.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("Add to playlist", maxLines = 1) }
-            }
-            Row {
-                TextButton(onClick = { speeds = true }) { Text("Speed ×$speed") }
-                TextButton(onClick = { player.pause(); model.stopPlayback() }, enabled = state.task == null) { Text("Stop") }
-            }
-            PlaybackPanels(now, position.toLong(), session, playing, state, model)
-        }
-    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
+        val compact = maxHeight < (if (wide) 550 else 520).dp
+        val veryShort = wide && maxHeight < 360.dp
+        val spacious = maxHeight >= 580.dp
+        val transportSize = (if (veryShort) 48 else if (compact) 52 else if (spacious) 64 else 56).dp
+        val titleSize = (if (veryShort) 20 else if (compact) 24 else if (spacious) 34 else 28).sp
+        val titleLineHeight = titleSize * 1.18f
+        val radius by animateDpAsState(if (playing) transportSize * .35f else transportSize / 2,
+            if (state.reducedMotion) snap() else tween(200), label = "Play shape")
+        val cover: @Composable (Modifier) -> Unit = { modifier ->
+            Surface(modifier.pointerInput(now.id, state.task) {
+                var distance = 0f
+                detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                    if (state.task == null && kotlin.math.abs(distance) >= 48.dp.toPx()) model.advance(if (distance < 0f) 1 else -1)
+                }) { change, delta -> change.consume(); distance += delta }
+            }.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(32.dp)),
+                shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Artwork(state.artwork ?: now.track.preview, Modifier.padding(5.dp).aspectRatio(1f), 27)
+            }
+        }
+        val details: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(state.metadata?.optString("title") ?: now.track.title,
+                            fontSize = titleSize, lineHeight = titleLineHeight, letterSpacing = (-.7).sp, fontWeight = FontWeight.ExtraBold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val artist = (state.metadata?.opt("artist") as? String) ?: now.track.artist
+                        if (artist.isNotBlank()) Text(artist, fontSize = (if (compact) 12 else if (spacious) 16 else 14).sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { actions = true }, enabled = editable) { Icon(painterResource(R.drawable.native_more), "More options") }
+                }
+                Column {
+                    NativeWaveSeek(if (duration > 0f) position / duration else 0f, duration > 0f,
+                        playing, state.reducedMotion, onSeek = { player.seekTo((it * duration).toLong()) },
+                        modifier = Modifier.height(44.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(musicTime(position), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (buffering) Text("Buffering…", style = MaterialTheme.typography.labelMedium)
+                        Text(musicTime(duration), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 26.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { model.advance(-1) }, enabled = state.task == null, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.native_previous), "Previous track", Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Button(onClick = {
+                        if (player.isPlaying) player.pause() else {
+                            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+                            player.play()
+                        }
+                    }, modifier = Modifier.size(transportSize), shape = RoundedCornerShape(radius), contentPadding = PaddingValues(0.dp)) {
+                        Icon(painterResource(if (playing) R.drawable.native_pause else R.drawable.native_play),
+                            if (playing) "Pause" else "Play", Modifier.size(32.dp))
+                    }
+                    IconButton(onClick = { model.advance(1) }, enabled = state.task == null, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.native_next), "Next track", Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    FilterChip(state.shuffled, model::shuffle, label = { Text("Shuffle") }, enabled = state.task == null)
+                    FilterChip(state.repeat != "off", { model.repeat(when (state.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" }) },
+                        label = { Text(if (state.repeat == "one") "Repeat 1" else "Repeat") }, enabled = state.task == null)
+                    TextButton(onClick = { model.favorite(now.track) }, enabled = editable && state.task == null) { Text("Favorite") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { queue = true }, modifier = Modifier.weight(1f)) { Text("Queue") }
+                    FilledTonalButton(onClick = { playlist = true }, enabled = editable && state.playlists.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("Add to playlist", maxLines = 1) }
+                }
+                Row {
+                    TextButton(onClick = { speeds = true }) { Text("Speed ×$speed") }
+                    TextButton(onClick = { player.pause(); model.stopPlayback() }, enabled = state.task == null) { Text("Stop") }
+                }
+                PlaybackPanels(now, position.toLong(), session, playing, state, model)
+            }
+        }
         if (wide) {
-            Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-                horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.Top) {
+            Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 16.dp else 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 28.dp), verticalAlignment = Alignment.Top) {
                 cover(Modifier.weight(1f).widthIn(max = 410.dp))
                 details(Modifier.weight(1.1f))
             }
         } else {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 16.dp else 20.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 cover(Modifier.widthIn(max = 380.dp).fillMaxWidth())
                 details(Modifier.fillMaxWidth())
             }
