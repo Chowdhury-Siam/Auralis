@@ -43,6 +43,7 @@ class VideoStreamCache {
   final _video = <_Page, _Slice>{};
   final _freeHeaderSlots = <int>[];
   final _freeVideoSlots = <int>[];
+  final _sliceReads = <_Slice, Future<Uint8List?>>{};
   RandomAccessFile? _writer;
   Future<void>? _loading, _writing, _maintenance;
   _Page? _writingPage;
@@ -268,7 +269,14 @@ class VideoStreamCache {
     return Uint8List.sublistView(data, start, min(start + count, slice.length));
   }
 
-  Future<Uint8List?> _readSlice(_Slice slice) async {
+  Future<Uint8List?> _readSlice(_Slice slice) => _sliceReads.putIfAbsent(
+    slice,
+    () => _readFileSlice(slice).whenComplete(() {
+      _sliceReads.remove(slice);
+    }),
+  );
+
+  Future<Uint8List?> _readFileSlice(_Slice slice) async {
     try {
       final reader = await file.open();
       try {
@@ -443,6 +451,9 @@ class VideoStreamCache {
     await _prefixCache?._maintain(delete: delete);
     await _loading;
     await _writing;
+    // A file open for reading can prevent removal on Windows. New public
+    // reads are blocked during maintenance, and writes have already drained.
+    await Future.wait(_sliceReads.values.toList());
     final writer = _writer;
     _writer = null;
     if (writer != null) {
