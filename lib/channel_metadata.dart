@@ -5,7 +5,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
+import 'cache_disk.dart';
 import 'json_processing.dart';
+import 'native/core.dart';
+import 'package:path/path.dart' as p;
 import 'storage.dart';
 import 'video_episode_title.dart'
     show cleanVideoReleaseTitle, stripVideoListNumber;
@@ -280,11 +283,38 @@ class ChannelTitleMatcher {
     return best;
   }
 
-  static List<ChannelTitle> ranked(String query, Iterable<ChannelTitle> items) {
+  static List<ChannelTitle> ranked(
+    String query, Iterable<ChannelTitle> items, {bool useNative = true}
+  ) {
     final cleaned = cleanChannelTitle(query);
     final distinct = {for (final item in items) item.key: item};
+    final candidates = distinct.values.toList();
+    final tvQuery = _tvTitleQuery(cleaned);
+    final normalized = <String, String>{};
+    String normalize(String title) {
+      if (normalized[title] case final saved?) return saved;
+      final value = cleanChannelTitle(title);
+      if (normalized.length < 4096) normalized[title] = value;
+      return value;
+    }
+    final scores = !useNative || candidates.length < 12
+        ? null
+        : NativeCore.instance?.metadataScores([
+            for (final title in candidates) {
+              'query': title.provider == _tmdbProvider && title.format == _TmdbMedia.tv.format
+                  ? tvQuery
+                  : cleaned,
+              'year': ?title.year,
+              'aliases': [
+                normalize(title.title),
+                if (title.nativeTitle case final local?) normalize(local),
+                for (final name in title.aliases) normalize(name),
+              ],
+            },
+          ]);
     final rows = [
-      for (final item in distinct.values) (item, _score(cleaned, item)),
+      for (final (slot, item) in candidates.indexed)
+        (item, scores?[slot] ?? _score(cleaned, item)),
     ]..sort((a, b) => b.$2.compareTo(a.$2));
     return [for (final row in rows) row.$1];
   }
@@ -354,10 +384,25 @@ class ChannelMetadataRepository {
     this._tmdbVault,
     DateTime Function()? now,
     HttpClient Function()? createHttpClient,
+    this.thumbnailScope,
+    this.jobs,
+    this.artworkDiskBytes = const int.fromEnvironment(
+      'AURALIS_ARTWORK_CACHE_BYTES', defaultValue: 512 * 1024 * 1024,
+    ),
+    this.metadataDiskBytes = const int.fromEnvironment(
+      'AURALIS_METADATA_CACHE_BYTES', defaultValue: 64 * 1024 * 1024,
+    ),
   }) : _customFetch = fetch,
        _createHttpClient = createHttpClient ?? HttpClient.new,
        _now = now ?? DateTime.now;
   final Directory directory;
+  final ApplicationJobs? jobs;
+  final int artworkDiskBytes, metadataDiskBytes;
+  final String? Function()? thumbnailScope;
+  late final _artworkDisk = CacheDisk(
+    Directory(p.join(directory.path, 'images')), CacheDiskKind.artwork, artworkDiskBytes,
+  );
+  late final _metadataDisk = CacheDisk(directory, CacheDiskKind.metadata, metadataDiskBytes);
   final MetadataFetch? _customFetch;
   final PortableContent? portable;
   final SecretVault? _tmdbVault;
@@ -394,6 +439,7 @@ class ChannelMetadataRepository {
   final _revisions = <int, int>{};
   final _blocked = <String, DateTime>{};
   final _requests = <String, Future<void>>{};
+  final _inFlightRequests = <(Uri, String?, int), Future<Object?>>{};
   final _lastRequest = <String, DateTime>{};
   Future<void> _writes = Future.value();
   bool _closed = false;
@@ -484,8 +530,11 @@ class ChannelMetadataRepository {
       final shared = key.startsWith('channel-')
           ? await portable?.read(PortableContent.key('metadata', key))
           : null;
-      return await decodeJsonBytes(shared ?? await _file(key).readAsBytes())
+      final file = _file(key);
+      final decoded = await decodeJsonBytes(shared ?? await file.readAsBytes())
           as Map<String, dynamic>;
+      if (shared == null) _metadataDisk.hit(file);
+      return decoded;
     } catch (_) {
       return null;
     }
@@ -495,11 +544,12 @@ class ChannelMetadataRepository {
     final operation = _writes.then((_) async {
       if (_closed) return;
       try {
-        await directory.create(recursive: true);
-        final file = _file(key), temp = File('${_file(key).path}.tmp');
-        await temp.writeAsString(jsonEncode(value), flush: true);
-        if (Platform.isWindows && await file.exists()) await file.delete();
-        await temp.rename(file.path);
+        final file = _file(key);
+        final bytes = utf8.encode(jsonEncode(value));
+        if (!await CacheDisk.writeNative(file, bytes)) {
+          await atomicWrite(file, bytes);
+        }
+        _metadataDisk.stored(file, bytes.length);
       } catch (_) {
         /* Metadata cache failure must never interrupt videos. */
       }
@@ -511,6 +561,23 @@ class ChannelMetadataRepository {
   Future<Object?> _request(Uri uri, [Map<String, Object?>? body]) async {
     if (_closed) throw StateError('Metadata closed');
     if (_customFetch != null) return _customFetch(uri, body);
+    final encoded = body == null ? null : jsonEncode(body);
+    final key = (uri, encoded, uri.host == _tmdbHost ? _tmdbRevision : 0);
+    if (_inFlightRequests[key] case final pending?) return pending;
+    Future<Object?> fetch() => _requestProvider(uri, encoded);
+    final pending = jobs?.run(
+      ApplicationJobKind.metadata, fetch,
+      active: () => !_closed && (uri.host != _tmdbHost || key.$3 == _tmdbRevision),
+    ) ?? fetch();
+    _inFlightRequests[key] = pending;
+    try {
+      return await pending;
+    } finally {
+      if (identical(_inFlightRequests[key], pending)) _inFlightRequests.remove(key);
+    }
+  }
+
+  Future<Object?> _requestProvider(Uri uri, String? body) {
     final host = uri.host;
     final needsToken = host == _tmdbHost;
     final completer = Completer<Object?>();
@@ -549,7 +616,7 @@ class ChannelMetadataRepository {
         }
         if (body != null) {
           request.headers.contentType = ContentType.json;
-          request.write(jsonEncode(body));
+          request.write(body);
         }
         final response = await request.close().timeout(
           const Duration(seconds: 10),
@@ -1284,12 +1351,12 @@ class ChannelMetadataRepository {
 
   Future<File?> image(String url) {
     url = url.trim();
-    return _cachedArtwork(url, () async {
+    return _cachedArtworkFile(url, (file) async {
       final uri = Uri.tryParse(url);
       if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
       for (var attempt = 0; attempt < 2 && !_closed; attempt++) {
         try {
-          return await _downloadArtwork(uri);
+          return await _downloadArtwork(uri, file);
         } on TimeoutException {
           if (attempt == 1) return null;
         } on SocketException {
@@ -1302,11 +1369,33 @@ class ChannelMetadataRepository {
     });
   }
 
+  String? _thumbnailKey(String id, String? scope) =>
+      thumbnailScope == null
+      ? 'telegram-thumbnail:$id'
+      : scope == null
+      ? null
+      : 'telegram-thumbnail:$scope:$id';
+
+  Future<Uint8List?> recoverVerifiedVideoThumbnail(String id) async {
+    if (thumbnailScope == null) return videoThumbnailArtwork(id);
+    final scope = thumbnailScope?.call();
+    if (scope == null || _closed) return null;
+    try {
+      final file = _artworkFile('telegram-thumbnail:$id');
+      final bytes = await file.readAsBytes();
+      return _closed || thumbnailScope?.call() != scope ? null : bytes;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   Future<Uint8List?> videoThumbnailArtwork(
     String id, [
     Future<Uint8List?> Function()? download,
   ]) async {
-    final key = 'telegram-thumbnail:$id';
+    final scope = thumbnailScope?.call();
+    final key = _thumbnailKey(id, scope);
+    if (key == null || _closed) return null;
     final generation = _thumbnailMemoryGeneration;
     if (_thumbnailBytes.remove(key) case final cached?) {
       _thumbnailBytes[key] = cached;
@@ -1317,10 +1406,10 @@ class ChannelMetadataRepository {
         : await _cachedArtwork(key, download);
     try {
       final bytes = await file?.readAsBytes();
+      if (_closed || thumbnailScope?.call() != scope) return null;
       if (bytes == null ||
           bytes.isEmpty ||
           bytes.length > _thumbnailBudget ||
-          _closed ||
           generation != _thumbnailMemoryGeneration) {
         return bytes;
       }
@@ -1343,7 +1432,13 @@ class ChannelMetadataRepository {
   Future<File?> cacheVideoThumbnailArtwork(
     String id,
     Future<Uint8List?> Function() download,
-  ) => _cachedArtwork('telegram-thumbnail:$id', download);
+  ) async {
+    final scope = thumbnailScope?.call();
+    final key = _thumbnailKey(id, scope);
+    if (key == null || _closed) return null;
+    final file = await _cachedArtwork(key, download);
+    return _closed || thumbnailScope?.call() != scope ? null : file;
+  }
 
   void trimVideoArtworkMemory() {
     _thumbnailMemoryGeneration++;
@@ -1357,25 +1452,33 @@ class ChannelMetadataRepository {
   Future<File?> _cachedArtwork(
     String key,
     Future<Uint8List?> Function() load,
+  ) => _cachedArtworkFile(key, (file) => _writeArtwork(file, load));
+
+  Future<File?> _cachedArtworkFile(
+    String key,
+    Future<File?> Function(File file) install,
   ) => _images.putIfAbsent(
     key,
-    () => _storeArtwork(key, load).whenComplete(() {
+    () => _storeArtwork(key, install).whenComplete(() {
       _images.remove(key);
     }),
   );
 
   Future<File?> _storeArtwork(
     String key,
-    Future<Uint8List?> Function() load,
+    Future<File?> Function(File file) install,
   ) async {
     try {
       final file = _artworkFile(key);
       final info = await file.stat();
-      if (info.type == FileSystemEntityType.file && info.size > 0) return file;
+      if (info.type == FileSystemEntityType.file && info.size > 0) {
+        _artworkDisk.hit(file);
+        return file;
+      }
       if (_closed) return null;
       final slot = _nextArtworkWorker++ % _artworkWorkers.length;
       final download = _artworkWorkers[slot].then<File?>(
-        (_) => _writeArtwork(file, load),
+        (_) => _closed ? null : install(file),
       );
       _artworkWorkers[slot] = download.then<void>(
         (_) {},
@@ -1403,13 +1506,21 @@ class ChannelMetadataRepository {
     final temp = File('${file.path}.tmp');
     try {
       await temp.writeAsBytes(bytes, flush: true);
-      return await temp.rename(file.path);
+      final saved = await temp.rename(file.path);
+      _artworkDisk.stored(saved, bytes.length);
+      return saved;
     } finally {
       if (await temp.exists()) await temp.delete();
     }
   }
 
-  Future<Uint8List?> _downloadArtwork(Uri uri) async {
+  Future<File?> _downloadArtwork(Uri uri, File file) {
+    Future<File?> fetch() => _fetchArtwork(uri, file);
+    return jobs?.run(ApplicationJobKind.artwork, fetch, active: () => !_closed)
+        ?? fetch();
+  }
+
+  Future<File?> _fetchArtwork(Uri uri, File file) async {
     final request = await _client
         .getUrl(uri)
         .timeout(const Duration(seconds: 8));
@@ -1424,17 +1535,45 @@ class ChannelMetadataRepository {
       }
       return null;
     }
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response.timeout(const Duration(seconds: 10))) {
-      bytes.add(chunk);
-      if (bytes.length > 12 * 1024 * 1024) return null;
+    const limit = 12 * 1024 * 1024;
+    if (response.contentLength > limit || _closed) {
+      await response.listen(null).cancel();
+      return null;
     }
-    return bytes.takeBytes();
+    await file.parent.create(recursive: true);
+    final staging = await file.parent.createTemp('.auralis-artwork-');
+    try {
+      final temporary = File(p.join(staging.path, 'incoming'));
+      final target = await temporary.open(mode: FileMode.writeOnly);
+      var length = 0;
+      try {
+        await for (final chunk in response.timeout(const Duration(seconds: 10))) {
+          length += chunk.length;
+          if (length > limit || _closed) return null;
+          await target.writeFrom(chunk);
+        }
+        if (length == 0 || _closed) return null;
+        await target.flush();
+      } finally {
+        await target.close();
+      }
+      if (_closed) return null;
+      final saved = await temporary.rename(file.path);
+      _artworkDisk.stored(saved, length);
+      return saved;
+    } finally {
+      try {
+        await staging.delete(recursive: true);
+      } on FileSystemException {
+        // A cache write should not fail after the image was published.
+      }
+    }
   }
 
   void close() {
     if (_closed) return;
     _closed = true;
+    _inFlightRequests.clear();
     trimVideoArtworkMemory();
     _animeEditions.clear();
     _animeEditionExpiry.clear();
