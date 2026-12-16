@@ -78,7 +78,8 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 # TDLib is built separately; no API credentials are embedded in this bundle.
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../native/"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/native" COMPONENT Runtime
-  FILES_MATCHING PATTERN "*.dll" PATTERN "*.json" PATTERN "*.txt")
+  FILES_MATCHING PATTERN "*.dll" PATTERN "*.json" PATTERN "*.txt"
+  PATTERN "core" EXCLUDE)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
