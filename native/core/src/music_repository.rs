@@ -588,14 +588,21 @@ impl Publication {
 /// A short-lived read transaction pins one channel while the host loads pages.
 /// Closing the connection releases the transaction and lets WAL checkpoint.
 pub(crate) fn published_track(db: &Connection, chat: i64, id: &str) -> Result<Option<Value>> {
-    let Some(publication) = Publication::open(db, chat)? else { return Ok(None); };
+    let Some(publication) = Publication::open(db, chat)? else {
+        return Ok(None);
+    };
     let body: Option<String> = if publication.live {
         live::visible(db, chat, publication.published, id)?
     } else {
-        db.query_row("SELECT body FROM music_track WHERE chat=?1 AND revision=?2 AND id=?3",
-            params![chat, publication.published, id], |row| row.get(0)).optional()?
+        db.query_row(
+            "SELECT body FROM music_track WHERE chat=?1 AND revision=?2 AND id=?3",
+            params![chat, publication.published, id],
+            |row| row.get(0),
+        )
+        .optional()?
     };
-    body.map(|body| serde_json::from_str(&body).map_err(|_| rusqlite::Error::InvalidQuery)).transpose()
+    body.map(|body| serde_json::from_str(&body).map_err(|_| rusqlite::Error::InvalidQuery))
+        .transpose()
 }
 
 pub(crate) struct Reader {
