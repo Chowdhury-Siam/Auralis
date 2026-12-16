@@ -32,7 +32,11 @@ void main() {
       final unrelated = await File(p.join(root.path, 'library.json'))
           .writeAsString('{}');
 
-      final entries = await musicCacheEntries(cache, [track], () => true);
+      final entries = await musicCacheEntries(
+        cache,
+        Stream.value([track]),
+        () => true,
+      );
       final artwork = entries.singleWhere(
         (entry) => entry.category == CacheCategory.artwork,
       );
