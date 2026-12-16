@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:xml/xml.dart';
 
 import 'models.dart';
+import 'native/core.dart';
 import 'storage.dart';
 import 'lyrics_translation.dart';
 import 'lyric_translation_plan.dart';
@@ -215,7 +216,7 @@ class LyricsRepository extends ChangeNotifier {
   late final _portable = preferences == null
       ? null
       : PortableContent(preferences!);
-  final _portableVersions = <String, (String?, String?)?>{};
+  final _portableVersions = <String, (String?, String?, String?)?>{};
 
   String? _contentId(Track track, String kind) =>
       _portable?.trackKey(kind, track);
@@ -231,14 +232,22 @@ class LyricsRepository extends ChangeNotifier {
       ? 'lyrics'
       : 'lyricsCache';
 
-  (String?, String?)? _sharedVersion(Track track) {
+  String? _nativeLyricsId(Track track) {
+    final digest = preferences?.localMediaLinks[track.id];
+    return track.localUri == null || digest == null
+        ? null : PortableContent.key('nativeLocalLyrics', digest);
+  }
+
+  (String?, String?, String?)? _sharedVersion(Track track) {
     final edited = _contentId(track, 'lyrics');
     final cached = _contentId(track, 'lyricsCache');
+    final native = _nativeLyricsId(track);
     final revisions = (
       edited == null ? null : _portable?.revision(edited, complete: true),
       cached == null ? null : _portable?.revision(cached, complete: true),
+      native == null ? null : _portable?.revision(native, complete: true),
     );
-    return revisions == (null, null) ? null : revisions;
+    return revisions == (null, null, null) ? null : revisions;
   }
 
   MediaCache? _cacheFor(Track track) =>
@@ -292,6 +301,7 @@ class LyricsRepository extends ChangeNotifier {
       addedTranslation(track, source) ??
       _translations[_translationKey(track, source)];
   late final _translator = LyricsTranslator(
+    jobs: preferences?.application?.jobs,
     createClient: _createClient,
     cache: cache,
     localCache: localCache,
@@ -423,7 +433,9 @@ class LyricsRepository extends ChangeNotifier {
     final value = cached(track);
     if (value != null) {
       final id = _contentId(track, _lyricsKind(track, value));
-      if (id != null && _portable?.revision(id) == null) {
+      final native = _nativeLyricsId(track);
+      if (id != null && _portable?.revision(id) == null &&
+          (native == null || _portable?.revision(native, complete: true) == null)) {
         await persist(track, value);
       }
     }
@@ -451,8 +463,23 @@ class LyricsRepository extends ChangeNotifier {
       if (edited != null) return edited;
     }
     final saved = decode(await disk?.read(track, 'lyrics', 2 * 1024 * 1024));
-    if (diskOnly || saved != null) return saved;
-    return decode(await _sharedLyrics(track, 'lyricsCache'));
+    if (diskOnly || saved?.imported == true || saved?.edited == true) return saved;
+    final native = _nativeLyricsId(track);
+    if (native != null) {
+      final bytes = await _portable?.read(native);
+      if (bytes != null && bytes.length <= Lyrics.maxFileBytes * 6 + 32 &&
+          !_closed && generation == _cacheGeneration && _key(track) == key) {
+        try {
+          if (jsonDecode(utf8.decode(bytes)) case [final String text, final bool _]
+              when utf8.encode(text).length <= Lyrics.maxFileBytes) {
+            return Lyrics.fromFileBytes(Uint8List.fromList(utf8.encode(text)));
+          }
+        } on FormatException {
+          // Keep existing Flutter lyrics if the optional extension is malformed.
+        }
+      }
+    }
+    return saved ?? decode(await _sharedLyrics(track, 'lyricsCache'));
   }
 
   Lyrics? _decodeSavedLyrics(Track track, Uint8List bytes) {
@@ -737,12 +764,30 @@ class LyricsRepository extends ChangeNotifier {
         );
       }
       final fallback = preferences?.lyricsFallback;
-      final order = {
-        preferences?.lyricsFirst ?? LyricsSource.lrclib,
-        if (preferences == null) LyricsSource.lyricsOvh,
-        ?fallback,
-        if (fallback != null) LyricsSource.japaneseCatalogs,
+      const wireSources = {
+        'lrclib': LyricsSource.lrclib,
+        'lyrics_ovh': LyricsSource.lyricsOvh,
+        'japanese_catalogs': LyricsSource.japaneseCatalogs,
       };
+      String? sourceCode(LyricsSource? source) => switch (source) {
+        LyricsSource.lrclib => 'lrclib',
+        LyricsSource.lyricsOvh => 'lyrics_ovh',
+        LyricsSource.japaneseCatalogs => 'japanese_catalogs',
+        null => null,
+      };
+      final native = preferences?.application?.query({
+        'op': 'lyrics_source_order',
+        'first': sourceCode(preferences?.lyricsFirst),
+        'fallback': sourceCode(fallback),
+      })?['sources'];
+      final order = native is List
+          ? native.map((source) => wireSources[source]!)
+          : {
+              preferences?.lyricsFirst ?? LyricsSource.lrclib,
+              if (preferences == null) LyricsSource.lyricsOvh,
+              ?fallback,
+              if (fallback != null) LyricsSource.japaneseCatalogs,
+            };
       for (final lookup in [
         for (final source in order)
           ...switch (source) {
@@ -1025,7 +1070,14 @@ class LyricsRepository extends ChangeNotifier {
     return result.plain.trim().isEmpty ? null : result;
   }
 
-  Future<dynamic> _fetch(Uri uri) async {
+  Future<dynamic> _fetch(Uri uri) {
+    Future<dynamic> fetch() => _fetchLyrics(uri);
+    return preferences?.application?.jobs.run(
+      ApplicationJobKind.lyrics, fetch, active: () => !_closed,
+    ) ?? fetch();
+  }
+
+  Future<dynamic> _fetchLyrics(Uri uri) async {
     final client = _createClient();
     _clients.add(client);
     client.connectionTimeout = const Duration(seconds: 5);
