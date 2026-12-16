@@ -36,7 +36,9 @@ impl Profile {
         }
         for (frequency, gain) in BAND_HZ.into_iter().zip(self.gains_db) {
             if gain != 0 {
-                filters.push(format!("equalizer=f={frequency}:width_type=o:width=1:g={gain}"));
+                filters.push(format!(
+                    "equalizer=f={frequency}:width_type=o:width=1:g={gain}"
+                ));
             }
         }
         if self.limit_peaks {
@@ -53,7 +55,9 @@ impl Profile {
             Normalization::Track => "track",
             Normalization::Album => "album",
         };
-        Ok(json!({"profile": self, "filters": filters, "replaygain": replaygain,
-            "bands_hz": BAND_HZ, "enabled": enabled}))
+        Ok(
+            json!({"profile": self, "filters": filters, "replaygain": replaygain,
+            "bands_hz": BAND_HZ, "enabled": enabled}),
+        )
     }
 }
