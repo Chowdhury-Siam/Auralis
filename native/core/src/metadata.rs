@@ -62,7 +62,11 @@ fn comparable(value: &str, skip: &[(usize, usize)]) -> String {
 }
 
 pub(crate) fn score_names(query: &str, year: Option<u32>, aliases: Vec<String>) -> f64 {
-    score(&Candidate { query: std::borrow::Cow::Borrowed(query), year, aliases })
+    score(&Candidate {
+        query: std::borrow::Cow::Borrowed(query),
+        year,
+        aliases,
+    })
 }
 
 pub fn score(candidate: &Candidate<'_>) -> f64 {
