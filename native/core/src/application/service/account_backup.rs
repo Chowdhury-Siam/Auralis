@@ -28,9 +28,15 @@ struct Envelope {
 }
 
 fn validate_box(salt: &str, sealed: &str) -> Result<()> {
-    if STANDARD.decode(salt).ok().is_none_or(|bytes| bytes.len() != 16)
+    if STANDARD
+        .decode(salt)
+        .ok()
+        .is_none_or(|bytes| bytes.len() != 16)
         || sealed.len() > MAX_ENVELOPE
-        || STANDARD.decode(sealed).ok().is_none_or(|bytes| bytes.len() < 28)
+        || STANDARD
+            .decode(sealed)
+            .ok()
+            .is_none_or(|bytes| bytes.len() < 28)
     {
         return Err(Error::InvalidInput);
     }
@@ -43,7 +49,12 @@ pub(super) fn parameters() -> Value {
 
 pub(super) fn wrap(salt: String, sealed: String) -> Result<Value> {
     validate_box(&salt, &sealed)?;
-    let text = super::encode(&Envelope { format: "auralis-account-backup".into(), version: 2, salt, sealed })?;
+    let text = super::encode(&Envelope {
+        format: "auralis-account-backup".into(),
+        version: 2,
+        salt,
+        sealed,
+    })?;
     if text.len() > MAX_ENVELOPE {
         return Err(Error::Limit);
     }
@@ -92,15 +103,29 @@ fn path_key(path: &str) -> Result<String> {
         if part.is_empty()
             || matches!(part, "." | "..")
             || part.ends_with(['.', ' '])
-            || part.chars().any(|character| character.is_control() || "\\:<>\"|?*".contains(character))
+            || part
+                .chars()
+                .any(|character| character.is_control() || "\\:<>\"|?*".contains(character))
         {
             return Err(Error::InvalidInput);
         }
-        let basename = part.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
-        if matches!(basename.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
-            || ["com", "lpt"].iter().any(|prefix| basename.strip_prefix(prefix)
-                .is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")))
-        {
+        let basename = part
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_lowercase();
+        if matches!(
+            basename.as_str(),
+            "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+        ) || ["com", "lpt"].iter().any(|prefix| {
+            basename.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        }) {
             return Err(Error::InvalidInput);
         }
     }
@@ -109,9 +134,13 @@ fn path_key(path: &str) -> Result<String> {
 
 impl Credentials {
     fn validate(&self) -> Result<()> {
-        if self.api_id == 0 || self.api_hash.len() != 32
+        if self.api_id == 0
+            || self.api_hash.len() != 32
             || !self.api_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            || STANDARD.decode(&self.database_key).ok().is_none_or(|key| key.len() != 32)
+            || STANDARD
+                .decode(&self.database_key)
+                .ok()
+                .is_none_or(|key| key.len() != 32)
         {
             return Err(Error::InvalidInput);
         }
@@ -122,7 +151,8 @@ impl Credentials {
 impl Telegram {
     fn validate(&self) -> Result<()> {
         self.credentials.validate()?;
-        if self.files.len() > MAX_FILES || self.files.get("td.binlog").is_none_or(String::is_empty) {
+        if self.files.len() > MAX_FILES || self.files.get("td.binlog").is_none_or(String::is_empty)
+        {
             return Err(Error::InvalidInput);
         }
         let mut seen = BTreeSet::new();
@@ -132,13 +162,19 @@ impl Telegram {
             if !seen.insert(key) {
                 return Err(Error::InvalidInput);
             }
-            total += STANDARD.decode(text).map_err(|_| Error::InvalidInput)?.len();
+            total += STANDARD
+                .decode(text)
+                .map_err(|_| Error::InvalidInput)?
+                .len();
             if total > MAX_DATABASE {
                 return Err(Error::Limit);
             }
         }
         for key in &seen {
-            if key.match_indices('/').any(|(index, _)| seen.contains(&key[..index])) {
+            if key
+                .match_indices('/')
+                .any(|(index, _)| seen.contains(&key[..index]))
+            {
                 return Err(Error::InvalidInput);
             }
         }
@@ -146,13 +182,16 @@ impl Telegram {
     }
 
     fn capture(root: &Path, credentials: Value) -> Result<Self> {
-        if !root.is_absolute() || !fs::symlink_metadata(root).is_ok_and(|metadata| metadata.is_dir()) {
+        if !root.is_absolute()
+            || !fs::symlink_metadata(root).is_ok_and(|metadata| metadata.is_dir())
+        {
             return Err(Error::InvalidInput);
         }
         let credentials = serde_json::from_value(json!({
             "apiId":credentials["apiId"],"apiHash":credentials["apiHash"],
             "databaseKey":credentials["databaseKey"]
-        })).map_err(|_| Error::InvalidInput)?;
+        }))
+        .map_err(|_| Error::InvalidInput)?;
         let mut files = BTreeMap::new();
         let mut total = 0;
         collect(root, "", &mut files, &mut total)?;
@@ -164,7 +203,9 @@ impl Telegram {
     // The destination must be a fresh private database directory. Every file
     // uses create_new, and failure removes only the tree created by this call.
     fn install(&self, destination: &Path) -> Result<()> {
-        if !destination.is_absolute() || destination.file_name().and_then(|name| name.to_str()) != Some("database") {
+        if !destination.is_absolute()
+            || destination.file_name().and_then(|name| name.to_str()) != Some("database")
+        {
             return Err(Error::InvalidInput);
         }
         let parent = destination.parent().ok_or(Error::InvalidInput)?;
@@ -172,14 +213,22 @@ impl Telegram {
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new().mode(0o700).create(destination).map_err(|_| Error::Storage)?;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(destination)
+                .map_err(|_| Error::Storage)?;
         }
         #[cfg(not(unix))]
         fs::create_dir(destination).map_err(|_| Error::Storage)?;
         let result = (|| {
             for (name, text) in &self.files {
-                let path = name.split('/').fold(destination.to_path_buf(), |prefix, component| prefix.join(component));
-                fs::create_dir_all(path.parent().ok_or(Error::InvalidInput)?).map_err(|_| Error::Storage)?;
+                let path = name
+                    .split('/')
+                    .fold(destination.to_path_buf(), |prefix, component| {
+                        prefix.join(component)
+                    });
+                fs::create_dir_all(path.parent().ok_or(Error::InvalidInput)?)
+                    .map_err(|_| Error::Storage)?;
                 let bytes = STANDARD.decode(text).map_err(|_| Error::InvalidInput)?;
                 let mut options = fs::OpenOptions::new();
                 options.write(true).create_new(true);
@@ -189,7 +238,9 @@ impl Telegram {
                     options.mode(0o600);
                 }
                 let mut file = options.open(path).map_err(|_| Error::Storage)?;
-                file.write_all(&bytes).and_then(|()| file.sync_all()).map_err(|_| Error::Storage)?;
+                file.write_all(&bytes)
+                    .and_then(|()| file.sync_all())
+                    .map_err(|_| Error::Storage)?;
             }
             Ok(())
         })();
@@ -200,12 +251,21 @@ impl Telegram {
     }
 }
 
-fn collect(root: &Path, name: &str, files: &mut BTreeMap<String, String>, total: &mut usize) -> Result<()> {
+fn collect(
+    root: &Path,
+    name: &str,
+    files: &mut BTreeMap<String, String>,
+    total: &mut usize,
+) -> Result<()> {
     for entry in fs::read_dir(root).map_err(|_| Error::Storage)? {
         let entry = entry.map_err(|_| Error::Storage)?;
         let base = entry.file_name();
         let base = base.to_str().ok_or(Error::InvalidInput)?;
-        let path = if name.is_empty() { base.to_owned() } else { format!("{name}/{base}") };
+        let path = if name.is_empty() {
+            base.to_owned()
+        } else {
+            format!("{name}/{base}")
+        };
         path_key(&path)?;
         let kind = entry.file_type().map_err(|_| Error::Storage)?;
         if kind.is_dir() {
@@ -215,8 +275,11 @@ fn collect(root: &Path, name: &str, files: &mut BTreeMap<String, String>, total:
                 return Err(Error::Limit);
             }
             let mut bytes = Vec::new();
-            fs::File::open(entry.path()).map_err(|_| Error::Storage)?
-                .take((MAX_DATABASE - *total + 1) as u64).read_to_end(&mut bytes).map_err(|_| Error::Storage)?;
+            fs::File::open(entry.path())
+                .map_err(|_| Error::Storage)?
+                .take((MAX_DATABASE - *total + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|_| Error::Storage)?;
             *total += bytes.len();
             if *total > MAX_DATABASE {
                 return Err(Error::Limit);
@@ -241,7 +304,8 @@ pub(super) fn capture(
         (None, None, None) => None,
         (Some(path), Some(credentials), None) => Some(Telegram::capture(&path, credentials)?),
         (Some(path), None, Some(vault)) => {
-            let credentials = crate::telegram_vault::read_private_document(&vault).ok_or(Error::Storage)?;
+            let credentials =
+                crate::telegram_auth::vault::read_private_document(&vault).ok_or(Error::Storage)?;
             Some(Telegram::capture(&path, credentials)?)
         }
         _ => return Err(Error::InvalidInput),
@@ -250,33 +314,57 @@ pub(super) fn capture(
 }
 
 pub(super) fn handover(
-    source: &Path, target: &Path, credentials: Option<String>,
-    source_vault: Option<&Path>, target_vault: Option<&Path>,
+    source: &Path,
+    target: &Path,
+    credentials: Option<String>,
+    source_vault: Option<&Path>,
+    target_vault: Option<&Path>,
 ) -> Result<Value> {
-    if !source.is_absolute() || !target.is_absolute() { return Err(Error::InvalidInput); }
+    if !source.is_absolute() || !target.is_absolute() {
+        return Err(Error::InvalidInput);
+    }
     let source = source.canonicalize().map_err(|_| Error::NotFound)?;
     let target = target.canonicalize().map_err(|_| Error::Storage)?;
-    if source.starts_with(&target) || target.starts_with(&source) { return Err(Error::InvalidInput); }
+    if source.starts_with(&target) || target.starts_with(&source) {
+        return Err(Error::InvalidInput);
+    }
     let credentials = match (credentials, source_vault, target_vault) {
         (Some(value), None, None) => {
-            if target.join("credentials.aesgcm").try_exists().map_err(|_| Error::Storage)? {
+            if target
+                .join("credentials.aesgcm")
+                .try_exists()
+                .map_err(|_| Error::Storage)?
+            {
                 return Err(Error::InvalidTransition);
             }
             value
         }
         (None, Some(vault), Some(destination)) => {
-            let source_parent = vault.parent().ok_or(Error::InvalidInput)?.canonicalize().map_err(|_| Error::Storage)?;
-            let target_parent = destination.parent().ok_or(Error::InvalidInput)?.canonicalize().map_err(|_| Error::Storage)?;
-            if source_parent != source || target_parent != target
+            let source_parent = vault
+                .parent()
+                .ok_or(Error::InvalidInput)?
+                .canonicalize()
+                .map_err(|_| Error::Storage)?;
+            let target_parent = destination
+                .parent()
+                .ok_or(Error::InvalidInput)?
+                .canonicalize()
+                .map_err(|_| Error::Storage)?;
+            if source_parent != source
+                || target_parent != target
                 || destination.try_exists().map_err(|_| Error::Storage)?
             {
                 return Err(Error::InvalidTransition);
             }
-            super::encode(&crate::telegram_vault::read_private_document(vault).ok_or(Error::NotFound)?)?
+            super::encode(
+                &crate::telegram_auth::vault::read_private_document(vault)
+                    .ok_or(Error::NotFound)?,
+            )?
         }
         _ => return Err(Error::InvalidInput),
     };
-    let (account, _) = crate::telegram_auth::vault::identity(credentials.as_bytes()).ok_or(Error::InvalidInput)?;
+    let (account, _) =
+        crate::telegram_auth::vault::identity(credentials.as_bytes()).ok_or(Error::InvalidInput)?;
     let base = source.join("telegram");
     let account_root = base.join("accounts").join(&account);
     let scoped_database = account_root.join("database");
@@ -288,7 +376,9 @@ pub(super) fn handover(
         // when the account has no scoped database.
         base.join("database")
     };
-    if !fs::symlink_metadata(database.join("td.binlog")).is_ok_and(|entry| entry.is_file() && entry.len() > 0) {
+    if !fs::symlink_metadata(database.join("td.binlog"))
+        .is_ok_and(|entry| entry.is_file() && entry.len() > 0)
+    {
         return Err(Error::NotFound);
     }
     let index = base.join("library-index").join(&account);
@@ -298,21 +388,40 @@ pub(super) fn handover(
     let index_target = target_base.join("library-index").join(&account);
     let offline_target = target_base.join("accounts").join(&account).join("offline");
     let settings = source.join("settings.json");
-    if !settings.is_file() { return Err(Error::NotFound); }
+    if !settings.is_file() {
+        return Err(Error::NotFound);
+    }
     let mut created = Vec::new();
     let mut copied = 0;
     let result = (|| {
-        for (from, to) in [(database, database_target), (index, index_target.clone()), (scoped_offline, offline_target.clone())] {
-            if !from.try_exists().map_err(|_| Error::Storage)? { continue; }
-            if !from.canonicalize().map_err(|_| Error::Storage)?.starts_with(&source) { return Err(Error::InvalidInput); }
-            fs::create_dir_all(to.parent().ok_or(Error::InvalidInput)?).map_err(|_| Error::Storage)?;
+        for (from, to) in [
+            (database, database_target),
+            (index, index_target.clone()),
+            (scoped_offline, offline_target.clone()),
+        ] {
+            if !from.try_exists().map_err(|_| Error::Storage)? {
+                continue;
+            }
+            if !from
+                .canonicalize()
+                .map_err(|_| Error::Storage)?
+                .starts_with(&source)
+            {
+                return Err(Error::InvalidInput);
+            }
+            fs::create_dir_all(to.parent().ok_or(Error::InvalidInput)?)
+                .map_err(|_| Error::Storage)?;
             create_private_directory(&to)?;
             created.push(to);
             copy_private_contents(&from, created.last().ok_or(Error::Storage)?, 0, &mut copied)?;
         }
         let legacy_offline = base.join("offline");
         if legacy_offline.try_exists().map_err(|_| Error::Storage)? {
-            if !legacy_offline.canonicalize().map_err(|_| Error::Storage)?.starts_with(&source) {
+            if !legacy_offline
+                .canonicalize()
+                .map_err(|_| Error::Storage)?
+                .starts_with(&source)
+            {
                 return Err(Error::InvalidInput);
             }
             if !created.contains(&offline_target) {
@@ -321,20 +430,28 @@ pub(super) fn handover(
                 create_private_directory(&offline_target)?;
                 created.push(offline_target.clone());
             }
-            copied += crate::offline_index::recover_legacy(&legacy_offline, &offline_target, &index_target)
-                .map_err(|_| Error::Storage)?;
+            copied += crate::offline_index::recover_legacy(
+                &legacy_offline,
+                &offline_target,
+                &index_target,
+            )
+            .map_err(|_| Error::Storage)?;
         }
         if let Some(vault) = target_vault {
             let mut secret = credentials.as_bytes().to_vec();
-            let stored = crate::telegram_vault::write_windows(vault, &mut secret);
+            let stored = crate::telegram_auth::vault::write_windows(vault, &mut secret);
             secret.fill(0);
             stored.ok_or(Error::Storage)?;
             return Ok(json!({"account":account,"settings":settings,"copied_files":copied}));
         }
-        Ok(json!({"account":account,"settings":settings,"credentials":credentials,"created":created,"copied_files":copied}))
+        Ok(
+            json!({"account":account,"settings":settings,"credentials":credentials,"created":created,"copied_files":copied}),
+        )
     })();
     if result.is_err() {
-        for folder in created.iter().rev() { let _ = fs::remove_dir_all(folder); }
+        for folder in created.iter().rev() {
+            let _ = fs::remove_dir_all(folder);
+        }
     }
     result
 }
@@ -349,7 +466,12 @@ fn create_private_directory(path: &Path) -> Result<()> {
     builder.create(path).map_err(|_| Error::Storage)
 }
 
-fn copy_private_contents(source: &Path, target: &Path, depth: u8, copied: &mut usize) -> Result<()> {
+fn copy_private_contents(
+    source: &Path,
+    target: &Path,
+    depth: u8,
+    copied: &mut usize,
+) -> Result<()> {
     if depth > 12 || !fs::symlink_metadata(source).is_ok_and(|metadata| metadata.is_dir()) {
         return Err(Error::InvalidInput);
     }
@@ -400,22 +522,33 @@ pub(super) fn inspect(payload: &str) -> Result<Value> {
     if let Some(artifacts) = &payload.native {
         artifacts.validate()?;
     }
-    let account = payload.telegram.as_ref().map(|telegram| {
-        telegram.validate()?;
-        let credentials = super::encode(&telegram.credentials)?;
-        let (account, _) = crate::telegram_auth::vault::identity(credentials.as_bytes()).ok_or(Error::InvalidInput)?;
-        Ok::<_, Error>(account)
-    }).transpose()?;
+    let account = payload
+        .telegram
+        .as_ref()
+        .map(|telegram| {
+            telegram.validate()?;
+            let credentials = super::encode(&telegram.credentials)?;
+            let (account, _) = crate::telegram_auth::vault::identity(credentials.as_bytes())
+                .ok_or(Error::InvalidInput)?;
+            Ok::<_, Error>(account)
+        })
+        .transpose()?;
     Ok(json!({"backup":payload.backup,"account":account,"native":payload.native}))
 }
 
-pub(super) fn install(payload: &str, database: &Path, account: &str, windows_vault: Option<&Path>) -> Result<Value> {
+pub(super) fn install(
+    payload: &str,
+    database: &Path,
+    account: &str,
+    windows_vault: Option<&Path>,
+) -> Result<Value> {
     let payload: Payload = super::decode(payload)?;
     validate_backup(&payload.backup)?;
     let telegram = payload.telegram.ok_or(Error::NotFound)?;
     telegram.validate()?;
     let credentials = super::encode(&telegram.credentials)?;
-    let (actual, _) = crate::telegram_auth::vault::identity(credentials.as_bytes()).ok_or(Error::InvalidInput)?;
+    let (actual, _) =
+        crate::telegram_auth::vault::identity(credentials.as_bytes()).ok_or(Error::InvalidInput)?;
     if actual != account {
         return Err(Error::StaleGeneration);
     }
@@ -427,7 +560,7 @@ pub(super) fn install(payload: &str, database: &Path, account: &str, windows_vau
     telegram.install(database)?;
     if let Some(path) = windows_vault {
         let mut secret = credentials.into_bytes();
-        let stored = crate::telegram_vault::write_windows(path, &mut secret);
+        let stored = crate::telegram_auth::vault::write_windows(path, &mut secret);
         secret.fill(0);
         if stored.is_none() {
             let _ = fs::remove_dir_all(database);
@@ -458,8 +591,12 @@ fn merge_retained(key: &str, existing: &mut Value, incoming: &Value) {
     if let (Some(saved), Some(imported)) = (existing.as_object_mut(), incoming.as_object()) {
         for (id, value) in imported {
             match saved.entry(id.clone()) {
-                serde_json::map::Entry::Vacant(entry) => { entry.insert(value.clone()); }
-                serde_json::map::Entry::Occupied(mut entry) if key == "flutter_backup:listening" => {
+                serde_json::map::Entry::Vacant(entry) => {
+                    entry.insert(value.clone());
+                }
+                serde_json::map::Entry::Occupied(mut entry)
+                    if key == "flutter_backup:listening" =>
+                {
                     merge_retained("", entry.get_mut(), value);
                 }
                 _ => {}
@@ -469,16 +606,24 @@ fn merge_retained(key: &str, existing: &mut Value, incoming: &Value) {
         let limit: usize = match key {
             "flutter_backup:recentIds" => 100,
             "flutter_backup:selectedChannels" => 1000,
-            "flutter_backup:_hiddenMusicChannelIds" | "flutter_backup:_hiddenVideoChannelIds"
-                | "flutter_backup:video:watchedFiles" => 50_000,
+            "flutter_backup:_hiddenMusicChannelIds"
+            | "flutter_backup:_hiddenVideoChannelIds"
+            | "flutter_backup:video:watchedFiles" => 50_000,
             _ => return,
         };
         let key_for = |value: &Value| {
-            let value = if key == "flutter_backup:selectedChannels" { &value["id"] } else { value };
+            let value = if key == "flutter_backup:selectedChannels" {
+                &value["id"]
+            } else {
+                value
+            };
             value.to_string()
         };
         let mut seen: BTreeSet<_> = saved.iter().map(key_for).collect();
-        let extra = imported.iter().filter(|row| seen.insert(key_for(row))).take(limit.saturating_sub(saved.len()));
+        let extra = imported
+            .iter()
+            .filter(|row| seen.insert(key_for(row)))
+            .take(limit.saturating_sub(saved.len()));
         saved.extend(extra.cloned());
     }
 }
@@ -507,31 +652,44 @@ impl Artifacts {
             }
             match kind {
                 "metadata" => {
-                    let record: super::metadata_provider::Record = serde_json::from_value(value.clone())
-                        .map_err(|_| Error::InvalidInput)?;
+                    let record: super::metadata_provider::Record =
+                        serde_json::from_value(value.clone()).map_err(|_| Error::InvalidInput)?;
                     record.validate()?;
                 }
                 "artwork" => {
-                    let cover: super::artwork::Artwork = serde_json::from_value(value.clone())
-                        .map_err(|_| Error::InvalidInput)?;
+                    let cover: super::artwork::Artwork =
+                        serde_json::from_value(value.clone()).map_err(|_| Error::InvalidInput)?;
                     let decoded = super::artwork::parse(cover.data)?;
-                    if decoded.mime != cover.mime || decoded.width != cover.width || decoded.height != cover.height {
+                    if decoded.mime != cover.mime
+                        || decoded.width != cover.width
+                        || decoded.height != cover.height
+                    {
                         return Err(Error::InvalidInput);
                     }
                 }
                 "lyrics" => {
-                    let lyrics: super::SavedLyrics = serde_json::from_value(value.clone())
-                        .map_err(|_| Error::InvalidInput)?;
-                    let document = crate::lyrics::display(&lyrics.text, lyrics.qrc).ok_or(Error::InvalidInput)?;
-                    let count = document["plain"].as_str().map(|text| text.lines().take(500).count())
-                        .or_else(|| document["lines"].as_array().map(|lines| lines.len().min(500)))
+                    let lyrics: super::SavedLyrics =
+                        serde_json::from_value(value.clone()).map_err(|_| Error::InvalidInput)?;
+                    let document = crate::lyrics::display(&lyrics.text, lyrics.qrc)
                         .ok_or(Error::InvalidInput)?;
-                    if lyrics.translations.len() > 4 || lyrics.translations.iter().any(|translation| {
-                        !super::repository::valid_direction(&translation.direction)
-                            || translation.lines.len() != count
-                            || translation.lines.iter().any(|line| line.len() > 8192)
-                            || translation.lines.iter().map(String::len).sum::<usize>() > crate::lyrics::MAX_INPUT
-                    }) {
+                    let count = document["plain"]
+                        .as_str()
+                        .map(|text| text.lines().take(500).count())
+                        .or_else(|| {
+                            document["lines"]
+                                .as_array()
+                                .map(|lines| lines.len().min(500))
+                        })
+                        .ok_or(Error::InvalidInput)?;
+                    if lyrics.translations.len() > 4
+                        || lyrics.translations.iter().any(|translation| {
+                            !super::repository::valid_direction(&translation.direction)
+                                || translation.lines.len() != count
+                                || translation.lines.iter().any(|line| line.len() > 8192)
+                                || translation.lines.iter().map(String::len).sum::<usize>()
+                                    > crate::lyrics::MAX_INPUT
+                        })
+                    {
                         return Err(Error::InvalidInput);
                     }
                 }
@@ -566,7 +724,10 @@ impl Artifacts {
     }
 
     pub(super) fn restore(
-        self, db: &rusqlite::Connection, local: &str, scope: Option<&str>,
+        self,
+        db: &rusqlite::Connection,
+        local: &str,
+        scope: Option<&str>,
         legacy: Vec<(String, &Value)>,
     ) -> Result<usize> {
         self.validate()?;
@@ -576,10 +737,17 @@ impl Artifacts {
         let tx = db.unchecked_transaction()?;
         let mut receipts = Vec::new();
         let mut insert = |scope: &str, key: &str, body: String| -> Result<()> {
-            let changed = tx.execute("INSERT INTO app_document VALUES(?1,?2,?3)
-                ON CONFLICT(account,service) DO NOTHING", rusqlite::params![scope,key,body])?;
+            let changed = tx.execute(
+                "INSERT INTO app_document VALUES(?1,?2,?3)
+                ON CONFLICT(account,service) DO NOTHING",
+                rusqlite::params![scope, key, body],
+            )?;
             if changed > 0 {
-                receipts.push(ArtifactReceipt::Insert(scope.to_owned(), key.to_owned(), super::worker::id(&body)?));
+                receipts.push(ArtifactReceipt::Insert(
+                    scope.to_owned(),
+                    key.to_owned(),
+                    super::worker::id(&body)?,
+                ));
             }
             Ok(())
         };
@@ -591,27 +759,50 @@ impl Artifacts {
         if let Some(profile) = self.audio {
             insert(local, "audio_profile", super::encode(&profile)?)?;
         }
-        drop(insert);
         use rusqlite::OptionalExtension;
         for (key, value) in legacy {
-            if matches!(key.as_str(), "flutter_backup:portable:telegramMusicPositions" |
-                "portable_music_queue" | "flutter_catalogue_edits") && scope.is_none() { continue; }
-            let owner = if matches!(key.as_str(), "local_video_tools" | "flutter_backup:local_media_links"
-                | "flutter_backup:portable:musicPositions" | "flutter_backup:portable:localVideo")
-            { local } else { scope.unwrap_or(local) };
-            let before = tx.query_row("SELECT body FROM app_document WHERE account=?1 AND service=?2",
-                rusqlite::params![owner,key], |row| row.get::<_, String>(0)).optional()?;
+            if matches!(
+                key.as_str(),
+                "flutter_backup:portable:telegramMusicPositions"
+                    | "portable_music_queue"
+                    | "flutter_catalogue_edits"
+            ) && scope.is_none()
+            {
+                continue;
+            }
+            let owner = if matches!(
+                key.as_str(),
+                "local_video_tools"
+                    | "flutter_backup:local_media_links"
+                    | "flutter_backup:portable:musicPositions"
+                    | "flutter_backup:portable:localVideo"
+            ) {
+                local
+            } else {
+                scope.unwrap_or(local)
+            };
+            let before = tx
+                .query_row(
+                    "SELECT body FROM app_document WHERE account=?1 AND service=?2",
+                    rusqlite::params![owner, key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
             let body = if let Some(before) = &before {
                 let mut existing: Value = super::decode(before)?;
                 merge_retained(&key, &mut existing, value);
                 let body = super::encode(&existing)?;
-                if body == *before { continue; }
+                if body == *before {
+                    continue;
+                }
                 body
             } else {
                 super::encode(value)?
             };
-            tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                rusqlite::params![owner,key,body])?;
+            tx.execute(
+                "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                rusqlite::params![owner, key, body],
+            )?;
             let digest = super::worker::id(&body)?;
             receipts.push(match before {
                 Some(before) => ArtifactReceipt::Merge(owner.to_owned(), key, digest, before),
@@ -620,15 +811,21 @@ impl Artifacts {
         }
         let changed = receipts.len();
         if changed > 0 {
-            tx.execute("INSERT INTO app_document VALUES(?1,'account_artifact_undo',?2)
+            tx.execute(
+                "INSERT INTO app_document VALUES(?1,'account_artifact_undo',?2)
                 ON CONFLICT(account,service) DO UPDATE SET body=excluded.body",
-                rusqlite::params![scope.unwrap_or(local), super::encode(&receipts)?])?;
+                rusqlite::params![scope.unwrap_or(local), super::encode(&receipts)?],
+            )?;
         }
         tx.commit()?;
         Ok(changed)
     }
 
-    pub(super) fn undo(db: &rusqlite::Connection, local: &str, scope: Option<&str>) -> Result<usize> {
+    pub(super) fn undo(
+        db: &rusqlite::Connection,
+        local: &str,
+        scope: Option<&str>,
+    ) -> Result<usize> {
         use rusqlite::OptionalExtension;
         let owner = scope.unwrap_or(local);
         let tx = db.unchecked_transaction()?;
@@ -636,29 +833,47 @@ impl Artifacts {
             "SELECT body FROM app_document WHERE account=?1 AND service='account_artifact_undo'",
             [owner], |row| row.get::<_, String>(0),
         ).optional()?;
-        let Some(receipts) = receipts else { return Ok(0) };
+        let Some(receipts) = receipts else {
+            return Ok(0);
+        };
         let receipts: Vec<ArtifactReceipt> = super::decode(&receipts)?;
         let mut removed = 0;
         for receipt in receipts {
             let (account, key, digest, before) = match receipt {
                 ArtifactReceipt::Insert(account, key, digest) => (account, key, digest, None),
-                ArtifactReceipt::Merge(account, key, digest, before) => (account, key, digest, Some(before)),
+                ArtifactReceipt::Merge(account, key, digest, before) => {
+                    (account, key, digest, Some(before))
+                }
             };
             if account != local && Some(account.as_str()) != scope {
                 return Err(Error::StaleGeneration);
             }
-            let body = tx.query_row("SELECT body FROM app_document WHERE account=?1 AND service=?2",
-                rusqlite::params![account,key], |row| row.get::<_, String>(0)).optional()?;
-            if body.as_ref().map(super::worker::id).transpose()?.as_deref() == Some(digest.as_str()) {
+            let body = tx
+                .query_row(
+                    "SELECT body FROM app_document WHERE account=?1 AND service=?2",
+                    rusqlite::params![account, key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            if body.as_ref().map(super::worker::id).transpose()?.as_deref() == Some(digest.as_str())
+            {
                 removed += if let Some(before) = before {
-                    tx.execute("UPDATE app_document SET body=?3 WHERE account=?1 AND service=?2",
-                        rusqlite::params![account,key,before])?
+                    tx.execute(
+                        "UPDATE app_document SET body=?3 WHERE account=?1 AND service=?2",
+                        rusqlite::params![account, key, before],
+                    )?
                 } else {
-                    tx.execute("DELETE FROM app_document WHERE account=?1 AND service=?2", rusqlite::params![account,key])?
+                    tx.execute(
+                        "DELETE FROM app_document WHERE account=?1 AND service=?2",
+                        rusqlite::params![account, key],
+                    )?
                 };
             }
         }
-        tx.execute("DELETE FROM app_document WHERE account=?1 AND service='account_artifact_undo'", [owner])?;
+        tx.execute(
+            "DELETE FROM app_document WHERE account=?1 AND service='account_artifact_undo'",
+            [owner],
+        )?;
         tx.commit()?;
         Ok(removed)
     }
