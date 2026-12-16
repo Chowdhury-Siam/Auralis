@@ -34,9 +34,14 @@ pub enum Request {
         #[serde(default)]
         hdr_window: bool,
     },
-    PrepareMix { source: String, key: String },
+    PrepareMix {
+        source: String,
+        key: String,
+    },
     CancelMix,
-    StepStream { step: i8 },
+    StepStream {
+        step: i8,
+    },
     Pause {
         paused: bool,
     },
@@ -49,16 +54,43 @@ pub enum Request {
     Speed {
         speed: f64,
     },
-    VideoTransform { zoom: f64, x: f64, y: f64 },
-    VideoFit { mode: String },
-    VideoAmbient { mode: String, aspect: f64 },
-    VideoHdr { profile: String, assets: PathBuf },
-    VideoOptions { options: std::collections::BTreeMap<String, String>, bindings: std::collections::BTreeMap<String, Vec<String>> },
-    VideoCommand { args: Vec<String> },
-    Fullscreen { enabled: bool },
+    VideoTransform {
+        zoom: f64,
+        x: f64,
+        y: f64,
+    },
+    VideoFit {
+        mode: String,
+    },
+    VideoAmbient {
+        mode: String,
+        aspect: f64,
+    },
+    VideoHdr {
+        profile: String,
+        assets: PathBuf,
+    },
+    VideoOptions {
+        options: std::collections::BTreeMap<String, String>,
+        bindings: std::collections::BTreeMap<String, Vec<String>>,
+    },
+    VideoCommand {
+        args: Vec<String>,
+    },
+    Fullscreen {
+        enabled: bool,
+    },
     CycleFullscreen,
-    SaveFrame { path: PathBuf, subtitles: bool },
-    VideoKeys { enabled: bool, hold: bool, delay_ms: u64, rate: f64 },
+    SaveFrame {
+        path: PathBuf,
+        subtitles: bool,
+    },
+    VideoKeys {
+        enabled: bool,
+        hold: bool,
+        delay_ms: u64,
+        rate: f64,
+    },
     AddSubtitle {
         path: PathBuf,
     },
@@ -66,19 +98,41 @@ pub enum Request {
     SubtitleTracks,
     SecondarySubtitleTracks,
     AudioTracks,
-    SelectAudio { id: i64 },
-    SubtitleDelay { milliseconds: i64 },
-    SubtitleScale { scale: f64 },
-    ChannelPreferences { options: Value },
-    SubtitleStyle { options: std::collections::BTreeMap<String, String> },
-    AdjustSubtitleScale { delta: f64 },
-    AdjustSubtitleDelay { milliseconds: i64 },
+    SelectAudio {
+        id: i64,
+    },
+    SubtitleDelay {
+        milliseconds: i64,
+    },
+    SubtitleScale {
+        scale: f64,
+    },
+    ChannelPreferences {
+        options: Value,
+    },
+    SubtitleStyle {
+        options: std::collections::BTreeMap<String, String>,
+    },
+    AdjustSubtitleScale {
+        delta: f64,
+    },
+    AdjustSubtitleDelay {
+        milliseconds: i64,
+    },
     SelectSubtitle {
         id: Option<i64>,
     },
-    SelectSecondarySubtitle { id: Option<i64> },
-    SecondarySubtitleDelay { milliseconds: i64, relative: bool },
-    SecondarySubtitleScale { scale: f64, relative: bool },
+    SelectSecondarySubtitle {
+        id: Option<i64>,
+    },
+    SecondarySubtitleDelay {
+        milliseconds: i64,
+        relative: bool,
+    },
+    SecondarySubtitleScale {
+        scale: f64,
+        relative: bool,
+    },
     Stop,
     Poll,
 }
@@ -139,11 +193,16 @@ struct Fade {
 pub(super) fn mix_window(duration: u64, position: u64) -> (bool, Option<u64>) {
     let remaining = duration.saturating_sub(position);
     let prepare = duration > 20_000 && (1000..=12_000).contains(&remaining);
-    (prepare, (prepare && remaining <= 2800).then(|| (remaining - 400).min(1600)))
+    (
+        prepare,
+        (prepare && remaining <= 2800).then(|| (remaining - 400).min(1600)),
+    )
 }
 
 pub(super) fn mix_gains(elapsed: u64, span: u64) -> Result<(f64, f64)> {
-    if !(550..=2400).contains(&span) { return Err(Error::InvalidInput); }
+    if !(550..=2400).contains(&span) {
+        return Err(Error::InvalidInput);
+    }
     let angle = (elapsed.min(span) as f64 / span as f64) * std::f64::consts::FRAC_PI_2;
     Ok((angle.cos().max(0.0).cbrt(), angle.sin().cbrt()))
 }
@@ -239,12 +298,21 @@ impl Player {
         let context = NonNull::new(unsafe { create() }).ok_or(Error::InvalidTransition)?;
         let client_name = module.symbol(c"mpv_client_name").and_then(|symbol| {
             let function = unsafe {
-                std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Context) -> *const c_char>(symbol.as_ptr())
+                std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Context) -> *const c_char>(
+                    symbol.as_ptr(),
+                )
             };
             let name = unsafe { function(context.as_ptr()) };
-            if name.is_null() { return None; }
-            unsafe { CStr::from_ptr(name) }.to_str().ok()
-                .filter(|name| name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
+            if name.is_null() {
+                return None;
+            }
+            unsafe { CStr::from_ptr(name) }
+                .to_str()
+                .ok()
+                .filter(|name| {
+                    name.bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                })
                 .map(str::to_owned)
         });
         let player = Self {
@@ -264,10 +332,28 @@ impl Player {
             resume_ms: 0,
             resume_paused: false,
             outcome: None,
-            client_name, shortcuts: Vec::new(), space: None, hold_speed: None, video_options: Vec::new(), hdr_options: Vec::new(), hdr_shaders: Vec::new(), ambient: None, ambient_dimensions: None,
-            library:path.to_path_buf(), headless, hdr_window, auxiliary:None, fade:None, output_volume:70.0, profile:None,
+            client_name,
+            shortcuts: Vec::new(),
+            space: None,
+            hold_speed: None,
+            video_options: Vec::new(),
+            hdr_options: Vec::new(),
+            hdr_shaders: Vec::new(),
+            ambient: None,
+            ambient_dimensions: None,
+            library: path.to_path_buf(),
+            headless,
+            hdr_window,
+            auxiliary: None,
+            fade: None,
+            output_volume: 70.0,
+            profile: None,
         };
-        let output = if headless { c"null" } else if hdr_window { c"gpu-next" } else if cfg!(target_os = "macos") {
+        let output = if headless {
+            c"null"
+        } else if hdr_window {
+            c"gpu-next"
+        } else if cfg!(target_os = "macos") {
             c"libmpv"
         } else {
             c"gpu-next,gpu"
@@ -345,7 +431,11 @@ impl Player {
     }
 
     fn tracks(&self, kind: &str, secondary: bool) -> Value {
-        let secondary_id = if secondary { self.get::<i64>(c"secondary-sid", 4) } else { None };
+        let secondary_id = if secondary {
+            self.get::<i64>(c"secondary-sid", 4)
+        } else {
+            None
+        };
         let count = self.get::<i64>(c"track-list/count", 4).unwrap_or(0);
         let mut tracks = Vec::new();
         for index in 0..count.clamp(0, 1024) {
@@ -435,13 +525,26 @@ impl Player {
     }
 
     fn cancel_fade(&mut self) {
-        if self.fade.take().is_some() && let Some(audio) = &self.auxiliary {
+        if self.fade.take().is_some()
+            && let Some(audio) = &self.auxiliary
+        {
             let _ = audio.set(c"volume", &self.output_volume.to_string());
         }
     }
 
-    pub(super) fn prepare_mix(&mut self, source: String, key: String, stream: Option<&str>) -> Result<Value> {
-        if self.auxiliary.as_ref().is_none_or(|player| !player.headless) || key.len() > 80 || key.is_empty() {
+    pub(super) fn prepare_mix(
+        &mut self,
+        source: String,
+        key: String,
+        stream: Option<&str>,
+    ) -> Result<Value> {
+        if self
+            .auxiliary
+            .as_ref()
+            .is_none_or(|player| !player.headless)
+            || key.len() > 80
+            || key.is_empty()
+        {
             return Err(Error::InvalidTransition);
         }
         if self.fade.as_ref().is_some_and(|fade| fade.key == key) {
@@ -449,16 +552,42 @@ impl Player {
         }
         self.cancel_fade();
         let mut incoming = self.auxiliary_player(false)?;
-        incoming.handle(Request::Load { source, position_ms:0, volume:0.0, paused:true,
-            speed:Some(1.0), audio_only:false, pitch_correction:None, hdr_window:false }, stream)?;
-        self.fade = Some(Fade {incoming,key,started:None});
+        incoming.handle(
+            Request::Load {
+                source,
+                position_ms: 0,
+                volume: 0.0,
+                paused: true,
+                speed: Some(1.0),
+                audio_only: false,
+                pitch_correction: None,
+                hdr_window: false,
+            },
+            stream,
+        )?;
+        self.fade = Some(Fade {
+            incoming,
+            key,
+            started: None,
+        });
         Ok(json!({}))
     }
 
     pub(super) fn advance_stream(&mut self, url: &str) -> Result<()> {
         let mut player = self.auxiliary_player(false)?;
-        player.handle(Request::Load { source:url.to_owned(), position_ms:0, volume:self.output_volume,
-            paused:false, speed:Some(1.0), audio_only:false, pitch_correction:None, hdr_window:false }, Some(url))?;
+        player.handle(
+            Request::Load {
+                source: url.to_owned(),
+                position_ms: 0,
+                volume: self.output_volume,
+                paused: false,
+                speed: Some(1.0),
+                audio_only: false,
+                pitch_correction: None,
+                hdr_window: false,
+            },
+            Some(url),
+        )?;
         self.fade = None;
         self.auxiliary = Some(player);
         Ok(())
@@ -468,28 +597,55 @@ impl Player {
         self.remote || self.auxiliary.as_ref().is_some_and(|player| player.remote)
     }
 
-    pub(super) fn advance_video_stream(&mut self, url: &str, position_ms: u64, speed: f64,
-        pitch_correction: bool, paused: bool) -> Result<()> {
+    pub(super) fn advance_video_stream(
+        &mut self,
+        url: &str,
+        position_ms: u64,
+        speed: f64,
+        pitch_correction: bool,
+        paused: bool,
+    ) -> Result<()> {
         let current = self.auxiliary.as_deref().unwrap_or(self);
-        let volume = current.get::<f64>(c"volume", 5).unwrap_or(self.output_volume);
+        let volume = current
+            .get::<f64>(c"volume", 5)
+            .unwrap_or(self.output_volume);
         let hdr_window = current.hdr_window;
-        self.handle(Request::Load { source:url.to_owned(),position_ms,volume,paused,
-            speed:Some(speed),audio_only:false,pitch_correction:Some(pitch_correction),hdr_window }, Some(url))?;
+        self.handle(
+            Request::Load {
+                source: url.to_owned(),
+                position_ms,
+                volume,
+                paused,
+                speed: Some(speed),
+                audio_only: false,
+                pitch_correction: Some(pitch_correction),
+                hdr_window,
+            },
+            Some(url),
+        )?;
         Ok(())
     }
 
     pub(super) fn mixes_remote(&self) -> bool {
-        self.auxiliary.as_ref().is_some_and(|player| player.headless && player.remote)
+        self.auxiliary
+            .as_ref()
+            .is_some_and(|player| player.headless && player.remote)
     }
 
     fn poll_audio(&mut self) -> Result<Value> {
-        let Some(mut audio) = self.auxiliary.take() else { return Err(Error::InvalidTransition) };
+        let Some(mut audio) = self.auxiliary.take() else {
+            return Err(Error::InvalidTransition);
+        };
         let result = audio.handle(Request::Poll, None);
         self.auxiliary = Some(audio);
         let mut result = result?;
         result["mix_supported"] = json!(true);
-        if self.fade.is_none() { return Ok(result); }
-        if result["ready"] != true || result["paused"] == true || result["buffering"] == true
+        if self.fade.is_none() {
+            return Ok(result);
+        }
+        if result["ready"] != true
+            || result["paused"] == true
+            || result["buffering"] == true
             || result["speed"].as_f64() != Some(1.0)
         {
             self.cancel_fade();
@@ -497,8 +653,12 @@ impl Player {
         }
         let duration = result["duration_ms"].as_u64().unwrap_or_default();
         let position = result["position_ms"].as_u64().unwrap_or_default();
-        let Some(mut fade) = self.fade.take() else { return Ok(result) };
-        let fallback = |audio: &Self, volume: f64| { let _ = audio.set(c"volume", &volume.to_string()); };
+        let Some(mut fade) = self.fade.take() else {
+            return Ok(result);
+        };
+        let fallback = |audio: &Self, volume: f64| {
+            let _ = audio.set(c"volume", &volume.to_string());
+        };
         let (prepare, span) = mix_window(duration, position);
         fade.incoming.tick();
         let audio = self.auxiliary.as_ref().ok_or(Error::InvalidTransition)?;
@@ -508,9 +668,12 @@ impl Player {
         }
         if fade.started.is_none()
             && let Some(span) = span
-            && fade.incoming.loaded && fade.incoming.milliseconds(c"duration") >= 10_000
+            && fade.incoming.loaded
+            && fade.incoming.milliseconds(c"duration") >= 10_000
         {
-            if fade.incoming.set(c"pause", "no").is_err() { return Ok(result); }
+            if fade.incoming.set(c"pause", "no").is_err() {
+                return Ok(result);
+            }
             fade.started = Some((Instant::now(), span));
         }
         if let Some((start, span)) = fade.started {
@@ -520,15 +683,22 @@ impl Player {
                 return Ok(result);
             }
             let (outgoing, incoming) = mix_gains(elapsed, span)?;
-            if audio.set(c"volume", &(self.output_volume * outgoing).to_string()).is_err()
-                || fade.incoming.set(c"volume", &(self.output_volume * incoming).to_string()).is_err()
+            if audio
+                .set(c"volume", &(self.output_volume * outgoing).to_string())
+                .is_err()
+                || fade
+                    .incoming
+                    .set(c"volume", &(self.output_volume * incoming).to_string())
+                    .is_err()
             {
                 fallback(audio, self.output_volume);
                 return Ok(result);
             }
             if elapsed >= span {
                 let switched = fade.incoming.handle(Request::Poll, None);
-                if let Ok(snapshot) = switched && snapshot["ready"] == true {
+                if let Ok(snapshot) = switched
+                    && snapshot["ready"] == true
+                {
                     result = snapshot;
                     result["mixed"] = json!(fade.key);
                     result["mix_supported"] = json!(true);
@@ -545,28 +715,66 @@ impl Player {
 
     pub(super) fn handle(&mut self, request: Request, stream: Option<&str>) -> Result<Value> {
         let request = match request {
-            Request::Load { source, position_ms, volume, paused, speed, audio_only, pitch_correction, hdr_window }
-                if !self.headless && !self.hdr_window
-                    && (audio_only || (hdr_window && cfg!(target_os = "macos"))) =>
+            Request::Load {
+                source,
+                position_ms,
+                volume,
+                paused,
+                speed,
+                audio_only,
+                pitch_correction,
+                hdr_window,
+            } if !self.headless
+                && !self.hdr_window
+                && (audio_only || (hdr_window && cfg!(target_os = "macos"))) =>
             {
                 let mut player = self.auxiliary_player(hdr_window)?;
                 if hdr_window {
-                    for property in [c"sub-delay", c"sub-scale", c"sid", c"aid", c"secondary-sid", c"secondary-sub-delay", c"secondary-sub-scale"] {
+                    for property in [
+                        c"sub-delay",
+                        c"sub-scale",
+                        c"sid",
+                        c"aid",
+                        c"secondary-sid",
+                        c"secondary-sub-delay",
+                        c"secondary-sub-scale",
+                    ] {
                         if let Some(value) = self.string(property) {
                             let _ = player.set(property, &value);
                         }
                     }
                 }
-                player.handle(Request::Load { source, position_ms, volume, paused, speed,
-                    audio_only:false, pitch_correction, hdr_window:false }, stream)?;
+                player.handle(
+                    Request::Load {
+                        source,
+                        position_ms,
+                        volume,
+                        paused,
+                        speed,
+                        audio_only: false,
+                        pitch_correction,
+                        hdr_window: false,
+                    },
+                    stream,
+                )?;
                 let _ = self.stop();
                 self.output_volume = volume;
                 self.auxiliary = Some(player);
                 return Ok(json!({}));
             }
             Request::PrepareMix { source, key } => return self.prepare_mix(source, key, stream),
-            Request::CancelMix => { self.cancel_fade(); return Ok(json!({})); }
-            Request::Poll if self.auxiliary.as_ref().is_some_and(|player| player.headless) => return self.poll_audio(),
+            Request::CancelMix => {
+                self.cancel_fade();
+                return Ok(json!({}));
+            }
+            Request::Poll
+                if self
+                    .auxiliary
+                    .as_ref()
+                    .is_some_and(|player| player.headless) =>
+            {
+                return self.poll_audio();
+            }
             request => request,
         };
         if self.auxiliary.is_some() {
@@ -577,16 +785,27 @@ impl Player {
                 }
                 _ => {
                     let defer_volume = matches!(&request, Request::Volume { .. })
-                        && self.fade.as_ref().is_some_and(|fade| fade.started.is_some());
+                        && self
+                            .fade
+                            .as_ref()
+                            .is_some_and(|fade| fade.started.is_some());
                     match &request {
                         Request::Volume { volume } if (0.0..=100.0).contains(volume) => {
                             self.output_volume = *volume;
-                            if defer_volume { return Ok(json!({})); }
+                            if defer_volume {
+                                return Ok(json!({}));
+                            }
                         }
-                        Request::Pause { .. } | Request::Seek { .. } | Request::Speed { .. } => self.cancel_fade(),
+                        Request::Pause { .. } | Request::Seek { .. } | Request::Speed { .. } => {
+                            self.cancel_fade()
+                        }
                         _ => {}
                     }
-                    return self.auxiliary.as_mut().ok_or(Error::InvalidTransition)?.handle(request, None);
+                    return self
+                        .auxiliary
+                        .as_mut()
+                        .ok_or(Error::InvalidTransition)?
+                        .handle(request, None);
                 }
             }
         }
@@ -613,7 +832,11 @@ impl Player {
                 if !(remote || local.is_absolute() && local.is_file()) {
                     return Err(Error::InvalidInput);
                 }
-                if cfg!(target_os = "macos") && !self.headless && !self.hdr_window && self.render.is_none() {
+                if cfg!(target_os = "macos")
+                    && !self.headless
+                    && !self.hdr_window
+                    && self.render.is_none()
+                {
                     return Err(Error::InvalidTransition);
                 }
                 self.tick();
@@ -623,7 +846,9 @@ impl Player {
                 self.reset_video_options();
                 self.ambient = None;
                 self.ambient_dimensions = None;
-                if !self.headless { let _ = self.args(&["vf", "remove", "@auralis-ambient"]); }
+                if !self.headless {
+                    let _ = self.args(&["vf", "remove", "@auralis-ambient"]);
+                }
                 if cfg!(windows) || self.hdr_window {
                     let _ = self.args(&["disable-section", "auralis-video"]);
                 }
@@ -632,7 +857,10 @@ impl Player {
                     self.set(c"speed", &speed.to_string())?;
                 }
                 if let Some(enabled) = pitch_correction {
-                    self.set(c"audio-pitch-correction", if enabled { "yes" } else { "no" })?;
+                    self.set(
+                        c"audio-pitch-correction",
+                        if enabled { "yes" } else { "no" },
+                    )?;
                 }
                 if !self.headless {
                     for setting in [c"video-zoom", c"video-pan-x", c"video-pan-y"] {
@@ -661,38 +889,64 @@ impl Player {
             Request::Speed { speed } if self.loaded && (0.25..=4.0).contains(&speed) => {
                 self.set(c"speed", &speed.to_string())?
             }
-            Request::VideoCommand { args } if self.loaded && super::service::video_tools::command(&args) => {
+            Request::VideoCommand { args }
+                if self.loaded && super::service::video_tools::command(&args) =>
+            {
                 let args: Vec<_> = args.iter().map(String::as_str).collect();
                 self.args(&args)?;
             }
             Request::VideoOptions { options, bindings } if self.loaded => {
                 self.configure_video_options(options, bindings)?;
             }
-            Request::VideoAmbient { mode, aspect } if self.loaded && matches!(mode.as_str(), "off" | "glow" | "frame") => {
+            Request::VideoAmbient { mode, aspect }
+                if self.loaded && matches!(mode.as_str(), "off" | "glow" | "frame") =>
+            {
                 let _ = self.args(&["vf", "remove", "@auralis-ambient"]);
                 self.ambient = (mode != "off").then_some((mode, aspect));
                 self.ambient_dimensions = None;
                 self.refresh_ambient();
             }
-            Request::VideoHdr { profile, assets } if self.loaded => self.configure_hdr(&profile, &assets)?,
-            Request::VideoFit { mode } if self.loaded && matches!(mode.as_str(), "fit" | "crop" | "stretch") => {
+            Request::VideoHdr { profile, assets } if self.loaded => {
+                self.configure_hdr(&profile, &assets)?
+            }
+            Request::VideoFit { mode }
+                if self.loaded && matches!(mode.as_str(), "fit" | "crop" | "stretch") =>
+            {
                 self.set(c"keepaspect", if mode == "stretch" { "no" } else { "yes" })?;
                 self.set(c"panscan", if mode == "crop" { "1" } else { "0" })?;
             }
-            Request::VideoTransform { zoom, x, y } if self.loaded
-                && (-1.0..=2.0).contains(&zoom) && (-1.0..=1.0).contains(&x) && (-1.0..=1.0).contains(&y) => {
-                for (key, value) in [(c"video-zoom", zoom), (c"video-pan-x", x), (c"video-pan-y", y)] {
+            Request::VideoTransform { zoom, x, y }
+                if self.loaded
+                    && (-1.0..=2.0).contains(&zoom)
+                    && (-1.0..=1.0).contains(&x)
+                    && (-1.0..=1.0).contains(&y) =>
+            {
+                for (key, value) in [
+                    (c"video-zoom", zoom),
+                    (c"video-pan-x", x),
+                    (c"video-pan-y", y),
+                ] {
                     self.set(key, &value.to_string())?;
                 }
             }
-            Request::VideoKeys { enabled, hold, delay_ms, rate } if (250..=800).contains(&delay_ms)
-                && (1.25..=3.0).contains(&rate) => {
+            Request::VideoKeys {
+                enabled,
+                hold,
+                delay_ms,
+                rate,
+            } if (250..=800).contains(&delay_ms) && (1.25..=3.0).contains(&rate) => {
                 self.configure_video_keys(enabled, hold.then_some((delay_ms, rate)))?;
             }
-            Request::SaveFrame { path, subtitles } if self.loaded && path.is_absolute()
-                && path.extension().and_then(std::ffi::OsStr::to_str) == Some("png") => {
-                self.args(&["screenshot-to-file", path.to_str().ok_or(Error::InvalidInput)?,
-                    if subtitles { "subtitles" } else { "video" }])?;
+            Request::SaveFrame { path, subtitles }
+                if self.loaded
+                    && path.is_absolute()
+                    && path.extension().and_then(std::ffi::OsStr::to_str) == Some("png") =>
+            {
+                self.args(&[
+                    "screenshot-to-file",
+                    path.to_str().ok_or(Error::InvalidInput)?,
+                    if subtitles { "subtitles" } else { "video" },
+                ])?;
             }
             Request::CycleFullscreen if self.loaded => self.args(&["cycle", "fullscreen"])?,
             Request::Fullscreen { enabled } if self.loaded => {
@@ -710,62 +964,112 @@ impl Player {
             Request::CycleSubtitle if self.loaded => self.args(&["cycle", "sid"])?,
             Request::SubtitleTracks if self.loaded => return Ok(self.tracks("sub", false)),
             Request::SecondarySubtitleTracks if self.loaded => return Ok(self.tracks("sub", true)),
-            Request::SelectSecondarySubtitle { id } if self.loaded && id.is_none_or(|id| id > 0) => {
-                self.set(c"secondary-sid", &id.map_or_else(|| "no".into(), |id| id.to_string()))?;
-            }
-            Request::SecondarySubtitleDelay { milliseconds, relative } if self.loaded
-                && (-30_000..=30_000).contains(&milliseconds) =>
+            Request::SelectSecondarySubtitle { id }
+                if self.loaded && id.is_none_or(|id| id > 0) =>
             {
-                let previous = if relative { self.get::<f64>(c"secondary-sub-delay", 5).unwrap_or(0.0) } else { 0.0 };
+                self.set(
+                    c"secondary-sid",
+                    &id.map_or_else(|| "no".into(), |id| id.to_string()),
+                )?;
+            }
+            Request::SecondarySubtitleDelay {
+                milliseconds,
+                relative,
+            } if self.loaded && (-30_000..=30_000).contains(&milliseconds) => {
+                let previous = if relative {
+                    self.get::<f64>(c"secondary-sub-delay", 5).unwrap_or(0.0)
+                } else {
+                    0.0
+                };
                 let seconds = (previous + milliseconds as f64 / 1000.0).clamp(-30.0, 30.0);
                 self.set(c"secondary-sub-delay", &seconds.to_string())?;
             }
-            Request::SecondarySubtitleScale { scale, relative } if self.loaded && scale.is_finite() =>
+            Request::SecondarySubtitleScale { scale, relative }
+                if self.loaded && scale.is_finite() =>
             {
-                let previous = if relative { self.get::<f64>(c"secondary-sub-scale", 5).unwrap_or(1.0) } else { 0.0 };
-                self.set(c"secondary-sub-scale", &(previous + scale).clamp(0.25, 4.0).to_string())?;
+                let previous = if relative {
+                    self.get::<f64>(c"secondary-sub-scale", 5).unwrap_or(1.0)
+                } else {
+                    0.0
+                };
+                self.set(
+                    c"secondary-sub-scale",
+                    &(previous + scale).clamp(0.25, 4.0).to_string(),
+                )?;
             }
             Request::AudioTracks if self.loaded => return Ok(self.tracks("audio", false)),
-            Request::SelectAudio { id } if self.loaded && id > 0 => self.set(c"aid", &id.to_string())?,
+            Request::SelectAudio { id } if self.loaded && id > 0 => {
+                self.set(c"aid", &id.to_string())?
+            }
             Request::SubtitleScale { scale } if self.loaded && (0.25..=4.0).contains(&scale) => {
                 self.set(c"sub-scale", &scale.to_string())?;
             }
-            Request::AdjustSubtitleScale { delta } if self.loaded && (-0.5..=0.5).contains(&delta) => {
+            Request::AdjustSubtitleScale { delta }
+                if self.loaded && (-0.5..=0.5).contains(&delta) =>
+            {
                 let current = self.get::<f64>(c"sub-scale", 5).unwrap_or(1.0);
-                self.set(c"sub-scale", &(current + delta).clamp(0.25, 4.0).to_string())?;
+                self.set(
+                    c"sub-scale",
+                    &(current + delta).clamp(0.25, 4.0).to_string(),
+                )?;
             }
             Request::ChannelPreferences { options } if self.loaded => {
-                for (key, kind, property) in [("audio","audio",c"aid"),("subtitles","sub",c"sid")] {
+                for (key, kind, property) in
+                    [("audio", "audio", c"aid"), ("subtitles", "sub", c"sid")]
+                {
                     let choice = &options[key];
-                    if !super::service::backup::valid_channel_preference(key, choice) { continue; }
-                    let Some(id) = choice["id"].as_str() else { continue; };
-                    if id == "no" { self.set(property,id)?; continue; }
-                    let tracks = self.tracks(kind,false);
+                    if !super::service::backup::valid_channel_preference(key, choice) {
+                        continue;
+                    }
+                    let Some(id) = choice["id"].as_str() else {
+                        continue;
+                    };
+                    if id == "no" {
+                        self.set(property, id)?;
+                        continue;
+                    }
+                    let tracks = self.tracks(kind, false);
                     let candidates = tracks["tracks"].as_array().into_iter().flatten();
                     let title = choice["title"].as_str();
                     let language = choice["language"].as_str();
-                    let matches = |track: &Value| title.is_none_or(|title| track["title"].as_str() == Some(title))
-                        && language.is_none_or(|language| track["language"].as_str() == Some(language));
-                    let exact = candidates.clone().find(|track| matches(track)
-                        && track["id"].as_i64() == id.parse::<i64>().ok());
-                    let mut by_metadata = candidates.filter(|track| (title.is_some() || language.is_some()) && matches(track));
+                    let matches = |track: &Value| {
+                        title.is_none_or(|title| track["title"].as_str() == Some(title))
+                            && language
+                                .is_none_or(|language| track["language"].as_str() == Some(language))
+                    };
+                    let exact = candidates.clone().find(|track| {
+                        matches(track) && track["id"].as_i64() == id.parse::<i64>().ok()
+                    });
+                    let mut by_metadata = candidates
+                        .filter(|track| (title.is_some() || language.is_some()) && matches(track));
                     let selected = exact.or_else(|| {
                         let first = by_metadata.next()?;
                         by_metadata.next().is_none().then_some(first)
                     });
                     if let Some(id) = selected.and_then(|track| track["id"].as_i64()) {
-                        self.set(property,&id.to_string())?;
+                        self.set(property, &id.to_string())?;
                     }
                 }
-                if let Some(volume) = options["volume"].as_f64().filter(|volume| (0.0..=130.0).contains(volume)) {
-                    self.set(c"volume",&volume.to_string())?;
+                if let Some(volume) = options["volume"]
+                    .as_f64()
+                    .filter(|volume| (0.0..=130.0).contains(volume))
+                {
+                    self.set(c"volume", &volume.to_string())?;
                 }
-                if let Some(brightness) = options["pictureBrightness"].as_f64().filter(|brightness| (-100.0..=100.0).contains(brightness)) {
-                    self.set(c"brightness",&brightness.round().to_string())?;
+                if let Some(brightness) = options["pictureBrightness"]
+                    .as_f64()
+                    .filter(|brightness| (-100.0..=100.0).contains(brightness))
+                {
+                    self.set(c"brightness", &brightness.round().to_string())?;
                 }
             }
-            Request::SubtitleStyle { options } if options.len() <= super::service::backup::SUBTITLE_KEYS.len() => {
-                if options.iter().any(|(key,value)| !super::service::backup::subtitle_value(key, value)) {
+            Request::SubtitleStyle { options }
+                if options.len() <= super::service::backup::SUBTITLE_KEYS.len() =>
+            {
+                if options
+                    .iter()
+                    .any(|(key, value)| !super::service::backup::subtitle_value(key, value))
+                {
                     return Err(Error::InvalidInput);
                 }
                 for (key, value) in options {
@@ -774,10 +1078,14 @@ impl Player {
                     let _ = self.set(&option, &value);
                 }
             }
-            Request::SubtitleDelay { milliseconds } if self.loaded && (-30_000..=30_000).contains(&milliseconds) => {
+            Request::SubtitleDelay { milliseconds }
+                if self.loaded && (-30_000..=30_000).contains(&milliseconds) =>
+            {
                 self.set(c"sub-delay", &(milliseconds as f64 / 1000.0).to_string())?;
             }
-            Request::AdjustSubtitleDelay { milliseconds } if self.loaded && (-5_000..=5_000).contains(&milliseconds) => {
+            Request::AdjustSubtitleDelay { milliseconds }
+                if self.loaded && (-5_000..=5_000).contains(&milliseconds) =>
+            {
                 let previous = self.get::<f64>(c"sub-delay", 5).unwrap_or(0.0);
                 let seconds = (previous + milliseconds as f64 / 1000.0).clamp(-30.0, 30.0);
                 self.set(c"sub-delay", &seconds.to_string())?;
@@ -809,19 +1117,40 @@ impl Player {
     }
 
     fn refresh_ambient(&mut self) {
-        let Some((mode, aspect)) = &self.ambient else { return; };
-        if !self.loaded || matches!(self.string(c"video-params/gamma").as_deref(), Some("pq" | "hlg")) { return; }
-        let dimension = |key| self.get::<i64>(key, 4).and_then(|value| u32::try_from(value).ok()).unwrap_or(0);
+        let Some((mode, aspect)) = &self.ambient else {
+            return;
+        };
+        if !self.loaded
+            || matches!(
+                self.string(c"video-params/gamma").as_deref(),
+                Some("pq" | "hlg")
+            )
+        {
+            return;
+        }
+        let dimension = |key| {
+            self.get::<i64>(key, 4)
+                .and_then(|value| u32::try_from(value).ok())
+                .unwrap_or(0)
+        };
         let aspect = if *aspect == 0.0 {
             f64::from(dimension(c"osd-width")) / f64::from(dimension(c"osd-height").max(1))
-        } else { *aspect };
+        } else {
+            *aspect
+        };
         let (width, height) = (dimension(c"width"), dimension(c"height"));
-        if width == 0 || height == 0 || !(0.45..=3.3).contains(&aspect) { return; }
+        if width == 0 || height == 0 || !(0.45..=3.3).contains(&aspect) {
+            return;
+        }
         let stamp = (width, height, (aspect * 1000.0).round() as u64);
-        if self.ambient_dimensions == Some(stamp) { return; }
+        if self.ambient_dimensions == Some(stamp) {
+            return;
+        }
         let filter = super::service::video_render::ambient(mode, width, height, aspect);
         let _ = self.args(&["vf", "remove", "@auralis-ambient"]);
-        if let Some(filter) = filter { let _ = self.args(&["vf", "add", &filter]); }
+        if let Some(filter) = filter {
+            let _ = self.args(&["vf", "add", &filter]);
+        }
         self.ambient_dimensions = Some(stamp);
     }
 
@@ -841,18 +1170,38 @@ impl Player {
         if profile == "off" || self.string(c"current-vo").as_deref() != Some("gpu-next") {
             return Ok(());
         }
-        if !assets.is_absolute() { return Err(Error::InvalidInput); }
+        if !assets.is_absolute() {
+            return Err(Error::InvalidInput);
+        }
         let plan = super::service::video_render::hdr(profile).ok_or(Error::InvalidInput)?;
-        let shaders: Vec<_> = plan["shaders"].as_array().into_iter().flatten().filter_map(Value::as_str)
-            .map(|name| assets.join(name)).collect();
-        if shaders.iter().any(|path| !path.is_file() || path.to_str().is_none()) { return Err(Error::NotFound); }
+        let shaders: Vec<_> = plan["shaders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|name| assets.join(name))
+            .collect();
+        if shaders
+            .iter()
+            .any(|path| !path.is_file() || path.to_str().is_none())
+        {
+            return Err(Error::NotFound);
+        }
         for (name, value) in plan["options"].as_object().ok_or(Error::InvalidInput)? {
             let key = CString::new(name.as_str()).map_err(|_| Error::InvalidInput)?;
             if let (Some(previous), Some(value)) = (self.string(&key), value.as_str())
-                && self.set(&key, value).is_ok() { self.hdr_options.push((key, previous)); }
+                && self.set(&key, value).is_ok()
+            {
+                self.hdr_options.push((key, previous));
+            }
         }
         for path in shaders {
-            if let Err(error) = self.args(&["change-list", "glsl-shaders", "append", path.to_str().ok_or(Error::InvalidInput)?]) {
+            if let Err(error) = self.args(&[
+                "change-list",
+                "glsl-shaders",
+                "append",
+                path.to_str().ok_or(Error::InvalidInput)?,
+            ]) {
                 self.reset_hdr();
                 return Err(error);
             }
@@ -870,25 +1219,47 @@ impl Player {
         }
     }
 
-    fn configure_video_options(&mut self, options: std::collections::BTreeMap<String, String>,
-        bindings: std::collections::BTreeMap<String, Vec<String>>) -> Result<()> {
+    fn configure_video_options(
+        &mut self,
+        options: std::collections::BTreeMap<String, String>,
+        bindings: std::collections::BTreeMap<String, Vec<String>>,
+    ) -> Result<()> {
         use super::service::video_tools;
-        if options.len() > 64 || bindings.len() > 128 ||
-            options.iter().any(|(key,value)| !video_tools::option(key) || value.len() > 512 || value.chars().any(char::is_control)) ||
-            bindings.iter().any(|(key,args)| key.is_empty() || key.len() > 64 ||
-                !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+_-".contains(&byte)) ||
-                !video_tools::command(args)) { return Err(Error::InvalidInput); }
+        if options.len() > 64
+            || bindings.len() > 128
+            || options.iter().any(|(key, value)| {
+                !video_tools::option(key)
+                    || value.len() > 512
+                    || value.chars().any(char::is_control)
+            })
+            || bindings.iter().any(|(key, args)| {
+                key.is_empty()
+                    || key.len() > 64
+                    || !key
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"+_-".contains(&byte))
+                    || !video_tools::command(args)
+            })
+        {
+            return Err(Error::InvalidInput);
+        }
         self.reset_video_options();
         for (name, value) in options {
             let key = CString::new(name).map_err(|_| Error::InvalidInput)?;
-            if let Some(previous) = self.string(&key) && self.set(&key, &value).is_ok() {
+            if let Some(previous) = self.string(&key)
+                && self.set(&key, &value).is_ok()
+            {
                 self.video_options.push((key, previous));
             }
         }
         if (cfg!(windows) || self.hdr_window) && !bindings.is_empty() {
             let mut section = String::new();
             for (key, args) in bindings {
-                let arguments = args.iter().map(|word| serde_json::to_string(word).unwrap_or_default()).collect::<Vec<_>>().join(" ");
+                let arguments = args
+                    .iter()
+                    .map(|word| serde_json::to_string(word).unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 section.push_str(&format!("{key} {arguments}\n"));
             }
             self.args(&["define-section", "auralis-user-video", &section, "force"])?;
@@ -898,8 +1269,12 @@ impl Player {
     }
 
     fn configure_video_keys(&mut self, enabled: bool, hold: Option<(u64, f64)>) -> Result<()> {
-        if self.headless || !(cfg!(windows) || self.hdr_window) { return Ok(()); }
-        let Some(client) = &self.client_name else { return Ok(()); };
+        if self.headless || !(cfg!(windows) || self.hdr_window) {
+            return Ok(());
+        }
+        let Some(client) = &self.client_name else {
+            return Ok(());
+        };
         if !enabled {
             self.hold_speed = None;
             let bindings = "SPACE ignore\nLEFT ignore\nRIGHT ignore\nUP ignore\nDOWN ignore\nn ignore\np ignore\nf ignore\nESC set fullscreen no";
@@ -908,10 +1283,16 @@ impl Player {
         }
         let mut bindings = format!("SPACE script-binding {client}/auralis-space\n");
         for (key, action) in [
-            ("LEFT", "left"), ("RIGHT", "right"), ("UP", "up"), ("DOWN", "down"),
-            ("n", "next"), ("p", "previous"),
+            ("LEFT", "left"),
+            ("RIGHT", "right"),
+            ("UP", "up"),
+            ("DOWN", "down"),
+            ("n", "next"),
+            ("p", "previous"),
         ] {
-            bindings.push_str(&format!("{key} script-message-to {client} auralis-key {action}\n"));
+            bindings.push_str(&format!(
+                "{key} script-message-to {client} auralis-key {action}\n"
+            ));
         }
         bindings.push_str("f cycle fullscreen\nESC set fullscreen no\n");
         self.args(&["define-section", "auralis-video", &bindings, "force"])?;
@@ -921,8 +1302,12 @@ impl Player {
     }
 
     fn shortcut_event(&mut self, data: Context) {
-        let Some(message) = (unsafe { data.cast::<ClientMessage>().as_ref() }) else { return; };
-        if !(2..=8).contains(&message.count) || message.args.is_null() { return; }
+        let Some(message) = (unsafe { data.cast::<ClientMessage>().as_ref() }) else {
+            return;
+        };
+        if !(2..=8).contains(&message.count) || message.args.is_null() {
+            return;
+        }
         let args = unsafe { std::slice::from_raw_parts(message.args, message.count as usize) };
         let read = |index: usize| {
             let &arg = args.get(index)?;
@@ -931,11 +1316,17 @@ impl Player {
         match (read(0), read(1)) {
             (Some(b"auralis-key"), Some(key)) => {
                 let command = match key {
-                    b"left" => "left", b"right" => "right", b"up" => "up", b"down" => "down",
-                    b"next" => "next", b"previous" => "previous",
+                    b"left" => "left",
+                    b"right" => "right",
+                    b"up" => "up",
+                    b"down" => "down",
+                    b"next" => "next",
+                    b"previous" => "previous",
                     _ => return,
                 };
-                if self.shortcuts.len() < 8 { self.shortcuts.push(command); }
+                if self.shortcuts.len() < 8 {
+                    self.shortcuts.push(command);
+                }
             }
             (Some(b"key-binding"), Some(b"auralis-space")) => {
                 match read(2).and_then(|state| state.first().copied()) {
@@ -981,7 +1372,9 @@ impl Player {
                         let _ =
                             self.args(&["seek", &format_seconds(self.resume_ms), "absolute+exact"]);
                     }
-                    self.loaded = self.set(c"pause", if self.resume_paused { "yes" } else { "no" }).is_ok();
+                    self.loaded = self
+                        .set(c"pause", if self.resume_paused { "yes" } else { "no" })
+                        .is_ok();
                 }
                 7 if self.active => {
                     // END_FILE
@@ -1002,7 +1395,8 @@ impl Player {
                 _ => {}
             }
         }
-        if self.loaded && let (Some((started, None)), Some((delay, rate))) = (self.space, self.hold_speed)
+        if self.loaded
+            && let (Some((started, None)), Some((delay, rate))) = (self.space, self.hold_speed)
             && started.elapsed().as_millis() >= delay.into()
             && self.get::<i32>(c"pause", 3) == Some(0)
             && let Some(speed) = self.get::<f64>(c"speed", 5)
