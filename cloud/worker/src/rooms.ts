@@ -115,6 +115,8 @@ document.querySelector('[role=status]').textContent='Invitation copied';}catch{d
 export class ListenRoom {
   private pending = Promise.resolve();
   private readonly state: DurableObjectState;
+  private readonly restConnections = new Map<string, number>();
+
   constructor(state: DurableObjectState) { this.state = state; }
 
   // Serialize read/modify/write operations even when validation or storage yields.
@@ -170,14 +172,21 @@ export class ListenRoom {
             this.publish(room);
             return new Response(null, {status: 101, webSocket: client});
           }
-          case 'GET member':
-            return json({ok: true});
+          case 'GET member': {
+            const connected = this.connected(member.id);
+            this.restConnections.set(member.id, Date.now());
+            if (!connected) this.publish(room);
+            return json({ok: true, snapshot: this.snapshot(room, member.id)});
+          }
           case 'DELETE member':
             await this.remove(room, member);
             return json({ok: true});
           case 'POST command':
+            if (this.restConnections.has(member.id) || input.transport === 'poll') {
+              this.restConnections.set(member.id, Date.now());
+            }
             await this.command(room, member, input);
-            return json({ok: true});
+            return json({ok: true, snapshot: this.snapshot(room, member.id)});
           default: throw new ApiError(404, 'NOT_FOUND');
         }
       });
@@ -207,6 +216,11 @@ export class ListenRoom {
     if (!member.host && !member.permissions.includes(permission)) throw new ApiError(403, 'ROOM_PERMISSION_REQUIRED');
   }
 
+  private connected(id: string) {
+    return (this.restConnections.get(id) ?? 0) + 15_000 > Date.now() ||
+      this.state.getWebSockets(id).some(socket => socket.readyState === WebSocket.OPEN);
+  }
+
   private snapshot(room: Room, recipient?: string) {
     return {
       type: 'room', inviteSecret: room.inviteSecret, serverTime: Date.now(), expiresAt: room.expiresAt, revision: room.revision,
@@ -217,7 +231,7 @@ export class ListenRoom {
       members: room.members.map(item => ({
         id: item.id, name: item.name, host: item.host,
         permissions: item.host ? permissions : item.permissions,
-        connected: this.state.getWebSockets(item.id).some(socket => socket.readyState === WebSocket.OPEN),
+        connected: this.connected(item.id),
       })),
     };
   }
@@ -390,6 +404,7 @@ export class ListenRoom {
   }
 
   private async remove(room: Room, member: Member) {
+    this.restConnections.delete(member.id);
     if (member.host) return this.end(4002, 'Room ended');
     room.members = room.members.filter(item => item.id !== member.id);
     await this.save(room);
@@ -397,6 +412,7 @@ export class ListenRoom {
   }
 
   private async end(code: number, reason: string) {
+    this.restConnections.clear();
     await this.state.storage.deleteAll();
     await this.state.storage.deleteAlarm();
     for (const socket of this.state.getWebSockets()) this.close(socket, code, reason);
