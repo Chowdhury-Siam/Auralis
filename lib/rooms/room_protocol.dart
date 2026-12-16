@@ -1,3 +1,4 @@
+import '../native/core.dart' show roomPlaybackPosition;
 import '../sync/worker_deployment.dart';
 
 typedef RoomDeliveryConsent = ({bool channels, bool bot});
@@ -193,17 +194,12 @@ class RoomSnapshot {
       songs.where((song) => song.id == playback.id).firstOrNull;
 
   Duration positionAt(int serverTime, {Duration? knownDuration}) {
-    final progress =
-        playback.position +
-        (playback.playing
-            ? (serverTime - playback.updatedAt).clamp(0, 24 * 60 * 60 * 1000)
-            : 0);
-    final end = knownDuration ?? current?.duration ?? Duration.zero;
-    return Duration(
-      milliseconds: progress.clamp(
-        0,
-        end > Duration.zero ? end.inMilliseconds : 24 * 60 * 60 * 1000,
-      ),
+    return roomPlaybackPosition(
+      playback.position,
+      playback.updatedAt,
+      serverTime,
+      knownDuration ?? current?.duration ?? Duration.zero,
+      playing: playback.playing,
     );
   }
 }
