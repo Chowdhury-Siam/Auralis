@@ -18,6 +18,7 @@ Auralis's original source is AGPL-3.0-or-later. Third-party components retain th
 | tiny_segmenter_dart 1.0.1 | BSD-3-Clause; [TinySegmenter for Dart](https://pub.dev/packages/tiny_segmenter_dart). Used for Japanese word boundaries in timed lyrics. Flutter includes the package notice. |
 | Butterchurn 2.6.7 and butterchurn-presets 2.4.7 | MIT; [Butterchurn](https://github.com/jberg/butterchurn), [presets](https://github.com/jberg/butterchurn-presets). Copyright Jordan Berg. Retained notices: `assets/visualizer/LICENSE-butterchurn.txt` and `LICENSE-presets.txt`. |
 | audioMotion-analyzer 4.5.4 | AGPL-3.0-or-later; [audioMotion](https://github.com/hvianna/audioMotion-analyzer). Copyright Henrique Avila Vianna. Full license: `assets/visualizer/LICENSE-audiomotion.txt`. Exact readable upstream source and build configuration are supplied in `third_party/visualizer/audiomotion-analyzer/upstream-source.tar.gz`. |
+| Rust core crates and bundled SQLite | Exact versions in `native/core/Cargo.lock`. Dependency licenses, including the SQLite public-domain notice, are retained in `native/core/DEPENDENCY-LICENSES.txt`. |
 | TDLib 1.8.68 | Boost Software License 1.0; full text in `docs/TDLIB-LICENSE.txt`. Build revision: `a94b83d67ab4c8397c6245e541b31a4131ea2f79`. |
 | OpenSSL and zlib | Dependency-specific licenses copied by `tool/build-tdlib.ps1` into `native/licenses/`; versions/build inputs follow vcpkg revision `664933b8d385dfc01f4e0cdff4c7c74e71f6a740`. |
 | libmpv and FFmpeg native playback | Build-dependent GPL/LGPL and dependency terms. Do not infer native binary licensing from the MIT wrapper. See below. |
@@ -67,6 +68,13 @@ The Android media_kit plugin downloads v1.1.7 native archives from [libmpv-andro
 The Apple Silicon build uses the pinned TDLib and OpenSSL sources in `tool/build-tdlib-macos.sh`, with macOS system zlib. The app includes the TDLib and OpenSSL notices and source revisions under `Contents/Resources`.
 
 `media_kit_libs_macos_video` 1.1.4 fetches and verifies [libmpv-darwin-build v0.6.0](https://github.com/media-kit/libmpv-darwin-build/releases/tag/v0.6.0), including the native codec frameworks. Those frameworks retain their own licenses and corresponding-source requirements.
+
+The standalone macOS build selects the universal video-hdr frameworks via
+[media_kit_hdr_libs_macos 0.1.0](https://pub.dev/packages/media_kit_hdr_libs_macos/versions/0.1.0).
+The [corresponding build recipes and releases](https://github.com/getmydia/libmpv-darwin-build)
+cover the bundled mpv and FFmpeg components, as well as MoltenVK, shaderc, SPIRV-Tools
+and SPIRV-Cross. The package wrapper's MIT license is separate from those dependencies.
+
 
 ## Video player services and bundled assets
 
