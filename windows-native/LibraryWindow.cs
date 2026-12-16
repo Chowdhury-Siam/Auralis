@@ -153,6 +153,7 @@ internal sealed class LibraryWindow : Window
     public LibraryWindow()
     {
         Title = "Auralis";
+        _ = InitializeNativePalette();
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var control in new UIElement[] { source, chooseFolder, refresh, search }) controls.Children.Add(control);
         var telegramButton = new Button { Content = "Telegram" };
@@ -536,7 +537,7 @@ internal sealed class LibraryWindow : Window
         musicArtist = new TextBlock { FontSize = 17, TextWrapping = TextWrapping.Wrap, Opacity = .75 };
         playerDetails.Children.Add(musicArtist);
         musicTransport = new StackPanel { Spacing = 12 };
-        musicWave = new NativeWaveSeek(NativeChrome.Primary, NativeChrome.Color(0xca, 0xc3, 0xd1, 61)) { Height = 44 };
+        musicWave = new NativeWaveSeek(NativeChrome.Primary, NativeChrome.PlayerTrack) { Height = 44 };
         musicPosition = musicWave.Input;
         musicPosition.StepFrequency = musicPosition.SmallChange = 1000; musicPosition.LargeChange = 10000;
         AutomationProperties.SetName(musicPosition, "Playback position");
@@ -564,15 +565,15 @@ internal sealed class LibraryWindow : Window
         var musicButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, HorizontalAlignment = HorizontalAlignment.Center };
         Button MediaButton(Symbol symbol, string label, double size)
         {
-            var button = new Button { Content = new SymbolIcon(symbol), Width = size, Height = size,
+            var button = new Button { Content = NativeChrome.Icon(symbol == Symbol.Previous ? "Previous" : symbol == Symbol.Next ? "Next" : "Play", 30, symbol == Symbol.Play ? NativeChrome.OnPrimary : NativeChrome.Primary), Width = size, Height = size,
+                Background = symbol == Symbol.Play ? NativeChrome.Primary : new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), MinWidth=0, MinHeight=0,
                 CornerRadius = new CornerRadius(size / 2), Padding = new Thickness(0) };
             AutomationProperties.SetName(button, label);
             return button;
         }
-        musicPrevious = MediaButton(Symbol.Previous, "Previous track", 58);
+        musicPrevious = MediaButton(Symbol.Previous, "Previous track", 48);
         musicPrevious.Click += async (_, _) => await Run(() => Advance(-1));
-        musicPlay = MediaButton(Symbol.Play, "Play or pause", 78);
-        musicPlay.Background = Ink(0x4c, 0x39, 0x7b);
+        musicPlay = MediaButton(Symbol.Play, "Play or pause", 64);
         musicPlay.Click += (_, _) =>
         {
             if (mpvPlaying && mpvStatus is { Ready: true } status) MpvAction(new { action = "pause", paused = !status.Paused });
@@ -580,7 +581,7 @@ internal sealed class LibraryWindow : Window
             else if (activityMedia != null) player.Play();
             RefreshMusicTransport();
         };
-        musicNext = MediaButton(Symbol.Next, "Next track", 58);
+        musicNext = MediaButton(Symbol.Next, "Next track", 48);
         musicNext.Click += async (_, _) => await Run(() => Advance(1));
         musicButtons.Children.Add(musicPrevious); musicButtons.Children.Add(musicPlay); musicButtons.Children.Add(musicNext);
         musicTransport.Children.Add(musicButtons);
@@ -632,6 +633,10 @@ internal sealed class LibraryWindow : Window
         var openPlayer = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(0),
             CornerRadius = new CornerRadius(22), Content = previewLayout };
+        openPlayer.ManipulationMode = ManipulationModes.TranslateY;
+        openPlayer.ManipulationCompleted += (_, e) => {
+            if (e.Cumulative.Translation.Y < -48) navigatePlayer?.Invoke();
+        };
         mini.Children.Add(openPlayer);
         var dockTimes = new Grid { ColumnSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
         dockTimes.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -639,7 +644,7 @@ internal sealed class LibraryWindow : Window
         dockTimes.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         dockElapsed = new TextBlock { FontSize = 11, Foreground = NativeChrome.OnPrimaryContainer, VerticalAlignment = VerticalAlignment.Center };
         dockDuration = new TextBlock { FontSize = 11, Foreground = NativeChrome.OnPrimaryContainer, VerticalAlignment = VerticalAlignment.Center };
-        dockWave = new NativeWaveSeek(NativeChrome.OnPrimaryContainer, NativeChrome.Color(0xea, 0xdd, 0xff, 61)) { Height = 44 };
+        dockWave = new NativeWaveSeek(NativeChrome.OnPrimaryContainer, NativeChrome.DockTrack) { Height = 44 };
         dockWave.Input.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => dockScrubbing = true), true);
         dockWave.Input.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => {
             if (dockScrubbing) SeekPlaybackTo((long)dockWave.Input.Value); dockScrubbing = false;
@@ -666,7 +671,7 @@ internal sealed class LibraryWindow : Window
         Grid.SetColumn(dockButtons, 2); mini.Children.Add(dockButtons);
         dock.Children.Add(mini); dock.Children.Add(dockTimes);
         miniDock = new Border { Child = dock, Padding = new Thickness(12,7,12,3), CornerRadius = new CornerRadius(28),
-            Background = NativeChrome.PrimaryContainer, BorderBrush = NativeChrome.Color(0x4b,0x45,0x54,115), BorderThickness = new Thickness(1),
+            Background = NativeChrome.PrimaryContainer, BorderBrush = NativeChrome.DockOutline, BorderThickness = new Thickness(1),
             MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(12,6,12,6) };
         Add(main, miniDock);
         miniDock.SizeChanged += (_, args) => {
@@ -1897,17 +1902,23 @@ internal sealed class LibraryWindow : Window
             {
                 coverArtwork.Source = null;
                 coverArtwork.Visibility = Visibility.Collapsed;
+                NativeChrome.ApplyPalette(null);
                 return;
             }
-            using var bytes = new MemoryStream(Convert.FromBase64String(artwork.GetProperty("data").GetString()!));
+            var artworkBytes = Convert.FromBase64String(artwork.GetProperty("data").GetString()!);
+            using var bytes = new MemoryStream(artworkBytes);
             using var input = bytes.AsRandomAccessStream();
             var image = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 256 };
             await image.SetSourceAsync(input);
             if (closed || serial != activitySerial) return;
             coverArtwork.Source = image;
             coverArtwork.Visibility = Visibility.Visible;
+            var palette = await NativeArtworkPalette.FromArtwork(artworkBytes);
+            if (!closed && serial == activitySerial) NativeChrome.ApplyPalette(palette);
         }
-        catch (Exception) { if (!closed && serial == activitySerial) coverArtwork.Visibility = Visibility.Collapsed; }
+        catch (Exception) { if (!closed && serial == activitySerial) {
+            coverArtwork.Visibility = Visibility.Collapsed; NativeChrome.ApplyPalette(null);
+        } }
     }
 
     private bool RoomRecovering() => room.ValueKind == JsonValueKind.Object
@@ -2420,8 +2431,16 @@ internal sealed class LibraryWindow : Window
         }
     }
 
-    private static SolidColorBrush Ink(byte r, byte g, byte b) =>
-        new(Windows.UI.Color.FromArgb(255, r, g, b));
+    private static SolidColorBrush Ink(byte r, byte g, byte b) => (r,g,b) switch
+    {
+        (0x19,0x17,0x1e) => NativeChrome.Surface,
+        (0x25,0x22,0x2c) => NativeChrome.Container,
+        (0x4c,0x39,0x7b) => NativeChrome.PrimaryContainer,
+        (0xc7,0xb5,0xff) => NativeChrome.Primary,
+        (0xca,0xc3,0xd1) => NativeChrome.OnSurfaceVariant,
+        (0x3b,0x36,0x42) => NativeChrome.Outline,
+        _ => NativeChrome.Color(r,g,b)
+    };
 
     private static Border Card(UIElement child, double radius) => new()
     {
@@ -2572,6 +2591,12 @@ internal sealed class LibraryWindow : Window
         }
     }
 
+    private async Task InitializeNativePalette()
+    {
+        var fallback = await Task.Run(() => NativeArtworkPalette.Calculate(Array.Empty<uint>()));
+        if (!closed) NativeChrome.SetFallback(fallback, activityMedia == null);
+    }
+
     private void UpdatePlayerPresentation()
     {
         if (miniDock != null) miniDock.Visibility = activityMedia != null && currentDestination != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
@@ -2587,7 +2612,7 @@ internal sealed class LibraryWindow : Window
 
     private void RefreshMusicTransport()
     {
-        if (activityMedia == null) return;
+        if (activityMedia == null) { dockWave?.UpdateMotion(false,reducedMotion); musicWave?.UpdateMotion(false,reducedMotion); return; }
         if (musicPosition == null || musicPlay == null) return;
         var duration = mpvPlaying ? mpvStatus?.Duration ?? 0L : (long)Math.Max(0, player.PlaybackSession.NaturalDuration.TotalMilliseconds);
         var position = PlaybackPosition;
@@ -2607,11 +2632,11 @@ internal sealed class LibraryWindow : Window
                 dockPlay.Content = NativeChrome.Icon(playing ? "Pause" : "Play", 24, NativeChrome.OnPrimary);
             }
             dockPrevious!.IsEnabled = previous.IsEnabled; dockNext!.IsEnabled = next.IsEnabled;
-            if (miniDock?.Visibility == Visibility.Visible) dockWave.UpdateMotion(playing, reducedMotion);
+            dockWave.UpdateMotion(playing && miniDock?.Visibility == Visibility.Visible, reducedMotion);
             updatingDock = false;
         }
-        if (activityMedia.Video) return;
-        musicWave?.UpdateMotion(playing, reducedMotion);
+        if (activityMedia.Video) { musicWave?.UpdateMotion(false, reducedMotion); return; }
+        musicWave?.UpdateMotion(playing && currentDestination == "Now Playing", reducedMotion);
         updatingMusicPosition = true;
         if (!scrubbingMusic)
         {
@@ -2621,7 +2646,11 @@ internal sealed class LibraryWindow : Window
         musicPosition.IsEnabled = duration > 0;
         musicElapsed!.Text = FormatMusicTime(scrubbingMusic ? (long)musicPosition.Value : position);
         musicDuration!.Text = FormatMusicTime(duration);
-        if (musicPlay.Content is SymbolIcon playIcon) playIcon.Symbol = playing ? Symbol.Pause : Symbol.Play;
+        if (musicPlay.Tag is not bool previousPlaying || previousPlaying != playing) {
+            musicPlay.Tag = playing;
+            musicPlay.Content = NativeChrome.Icon(playing ? "Pause" : "Play", 32, NativeChrome.OnPrimary);
+            musicPlay.CornerRadius = new CornerRadius(playing ? 22 : 32);
+        }
         musicPrevious!.IsEnabled = previous.IsEnabled;
         musicNext!.IsEnabled = next.IsEnabled;
         updatingMusicPosition = false;
@@ -2927,6 +2956,7 @@ internal sealed class LibraryWindow : Window
         artworkPath = Path.IsPathFullyQualified(path) ? path : null;
         coverArtwork.Source = null;
         coverArtwork.Visibility = Visibility.Collapsed;
+        NativeChrome.ApplyPalette(null);
         if (activityMedia is { } current)
         {
             _ = ReadArtwork(current, activitySerial);
