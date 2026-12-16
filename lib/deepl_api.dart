@@ -1,3 +1,5 @@
+import 'native/core.dart' show ApplicationJobs, ApplicationJobKind;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -35,13 +37,14 @@ typedef _Credential = ({
 
 /// DeepL secrets and device usage are stored in the OS-protected vault.
 class DeepLApi extends ChangeNotifier {
-  DeepLApi(this._vault, {HttpClient Function()? createClient})
+  DeepLApi(this._vault, {HttpClient Function()? createClient, this.jobs})
     : _createClient = createClient ?? HttpClient.new;
 
   static const maxKeys = 10;
   static const maxTexts = 50;
   static final _freeKey = RegExp(r'^[A-Za-z0-9-]{12,128}:fx$');
   final SecretVault _vault;
+  final ApplicationJobs? jobs;
   final HttpClient Function() _createClient;
   final _clients = <HttpClient>{};
   final _quota = <String, DeepLQuota>{};
@@ -570,6 +573,21 @@ class DeepLApi extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> _request(
+    String path,
+    String secret, {
+    List<int>? body,
+    void Function()? onSubmit,
+    void Function(int)? onStatus,
+  }) async {
+    Future<Map<String, dynamic>> fetch() => _fetch(
+      path, secret, body: body, onSubmit: onSubmit, onStatus: onStatus,
+    );
+    return jobs?.run(
+      ApplicationJobKind.translation, fetch, active: () => !_closed,
+    ) ?? fetch();
+  }
+
+  Future<Map<String, dynamic>> _fetch(
     String path,
     String secret, {
     List<int>? body,
