@@ -1,9 +1,11 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
 import 'models.dart';
+import 'native/library_queue.dart';
 import 'listening.dart' show listeningDate;
 import 'video_episode_title.dart';
 import 'video_gesture_options.dart';
@@ -13,13 +15,19 @@ export 'video_gesture_options.dart';
 class VideoSource {
   const VideoSource.telegram(Track track)
     : telegram = track,
+      device = null,
       uri = null,
       name = null,
       runtime = Duration.zero;
   const VideoSource.file(this.uri, this.name, {this.runtime = Duration.zero})
-    : telegram = null;
+    : telegram = null, device = null;
+  VideoSource.device(Track track)
+    : telegram = null, device = track, uri = track.localUri,
+      name = track.title, runtime = track.duration;
 
   final Track? telegram;
+  final Track? device;
+  Track? get _indexedTrack => telegram ?? device;
   final Uri? uri;
   final String? name;
   final Duration runtime;
@@ -28,7 +36,9 @@ class VideoSource {
   String displayTitle({String? series}) =>
       formatVideoTitle(title, series: series, channel: telegram?.source);
   Duration get duration => telegram?.duration ?? runtime;
-  bool get canPlay => telegram != null && telegram!.localUri == null;
+  bool get canPlay => device != null
+      ? uri != null && _isLocalVideoUri(uri!, title)
+      : telegram != null && telegram!.localUri == null;
   bool get _validHistorySource =>
       canPlay || (uri != null && _isLocalVideoUri(uri!, title));
   String get id => telegram != null
@@ -94,6 +104,180 @@ class VideoSource {
       _ => false,
     };
   }
+}
+
+/// Freezes track references and order before Library changes its live maps.
+class VideoTrackQueue extends ListBase<VideoSource> {
+  VideoTrackQueue(
+    Iterable<Track> tracks, {
+    this.onDevice = false,
+    this.followsLibraryOrder = false,
+  }) : tracks = tracks is RepositoryQueue ? tracks : List.unmodifiable(tracks);
+
+  final List<Track> tracks;
+  final bool onDevice;
+  final bool followsLibraryOrder;
+  RepositoryQueue? get repository =>
+      tracks is RepositoryQueue ? tracks as RepositoryQueue : null;
+
+  @override
+  int get length => tracks.length;
+
+  @override
+  VideoSource operator [](int index) => onDevice
+      ? VideoSource.device(tracks[index])
+      : VideoSource.telegram(tracks[index]);
+
+  @override
+  set length(int value) => throw UnsupportedError('Fixed playback snapshot.');
+
+  @override
+  void operator []=(int index, VideoSource value) =>
+      throw UnsupportedError('Fixed playback snapshot.');
+}
+
+/// File-reference refreshes touch only the changed entries. The mutable
+/// queue needed for explicit reorder and removal is created on the first edit.
+class VideoSessionQueue {
+  VideoSessionQueue(List<VideoSource> sources) {
+    reset(sources);
+  }
+
+  late List<VideoSource> _sources;
+  late bool _usesTrackIdentity;
+  final _replacements = <int, VideoSource>{};
+
+  int get length => _sources.length;
+  VideoSource operator [](int index) => _replacements[index] ?? _sources[index];
+
+  void operator []=(int index, VideoSource source) {
+    RangeError.checkValidIndex(index, _sources);
+    if (_native case final queue?) {
+      if (source._indexedTrack case final track?) queue[index] = track;
+    } else if (_sources is VideoTrackQueue) {
+      _replacements[index] = source;
+    } else {
+      _sources[index] = source;
+    }
+  }
+
+  void reset(List<VideoSource> sources) {
+    _usesTrackIdentity = sources is VideoTrackQueue;
+    _sources = _usesTrackIdentity ? sources : List<VideoSource>.of(sources);
+    _replacements.clear();
+  }
+
+  List<VideoSource> _editable() {
+    if (_sources is VideoTrackQueue) {
+      _sources = List<VideoSource>.generate(length, (index) => this[index]);
+      _replacements.clear();
+    }
+    return _sources;
+  }
+
+  RepositoryQueue? get _native => switch (_sources) {
+    VideoTrackQueue queue => queue.repository,
+    _ => null,
+  };
+
+  int? applyLibraryOrder(List<Track> tracks, int selected) {
+    final sources = _sources;
+    final queue = _native;
+    if (sources is! VideoTrackQueue ||
+        !sources.followsLibraryOrder ||
+        queue == null) {
+      return null;
+    }
+    if (!queue.change('queue_select', {
+      'position': selected,
+    }, invalidate: false)) {
+      return null;
+    }
+    return queue.change('queue_order_ids', {
+          'ids': [for (final track in tracks) track.id],
+        })
+        ? queue.selected
+        : null;
+  }
+
+  bool get hasNativeOrder => _native != null;
+
+  int indexWhere(bool Function(VideoSource) match) {
+    for (var i = 0; i < length; i++) {
+      if (match(this[i])) return i;
+    }
+    return -1;
+  }
+
+  int indexOf(VideoSource source) {
+    if (_native case final queue?) {
+      final id = source._indexedTrack?.id;
+      if (id == null) return -1;
+      return queue.command('queue_find', {'id': id})?['position'] as int? ?? -1;
+    }
+    if (_sources is! VideoTrackQueue) {
+      final index = _sources.indexOf(source);
+      if (index >= 0 || !_usesTrackIdentity) return index;
+    }
+    if (_sources case final VideoTrackQueue original
+        when _replacements.isEmpty && source.telegram != null) {
+      return original.tracks.indexOf(source.telegram!);
+    }
+    return indexWhere(
+      (entry) =>
+          identical(entry, source) ||
+          (source.telegram != null &&
+              identical(entry.telegram, source.telegram)),
+    );
+  }
+
+  bool any(bool Function(VideoSource) match) => indexWhere(match) != -1;
+  void sort(int Function(VideoSource, VideoSource) compare) =>
+      _editable().sort(compare);
+  bool move(int from, int to) {
+    if (_native case final queue?) {
+      return queue.change('queue_move', {'from': from, 'to': to});
+    }
+    final entries = _editable();
+    entries.insert(to, entries.removeAt(from));
+    return true;
+  }
+
+  bool removeByPosition(int index) {
+    if (_native case final queue?) {
+      return queue.change('queue_remove', {'position': index});
+    }
+    _editable().removeAt(index);
+    return true;
+  }
+
+  VideoSource removeAt(int index) {
+    final source = this[index];
+    if (!removeByPosition(index)) throw StateError('Could not remove video.');
+    return source;
+  }
+
+  void insert(int index, VideoSource source) {
+    if (_native case final queue?) {
+      final track = source._indexedTrack;
+      if (track == null ||
+          !queue.change('queue_insert', {
+            'position': index,
+            'track': RepositoryQueue.record(track),
+          })) {
+        throw StateError('Could not insert video.');
+      }
+    } else {
+      _editable().insert(index, source);
+    }
+  }
+
+  void remove(VideoSource source) {
+    final index = indexOf(source);
+    if (index >= 0) removeByPosition(index);
+  }
+
+
 }
 
 class VideoHistoryEntry {
@@ -445,6 +629,46 @@ class VideoChannelSettings {
   };
 }
 
+class _PlaybackPositions extends MapBase<String, Duration> {
+  _PlaybackPositions(this.changed);
+
+  final void Function(String?) changed;
+  final _values = <String, Duration>{};
+
+  @override
+  Iterable<String> get keys => _values.keys;
+
+  @override
+  bool containsKey(Object? key) => _values.containsKey(key);
+
+  @override
+  Duration? operator [](Object? key) => _values[key];
+
+  @override
+  void operator []=(String key, Duration value) {
+    final previous = _values[key];
+    _values[key] = value;
+    if (previous != value && key.startsWith('telegram:')) {
+      changed(key.substring('telegram:'.length));
+    }
+  }
+
+  @override
+  Duration? remove(Object? key) {
+    final removed = _values.remove(key);
+    if (removed != null && key is String && key.startsWith('telegram:')) {
+      changed(key.substring('telegram:'.length));
+    }
+    return removed;
+  }
+
+  @override
+  void clear() {
+    if (_values.keys.any((key) => key.startsWith('telegram:'))) changed(null);
+    _values.clear();
+  }
+}
+
 class VideoPlaybackData {
   LibrarySort librarySort = LibrarySort.title;
   final history = <String, VideoHistoryEntry>{};
@@ -458,7 +682,39 @@ class VideoPlaybackData {
   final subtitleStyle = <String, String>{};
   bool snapshotSubtitles = true;
   String ambientMode = 'off';
-  final positions = <String, Duration>{};
+  int _catalogueRevision = 0;
+  int get catalogueRevision => _catalogueRevision;
+
+  // A bounded journal lets a warm catalogue request just the media changed
+  // since its last page. Bulk replacement tells readers to seed again.
+  final _catalogueChanges = <String, int>{};
+  int _catalogueFloor = 0;
+
+  void _recordCatalogueChange(String? id) {
+    final revision = ++_catalogueRevision;
+    if (id == null) {
+      _catalogueChanges.clear();
+      _catalogueFloor = revision;
+      return;
+    }
+    _catalogueChanges.remove(id);
+    _catalogueChanges[id] = revision;
+    if (_catalogueChanges.length > 512) {
+      final oldest = _catalogueChanges.keys.first;
+      _catalogueFloor = _catalogueChanges.remove(oldest)!;
+    }
+  }
+
+  Iterable<String>? catalogueChangesSince(int revision) =>
+      revision < _catalogueFloor || revision > _catalogueRevision
+      ? null
+      : _catalogueChanges.entries
+            .where((entry) => entry.value > revision)
+            .map((entry) => entry.key);
+
+  late final Map<String, Duration> positions = _PlaybackPositions(
+    _recordCatalogueChange,
+  );
   Map<String, String> localMediaLinks = {};
   Map<String, Map<String, dynamic>> portableMedia = {};
 
@@ -672,7 +928,7 @@ class VideoPlaybackData {
   bool setWatched(VideoSource source, bool watched) {
     if (source.telegram case final Track track) {
       if (!TelegramVideoActivity.isMessage(track.id)) return false;
-      return watched ? _watched.add(track.id) : _watched.remove(track.id);
+      return _setTelegramWatched(track.id, watched);
     }
     if (!source._validHistorySource) return false;
     final id = source.id;
@@ -724,6 +980,7 @@ class VideoPlaybackData {
     positions.removeWhere(
       (id, _) => id.startsWith('telegram:') && old.containsKey(id),
     );
+    _recordCatalogueChange(null);
     _watched
       ..clear()
       ..addAll(
@@ -785,12 +1042,14 @@ class VideoPlaybackData {
     _watching[id] = Map.of(value);
   }
 
+  bool _setTelegramWatched(String id, bool watched) {
+    final changed = watched ? _watched.add(id) : _watched.remove(id);
+    if (changed) _recordCatalogueChange(id);
+    return changed;
+  }
+
   void applySyncWatched(String id, bool watched) {
-    if (watched) {
-      _watched.add(id);
-    } else {
-      _watched.remove(id);
-    }
+    _setTelegramWatched(id, watched);
   }
 
   void applySyncRecent(String message, Map<String, dynamic>? raw) {
@@ -855,6 +1114,18 @@ class VideoPlaybackData {
     positions.clear();
   }
 
+  Map<String, List<int>> libraryDurationOverrides(int channel) {
+    final prefix = 'telegram:$channel:';
+    return {
+      for (final MapEntry(:key, :value) in _runtimes.entries)
+        if (key.startsWith(prefix))
+          key.substring('telegram:'.length): [
+            value.$1,
+            value.$2.inMilliseconds,
+          ],
+    };
+  }
+
   Duration durationOf(VideoSource source) {
     final saved = _runtimes[source.id];
     final size = source.telegram?.size ?? 0;
@@ -862,6 +1133,21 @@ class VideoPlaybackData {
       return saved.$2;
     }
     return source.duration;
+  }
+
+  List<String> catalogueWatched(Map<String, Track> tracks) => [
+    for (final id in _watched)
+      if (tracks.containsKey(id)) id,
+  ];
+
+  (double, bool)? catalogueActivity(String id, Track? track) {
+    if (track == null) return null;
+    if (_watched.contains(id)) return (1, true);
+    final position = positions['telegram:$id'];
+    if (position == null) return null;
+    final duration = durationOf(VideoSource.telegram(track)).inMilliseconds;
+    if (duration <= 0) return null;
+    return ((position.inMilliseconds / duration).clamp(0.0, 1.0), false);
   }
 
   /// Sparse progress values for catalogue ordering, keyed by Telegram track ID.
@@ -892,7 +1178,16 @@ class VideoPlaybackData {
     if (_runtimes[id] == entry) return false;
     _runtimes.remove(id);
     _runtimes[id] = entry;
-    if (_runtimes.length > 4096) _runtimes.remove(_runtimes.keys.first);
+    if (_runtimes.length > 4096) {
+      final oldest = _runtimes.keys.first;
+      _runtimes.remove(oldest);
+      if (oldest.startsWith('telegram:')) {
+        _recordCatalogueChange(oldest.substring('telegram:'.length));
+      }
+    }
+    if (id.startsWith('telegram:')) {
+      _recordCatalogueChange(id.substring('telegram:'.length));
+    }
     return true;
   }
 
@@ -958,6 +1253,7 @@ class VideoPlaybackData {
       _watching.removeWhere((_, counter) => counter['source'] == 'telegram');
       _watchingOrigins.remove('telegram');
       watchingDays.removeWhere((_, counter) => counter['source'] == 'telegram');
+      _recordCatalogueChange(null);
       _watched.clear();
       history.removeWhere((_, entry) => entry.source.telegram != null);
       positions.removeWhere((id, _) => id.startsWith('telegram:'));
@@ -1254,6 +1550,7 @@ class VideoPlaybackData {
 
     mergeTelegram(positions, other.positions);
     mergeTelegram(_runtimes, other._runtimes);
+    _recordCatalogueChange(null);
     mergeTelegram(bookmarks, other.bookmarks);
     mergeTelegram(orientations, other.orientations);
     mergeTelegram(skipSegments, other.skipSegments);
