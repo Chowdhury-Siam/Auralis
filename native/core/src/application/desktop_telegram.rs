@@ -46,13 +46,39 @@ pub enum Request {
         revision: Option<Value>,
         membership: Option<String>,
     },
-    CatalogueRefreshPlan { chat: i64, revision: i64, expected_account: String, #[serde(default)] scheduled: bool },
-    CatalogueRefreshCommit { chat: i64, revision: i64, offset: usize, results: BTreeMap<String,Value>, expected_account: String },
-    CataloguePage {
-        chat: i64, revision: i64, offset: usize, group: Option<String>, projection: Option<String>,
+    CatalogueRefreshPlan {
+        chat: i64,
+        revision: i64,
+        expected_account: String,
+        #[serde(default)]
+        scheduled: bool,
     },
-    PrepareSeries { chat: i64, revision: i64, provider: Option<Value> },
-    SeriesPage { chat: i64, revision: i64, ticket: u64, edition: Option<usize>, offset: usize },
+    CatalogueRefreshCommit {
+        chat: i64,
+        revision: i64,
+        offset: usize,
+        results: BTreeMap<String, Value>,
+        expected_account: String,
+    },
+    CataloguePage {
+        chat: i64,
+        revision: i64,
+        offset: usize,
+        group: Option<String>,
+        projection: Option<String>,
+    },
+    PrepareSeries {
+        chat: i64,
+        revision: i64,
+        provider: Option<Value>,
+    },
+    SeriesPage {
+        chat: i64,
+        revision: i64,
+        ticket: u64,
+        edition: Option<usize>,
+        offset: usize,
+    },
     Save {
         chat: i64,
         message: i64,
@@ -73,9 +99,17 @@ pub enum Request {
         token: String,
         queue: Option<StreamCapture>,
     },
-    ResumeMusic { queue: portable_queue::Queue, token: String, seed: String },
+    ResumeMusic {
+        queue: portable_queue::Queue,
+        token: String,
+        seed: String,
+    },
     StopStream,
-    FallbackVideo { source: String, step: Option<i8>, ended: Option<bool> },
+    FallbackVideo {
+        source: String,
+        step: Option<i8>,
+        ended: Option<bool>,
+    },
     Saved {
         video: bool,
         offset: usize,
@@ -136,17 +170,35 @@ enum Job {
         video: bool,
     },
     Watch,
-    RoomPublicChat { media: DownloadIntent, token: String },
-    RoomBotUser { bot: BotSource, token: String },
-    RoomBotChat { bot: BotSource, token: String },
-    RoomBotStarted { bot: BotSource, token: String },
-    RoomBotHistory { bot: BotSource, token: String },
+    RoomPublicChat {
+        media: DownloadIntent,
+        token: String,
+    },
+    RoomBotUser {
+        bot: BotSource,
+        token: String,
+    },
+    RoomBotChat {
+        bot: BotSource,
+        token: String,
+    },
+    RoomBotStarted {
+        bot: BotSource,
+        token: String,
+    },
+    RoomBotHistory {
+        bot: BotSource,
+        token: String,
+    },
     RoomChannel,
     Resolve {
         media: DownloadIntent,
         token: Option<String>,
     },
-    ResolveMix { media: DownloadIntent, target: MixTarget },
+    ResolveMix {
+        media: DownloadIntent,
+        target: MixTarget,
+    },
     Download {
         track: Value,
         downloaded: u64,
@@ -276,30 +328,50 @@ impl DesktopTelegram {
             "stream_url":self.stream.as_ref().map(|stream| &stream.url)})
     }
 
-    pub(super) fn fallback_video(&mut self, source: &str, step: Option<i8>, ended: bool,
-        autoplay: bool, repeat: super::service::Repeat,
+    pub(super) fn fallback_video(
+        &mut self,
+        source: &str,
+        step: Option<i8>,
+        ended: bool,
+        autoplay: bool,
+        repeat: super::service::Repeat,
     ) -> Result<Value> {
         self.poll();
-        if !self.video_stream_queue() || self.stream.as_ref().is_none_or(|stream| stream.url != source) {
+        if !self.video_stream_queue()
+            || self
+                .stream
+                .as_ref()
+                .is_none_or(|stream| stream.url != source)
+        {
             return Ok(json!({"previous":false,"next":false,"pending":false}));
         }
-        let capabilities = |broker: &Self| json!({
-            "previous":broker.can_step(-1, repeat),
-            "next":broker.can_step(1, repeat),
-            "pending":false
-        });
+        let capabilities = |broker: &Self| {
+            json!({
+                "previous":broker.can_step(-1, repeat),
+                "next":broker.can_step(1, repeat),
+                "pending":false
+            })
+        };
         if ended {
-            if !autoplay { return Ok(capabilities(self)); }
-            if repeat == super::service::Repeat::One && let Some(url) = self.replay_stream() {
+            if !autoplay {
+                return Ok(capabilities(self));
+            }
+            if repeat == super::service::Repeat::One
+                && let Some(url) = self.replay_stream()
+            {
                 let mut result = capabilities(self);
                 result["replay"] = json!(url);
                 return Ok(result);
             }
             self.waiting_for_next(true);
-        } else if let Some(step) = step && !self.step_stream(step, repeat)? {
+        } else if let Some(step) = step
+            && !self.step_stream(step, repeat)?
+        {
             return Ok(capabilities(self));
         }
-        if !self.waiting_for_next(false) { return Ok(capabilities(self)); }
+        if !self.waiting_for_next(false) {
+            return Ok(capabilities(self));
+        }
         if let Some((_, key)) = self.poll_mix(repeat)?
             && let Some(media) = self.adopt_mix(&key)
         {
@@ -312,8 +384,11 @@ impl DesktopTelegram {
             result["pending"] = json!(true);
             return Ok(result);
         }
-        if self.manual_step() { self.cancel_step(); }
-        else { self.finish_stream_queue(); }
+        if self.manual_step() {
+            self.cancel_step();
+        } else {
+            self.finish_stream_queue();
+        }
         Ok(capabilities(self))
     }
 
@@ -380,41 +455,85 @@ impl DesktopTelegram {
                 return crate::music_repository::request(&repository, &input)?
                     .ok_or(Error::NotFound);
             }
-            Request::CatalogueRefreshPlan { chat, revision, expected_account, scheduled } => {
+            Request::CatalogueRefreshPlan {
+                chat,
+                revision,
+                expected_account,
+                scheduled,
+            } => {
                 self.require_ready()?;
-                if self.account != expected_account || !self.channels.contains_key(&chat) { return Err(Error::NotFound); }
+                if self.account != expected_account || !self.channels.contains_key(&chat) {
+                    return Err(Error::NotFound);
+                }
                 return self.video_series(json!({"operation":"video_mixed_refresh_plan","chat":chat,"revision":revision,"scheduled":scheduled}));
             }
-            Request::CatalogueRefreshCommit { chat, revision, offset, results, expected_account } => {
-                return self.commit_catalogue(chat, &expected_account, json!({"operation":"video_mixed_refresh_commit",
-                    "chat":chat,"revision":revision,"offset":offset,"results":results}));
+            Request::CatalogueRefreshCommit {
+                chat,
+                revision,
+                offset,
+                results,
+                expected_account,
+            } => {
+                return self.commit_catalogue(
+                    chat,
+                    &expected_account,
+                    json!({"operation":"video_mixed_refresh_commit",
+                    "chat":chat,"revision":revision,"offset":offset,"results":results}),
+                );
             }
-            Request::CataloguePage { chat, revision, offset, group, projection } => {
+            Request::CataloguePage {
+                chat,
+                revision,
+                offset,
+                group,
+                projection,
+            } => {
                 self.require_ready()?;
-                if !self.channels.contains_key(&chat) { return Err(Error::NotFound); }
-                let result = self.video_series(json!({"operation":"video_mixed_window","chat":chat,
+                if !self.channels.contains_key(&chat) {
+                    return Err(Error::NotFound);
+                }
+                let result =
+                    self.video_series(json!({"operation":"video_mixed_window","chat":chat,
                     "revision":revision,"offset":offset,"limit":64,"sort":"title","text":"",
                     "group":group,"projection":projection}))?;
                 let groups = result["groups"].as_array().into_iter().flatten().filter_map(|row| {
                     Some(json!({"id":row[0].as_str()?,"title":row[4][0].as_str()?,"members":row[1].as_u64()?}))
                 }).collect::<Vec<_>>();
-                return Ok(json!({"rows":if group.is_some() { result["tracks"].clone() } else { json!(groups) },
-                    "revision":[revision],"projection":result["projection"],"count":result["count"]}));
+                return Ok(
+                    json!({"rows":if group.is_some() { result["tracks"].clone() } else { json!(groups) },
+                    "revision":[revision],"projection":result["projection"],"count":result["count"]}),
+                );
             }
-            Request::PrepareSeries { chat, revision, provider } => {
+            Request::PrepareSeries {
+                chat,
+                revision,
+                provider,
+            } => {
                 return self.prepare_series(chat, revision, provider, BTreeMap::new());
             }
-            Request::SeriesPage { chat, revision, ticket, edition, offset } => {
+            Request::SeriesPage {
+                chat,
+                revision,
+                ticket,
+                edition,
+                offset,
+            } => {
                 self.require_ready()?;
-                if !self.channels.contains_key(&chat) { return Err(Error::NotFound); }
+                if !self.channels.contains_key(&chat) {
+                    return Err(Error::NotFound);
+                }
                 let mut result = self.video_series(json!({"operation":"video_series_page","chat":chat,
                     "revision":revision,"ticket":ticket,"edition":edition,"offset":offset,"limit":64,"sort":"title"}))?;
-                let presentation: BTreeMap<String,String> = result["presentation"].as_array().into_iter().flatten()
+                let presentation: BTreeMap<String, String> = result["presentation"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
                     .filter_map(|row| Some((row[0].as_str()?.into(), row[2].as_str()?.into())))
                     .collect();
                 if let Some(rows) = result["rows"].as_array_mut() {
                     for row in rows {
-                        if let Some(title) = row["id"].as_str().and_then(|id| presentation.get(id)) {
+                        if let Some(title) = row["id"].as_str().and_then(|id| presentation.get(id))
+                        {
                             row["title"] = json!(title);
                         }
                     }
@@ -469,7 +588,13 @@ impl DesktopTelegram {
                 crate::music_repository::request(&repository, request.to_string().as_bytes())?
                     .ok_or(Error::NotFound)?;
             }
-            Request::Stream { chat, message, video, token, queue } => {
+            Request::Stream {
+                chat,
+                message,
+                video,
+                token,
+                queue,
+            } => {
                 if !Self::stream_token(&token) {
                     return Err(Error::InvalidInput);
                 }
@@ -483,27 +608,47 @@ impl DesktopTelegram {
                 self.clear_stream();
                 self.stream_queue = order;
             }
-            Request::ResumeMusic { mut queue, token, seed } => {
-                if !Self::stream_token(&token) || !Self::stream_token(&seed) { return Err(Error::InvalidInput); }
+            Request::ResumeMusic {
+                mut queue,
+                token,
+                seed,
+            } => {
+                if !Self::stream_token(&token) || !Self::stream_token(&seed) {
+                    return Err(Error::InvalidInput);
+                }
                 queue.validate()?;
                 let track = queue.tracks.get(queue.selected).ok_or(Error::NotFound)?;
                 let media = self.track_intent(&track.id)?;
                 self.cancel_mix();
                 self.resolve(media, Some(token))?;
                 self.clear_stream();
-                self.stream_queue = Some(StreamQueue { video:false, ticket:None, index:queue.selected, count:queue.tracks.len(),
-                    restored:queue.tracks, seed, attempted:false, ended:false, step:None });
+                self.stream_queue = Some(StreamQueue {
+                    video: false,
+                    ticket: None,
+                    index: queue.selected,
+                    count: queue.tracks.len(),
+                    restored: queue.tracks,
+                    seed,
+                    attempted: false,
+                    ended: false,
+                    step: None,
+                });
             }
             Request::FallbackVideo { .. } => return Err(Error::InvalidTransition),
             Request::StopStream => {
                 self.clear_stream();
-                if self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|(_, job)| matches!(job, Job::Resolve { token: Some(_), .. } | Job::ResolveMix { .. } | Job::RoomPublicChat { .. }
-                        | Job::RoomBotUser { .. } | Job::RoomBotChat { .. } | Job::RoomBotStarted { .. }
-                        | Job::RoomBotHistory { .. }))
-                    && let Some((key, _)) = self.pending.take()
+                if self.pending.as_ref().is_some_and(|(_, job)| {
+                    matches!(
+                        job,
+                        Job::Resolve { token: Some(_), .. }
+                            | Job::ResolveMix { .. }
+                            | Job::RoomPublicChat { .. }
+                            | Job::RoomBotUser { .. }
+                            | Job::RoomBotChat { .. }
+                            | Job::RoomBotStarted { .. }
+                            | Job::RoomBotHistory { .. }
+                    )
+                }) && let Some((key, _)) = self.pending.take()
                 {
                     self.transport.cancel(&key);
                 }
@@ -523,7 +668,9 @@ impl DesktopTelegram {
             Request::SavedPath { video, id } => {
                 return self.offline_request(json!({"op":"locate","video":video,"id":id}));
             }
-            Request::Open { .. } | Request::Close | Request::SuspendForBackup => return Err(Error::InvalidTransition),
+            Request::Open { .. } | Request::Close | Request::SuspendForBackup => {
+                return Err(Error::InvalidTransition);
+            }
         }
         Ok(self.snapshot())
     }
@@ -574,23 +721,34 @@ impl DesktopTelegram {
         }
         self.cancel_mix();
         let media = DownloadIntent {
-            chat, message, video: false,
+            chat,
+            message,
+            video: false,
             title: self.channels.get(&chat).cloned().unwrap_or_default(),
         };
         if let Some(bot) = bot {
-            if self.room_bot_retry.is_some_and(|retry| retry > Instant::now()) {
+            if self
+                .room_bot_retry
+                .is_some_and(|retry| retry > Instant::now())
+            {
                 return Err(Error::Busy);
             }
             self.room_bot_retry = Some(Instant::now() + Duration::from_secs(5));
             if self.room_bot_started.as_deref() == Some(bot.proof.as_str()) {
                 self.room_bot_history(bot, token)?;
             } else {
-                self.request(json!({"@type":"searchPublicChat","username":bot.username}),
-                    Job::RoomBotChat { bot, token }, 10_000)?;
+                self.request(
+                    json!({"@type":"searchPublicChat","username":bot.username}),
+                    Job::RoomBotChat { bot, token },
+                    10_000,
+                )?;
             }
         } else if let Some(username) = username.filter(|_| !self.channels.contains_key(&chat)) {
-            self.request(json!({"@type":"searchPublicChat","username":username}),
-                Job::RoomPublicChat { media, token }, 10_000)?;
+            self.request(
+                json!({"@type":"searchPublicChat","username":username}),
+                Job::RoomPublicChat { media, token },
+                10_000,
+            )?;
         } else {
             self.resolve(media, Some(token))?;
         }
@@ -611,7 +769,10 @@ impl DesktopTelegram {
 
     pub(super) fn abort_room_request(&mut self) {
         self.room_channel_reply = None;
-        if self.pending.as_ref().is_some_and(|(_, job)| matches!(job, Job::RoomChannel))
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, job)| matches!(job, Job::RoomChannel))
             && let Some((key, _)) = self.pending.take()
         {
             self.transport.cancel(&key);
@@ -619,8 +780,12 @@ impl DesktopTelegram {
     }
 
     fn room_bot_history(&mut self, bot: BotSource, token: String) -> Result<()> {
-        self.request(json!({"@type":"getChatHistory","chat_id":bot.id,"from_message_id":0,
-            "offset":0,"limit":30,"only_local":false}), Job::RoomBotHistory { bot, token }, 10_000)
+        self.request(
+            json!({"@type":"getChatHistory","chat_id":bot.id,"from_message_id":0,
+            "offset":0,"limit":30,"only_local":false}),
+            Job::RoomBotHistory { bot, token },
+            10_000,
+        )
     }
 
     fn resolve(&mut self, media: DownloadIntent, token: Option<String>) -> Result<()> {
@@ -660,19 +825,31 @@ impl DesktopTelegram {
         }
     }
 
-    pub(super) fn commit_catalogue(&self, chat: i64, account: &str, request: Value) -> Result<Value> {
+    pub(super) fn commit_catalogue(
+        &self,
+        chat: i64,
+        account: &str,
+        request: Value,
+    ) -> Result<Value> {
         self.require_ready()?;
-        if self.account != account || !self.channels.contains_key(&chat) { return Err(Error::NotFound); }
+        if self.account != account || !self.channels.contains_key(&chat) {
+            return Err(Error::NotFound);
+        }
         self.video_series(request)
     }
 
-    pub(super) fn prepare_series(&self, chat: i64, revision: i64, provider: Option<Value>,
-        pins: BTreeMap<String, u32>) -> Result<Value>
-    {
+    pub(super) fn prepare_series(
+        &self,
+        chat: i64,
+        revision: i64,
+        provider: Option<Value>,
+        pins: BTreeMap<String, u32>,
+    ) -> Result<Value> {
         self.require_ready()?;
         let name = self.channels.get(&chat).ok_or(Error::NotFound)?;
         let fallback = json!({"names":[name],"providers":[],"base":null});
-        let policy = provider.and_then(|response| super::service::channel_series_provider(name, response).ok())
+        let policy = provider
+            .and_then(|response| super::service::channel_series_provider(name, response).ok())
             .unwrap_or(fallback);
         self.video_series(json!({"operation":"video_series_prepare","chat":chat,"revision":revision,
             "names":policy["names"],"providers":policy["providers"],"base":policy["base"],"pins":pins}))
@@ -680,7 +857,8 @@ impl DesktopTelegram {
 
     fn video_series(&self, request: Value) -> Result<Value> {
         let bytes = serde_json::to_vec(&request).map_err(|_| Error::InvalidInput)?;
-        crate::music_repository::request(&self.repository(true), &bytes)?.ok_or(Error::StaleGeneration)
+        crate::music_repository::request(&self.repository(true), &bytes)?
+            .ok_or(Error::StaleGeneration)
     }
 
     fn music_queue(&self, request: Value) -> Result<Value> {
@@ -688,8 +866,16 @@ impl DesktopTelegram {
         crate::music_repository::request(&self.repository(false), &input)?.ok_or(Error::NotFound)
     }
 
-    fn capture_stream_queue(&self, chat: i64, message: i64, video: bool, capture: StreamCapture) -> Result<StreamQueue> {
-        if !Self::stream_token(&capture.seed) { return Err(Error::InvalidInput); }
+    fn capture_stream_queue(
+        &self,
+        chat: i64,
+        message: i64,
+        video: bool,
+        capture: StreamCapture,
+    ) -> Result<StreamQueue> {
+        if !Self::stream_token(&capture.seed) {
+            return Err(Error::InvalidInput);
+        }
         self.require_ready()?;
         let view = match capture.membership.as_deref() {
             None => "songs",
@@ -698,7 +884,9 @@ impl DesktopTelegram {
         };
         let id = format!("{chat}:{message}");
         let ticket = if video {
-            if !self.channels.contains_key(&chat) { return Err(Error::NotFound); }
+            if !self.channels.contains_key(&chat) {
+                return Err(Error::NotFound);
+            }
             let revision = capture.revision[0].as_i64().ok_or(Error::StaleGeneration)?;
             let request = if let Some(series) = capture.series_ticket {
                 json!({"operation":"video_series_capture","chat":chat,"revision":revision,"ticket":series,
@@ -719,33 +907,60 @@ impl DesktopTelegram {
         Ok(StreamQueue {
             video,
             ticket: Some(ticket["queue"].as_u64().ok_or(Error::StaleGeneration)?),
-            restored:Vec::new(),
-            index: ticket["selected"].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or(Error::Storage)?,
-            count: ticket["count"].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or(Error::Storage)?,
-            seed: capture.seed, attempted: false, ended: false, step:None,
+            restored: Vec::new(),
+            index: ticket["selected"]
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or(Error::Storage)?,
+            count: ticket["count"]
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or(Error::Storage)?,
+            seed: capture.seed,
+            attempted: false,
+            ended: false,
+            step: None,
         })
     }
 
     fn track_intent(&self, id: &str) -> Result<DownloadIntent> {
         let (chat, message) = id.split_once(':').ok_or(Error::InvalidInput)?;
-        self.media_intent(chat.parse().map_err(|_| Error::InvalidInput)?,
-            message.parse().map_err(|_| Error::InvalidInput)?, false)
+        self.media_intent(
+            chat.parse().map_err(|_| Error::InvalidInput)?,
+            message.parse().map_err(|_| Error::InvalidInput)?,
+            false,
+        )
     }
 
     pub(super) fn portable_queue(&self) -> Result<Option<portable_queue::Queue>> {
-        let Some(queue) = self.stream_queue.as_ref().filter(|queue| !queue.video) else { return Ok(None) };
+        let Some(queue) = self.stream_queue.as_ref().filter(|queue| !queue.video) else {
+            return Ok(None);
+        };
         if let Some(ticket) = queue.ticket {
             let start = (queue.index / portable_queue::LIMIT) * portable_queue::LIMIT;
             let end = queue.count.min(start + portable_queue::LIMIT);
             let mut rows = Vec::new();
             for offset in (start..end).step_by(128) {
-                let page = self.music_queue(json!({"operation":"queue_window","queue":ticket,"offset":offset,
-                    "limit":(end-offset).min(128)}))?;
-                rows.extend(page["rows"].as_array().ok_or(Error::Storage)?.iter().cloned());
+                let page = self.music_queue(
+                    json!({"operation":"queue_window","queue":ticket,"offset":offset,
+                    "limit":(end-offset).min(128)}),
+                )?;
+                rows.extend(
+                    page["rows"]
+                        .as_array()
+                        .ok_or(Error::Storage)?
+                        .iter()
+                        .cloned(),
+                );
             }
-            portable_queue::Queue::from_rows(&Value::Array(rows), queue.index - start, false).map(Some)
+            portable_queue::Queue::from_rows(&Value::Array(rows), queue.index - start, false)
+                .map(Some)
         } else {
-            Ok(Some(portable_queue::Queue { tracks:queue.restored.clone(), selected:queue.index, shuffled:false }))
+            Ok(Some(portable_queue::Queue {
+                tracks: queue.restored.clone(),
+                selected: queue.index,
+                shuffled: false,
+            }))
         }
     }
 
@@ -757,40 +972,83 @@ impl DesktopTelegram {
         self.mix_stream.as_ref().map(|(_, target)| &target.media)
     }
 
-    pub(super) fn poll_mix(&mut self, repeat: super::service::Repeat) -> Result<Option<(String, String)>> {
+    pub(super) fn poll_mix(
+        &mut self,
+        repeat: super::service::Repeat,
+    ) -> Result<Option<(String, String)>> {
         self.poll();
         if let Some((stream, target)) = &self.mix_stream {
             return Ok(Some((stream.url.clone(), target.key.clone())));
         }
-        let Some(queue) = self.stream_queue.as_ref().filter(|queue| !queue.attempted && queue.count > 1)
-            else { return Ok(None) };
-        if self.stream.is_none() || self.pending.is_some() { return Ok(None); }
-        let Some(index) = super::service::queue_destination(queue.count, Some(queue.index), queue.step.unwrap_or(1),
-            repeat, queue.step.is_none()).filter(|index| *index != queue.index) else { return Ok(None) };
+        let Some(queue) = self
+            .stream_queue
+            .as_ref()
+            .filter(|queue| !queue.attempted && queue.count > 1)
+        else {
+            return Ok(None);
+        };
+        if self.stream.is_none() || self.pending.is_some() {
+            return Ok(None);
+        }
+        let Some(index) = super::service::queue_destination(
+            queue.count,
+            Some(queue.index),
+            queue.step.unwrap_or(1),
+            repeat,
+            queue.step.is_none(),
+        )
+        .filter(|index| *index != queue.index) else {
+            return Ok(None);
+        };
         let track = if let Some(ticket) = queue.ticket {
-            let request = json!({"operation":"queue_window","queue":ticket,"offset":index,"limit":1});
-            let row = if queue.video { self.video_series(request)? } else { self.music_queue(request)? };
+            let request =
+                json!({"operation":"queue_window","queue":ticket,"offset":index,"limit":1});
+            let row = if queue.video {
+                self.video_series(request)?
+            } else {
+                self.music_queue(request)?
+            };
             let row = &row["rows"][0];
-            portable_queue::Track { id:row["id"].as_str().ok_or(Error::NotFound)?.to_owned(),
-                title:row["title"].as_str().unwrap_or_default().into(),
-                artist:row["artist"].as_str().unwrap_or_default().into() }
+            portable_queue::Track {
+                id: row["id"].as_str().ok_or(Error::NotFound)?.to_owned(),
+                title: row["title"].as_str().unwrap_or_default().into(),
+                artist: row["artist"].as_str().unwrap_or_default().into(),
+            }
         } else {
             queue.restored.get(index).cloned().ok_or(Error::NotFound)?
         };
         let (chat, message) = track.id.split_once(':').ok_or(Error::InvalidInput)?;
-        let media = self.media_intent(chat.parse().map_err(|_| Error::InvalidInput)?,
-            message.parse().map_err(|_| Error::InvalidInput)?, queue.video)?;
+        let media = self.media_intent(
+            chat.parse().map_err(|_| Error::InvalidInput)?,
+            message.parse().map_err(|_| Error::InvalidInput)?,
+            queue.video,
+        )?;
         let request = json!({"@type":"getMessage","chat_id":media.chat,"message_id":media.message});
-        let key = format!("{:x}", Sha256::digest(format!("auralis-crossfade:{}:{}", queue.seed, self.next)));
-        let target = MixTarget { index, key, media:json!({"id":track.id,"title":track.title,"artist":track.artist,
-            "account":self.account,"video":queue.video}) };
+        let key = format!(
+            "{:x}",
+            Sha256::digest(format!("auralis-crossfade:{}:{}", queue.seed, self.next))
+        );
+        let target = MixTarget {
+            index,
+            key,
+            media: json!({"id":track.id,"title":track.title,"artist":track.artist,
+            "account":self.account,"video":queue.video}),
+        };
         self.request(request, Job::ResolveMix { media, target }, 8_000)?;
-        if let Some(queue) = &mut self.stream_queue { queue.attempted = true; }
+        if let Some(queue) = &mut self.stream_queue {
+            queue.attempted = true;
+        }
         Ok(None)
     }
 
     pub(super) fn adopt_mix(&mut self, key: &str) -> Option<Value> {
-        if self.mix_stream.as_ref().is_none_or(|(_, target)| target.key != key) { return None; }
+        if self
+            .mix_stream
+            .as_ref()
+            .is_none_or(|(_, target)| target.key != key)
+        {
+            return None;
+        }
         let (stream, target) = self.mix_stream.take()?;
         let queue = self.stream_queue.as_mut()?;
         queue.index = target.index;
@@ -804,7 +1062,9 @@ impl DesktopTelegram {
     }
 
     pub(super) fn waiting_for_next(&mut self, ended: bool) -> bool {
-        let Some(queue) = &mut self.stream_queue else { return false };
+        let Some(queue) = &mut self.stream_queue else {
+            return false;
+        };
         queue.ended |= ended;
         queue.ended || queue.step.is_some()
     }
@@ -817,8 +1077,12 @@ impl DesktopTelegram {
     }
 
     pub(super) fn step_stream(&mut self, step: i8, repeat: super::service::Repeat) -> Result<bool> {
-        if !matches!(step, -1 | 1) { return Err(Error::InvalidInput); }
-        if !self.can_step(step, repeat) { return Ok(false); }
+        if !matches!(step, -1 | 1) {
+            return Err(Error::InvalidInput);
+        }
+        if !self.can_step(step, repeat) {
+            return Ok(false);
+        }
         self.cancel_mix();
         if let Some(queue) = &mut self.stream_queue {
             queue.step = Some(step);
@@ -828,12 +1092,16 @@ impl DesktopTelegram {
     }
 
     pub(super) fn manual_step(&self) -> bool {
-        self.stream_queue.as_ref().is_some_and(|queue| queue.step.is_some())
+        self.stream_queue
+            .as_ref()
+            .is_some_and(|queue| queue.step.is_some())
     }
 
     pub(super) fn cancel_step(&mut self) {
         self.cancel_mix();
-        if let Some(queue) = &mut self.stream_queue { queue.step = None; }
+        if let Some(queue) = &mut self.stream_queue {
+            queue.step = None;
+        }
     }
 
     pub(super) fn replay_stream(&mut self) -> Option<String> {
@@ -845,7 +1113,9 @@ impl DesktopTelegram {
     }
 
     pub(super) fn resolving_mix(&self) -> bool {
-        self.pending.as_ref().is_some_and(|(_, job)| matches!(job, Job::ResolveMix { .. }))
+        self.pending
+            .as_ref()
+            .is_some_and(|(_, job)| matches!(job, Job::ResolveMix { .. }))
     }
 
     pub(super) fn finish_stream_queue(&mut self) {
@@ -855,7 +1125,10 @@ impl DesktopTelegram {
 
     pub(super) fn cancel_mix(&mut self) {
         self.mix_stream = None;
-        if self.pending.as_ref().is_some_and(|(_, job)| matches!(job, Job::ResolveMix { .. }))
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, job)| matches!(job, Job::ResolveMix { .. }))
             && let Some((key, _)) = self.pending.take()
         {
             self.transport.cancel(&key);
@@ -864,7 +1137,10 @@ impl DesktopTelegram {
 
     pub(super) fn owns_stream(&self, url: &str) -> bool {
         self.stream.as_ref().is_some_and(|stream| stream.url == url)
-            || self.mix_stream.as_ref().is_some_and(|(stream, _)| stream.url == url)
+            || self
+                .mix_stream
+                .as_ref()
+                .is_some_and(|(stream, _)| stream.url == url)
     }
 
     pub(super) fn bind_stream(&mut self, broker: Weak<Mutex<Self>>) {
@@ -1093,7 +1369,9 @@ impl DesktopTelegram {
                     Some("error" | "auralisRequestTimeout")
                 ) || self.finish(job, &event).is_err()
                 {
-                    if is_mix { continue; }
+                    if is_mix {
+                        continue;
+                    }
                     self.error = Some("telegram_request_failed");
                     self.cancel_scan();
                 }
@@ -1105,7 +1383,10 @@ impl DesktopTelegram {
             let _ = self.cancel_download();
             self.error = Some("telegram_download_stalled");
         }
-        if self.room_channel_reply.is_none() && self.pending.is_none() && self.state == "authorizationStateReady" {
+        if self.room_channel_reply.is_none()
+            && self.pending.is_none()
+            && self.state == "authorizationStateReady"
+        {
             if let Some(media) = self.restore_download.take() {
                 if self.resolve(media, None).is_ok() {
                     return;
@@ -1187,16 +1468,25 @@ impl DesktopTelegram {
                 if event["id"].as_i64() != Some(bot.id) || event["type"]["@type"] != "userTypeBot" {
                     return Err(Error::InvalidInput);
                 }
-                return self.request(json!({"@type":"sendBotStartMessage","bot_user_id":bot.id,
-                    "chat_id":bot.id,"parameter":bot.proof}), Job::RoomBotStarted { bot, token }, 10_000);
+                return self.request(
+                    json!({"@type":"sendBotStartMessage","bot_user_id":bot.id,
+                    "chat_id":bot.id,"parameter":bot.proof}),
+                    Job::RoomBotStarted { bot, token },
+                    10_000,
+                );
             }
             Job::RoomBotChat { bot, token } => {
-                if event["id"].as_i64() != Some(bot.id) || event["type"]["@type"] != "chatTypePrivate"
+                if event["id"].as_i64() != Some(bot.id)
+                    || event["type"]["@type"] != "chatTypePrivate"
                     || event["type"]["user_id"].as_i64() != Some(bot.id)
                 {
                     return Err(Error::InvalidInput);
                 }
-                return self.request(json!({"@type":"getUser","user_id":bot.id}), Job::RoomBotUser { bot, token }, 10_000);
+                return self.request(
+                    json!({"@type":"getUser","user_id":bot.id}),
+                    Job::RoomBotUser { bot, token },
+                    10_000,
+                );
             }
             Job::RoomBotStarted { bot, token } => {
                 if event["sending_state"]["@type"] == "messageSendingStateFailed" {
@@ -1206,33 +1496,67 @@ impl DesktopTelegram {
                 return self.room_bot_history(bot, token);
             }
             Job::RoomBotHistory { bot, token } => {
-                let Some(message) = bot.message(event) else { return Ok(()) };
-                return self.resolve(DownloadIntent { chat: bot.id, message, video: false, title: String::new() }, Some(token));
+                let Some(message) = bot.message(event) else {
+                    return Ok(());
+                };
+                return self.resolve(
+                    DownloadIntent {
+                        chat: bot.id,
+                        message,
+                        video: false,
+                        title: String::new(),
+                    },
+                    Some(token),
+                );
             }
             Job::RoomPublicChat { mut media, token } => {
                 if event["id"].as_i64() != Some(media.chat) {
                     return Err(Error::NotFound);
                 }
-                media.title = event["title"].as_str().unwrap_or_default().chars().take(256).collect();
+                media.title = event["title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(256)
+                    .collect();
                 return self.resolve(media, Some(token));
             }
             Job::ResolveMix { media, target } => {
-                if self.stream_queue.is_none() || event["id"].as_i64() != Some(media.message)
+                if self.stream_queue.is_none()
+                    || event["id"].as_i64() != Some(media.message)
                     || event["chat_id"].as_i64() != Some(media.chat)
                 {
                     return Err(Error::StaleGeneration);
                 }
-                let row = if media.video { crate::telegram_scan::video_track(event, media.chat, &media.title) }
-                    else { crate::telegram_scan::music_track(event, media.chat, &media.title) }
+                let row = if media.video {
+                    crate::telegram_scan::video_track(event, media.chat, &media.title)
+                } else {
+                    crate::telegram_scan::music_track(event, media.chat, &media.title)
+                }
+                .ok_or(Error::NotFound)?;
+                let file = row["file"]
+                    .as_i64()
+                    .filter(|file| *file > 0)
                     .ok_or(Error::NotFound)?;
-                let file = row["file"].as_i64().filter(|file| *file > 0).ok_or(Error::NotFound)?;
-                let size = row["size"].as_u64().filter(|size| *size > 0 && *size <= i64::MAX as u64)
+                let size = row["size"]
+                    .as_u64()
+                    .filter(|size| *size > 0 && *size <= i64::MAX as u64)
                     .ok_or(Error::NotFound)?;
-                if !media.video && self.stream.as_ref().is_some_and(|stream| stream.file == file) {
+                if !media.video
+                    && self
+                        .stream
+                        .as_ref()
+                        .is_some_and(|stream| stream.file == file)
+                {
                     return Ok(());
                 }
-                let stream = Stream::start(self.broker.clone(), target.key.clone(), file, size,
-                    row["mime"].as_str().unwrap_or(""))?;
+                let stream = Stream::start(
+                    self.broker.clone(),
+                    target.key.clone(),
+                    file,
+                    size,
+                    row["mime"].as_str().unwrap_or(""),
+                )?;
                 self.mix_stream = Some((stream, target));
                 return Ok(());
             }
@@ -1273,7 +1597,11 @@ impl DesktopTelegram {
                     return Ok(());
                 }
                 if self.stream.as_ref().is_some_and(|stream| stream.file == id)
-                    || self.mix_stream.as_ref().is_some_and(|(stream, _)| stream.file == id) {
+                    || self
+                        .mix_stream
+                        .as_ref()
+                        .is_some_and(|(stream, _)| stream.file == id)
+                {
                     return Err(Error::Busy);
                 }
                 track["video"] = json!(video);
@@ -1408,6 +1736,9 @@ mod tests {
             mix_stream: None,
             broker: Weak::new(),
             stream_reply: BTreeMap::new(),
+            room_bot_started: None,
+            room_bot_retry: None,
+            room_channel_reply: None,
         };
         let track = json!({"id":"-200:15","title":"Name","artist":"","source":"Channel",
             "mime":"audio/mpeg","video":false,"size":5,"duration":2100,"date":0,"file":42});
