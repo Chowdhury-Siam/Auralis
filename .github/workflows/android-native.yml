@@ -1,9 +1,9 @@
 name: Standalone Android verification
 on:
   push:
-    paths: ['android-native/**', 'android/shared/**', 'native/**', 'tool/verify-android.py', 'tool/build-mpv-android.sh', '.github/workflows/android-native.yml']
+    paths: ['android-native/**', 'android/shared/**', 'native/**', 'tool/verify-android.py', 'tool/build-mpv-android.sh', 'tool/setup-android-gperf.sh', '.github/actions/cache-rust-core/**', '.github/workflows/android-native.yml']
   pull_request:
-    paths: ['android-native/**', 'android/shared/**', 'native/**', 'tool/verify-android.py', 'tool/build-mpv-android.sh', '.github/workflows/android-native.yml']
+    paths: ['android-native/**', 'android/shared/**', 'native/**', 'tool/verify-android.py', 'tool/build-mpv-android.sh', 'tool/setup-android-gperf.sh', '.github/actions/cache-rust-core/**', '.github/workflows/android-native.yml']
   workflow_dispatch:
     inputs:
       signed:
@@ -38,18 +38,36 @@ jobs:
         run: |
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
           echo "$ANDROID_HOME/cmake/3.22.1/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cache-rust-core
+      - name: Restore compiled Android TDLib
+        id: tdlib
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
+          key: tdlib-android-ubuntu24-v1-arm64-v8a-${{ hashFiles('tool/build-tdlib-android.sh') }}
           path: |
-            android/app/src/main/jniLibs/arm64-v8a/libtdjson.so
+            android/app/src/main/jniLibs/
             native/android/
-          key: auralis-standalone-tdlib-arm64-${{ hashFiles('tool/build-tdlib-android.sh') }}
-      - name: Build and test the shared core and TDLib
+      - name: Set up gperf for Android TDLib
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        run: bash tool/setup-android-gperf.sh
+      - name: Build and test the shared core
         run: |
           (cd native/core && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked --release)
           bash tool/test_application_host.sh
           bash tool/test_native_bindings.sh
-          test -f android/app/src/main/jniLibs/arm64-v8a/libtdjson.so || bash tool/build-tdlib-android.sh arm64-v8a
+      - name: Build Android TDLib from pinned sources
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        run: bash tool/build-tdlib-android.sh arm64-v8a
+      - name: Save compiled Android TDLib
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: ${{ steps.tdlib.outputs.cache-primary-key }}
+          path: |
+            android/app/src/main/jniLibs/
+            native/android/
+      - name: Build Android Rust core and libmpv
+        run: |
           bash tool/build-rust-android.sh arm64-v8a
           bash tool/build-mpv-android.sh
       - name: Build the isolated Android test variant
