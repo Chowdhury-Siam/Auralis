@@ -123,8 +123,15 @@ extension _VideoHome on _TelegramVideoViewState {
               downloads: _telegram.offline,
               video: true,
               onPlay: (tracks, index) => _launchPlayer(
-                tracks.map(VideoSource.telegram).toList(),
+                VideoTrackQueue(tracks),
                 index,
+              ),
+            ),
+            DeviceLibraryCard(
+              library: _telegram.deviceLibrary,
+              video: true,
+              onPlay: (queue) => _launchPlayer(
+                VideoTrackQueue(queue, onDevice: true), queue.selected,
               ),
             ),
             if (recentSources.isNotEmpty) ...[
