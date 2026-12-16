@@ -5,7 +5,10 @@ use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 #[path = "video_catalogue_build.rs"]
 mod catalogue;
@@ -37,10 +40,23 @@ enum Request {
         provider_projection: bool,
     },
     #[serde(rename = "video_mixed_refresh_plan")]
-    MixedRefreshPlan { chat: i64, revision: i64, #[serde(default)] scheduled: bool },
+    MixedRefreshPlan {
+        chat: i64,
+        revision: i64,
+        #[serde(default)]
+        scheduled: bool,
+    },
     #[serde(rename = "video_mixed_refresh_commit")]
-    MixedRefreshCommit { chat: i64, revision: i64, offset: usize, results: BTreeMap<String, Value>,
-        #[serde(default)] edits: Option<BTreeMap<String, Value>>, #[serde(default)] pins: BTreeMap<String, u32> },
+    MixedRefreshCommit {
+        chat: i64,
+        revision: i64,
+        offset: usize,
+        results: BTreeMap<String, Value>,
+        #[serde(default)]
+        edits: Option<BTreeMap<String, Value>>,
+        #[serde(default)]
+        pins: BTreeMap<String, u32>,
+    },
     #[serde(rename = "video_mixed_window")]
     MixedWindow {
         chat: i64,
@@ -122,22 +138,41 @@ pub(super) fn plain_display_episode(title: &str) -> Option<(&str, u32, u32)> {
 }
 
 fn installed_fingerprint_matches(
-    path: &Path, db: &rusqlite::Connection, publication: &Publication, fingerprint: &str,
+    path: &Path,
+    db: &rusqlite::Connection,
+    publication: &Publication,
+    fingerprint: &str,
 ) -> Result<bool> {
     use std::{collections::VecDeque, path::PathBuf, sync::Mutex, time::SystemTime};
-    type Key = (PathBuf, i64, i64, String, Option<SystemTime>, Option<SystemTime>);
+    type Key = (
+        PathBuf,
+        i64,
+        i64,
+        String,
+        Option<SystemTime>,
+        Option<SystemTime>,
+    );
     static CHECKS: Mutex<VecDeque<(Key, bool)>> = Mutex::new(VecDeque::new());
     let meta = std::fs::metadata(path).map_err(|_| rusqlite::Error::InvalidQuery)?;
-    let key = (path.to_owned(), publication.chat, publication.revision, fingerprint.into(),
-        meta.created().ok(), meta.modified().ok());
+    let key = (
+        path.to_owned(),
+        publication.chat,
+        publication.revision,
+        fingerprint.into(),
+        meta.created().ok(),
+        meta.modified().ok(),
+    );
     if let Ok(cache) = CHECKS.lock()
         && let Some((_, matched)) = cache.iter().find(|(previous, _)| previous == &key)
     {
         return Ok(*matched);
     }
-    let matched = binding(db, publication, |_| true)?.is_some_and(|value| value["fingerprint"].as_str() == Some(fingerprint));
+    let matched = binding(db, publication, |_| true)?
+        .is_some_and(|value| value["fingerprint"].as_str() == Some(fingerprint));
     if let Ok(mut cache) = CHECKS.lock() {
-        if cache.len() == 32 { cache.pop_front(); }
+        if cache.len() == 32 {
+            cache.pop_front();
+        }
         cache.push_back((key, matched));
     }
     Ok(matched)
@@ -152,10 +187,14 @@ fn mixed_projection(
     let parent = path.parent().ok_or(rusqlite::Error::InvalidQuery)?;
     let mut db = open(path, false)?;
     let tx = db.transaction()?;
-    let Some(publication) = Publication::open(&tx, chat)?.filter(|publication| publication.revision == revision)
-    else { return Ok(None); };
+    let Some(publication) =
+        Publication::open(&tx, chat)?.filter(|publication| publication.revision == revision)
+    else {
+        return Ok(None);
+    };
     let installed = parent.join("catalogue.sqlite3");
-    if let Ok(Some((projection, fingerprint))) = crate::catalogue_store::installed_projection(&installed, chat)
+    if let Ok(Some((projection, fingerprint))) =
+        crate::catalogue_store::installed_projection(&installed, chat)
         && expected.is_none_or(|id| id == projection)
         && installed_fingerprint_matches(path, &tx, &publication, &fingerprint)?
     {
@@ -163,19 +202,24 @@ fn mixed_projection(
     }
     let provider = parent.join("catalogue-native-provider.sqlite3");
     if let Some((_, rules)) = provider_state(&tx, chat, revision)?
-        && let Some(id) = crate::catalogue_store::stored_projection_revision(&provider, chat, &rules)
-            .map_err(|_| rusqlite::Error::InvalidQuery)?
+        && let Some(id) =
+            crate::catalogue_store::stored_projection_revision(&provider, chat, &rules)
+                .map_err(|_| rusqlite::Error::InvalidQuery)?
         && expected.is_none_or(|expected| expected == id)
     {
         return Ok(Some((provider, id)));
     }
     drop(tx);
     drop(db);
-    Ok(mixed_seed(path, chat, revision)?.filter(|(_, id)| expected.is_none_or(|expected| expected == id)))
+    Ok(mixed_seed(path, chat, revision)?
+        .filter(|(_, id)| expected.is_none_or(|expected| expected == id)))
 }
 
 fn mixed_seed(path: &Path, chat: i64, revision: i64) -> Result<Option<(PathBuf, String)>> {
-    let target = path.parent().ok_or(rusqlite::Error::InvalidQuery)?.join("catalogue-android.sqlite3");
+    let target = path
+        .parent()
+        .ok_or(rusqlite::Error::InvalidQuery)?
+        .join("catalogue-android.sqlite3");
     let rules = format!(
         "{:x}",
         Sha256::digest(format!("auralis-android-mixed-v1:{revision}"))
@@ -212,72 +256,154 @@ const PROVIDER_SCHEMA: &str = "
         chat INTEGER PRIMARY KEY, publication INTEGER NOT NULL, checked INTEGER NOT NULL
     );";
 
-fn provider_state(db: &rusqlite::Connection, chat: i64, revision: i64) -> Result<Option<(usize,String)>> {
-    let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema
-        WHERE type='table' AND name='native_catalogue_refresh')", [], |row| row.get(0))?;
-    if !exists { return Ok(None); }
-    db.query_row("SELECT offset,rules FROM native_catalogue_refresh WHERE chat=?1 AND publication=?2",
-        params![chat,revision], |row| Ok((row.get(0)?, row.get(1)?))).optional()
+fn provider_state(
+    db: &rusqlite::Connection,
+    chat: i64,
+    revision: i64,
+) -> Result<Option<(usize, String)>> {
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+        WHERE type='table' AND name='native_catalogue_refresh')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(None);
+    }
+    db.query_row(
+        "SELECT offset,rules FROM native_catalogue_refresh WHERE chat=?1 AND publication=?2",
+        params![chat, revision],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
 }
 
 fn provider_page(path: &Path, chat: i64, revision: i64, offset: usize) -> Result<Option<Value>> {
-    let Some((target, projection)) = mixed_seed(path, chat, revision)? else { return Ok(None); };
-    let Some(raw) = crate::catalogue_store::posters(&target, chat, &projection,
-        &json!({"sort":"title","text":"","offset":offset,"limit":8}).to_string())
-        .map_err(|_| rusqlite::Error::InvalidQuery)? else { return Ok(None); };
+    let Some((target, projection)) = mixed_seed(path, chat, revision)? else {
+        return Ok(None);
+    };
+    let Some(raw) = crate::catalogue_store::posters(
+        &target,
+        chat,
+        &projection,
+        &json!({"sort":"title","text":"","offset":offset,"limit":8}).to_string(),
+    )
+    .map_err(|_| rusqlite::Error::InvalidQuery)?
+    else {
+        return Ok(None);
+    };
     let data: Value = serde_json::from_slice(&raw).map_err(invalid)?;
-    let total = data[0].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or(rusqlite::Error::InvalidQuery)?;
+    let total = data[0]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or(rusqlite::Error::InvalidQuery)?;
     let start = if offset >= total { 0 } else { offset };
-    if start != offset { return provider_page(path,chat,revision,start); }
+    if start != offset {
+        return provider_page(path, chat, revision, start);
+    }
     let rows = data[1].as_array().ok_or(rusqlite::Error::InvalidQuery)?;
-    let candidates: Vec<_> = rows.iter().filter_map(|row| {
-        let id = row[0].as_str()?.strip_prefix("auto-")?;
-        if id.len() != 64 { return None; }
-        let title = row[4][0].as_str().filter(|title| !title.is_empty() && title.encode_utf16().count() <= 256)?;
-        Some(json!({"id":row[0],"title":title,"year":row[4][2]}))
-    }).collect();
-    Ok(Some(json!({"offset":offset,"next":offset+rows.len(),"total":total,"candidates":candidates})))
+    let candidates: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let id = row[0].as_str()?.strip_prefix("auto-")?;
+            if id.len() != 64 {
+                return None;
+            }
+            let title = row[4][0]
+                .as_str()
+                .filter(|title| !title.is_empty() && title.encode_utf16().count() <= 256)?;
+            Some(json!({"id":row[0],"title":title,"year":row[4][2]}))
+        })
+        .collect();
+    Ok(Some(
+        json!({"offset":offset,"next":offset+rows.len(),"total":total,"candidates":candidates}),
+    ))
 }
 
-fn provider_commit(path: &Path, chat: i64, revision: i64, offset: usize, results: BTreeMap<String,Value>,
-    edits: Option<BTreeMap<String, Value>>, pins: BTreeMap<String, u32>) -> Result<Option<Value>> {
-    if edits.as_ref().is_some_and(|edits| edits.len() > 50_000 || edits.keys().any(|key| !crate::catalogue_store::portable_edit_key(key))
-        || serde_json::to_vec(edits).map_or(true, |bytes| bytes.len() > 8 * 1024 * 1024))
-        || pins.len() > 4096 { return Ok(None); }
-    let Some(plan) = provider_page(path,chat,revision,offset)? else { return Ok(None); };
-    if plan["offset"].as_u64() != Some(offset as u64) || results.len() > 8 { return Ok(None); }
-    let candidates = plan["candidates"].as_array().ok_or(rusqlite::Error::InvalidQuery)?;
-    if results.iter().any(|(id, record)| !candidates.iter().any(|row| row["id"].as_str() == Some(id.as_str()))
-        || !record.is_object() || record.to_string().len() > 128 * 1024)
-    { return Ok(None); }
-    let mut db = open(path,true)?;
+fn provider_commit(
+    path: &Path,
+    chat: i64,
+    revision: i64,
+    offset: usize,
+    results: BTreeMap<String, Value>,
+    edits: Option<BTreeMap<String, Value>>,
+    pins: BTreeMap<String, u32>,
+) -> Result<Option<Value>> {
+    if edits.as_ref().is_some_and(|edits| {
+        edits.len() > 50_000
+            || edits
+                .keys()
+                .any(|key| !crate::catalogue_store::portable_edit_key(key))
+            || serde_json::to_vec(edits).map_or(true, |bytes| bytes.len() > 8 * 1024 * 1024)
+    }) || pins.len() > 4096
+    {
+        return Ok(None);
+    }
+    let Some(plan) = provider_page(path, chat, revision, offset)? else {
+        return Ok(None);
+    };
+    if plan["offset"].as_u64() != Some(offset as u64) || results.len() > 8 {
+        return Ok(None);
+    }
+    let candidates = plan["candidates"]
+        .as_array()
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+    if results.iter().any(|(id, record)| {
+        !candidates
+            .iter()
+            .any(|row| row["id"].as_str() == Some(id.as_str()))
+            || !record.is_object()
+            || record.to_string().len() > 128 * 1024
+    }) {
+        return Ok(None);
+    }
+    let mut db = open(path, true)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if Publication::open(&tx,chat)?.is_none_or(|p| p.revision != revision) { return Ok(None); }
+    if Publication::open(&tx, chat)?.is_none_or(|p| p.revision != revision) {
+        return Ok(None);
+    }
     tx.execute_batch(PROVIDER_SCHEMA)?;
-    let prior = provider_state(&tx,chat,revision)?;
-    let current = prior.as_ref().map_or(0, |(offset,_)| *offset);
-    if current != offset && !(offset == 0 && current >= plan["total"].as_u64().unwrap_or_default() as usize) {
+    let prior = provider_state(&tx, chat, revision)?;
+    let current = prior.as_ref().map_or(0, |(offset, _)| *offset);
+    if current != offset
+        && !(offset == 0 && current >= plan["total"].as_u64().unwrap_or_default() as usize)
+    {
         return Ok(None);
     }
     if offset == 0 {
-        tx.execute("DELETE FROM native_catalogue_provider WHERE chat=?1", [chat])?;
+        tx.execute(
+            "DELETE FROM native_catalogue_provider WHERE chat=?1",
+            [chat],
+        )?;
     }
     let count = results.len();
     for (id, record) in results {
-        tx.execute("INSERT OR REPLACE INTO native_catalogue_provider VALUES(?1,?2,?3)",
-            params![chat,id,record.to_string()])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO native_catalogue_provider VALUES(?1,?2,?3)",
+            params![chat, id, record.to_string()],
+        )?;
     }
     let next = plan["next"].as_i64().ok_or(rusqlite::Error::InvalidQuery)?;
-    let total = plan["total"].as_i64().ok_or(rusqlite::Error::InvalidQuery)?;
-    let provider = path.parent().ok_or(rusqlite::Error::InvalidQuery)?.join("catalogue-native-provider.sqlite3");
+    let total = plan["total"]
+        .as_i64()
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+    let provider = path
+        .parent()
+        .ok_or(rusqlite::Error::InvalidQuery)?
+        .join("catalogue-native-provider.sqlite3");
     if next < total {
         let rules = prior.map(|(_, rules)| rules).unwrap_or_default();
-        let projection = crate::catalogue_store::stored_projection_revision(&provider, chat, &rules)
-            .map_err(|_| rusqlite::Error::InvalidQuery)?;
-        tx.execute("INSERT OR REPLACE INTO native_catalogue_refresh VALUES(?1,?2,?3,?4)",
-            params![chat,revision,next,rules])?;
+        let projection =
+            crate::catalogue_store::stored_projection_revision(&provider, chat, &rules)
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO native_catalogue_refresh VALUES(?1,?2,?3,?4)",
+            params![chat, revision, next, rules],
+        )?;
         tx.commit()?;
-        return Ok(Some(json!({"updated":count,"next":next,"total":total,"projection":projection})));
+        return Ok(Some(
+            json!({"updated":count,"next":next,"total":total,"projection":projection}),
+        ));
     }
     let mut policy = {
         let mut matches = BTreeMap::new();
@@ -285,29 +411,46 @@ fn provider_commit(path: &Path, chat: i64, revision: i64, offset: usize, results
         let mut names = BTreeMap::new();
         let mut seasons = BTreeMap::new();
         let mut relations = BTreeMap::new();
-        let mut query = tx.prepare("SELECT id,body FROM native_catalogue_provider WHERE chat=?1 ORDER BY id LIMIT 4096")?;
+        let mut query = tx.prepare(
+            "SELECT id,body FROM native_catalogue_provider WHERE chat=?1 ORDER BY id LIMIT 4096",
+        )?;
         let mut rows = query.query([chat])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let data: String = row.get(1)?;
             let recipe: Value = serde_json::from_str(&data).map_err(invalid)?;
-            if recipe["match"].is_object() { matches.insert(id.clone(),recipe["match"].clone()); }
-            if recipe["aliases"].is_array() { aliases.insert(id,recipe["aliases"].clone()); }
-            for (key,target) in [("names",&mut names),("seasons",&mut seasons),("relations",&mut relations)] {
-                if let Some(fields) = recipe[key].as_object() { target.extend(fields.clone()); }
+            if recipe["match"].is_object() {
+                matches.insert(id.clone(), recipe["match"].clone());
+            }
+            if recipe["aliases"].is_array() {
+                aliases.insert(id, recipe["aliases"].clone());
+            }
+            for (key, target) in [
+                ("names", &mut names),
+                ("seasons", &mut seasons),
+                ("relations", &mut relations),
+            ] {
+                if let Some(fields) = recipe[key].as_object() {
+                    target.extend(fields.clone());
+                }
             }
         }
         json!({"matches":matches,"aliases":aliases,"provider_names":names,"seasons":seasons,"relations":relations,"remote_titles":true})
     };
     let mut exact = false;
-    let installed = path.parent().ok_or(rusqlite::Error::InvalidQuery)?.join("catalogue.sqlite3");
-    if let Ok(Some((installed_revision, fingerprint))) = crate::catalogue_store::inherited_projection(&installed, chat)
+    let installed = path
+        .parent()
+        .ok_or(rusqlite::Error::InvalidQuery)?
+        .join("catalogue.sqlite3");
+    if let Ok(Some((installed_revision, fingerprint))) =
+        crate::catalogue_store::inherited_projection(&installed, chat)
         && let Some(publication) = Publication::open(&tx, chat)?
         && installed_fingerprint_matches(path, &tx, &publication, &fingerprint)?
     {
         policy["preserve_assignments"] = json!(true);
-        let inherited = crate::catalogue_store::inherited_edits(&installed, chat, &installed_revision)
-            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let inherited =
+            crate::catalogue_store::inherited_edits(&installed, chat, &installed_revision)
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
         exact = inherited["exact"] == true;
         policy["edits"] = inherited["edits"].clone();
         policy["pins"] = inherited["pins"].clone();
@@ -317,12 +460,17 @@ fn provider_commit(path: &Path, chat: i64, revision: i64, offset: usize, results
         policy["preserve_assignments"] = json!(true);
     }
     if !pins.is_empty() {
-        if !policy["pins"].is_object() { policy["pins"] = json!({}); }
+        if !policy["pins"].is_object() {
+            policy["pins"] = json!({});
+        }
         if let (Some(target), Value::Object(pins)) = (policy["pins"].as_object_mut(), json!(pins)) {
             target.extend(pins);
         }
     }
-    let rules = format!("{:x}", Sha256::digest(json!([revision,&policy]).to_string()));
+    let rules = format!(
+        "{:x}",
+        Sha256::digest(json!([revision, &policy]).to_string())
+    );
     if crate::catalogue_store::stored_projection_revision(&provider, chat, &rules)
         .map_err(|_| rusqlite::Error::InvalidQuery)?.is_none()
         && request(path,json!({"operation":"video_build_catalogue","chat":chat,"rules":rules,"policy":policy,
@@ -330,13 +478,18 @@ fn provider_commit(path: &Path, chat: i64, revision: i64, offset: usize, results
     { return Ok(None); }
     let projection = crate::catalogue_store::stored_projection_revision(&provider, chat, &rules)
         .map_err(|_| rusqlite::Error::InvalidQuery)?;
-    tx.execute("INSERT OR REPLACE INTO native_catalogue_refresh VALUES(?1,?2,?3,?4)",
-        params![chat,revision,next,rules])?;
-    tx.execute("INSERT OR REPLACE INTO native_catalogue_refresh_clock VALUES(?1,?2,unixepoch())",
-        params![chat,revision])?;
+    tx.execute(
+        "INSERT OR REPLACE INTO native_catalogue_refresh VALUES(?1,?2,?3,?4)",
+        params![chat, revision, next, rules],
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO native_catalogue_refresh_clock VALUES(?1,?2,unixepoch())",
+        params![chat, revision],
+    )?;
     tx.commit()?;
-    Ok(Some(json!({"updated":count,"next":next,"total":total,"projection":projection})))
-
+    Ok(Some(
+        json!({"updated":count,"next":next,"total":total,"projection":projection}),
+    ))
 }
 
 fn invalid(_: serde_json::Error) -> rusqlite::Error {
@@ -346,27 +499,54 @@ fn invalid(_: serde_json::Error) -> rusqlite::Error {
 pub(super) fn request(path: &Path, input: Value) -> Result<Option<Value>> {
     let request: Request = serde_json::from_value(input).map_err(invalid)?;
     let request = match request {
-        Request::MixedRefreshPlan { chat, revision, scheduled } => {
-            let db = open(path,false)?;
-            let offset = provider_state(&db,chat,revision)?.map_or(0, |(offset,_)| offset);
-            if Publication::open(&db,chat)?.is_none_or(|p| p.revision != revision) { return Ok(None); }
+        Request::MixedRefreshPlan {
+            chat,
+            revision,
+            scheduled,
+        } => {
+            let db = open(path, false)?;
+            let offset = provider_state(&db, chat, revision)?.map_or(0, |(offset, _)| offset);
+            if Publication::open(&db, chat)?.is_none_or(|p| p.revision != revision) {
+                return Ok(None);
+            }
             drop(db);
-            let plan = provider_page(path,chat,revision,offset)?;
-            if scheduled && let Some(plan) = &plan && plan["offset"] == 0 {
+            let plan = provider_page(path, chat, revision, offset)?;
+            if scheduled
+                && let Some(plan) = &plan
+                && plan["offset"] == 0
+            {
                 let db = open(path, false)?;
-                let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema
-                    WHERE name='native_catalogue_refresh_clock')", [], |row| row.get(0))?;
-                if exists && db.query_row("SELECT EXISTS(SELECT 1 FROM native_catalogue_refresh_clock
+                let exists: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+                    WHERE name='native_catalogue_refresh_clock')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if exists
+                    && db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM native_catalogue_refresh_clock
                     WHERE chat=?1 AND publication=?2 AND checked>unixepoch()-86400)",
-                    params![chat,revision], |row| row.get::<_, bool>(0))?
+                        params![chat, revision],
+                        |row| row.get::<_, bool>(0),
+                    )?
                 {
                     return Ok(Some(json!({"due":false})));
                 }
             }
-            return Ok(plan.map(|mut plan| { plan["due"] = json!(true); plan }));
+            return Ok(plan.map(|mut plan| {
+                plan["due"] = json!(true);
+                plan
+            }));
         }
-        Request::MixedRefreshCommit { chat, revision, offset, results, edits, pins } => {
-            return provider_commit(path,chat,revision,offset,results,edits,pins);
+        Request::MixedRefreshCommit {
+            chat,
+            revision,
+            offset,
+            results,
+            edits,
+            pins,
+        } => {
+            return provider_commit(path, chat, revision, offset, results, edits, pins);
         }
         Request::MixedWindow {
             chat,
@@ -381,13 +561,17 @@ pub(super) fn request(path: &Path, input: Value) -> Result<Option<Value>> {
             if limit == 0 || limit > 64 || text.len() > 4096 {
                 return Err(rusqlite::Error::InvalidQuery);
             }
-            let Some((target, catalogue)) = mixed_projection(path, chat, revision, projection.as_deref())? else {
+            let Some((target, catalogue)) =
+                mixed_projection(path, chat, revision, projection.as_deref())?
+            else {
                 return Ok(None);
             };
             if let Some(group) = group {
                 let count = crate::catalogue_store::member_count(&target, chat, &catalogue, &group)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?;
-                let Some(count) = count else { return Ok(None); };
+                let Some(count) = count else {
+                    return Ok(None);
+                };
                 let ids = crate::catalogue_store::members(
                     &target,
                     chat,
@@ -401,7 +585,8 @@ pub(super) fn request(path: &Path, input: Value) -> Result<Option<Value>> {
                     path,
                     json!({"operation":"video_tracks","chat":chat,
                     "revision":revision,"ids":ids}),
-                )?.map(|mut result| {
+                )?
+                .map(|mut result| {
                     result["count"] = json!(count);
                     result["projection"] = json!(catalogue);
                     result
@@ -429,7 +614,9 @@ pub(super) fn request(path: &Path, input: Value) -> Result<Option<Value>> {
             media,
             projection,
         } => {
-            let Some((target, catalogue)) = mixed_projection(path, chat, revision, projection.as_deref())? else {
+            let Some((target, catalogue)) =
+                mixed_projection(path, chat, revision, projection.as_deref())?
+            else {
                 return Ok(None);
             };
             let data = crate::catalogue_store::playback_queue(
@@ -484,7 +671,8 @@ pub(super) fn request(path: &Path, input: Value) -> Result<Option<Value>> {
         | Request::BuildCatalogue { chat, .. } => *chat,
         Request::CaptureOrder { .. }
         | Request::CaptureBrowse { .. }
-        | Request::MixedRefreshPlan { .. } | Request::MixedRefreshCommit { .. }
+        | Request::MixedRefreshPlan { .. }
+        | Request::MixedRefreshCommit { .. }
         | Request::MixedWindow { .. }
         | Request::MixedCapture { .. } => unreachable!(),
     };
@@ -549,7 +737,8 @@ pub(super) fn request(path: &Path, input: Value) -> Result<Option<Value>> {
         }
         Request::CaptureOrder { .. }
         | Request::CaptureBrowse { .. }
-        | Request::MixedRefreshPlan { .. } | Request::MixedRefreshCommit { .. }
+        | Request::MixedRefreshPlan { .. }
+        | Request::MixedRefreshCommit { .. }
         | Request::MixedWindow { .. }
         | Request::MixedCapture { .. } => unreachable!(),
         Request::Tracks { revision, ids, .. } => {
