@@ -11,6 +11,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -326,13 +333,18 @@ internal fun PlaybackPanels(item: NowPlaying, positionMs: Long, audioSessionId: 
                     val cue = cues[line]
                     val active = MaterialTheme.colorScheme.primary
                     val normal = MaterialTheme.colorScheme.onSurfaceVariant
+                    val opacity by animateFloatAsState(if (line == index) 1f else .60f,
+                        animationSpec = if (settings.reducedMotion) snap() else tween(220), label = "Lyric emphasis")
+                    val lineColor by animateColorAsState(if (line == index) MaterialTheme.colorScheme.onSurface else normal,
+                        animationSpec = if (settings.reducedMotion) snap() else tween(220), label = "Lyric color")
                     Text(buildAnnotatedString {
                         for (piece in cue.pieces) {
                             val current = line == index && positionMs >= (piece.start ?: cue.timestamp) &&
                                 (piece.end == null || positionMs < piece.end)
-                            withStyle(SpanStyle(color = if (current) active else normal)) { append(piece.text) }
+                            withStyle(SpanStyle(color = if (current) active else lineColor)) { append(piece.text) }
                         }
-                    })
+                    }, modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp).alpha(opacity),
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     translations.getOrNull(line)?.takeIf(String::isNotBlank)?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall)
                     }
