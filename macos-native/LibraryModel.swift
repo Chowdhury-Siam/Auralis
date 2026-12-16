@@ -179,6 +179,9 @@ final class LibraryModel: ObservableObject {
     guard !opened else { return }
     await run {
       let (initialVolume, initialRepeat, core) = try await service.initialize()
+      if let initial = await Task.detached(priority:.utility,operation:{ NativeArtworkPalette.calculate(nil) }).value {
+        fallbackPalette = initial; palette = initial
+      }
       syncUser = try? await service.syncUsername()
       room = (try? await service.roomStatus()) ?? [:]
       repeatMode = initialRepeat
@@ -515,6 +518,8 @@ final class LibraryModel: ObservableObject {
 
   private var artworkFile: URL?
   @Published private(set) var artwork: NSImage?
+  @Published private(set) var palette = NativeArtworkPalette.initial
+  private var fallbackPalette = NativeArtworkPalette.initial
   @Published private(set) var audioProfile: [String: Any] = [:]
   var canChangeArtwork: Bool { activityMedia != nil }
 
@@ -555,7 +560,11 @@ final class LibraryModel: ObservableObject {
     if data == nil, !media.video, serial == activitySerial, let file = artworkFile {
       data = try? await service.embeddedArtwork(file)
     }
-    if serial == activitySerial { artwork = data.flatMap(NSImage.init(data:)) }
+    guard serial == activitySerial else { return }
+    artwork = data.flatMap(NSImage.init(data:))
+    let input = data
+    let calculated = await Task.detached(priority:.utility,operation:{ NativeArtworkPalette.calculate(input) }).value
+    if serial == activitySerial { palette = calculated ?? fallbackPalette }
   }
 
   func undoAccountArtifacts() async {
@@ -826,6 +835,7 @@ final class LibraryModel: ObservableObject {
     activityPaused = true
     resetLyrics()
     artwork = nil
+    palette = fallbackPalette
     mediaMetadata = nil
     metadataMatches = []
     if let media {
