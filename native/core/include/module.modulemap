@@ -1,0 +1,4 @@
+module AuralisCore {
+    header "auralis_core.h"
+    export *
+}
