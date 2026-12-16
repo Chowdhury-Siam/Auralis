@@ -12,13 +12,13 @@ pub(super) mod portable_queue;
 mod provider_policy;
 mod replica;
 mod repository;
-pub(super) mod video_tools;
-pub(super) mod video_render;
 pub(super) mod room;
 mod room_channels;
 mod sync_activity;
 pub(super) mod transfer;
 mod update;
+pub(super) mod video_render;
+pub(super) mod video_tools;
 mod worker;
 
 use jobs::{Jobs, Outcome, Request};
@@ -446,36 +446,102 @@ pub enum Command {
     UndoVideoHistoryImport {
         expected_account: String,
     },
-    SetAudioProfile { profile: audio::Profile },
+    SetAudioProfile {
+        profile: audio::Profile,
+    },
     SetMediaMetadata {
-        id: String, telegram: bool, video: bool, expected_account: Option<String>,
+        id: String,
+        telegram: bool,
+        video: bool,
+        expected_account: Option<String>,
         record: Option<metadata_provider::Record>,
         #[serde(default)]
         only_missing: bool,
     },
     ClaimAutomaticMetadata {
-        id: String, telegram: bool, expected_account: Option<String>, now_ms: i64,
+        id: String,
+        telegram: bool,
+        expected_account: Option<String>,
+        now_ms: i64,
     },
-    SetWindowsTmdbToken { path: std::path::PathBuf, token: Option<String>, expected_worker: Option<String> },
+    SetWindowsTmdbToken {
+        path: std::path::PathBuf,
+        token: Option<String>,
+        expected_worker: Option<String>,
+    },
     SetProviderArtwork {
-        id: String, telegram: bool, video: bool, expected_account: Option<String>,
-        tmdb_id: u64, data: String, poster_url: Option<String>,
+        id: String,
+        telegram: bool,
+        video: bool,
+        expected_account: Option<String>,
+        tmdb_id: u64,
+        data: String,
+        poster_url: Option<String>,
     },
-    SetPlaylistArtwork { name: String, expected_account: String, data: Option<String> },
-    SetArtwork { id: String, telegram: bool, video: bool, expected_account: Option<String>, data: Option<String> },
+    SetPlaylistArtwork {
+        name: String,
+        expected_account: String,
+        data: Option<String>,
+    },
+    SetArtwork {
+        id: String,
+        telegram: bool,
+        video: bool,
+        expected_account: Option<String>,
+        data: Option<String>,
+    },
     SetPreferences {
         preferences: Preferences,
     },
-    SetAutoMix { enabled: bool },
-    SetVideoChannelPreference { id: String, expected_account: String, key: String, value: Value },
-    SetVideoSeasonPin { id: String, expected_account: String, season: Option<u32> },
-    SetVisualizerPreference { key: String, value: Value },
-    AdjustSubtitleStyle { key: String, value: f64, relative: bool },
-    SetVideoOrientation { id: String, expected_account: Option<String>, orientation: String },
-    SetVideoTools { settings: video_tools::VideoTools },
-    SetVideoPresentation { key: String, slot: Option<String>, value: Value },
-    SetLibraryOrder { video: bool, sort: repository::LibrarySort },
-    SetVideoBehavior { start_in_video: Option<bool>, speed: Option<f64>, autoplay: Option<bool>, auto_advance: Option<bool>, pitch_correction: Option<bool>, seek_seconds: Option<u8>, auto_skip: Option<bool> },
+    SetAutoMix {
+        enabled: bool,
+    },
+    SetVideoChannelPreference {
+        id: String,
+        expected_account: String,
+        key: String,
+        value: Value,
+    },
+    SetVideoSeasonPin {
+        id: String,
+        expected_account: String,
+        season: Option<u32>,
+    },
+    SetVisualizerPreference {
+        key: String,
+        value: Value,
+    },
+    AdjustSubtitleStyle {
+        key: String,
+        value: f64,
+        relative: bool,
+    },
+    SetVideoOrientation {
+        id: String,
+        expected_account: Option<String>,
+        orientation: String,
+    },
+    SetVideoTools {
+        settings: video_tools::VideoTools,
+    },
+    SetVideoPresentation {
+        key: String,
+        slot: Option<String>,
+        value: Value,
+    },
+    SetLibraryOrder {
+        video: bool,
+        sort: repository::LibrarySort,
+    },
+    SetVideoBehavior {
+        start_in_video: Option<bool>,
+        speed: Option<f64>,
+        autoplay: Option<bool>,
+        auto_advance: Option<bool>,
+        pitch_correction: Option<bool>,
+        seek_seconds: Option<u8>,
+        auto_skip: Option<bool>,
+    },
     SetVolume {
         volume: f64,
     },
@@ -487,7 +553,12 @@ pub enum Command {
         direction: String,
         lines: Vec<String>,
     },
-    InstallSyncedLyrics { id: String, expected_account: String, text: String, portable_revision: Option<String> },
+    InstallSyncedLyrics {
+        id: String,
+        expected_account: String,
+        text: String,
+        portable_revision: Option<String>,
+    },
     SaveLyrics {
         id: String,
         telegram: bool,
@@ -507,10 +578,27 @@ pub enum Command {
     EditQueue {
         edit: QueueEdit,
     },
-    SetWatched { id: String, telegram: bool, expected_account: Option<String>, watched: bool },
-    SavePortableQueue { expected_account: String, queue: portable_queue::Queue },
-    ApplyPortableSettings { expected_account: String, expected_worker: String, cursor: i64, records: Vec<(String, Value)> },
-    RecordPlaybackSamples { batch: String, expected_account: Option<String>, samples: Vec<activity::Sample> },
+    SetWatched {
+        id: String,
+        telegram: bool,
+        expected_account: Option<String>,
+        watched: bool,
+    },
+    SavePortableQueue {
+        expected_account: String,
+        queue: portable_queue::Queue,
+    },
+    ApplyPortableSettings {
+        expected_account: String,
+        expected_worker: String,
+        cursor: i64,
+        records: Vec<(String, Value)>,
+    },
+    RecordPlaybackSamples {
+        batch: String,
+        expected_account: Option<String>,
+        samples: Vec<activity::Sample>,
+    },
     RecordPlaybackActivity {
         input: activity::Input,
     },
@@ -588,7 +676,9 @@ pub enum Command {
         expected_account: Option<String>,
         artifacts: Option<account_backup::Artifacts>,
     },
-    UndoAccountArtifacts { expected_account: Option<String> },
+    UndoAccountArtifacts {
+        expected_account: Option<String>,
+    },
     HandoverInstalledAccount {
         source: std::path::PathBuf,
         target: std::path::PathBuf,
@@ -615,10 +705,20 @@ pub enum Command {
         lease: u64,
     },
     WorkerLogout,
-    WorkerRestore { saved: Value },
-    WorkerStageCredential { expected_worker: String, verification: String, request: replica::CredentialUpload },
-    WorkerSaveWindows { path: std::path::PathBuf },
-    WorkerRestoreWindows { path: std::path::PathBuf },
+    WorkerRestore {
+        saved: Value,
+    },
+    WorkerStageCredential {
+        expected_worker: String,
+        verification: String,
+        request: replica::CredentialUpload,
+    },
+    WorkerSaveWindows {
+        path: std::path::PathBuf,
+    },
+    WorkerRestoreWindows {
+        path: std::path::PathBuf,
+    },
     SyncEdit {
         edit: Edit,
     },
@@ -654,18 +754,50 @@ pub enum Command {
         end: i64,
         changes: Vec<Change>,
     },
-    OnlineRoomStart { request: room::Online, now_ms: i64 },
-    RoomChannelStart { id: Option<String> },
-    RoomChannelReply { lease: u64, response: Value },
-    RoomChannelAbort { lease: u64 },
-    DesktopRoomChannel { id: Option<String> },
-    DesktopRoomChannelPoll { lease: u64 },
-    OnlineRoomReply { lease: u64, status: u16, body: Value, received_ms: i64, sent_ms: i64 },
-    OnlineRoomAbort { lease: u64, clock_ms: Option<i64> },
-    OnlineRoomStream { id: String, token: String },
-    OnlineRoomRestore { saved: room::Recovery },
-    OnlineRoomRestoreWindows { path: std::path::PathBuf },
-    OnlineRoomSaveWindows { path: std::path::PathBuf },
+    OnlineRoomStart {
+        request: room::Online,
+        now_ms: i64,
+    },
+    RoomChannelStart {
+        id: Option<String>,
+    },
+    RoomChannelReply {
+        lease: u64,
+        response: Value,
+    },
+    RoomChannelAbort {
+        lease: u64,
+    },
+    DesktopRoomChannel {
+        id: Option<String>,
+    },
+    DesktopRoomChannelPoll {
+        lease: u64,
+    },
+    OnlineRoomReply {
+        lease: u64,
+        status: u16,
+        body: Value,
+        received_ms: i64,
+        sent_ms: i64,
+    },
+    OnlineRoomAbort {
+        lease: u64,
+        clock_ms: Option<i64>,
+    },
+    OnlineRoomStream {
+        id: String,
+        token: String,
+    },
+    OnlineRoomRestore {
+        saved: room::Recovery,
+    },
+    OnlineRoomRestoreWindows {
+        path: std::path::PathBuf,
+    },
+    OnlineRoomSaveWindows {
+        path: std::path::PathBuf,
+    },
     RoomBegin {
         id: String,
     },
@@ -708,31 +840,66 @@ pub enum Query {
         device_seed: Option<String>,
     },
     AccountBackupParameters,
-    WrapAccountBackup { salt: String, sealed: String },
-    UnwrapAccountBackup { text: String },
-    InspectAccountBackup { payload: String },
+    WrapAccountBackup {
+        salt: String,
+        sealed: String,
+    },
+    UnwrapAccountBackup {
+        text: String,
+    },
+    InspectAccountBackup {
+        payload: String,
+    },
     CaptureAccountBackup {
         backup: String,
         database: Option<std::path::PathBuf>,
         credentials: Option<Value>,
         windows_vault: Option<std::path::PathBuf>,
     },
-    OnlineRoom { now_ms: i64 },
-    OnlineRoomSource { id: String },
-    OnlineRoomBotMessage { id: String, history: Value },
-    OnlineRoomPlayback { id: String, position_ms: i64, now_ms: i64, ready: bool, ended: bool },
+    OnlineRoom {
+        now_ms: i64,
+    },
+    OnlineRoomSource {
+        id: String,
+    },
+    OnlineRoomBotMessage {
+        id: String,
+        history: Value,
+    },
+    OnlineRoomPlayback {
+        id: String,
+        position_ms: i64,
+        now_ms: i64,
+        ready: bool,
+        ended: bool,
+    },
     VideoPresentation,
     VideoTools,
-    VideoHdrPlan { profile: String },
-    VideoAmbientPlan { mode: String, width: u32, height: u32, aspect: f64 },
-    CatalogueInheritedEdits { chat: i64, expected_account: String },
-    SavedPlayCounts { expected_account: String },
+    VideoHdrPlan {
+        profile: String,
+    },
+    VideoAmbientPlan {
+        mode: String,
+        width: u32,
+        height: u32,
+        aspect: f64,
+    },
+    CatalogueInheritedEdits {
+        chat: i64,
+        expected_account: String,
+    },
+    SavedPlayCounts {
+        expected_account: String,
+    },
     WorkerActivity,
     ImportedFlutterActivity,
     WorkerDeepL,
     WorkerCredentialParameters,
     WorkerTmdb,
-    WorkerLyrics { id: String, expected_account: String },
+    WorkerLyrics {
+        id: String,
+        expected_account: String,
+    },
     WorkerState,
     WorkerSession,
     OnlineRoomRecovery,
@@ -752,22 +919,73 @@ pub enum Query {
         created_at: String,
     },
     AudioProfile,
-    MediaMetadata { id: String, telegram: bool, video: bool, expected_account: Option<String> },
-    MetadataLookup { title: String },
-    VideoSeasonPins { chat: i64, expected_account: String },
-    ChannelSeriesProvider { title: String, response: Option<Value> },
-    WindowsTmdbToken { path: std::path::PathBuf },
-    MixedProviderEvidence { tmdb: Option<metadata_provider::Record>, anime: Option<Value> },
-    MetadataMatches { title: String, year: Option<u32>, response: Value, anime: Option<Value>, alternate: Option<Value> },
-    MetadataSeason { record: metadata_provider::Record, response: Option<Value> },
-    Artwork { id: String, telegram: bool, video: bool, expected_account: Option<String> },
-    PortableQueue { expected_account: String },
-    QueueManifests { expected_account: String, changes_only: Option<bool> },
-    ChannelPreferences { expected_account: String, video: bool },
-    ProjectQueueManifests { expected_account: String, expected_worker: String, records: Vec<(String, Value)> },
-    ValidateArtwork { data: String },
-    PlaylistArtwork { name: String, expected_account: String },
-    ValidatePlaylistArtwork { data: String },
+    MediaMetadata {
+        id: String,
+        telegram: bool,
+        video: bool,
+        expected_account: Option<String>,
+    },
+    MetadataLookup {
+        title: String,
+    },
+    VideoSeasonPins {
+        chat: i64,
+        expected_account: String,
+    },
+    ChannelSeriesProvider {
+        title: String,
+        response: Option<Value>,
+    },
+    WindowsTmdbToken {
+        path: std::path::PathBuf,
+    },
+    MixedProviderEvidence {
+        tmdb: Option<metadata_provider::Record>,
+        anime: Option<Value>,
+    },
+    MetadataMatches {
+        title: String,
+        year: Option<u32>,
+        response: Value,
+        anime: Option<Value>,
+        alternate: Option<Value>,
+    },
+    MetadataSeason {
+        record: metadata_provider::Record,
+        response: Option<Value>,
+    },
+    Artwork {
+        id: String,
+        telegram: bool,
+        video: bool,
+        expected_account: Option<String>,
+    },
+    PortableQueue {
+        expected_account: String,
+    },
+    QueueManifests {
+        expected_account: String,
+        changes_only: Option<bool>,
+    },
+    ChannelPreferences {
+        expected_account: String,
+        video: bool,
+    },
+    ProjectQueueManifests {
+        expected_account: String,
+        expected_worker: String,
+        records: Vec<(String, Value)>,
+    },
+    ValidateArtwork {
+        data: String,
+    },
+    PlaylistArtwork {
+        name: String,
+        expected_account: String,
+    },
+    ValidatePlaylistArtwork {
+        data: String,
+    },
     VisualizerSettings,
     Preferences,
     PreferenceMirror,
@@ -887,8 +1105,14 @@ pub enum Query {
         repeat: Repeat,
         automatic: bool,
     },
-    AutoMixWindow { duration_ms: u64, position_ms: u64 },
-    AutoMixGains { elapsed_ms: u64, span_ms: u64 },
+    AutoMixWindow {
+        duration_ms: u64,
+        position_ms: u64,
+    },
+    AutoMixGains {
+        elapsed_ms: u64,
+        span_ms: u64,
+    },
     QueueDestination {
         count: usize,
         selected: usize,
@@ -1309,18 +1533,25 @@ impl Application {
             }
             Command::SetAudioProfile { profile } => {
                 let plan = profile.options()?;
-                self.repository.save_document(self.scope(), "audio_profile", &profile)?;
+                self.repository
+                    .save_document(self.scope(), "audio_profile", &profile)?;
                 if let Some(player) = &mut self.desktop_mpv {
                     player.audio_profile(&plan)?;
                 }
                 ("audio", plan)
             }
-            Command::ClaimAutomaticMetadata { id, telegram, expected_account, now_ms } => {
+            Command::ClaimAutomaticMetadata {
+                id,
+                telegram,
+                expected_account,
+                now_ms,
+            } => {
                 valid_key(&id, 512)?;
                 if now_ms <= 0 {
                     return Err(Error::InvalidInput);
                 }
-                let (scope, _) = self.bookmark_scope(telegram, true, expected_account.as_deref())?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, true, expected_account.as_deref())?;
                 let key = format!("metadata_attempt:{id}");
                 let previous = self.repository.load_document::<i64>(&scope, &key)?;
                 let claim = now_ms < previous || now_ms.saturating_sub(previous) >= 600_000;
@@ -1329,35 +1560,58 @@ impl Application {
                 }
                 return Ok(json!({"claimed":claim}));
             }
-            Command::SetWindowsTmdbToken { path, token, expected_worker } => {
+            Command::SetWindowsTmdbToken {
+                path,
+                token,
+                expected_worker,
+            } => {
                 if let Some(owner) = expected_worker.as_deref() {
                     if self.worker.account() != Some(owner) {
                         return Err(Error::StaleGeneration);
                     }
-                    if token.is_none() && crate::telegram_vault::read_private_document(&path)
-                        .as_ref().and_then(|record| record["owner"].as_str()) != Some(owner)
+                    if token.is_none()
+                        && crate::telegram_auth::vault::read_private_document(&path)
+                            .as_ref()
+                            .and_then(|record| record["owner"].as_str())
+                            != Some(owner)
                     {
                         return Ok(json!({}));
                     }
                 }
-                if token.as_deref().is_some_and(|token| !metadata_provider::valid_token(token)) {
+                if token
+                    .as_deref()
+                    .is_some_and(|token| !metadata_provider::valid_token(token))
+                {
                     return Err(Error::InvalidInput);
                 }
-                let mut bytes = encode(&json!({"token":token,"owner":expected_worker}))?.into_bytes();
-                let result = crate::telegram_vault::write_private_document(&path, &mut bytes);
+                let mut bytes =
+                    encode(&json!({"token":token,"owner":expected_worker}))?.into_bytes();
+                let result = crate::telegram_auth::vault::write_private_document(&path, &mut bytes);
                 bytes.fill(0);
                 result.ok_or(Error::Storage)?;
                 return Ok(json!({}));
             }
-            Command::SetMediaMetadata { id, telegram, video, expected_account, record, only_missing } => {
+            Command::SetMediaMetadata {
+                id,
+                telegram,
+                video,
+                expected_account,
+                record,
+                only_missing,
+            } => {
                 valid_key(&id, 512)?;
                 if let Some(record) = &record {
                     record.validate()?;
                 }
-                let (scope, _) = self.bookmark_scope(telegram, video, expected_account.as_deref())?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, video, expected_account.as_deref())?;
                 let key = format!("metadata:{video}:{id}");
                 if only_missing {
-                    if !video || record.as_ref().is_none_or(|record| record.tmdb_id.is_none()) {
+                    if !video
+                        || record
+                            .as_ref()
+                            .is_none_or(|record| record.tmdb_id.is_none())
+                    {
                         return Err(Error::InvalidInput);
                     }
                     let existing = self.media_metadata(&scope, &key, telegram, video, &id)?;
@@ -1367,57 +1621,126 @@ impl Application {
                 }
                 let tx = self.repository.db.unchecked_transaction()?;
                 let encoded = encode(&record)?;
-                if !telegram && !only_missing
-                    && let Some(digest) = backup::local_identity(&self.repository, self.scope(), &id, video)?
+                if !telegram
+                    && !only_missing
+                    && let Some(digest) =
+                        backup::local_identity(&self.repository, self.scope(), &id, video)?
                     && let Some((owner, device)) = self.worker.identity()
                 {
-                    replica::stage_content(&tx, owner, device, replica::LOCAL_METADATA_KIND, &format!("{video}:{digest}"),
-                        record.as_ref().map(|_| encoded.as_bytes()))?;
+                    replica::stage_content(
+                        &tx,
+                        owner,
+                        device,
+                        replica::LOCAL_METADATA_KIND,
+                        &format!("{video}:{digest}"),
+                        record.as_ref().map(|_| encoded.as_bytes()),
+                    )?;
                 }
-                tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                    rusqlite::params![scope,key,encoded])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                    rusqlite::params![scope, key, encoded],
+                )?;
                 tx.commit()?;
                 ("metadata", json!({"id":id,"changed":true}))
             }
-            Command::SetProviderArtwork { id, telegram, video, expected_account, tmdb_id, data, poster_url } => {
+            Command::SetProviderArtwork {
+                id,
+                telegram,
+                video,
+                expected_account,
+                tmdb_id,
+                data,
+                poster_url,
+            } => {
                 valid_key(&id, 512)?;
-                let (scope, _) = self.bookmark_scope(telegram, video, expected_account.as_deref())?;
-                let record = self.media_metadata(&scope, &format!("metadata:{video}:{id}"), telegram, video, &id)?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, video, expected_account.as_deref())?;
+                let record = self.media_metadata(
+                    &scope,
+                    &format!("metadata:{video}:{id}"),
+                    telegram,
+                    video,
+                    &id,
+                )?;
                 if record.as_ref().and_then(|record| record.tmdb_id) != Some(tmdb_id)
                     || poster_url.as_deref().is_some_and(|expected| {
-                        record.as_ref().and_then(metadata_provider::Record::poster_url).as_deref() != Some(expected)
+                        record
+                            .as_ref()
+                            .and_then(metadata_provider::Record::poster_url)
+                            .as_deref()
+                            != Some(expected)
                     })
                 {
                     return Err(Error::StaleGeneration);
                 }
                 let value = artwork::parse(data)?;
-                let address = record.as_ref().and_then(metadata_provider::Record::poster_url);
+                let address = record
+                    .as_ref()
+                    .and_then(metadata_provider::Record::poster_url);
                 let tx = self.repository.db.unchecked_transaction()?;
                 for (key, body) in [
-                    (format!("provider_artwork:{video}:{id}"), encode(&(tmdb_id, value))?),
-                    (format!("provider_artwork_url:{video}:{id}"), encode(&address)?),
+                    (
+                        format!("provider_artwork:{video}:{id}"),
+                        encode(&(tmdb_id, value))?,
+                    ),
+                    (
+                        format!("provider_artwork_url:{video}:{id}"),
+                        encode(&address)?,
+                    ),
                 ] {
-                    tx.execute("INSERT INTO app_document VALUES(?1,?2,?3)
+                    tx.execute(
+                        "INSERT INTO app_document VALUES(?1,?2,?3)
                         ON CONFLICT(account,service) DO UPDATE SET body=excluded.body",
-                        rusqlite::params![scope,key,body])?;
+                        rusqlite::params![scope, key, body],
+                    )?;
                 }
                 tx.commit()?;
                 ("artwork", json!({"id":id,"changed":true}))
             }
-            Command::SetArtwork { id, telegram, video, expected_account, data } => {
+            Command::SetArtwork {
+                id,
+                telegram,
+                video,
+                expected_account,
+                data,
+            } => {
                 valid_key(&id, 512)?;
-                let (scope, _) = self.bookmark_scope(telegram, video, expected_account.as_deref())?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, video, expected_account.as_deref())?;
                 let identity = self.artwork_identity(telegram, video, &id)?;
-                let kind = if video { "videoArtwork" } else { "mediaArtwork" };
-                self.set_artwork(&scope, &format!("artwork:{video}:{id}"), kind, identity, data)?;
+                let kind = if video {
+                    "videoArtwork"
+                } else {
+                    "mediaArtwork"
+                };
+                self.set_artwork(
+                    &scope,
+                    &format!("artwork:{video}:{id}"),
+                    kind,
+                    identity,
+                    data,
+                )?;
                 ("artwork", json!({"id":id,"changed":true}))
             }
-            Command::SetPlaylistArtwork { name, expected_account, data } => {
+            Command::SetPlaylistArtwork {
+                name,
+                expected_account,
+                data,
+            } => {
                 valid_key(&name, 60)?;
                 let (scope, _) = self.bookmark_scope(true, false, Some(&expected_account))?;
-                let identity = self.worker.account().map(|account|
-                    Replica::playlist_identity(&self.repository.db, account, &name)).transpose()?;
-                self.set_artwork(&scope, &format!("playlist_artwork:{name}"), "playlistArtwork", identity, data)?;
+                let identity = self
+                    .worker
+                    .account()
+                    .map(|account| Replica::playlist_identity(&self.repository.db, account, &name))
+                    .transpose()?;
+                self.set_artwork(
+                    &scope,
+                    &format!("playlist_artwork:{name}"),
+                    "playlistArtwork",
+                    identity,
+                    data,
+                )?;
                 ("artwork", json!({"playlist":name,"changed":true}))
             }
             Command::SetPreferences { preferences } => {
@@ -1493,33 +1816,61 @@ impl Application {
                     .save_document(&scope, &format!("lyrics:{id}"), &stored)?;
                 return stored.display(direction).ok_or(Error::Storage);
             }
-            Command::InstallSyncedLyrics { id, expected_account, text, portable_revision } => {
-                let (scope, stored) = self.saved_lyric_record(&id, true, Some(&expected_account))?;
+            Command::InstallSyncedLyrics {
+                id,
+                expected_account,
+                text,
+                portable_revision,
+            } => {
+                let (scope, stored) =
+                    self.saved_lyric_record(&id, true, Some(&expected_account))?;
                 if let Some(stored) = &stored
-                    && (stored.portable_revision.is_none() || stored.portable_revision == portable_revision)
+                    && (stored.portable_revision.is_none()
+                        || stored.portable_revision == portable_revision)
                 {
-                    return stored.display(self.preferences.translation().0).ok_or(Error::Storage);
+                    return stored
+                        .display(self.preferences.translation().0)
+                        .ok_or(Error::Storage);
                 }
                 if let Some(revision) = &portable_revision {
                     let account = self.worker.account().ok_or(Error::InvalidTransition)?;
-                    let current = replica::portable_content(&self.repository.db, account, "lyrics", &id, 2 * 1024 * 1024)?
-                        .ok_or(Error::StaleGeneration)?;
-                    if worker::id(&current)? != *revision { return Err(Error::StaleGeneration); }
+                    let current = replica::portable_content(
+                        &self.repository.db,
+                        account,
+                        "lyrics",
+                        &id,
+                        2 * 1024 * 1024,
+                    )?
+                    .ok_or(Error::StaleGeneration)?;
+                    if worker::id(&current)? != *revision {
+                        return Err(Error::StaleGeneration);
+                    }
                 }
-                if text.len() > 2 * 1024 * 1024 || self.repository.load_document::<bool>(
-                    &scope, &format!("lyrics_sync_disabled:{id}"))?
+                if text.len() > 2 * 1024 * 1024
+                    || self
+                        .repository
+                        .load_document::<bool>(&scope, &format!("lyrics_sync_disabled:{id}"))?
                 {
                     return Ok(json!({"found":false}));
                 }
                 let payload: Value = decode(&text)?;
                 let lyrics = crate::lyrics::portable_lrc(&payload).ok_or(Error::InvalidInput)?;
-                let mut result = SavedLyrics { text:lyrics, qrc:false, translations:Vec::new(), portable_revision };
-                if let Some(saved) = stored.filter(|saved| saved.text == result.text && !saved.qrc) {
+                let mut result = SavedLyrics {
+                    text: lyrics,
+                    qrc: false,
+                    translations: Vec::new(),
+                    portable_revision,
+                };
+                if let Some(saved) = stored.filter(|saved| saved.text == result.text && !saved.qrc)
+                {
                     result.translations = saved.translations;
                 }
                 let stored = result;
-                let display = stored.display(self.preferences.translation().0).ok_or(Error::InvalidInput)?;
-                self.repository.save_document(&scope, &format!("lyrics:{id}"), &stored)?;
+                let display = stored
+                    .display(self.preferences.translation().0)
+                    .ok_or(Error::InvalidInput)?;
+                self.repository
+                    .save_document(&scope, &format!("lyrics:{id}"), &stored)?;
                 return Ok(display);
             }
             Command::SaveLyrics {
@@ -1540,7 +1891,9 @@ impl Application {
                     let stored = if let Some(mut previous) =
                         previous.filter(|saved| saved.text == text && saved.qrc == qrc)
                     {
-                        if publish { previous.portable_revision = None; }
+                        if publish {
+                            previous.portable_revision = None;
+                        }
                         previous
                     } else {
                         SavedLyrics {
@@ -1553,20 +1906,31 @@ impl Application {
                     let display = stored
                         .display(self.preferences.translation().0)
                         .ok_or(Error::InvalidInput)?;
-                    if publish && telegram && backup::telegram_message_id(&id)
+                    if publish
+                        && telegram
+                        && backup::telegram_message_id(&id)
                         && let Some((account, device)) = self.worker.identity()
                     {
                         let tx = self.repository.db.unchecked_transaction()?;
-                        tx.execute("INSERT INTO app_document VALUES(?1,?2,?3)
+                        tx.execute(
+                            "INSERT INTO app_document VALUES(?1,?2,?3)
                             ON CONFLICT(account,service) DO UPDATE SET body=excluded.body",
-                            rusqlite::params![scope,key,encode(&stored)?])?;
+                            rusqlite::params![scope, key, encode(&stored)?],
+                        )?;
                         replica::stage_lyrics(&tx, account, device, &id, &display)?;
                         tx.commit()?;
                     } else if publish && !telegram {
                         let tx = self.repository.db.unchecked_transaction()?;
-                        self.save_local_lyric_edit(&tx, &scope, &id, Some((&stored.text, stored.qrc)))?;
-                        tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                            rusqlite::params![scope,key,encode(&stored)?])?;
+                        self.save_local_lyric_edit(
+                            &tx,
+                            &scope,
+                            &id,
+                            Some((&stored.text, stored.qrc)),
+                        )?;
+                        tx.execute(
+                            "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                            rusqlite::params![scope, key, encode(&stored)?],
+                        )?;
                         tx.commit()?;
                     } else {
                         self.repository.save_document(&scope, &key, &stored)?;
@@ -1574,11 +1938,15 @@ impl Application {
                     return Ok(display);
                 }
                 let tx = self.repository.db.unchecked_transaction()?;
-                tx.execute("DELETE FROM app_document WHERE account=?1 AND service=?2",
-                    rusqlite::params![scope, key])?;
+                tx.execute(
+                    "DELETE FROM app_document WHERE account=?1 AND service=?2",
+                    rusqlite::params![scope, key],
+                )?;
                 if telegram {
-                    tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,'true')",
-                        rusqlite::params![scope, format!("lyrics_sync_disabled:{id}")])?;
+                    tx.execute(
+                        "INSERT OR REPLACE INTO app_document VALUES(?1,?2,'true')",
+                        rusqlite::params![scope, format!("lyrics_sync_disabled:{id}")],
+                    )?;
                 } else {
                     self.save_local_lyric_edit(&tx, &scope, &id, None)?;
                 }
@@ -1596,61 +1964,97 @@ impl Application {
                 self.preferences = preferences;
                 ("preferences", json!(self.preferences))
             }
-            Command::SetVideoChannelPreference { id, expected_account, key, value } => {
-                if !backup::telegram_message_id(&id) || !backup::valid_channel_preference(&key, &value) {
+            Command::SetVideoChannelPreference {
+                id,
+                expected_account,
+                key,
+                value,
+            } => {
+                if !backup::telegram_message_id(&id)
+                    || !backup::valid_channel_preference(&key, &value)
+                {
                     return Err(Error::InvalidInput);
                 }
                 let chat = id.split_once(':').ok_or(Error::InvalidInput)?.0;
                 let (scope, _) = self.bookmark_scope(true, true, Some(&expected_account))?;
-                let mut current = backup::channel_preferences(&self.repository, &scope, chat, self.worker.account())?;
+                let mut current = backup::channel_preferences(
+                    &self.repository,
+                    &scope,
+                    chat,
+                    self.worker.account(),
+                )?;
                 current.insert(key, value);
                 let service = "flutter_backup:video:channelSettings";
-                let mut all: serde_json::Map<String, Value> = self.repository.load_document(&scope, service)?;
+                let mut all: serde_json::Map<String, Value> =
+                    self.repository.load_document(&scope, service)?;
                 all.insert(chat.into(), json!(current));
                 let tx = self.repository.db.unchecked_transaction()?;
-                if let Some((owner,device)) = self.worker.identity() {
+                if let Some((owner, device)) = self.worker.identity() {
                     replica::stage_channel_preferences(&tx, owner, device, chat, json!(current))?;
                 }
-                tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                    rusqlite::params![scope,service,encode(&all)?])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                    rusqlite::params![scope, service, encode(&all)?],
+                )?;
                 tx.commit()?;
                 return Ok(json!(current));
             }
-            Command::SetVideoSeasonPin { id, expected_account, season } => {
+            Command::SetVideoSeasonPin {
+                id,
+                expected_account,
+                season,
+            } => {
                 if !backup::telegram_message_id(&id)
-                    || season.is_some_and(|season| !(1..=999).contains(&season)) {
+                    || season.is_some_and(|season| !(1..=999).contains(&season))
+                {
                     return Err(Error::InvalidInput);
                 }
                 let (scope, _) = self.bookmark_scope(true, true, Some(&expected_account))?;
                 let service = format!("video_season_pin:{id}");
-                let chat = id.split_once(':').and_then(|(chat, _)| chat.parse().ok()).ok_or(Error::InvalidInput)?;
+                let chat = id
+                    .split_once(':')
+                    .and_then(|(chat, _)| chat.parse().ok())
+                    .ok_or(Error::InvalidInput)?;
                 let pins = self.video_season_pins(&scope, chat)?;
-                if season.is_some() && pins.len() >= 4096 && !pins.contains_key(&id) { return Err(Error::Limit); }
+                if season.is_some() && pins.len() >= 4096 && !pins.contains_key(&id) {
+                    return Err(Error::Limit);
+                }
                 let tx = self.repository.db.unchecked_transaction()?;
                 let number = season.unwrap_or(0);
-                tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                    rusqlite::params![scope,service,encode(&number)?])?;
-                if let Some((owner,device)) = self.worker.identity() {
+                tx.execute(
+                    "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                    rusqlite::params![scope, service, encode(&number)?],
+                )?;
+                if let Some((owner, device)) = self.worker.identity() {
                     replica::stage_season_pin(&tx, owner, device, &id, number, false)?;
                 }
                 tx.commit()?;
                 return Ok(json!({"season":season}));
             }
             Command::SetVisualizerPreference { key, value } => {
-                if !replica::visualizer_value(&key, &value) { return Err(Error::InvalidInput); }
+                if !replica::visualizer_value(&key, &value) {
+                    return Err(Error::InvalidInput);
+                }
                 let service = "flutter_backup:_musicVisualizer";
-                let mut saved: serde_json::Map<String, Value> = self.repository.load_document(self.scope(), service)?;
+                let mut saved: serde_json::Map<String, Value> =
+                    self.repository.load_document(self.scope(), service)?;
                 saved.insert(key.clone(), value.clone());
                 let tx = self.repository.db.unchecked_transaction()?;
                 if let Some((account, device)) = self.worker.identity() {
                     replica::stage_visualizer(&tx, account, device, &key, value)?;
                 }
-                tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                    rusqlite::params![self.scope(),service,encode(&saved)?])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                    rusqlite::params![self.scope(), service, encode(&saved)?],
+                )?;
                 tx.commit()?;
                 return self.visualizer_settings();
             }
-            Command::AdjustSubtitleStyle { key, value, relative } => {
+            Command::AdjustSubtitleStyle {
+                key,
+                value,
+                relative,
+            } => {
                 let (default, min, max) = match key.as_str() {
                     "sub-scale" | "secondary-sub-scale" => (1.0, 0.4, 2.5),
                     "sub-delay" | "secondary-sub-delay" => (0.0, -8.0, 8.0),
@@ -1658,14 +2062,26 @@ impl Application {
                     "secondary-sub-pos" => (0.0, 0.0, 100.0),
                     _ => return Err(Error::InvalidInput),
                 };
-                if !value.is_finite() { return Err(Error::InvalidInput); }
-                let style = backup::subtitle_style(&self.repository, &self.media_scope(), self.scope(), self.worker.account())?;
-                let old = style.get(&key).and_then(Value::as_str).and_then(|text| text.parse().ok()).unwrap_or(default);
+                if !value.is_finite() {
+                    return Err(Error::InvalidInput);
+                }
+                let style = backup::subtitle_style(
+                    &self.repository,
+                    &self.media_scope(),
+                    self.scope(),
+                    self.worker.account(),
+                )?;
+                let old = style
+                    .get(&key)
+                    .and_then(Value::as_str)
+                    .and_then(|text| text.parse().ok())
+                    .unwrap_or(default);
                 let adjusted = if relative { old + value } else { value };
                 let text = format!("{:.3}", adjusted.clamp(min, max));
                 let value = json!(text);
-                let mut saved: serde_json::Map<String, Value> = self.repository.load_document(
-                    self.scope(), "flutter_backup:video:subtitleStyle")?;
+                let mut saved: serde_json::Map<String, Value> = self
+                    .repository
+                    .load_document(self.scope(), "flutter_backup:video:subtitleStyle")?;
                 saved.insert(key.clone(), value.clone());
                 let tx = self.repository.db.unchecked_transaction()?;
                 if let Some((account, device)) = self.worker.identity() {
@@ -1676,38 +2092,70 @@ impl Application {
                 tx.commit()?;
                 return Ok(json!({(key):value}));
             }
-            Command::SetVideoOrientation { id, expected_account, orientation } => {
-                if !matches!(orientation.as_str(), "free" | "video" | "portrait" | "landscape" |
-                    "reversePortrait" | "reverseLandscape" | "sensorPortrait" | "sensorLandscape") {
+            Command::SetVideoOrientation {
+                id,
+                expected_account,
+                orientation,
+            } => {
+                if !matches!(
+                    orientation.as_str(),
+                    "free"
+                        | "video"
+                        | "portrait"
+                        | "landscape"
+                        | "reversePortrait"
+                        | "reverseLandscape"
+                        | "sensorPortrait"
+                        | "sensorLandscape"
+                ) {
                     return Err(Error::InvalidInput);
                 }
                 let telegram = expected_account.is_some();
-                let (scope, _) = self.bookmark_scope(telegram, true, expected_account.as_deref())?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, true, expected_account.as_deref())?;
                 let id = if telegram && backup::telegram_message_id(&id) {
                     format!("telegram:{id}")
-                } else if !telegram && let Some(digest) = id.strip_prefix("device:").filter(|hash| backup::fingerprint(hash)) {
+                } else if !telegram
+                    && let Some(digest) = id
+                        .strip_prefix("device:")
+                        .filter(|hash| backup::fingerprint(hash))
+                {
                     format!("file:{digest}")
-                } else { return Err(Error::InvalidInput); };
+                } else {
+                    return Err(Error::InvalidInput);
+                };
                 let service = "flutter_backup:video:orientations";
                 let previous: Value = self.repository.load_document(&scope, service)?;
                 let mut saved = previous.as_object().cloned().unwrap_or_default();
                 let value = json!(orientation);
-                if saved.len() >= 10_000 && !saved.contains_key(&id) { return Err(Error::Limit); }
+                if saved.len() >= 10_000 && !saved.contains_key(&id) {
+                    return Err(Error::Limit);
+                }
                 saved.insert(id.clone(), value.clone());
                 let tx = self.repository.db.unchecked_transaction()?;
                 if telegram && let Some((owner, device)) = self.worker.identity() {
-                    replica::stage_explicit(&tx, owner, device, vec![replica::Field {
-                        path: vec!["videoRecord".into(), "orientations".into(), id], value,
-                    }], false)?;
+                    replica::stage_explicit(
+                        &tx,
+                        owner,
+                        device,
+                        vec![replica::Field {
+                            path: vec!["videoRecord".into(), "orientations".into(), id],
+                            value,
+                        }],
+                        false,
+                    )?;
                 }
-                tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                    rusqlite::params![scope,service,encode(&saved)?])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                    rusqlite::params![scope, service, encode(&saved)?],
+                )?;
                 tx.commit()?;
                 return Ok(json!({}));
             }
             Command::SetVideoTools { settings } => {
                 let view = settings.view()?;
-                self.repository.save_document(self.scope(), "local_video_tools", &settings)?;
+                self.repository
+                    .save_document(self.scope(), "local_video_tools", &settings)?;
                 return Ok(view);
             }
             Command::SetVideoPresentation { key, slot, value } => {
@@ -1720,49 +2168,88 @@ impl Application {
                         self.repository.load_document(self.scope(), &service)?;
                     saved.insert(slot.clone(), value.clone());
                     Value::Object(saved)
-                } else { value.clone() };
+                } else {
+                    value.clone()
+                };
                 let tx = self.repository.db.unchecked_transaction()?;
                 if let Some((owner, device)) = self.worker.identity() {
                     let path = if let Some(slot) = slot {
                         vec!["videoRecord".into(), key, slot]
-                    } else { vec!["videoSetting".into(), key] };
-                    replica::stage_explicit(&tx, owner, device, vec![replica::Field { path, value }], false)?;
+                    } else {
+                        vec!["videoSetting".into(), key]
+                    };
+                    replica::stage_explicit(
+                        &tx,
+                        owner,
+                        device,
+                        vec![replica::Field { path, value }],
+                        false,
+                    )?;
                 }
-                tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                    rusqlite::params![self.scope(),service,encode(&stored)?])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                    rusqlite::params![self.scope(), service, encode(&stored)?],
+                )?;
                 tx.commit()?;
                 return self.video_presentation(self.scope());
             }
             Command::SetLibraryOrder { video, sort } => {
                 let mut preferences = self.preferences.clone();
                 if video {
-                    if sort == repository::LibrarySort::MostPlayed { return Err(Error::InvalidInput); }
+                    if sort == repository::LibrarySort::MostPlayed {
+                        return Err(Error::InvalidInput);
+                    }
                     preferences.video_library_sort = sort;
                 } else {
                     preferences.library_sort = sort;
                 }
-                self.repository.save_document(self.scope(), "preferences", &preferences)?;
+                self.repository
+                    .save_document(self.scope(), "preferences", &preferences)?;
                 self.preferences = preferences;
                 ("preferences", json!(self.preferences))
             }
-            Command::SetVideoBehavior { start_in_video, speed, autoplay, auto_advance, pitch_correction, seek_seconds, auto_skip } => {
+            Command::SetVideoBehavior {
+                start_in_video,
+                speed,
+                autoplay,
+                auto_advance,
+                pitch_correction,
+                seek_seconds,
+                auto_skip,
+            } => {
                 let mut preferences = self.preferences.clone();
-                if let Some(value) = start_in_video { preferences.set_start_in_video(value); }
-                if let Some(value) = speed { preferences.video_speed = value; }
-                if let Some(value) = autoplay { preferences.video_autoplay = value; }
-                if let Some(value) = auto_advance { preferences.video_auto_advance = value; }
-                if let Some(value) = pitch_correction { preferences.video_pitch_correction = value; }
-                if let Some(value) = seek_seconds { preferences.video_seek_seconds = value; }
-                if let Some(value) = auto_skip { preferences.video_auto_skip = value; }
+                if let Some(value) = start_in_video {
+                    preferences.set_start_in_video(value);
+                }
+                if let Some(value) = speed {
+                    preferences.video_speed = value;
+                }
+                if let Some(value) = autoplay {
+                    preferences.video_autoplay = value;
+                }
+                if let Some(value) = auto_advance {
+                    preferences.video_auto_advance = value;
+                }
+                if let Some(value) = pitch_correction {
+                    preferences.video_pitch_correction = value;
+                }
+                if let Some(value) = seek_seconds {
+                    preferences.video_seek_seconds = value;
+                }
+                if let Some(value) = auto_skip {
+                    preferences.video_auto_skip = value;
+                }
                 preferences.validate()?;
-                self.repository.save_document(self.scope(), "preferences", &preferences)?;
+                self.repository
+                    .save_document(self.scope(), "preferences", &preferences)?;
                 self.preferences = preferences;
                 ("preferences", json!(self.preferences))
             }
             Command::SetAutoMix { enabled } => {
                 let mut preferences = self.preferences.clone();
                 preferences.auto_mix = enabled;
-                self.repository.save_document(self.scope(), "preferences", &preferences)?;
+                self.repository
+                    .save_document(self.scope(), "preferences", &preferences)?;
                 self.preferences = preferences;
                 if !enabled && let Some(player) = &mut self.desktop_mpv {
                     let _ = player.handle(super::desktop_mpv::Request::CancelMix, None);
@@ -1800,31 +2287,53 @@ impl Application {
                     json!({"count":self.queue.ids.len(), "selected":self.queue.selected, "inserted":inserted}),
                 )
             }
-            Command::SetWatched { id, telegram, expected_account, watched } => {
+            Command::SetWatched {
+                id,
+                telegram,
+                expected_account,
+                watched,
+            } => {
                 valid_key(&id, 512)?;
-                let (scope, _) = self.bookmark_scope(telegram, true, expected_account.as_deref())?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, true, expected_account.as_deref())?;
                 let identity = self.artwork_identity(telegram, true, &id)?;
                 let tx = self.repository.db.unchecked_transaction()?;
                 if watched {
-                    tx.execute("INSERT OR IGNORE INTO native_video_watched VALUES(?1,?2,?3)",
-                        rusqlite::params![scope,telegram,id])?;
+                    tx.execute(
+                        "INSERT OR IGNORE INTO native_video_watched VALUES(?1,?2,?3)",
+                        rusqlite::params![scope, telegram, id],
+                    )?;
                 } else {
-                    tx.execute("DELETE FROM native_video_watched WHERE scope=?1 AND telegram=?2 AND id=?3",
-                        rusqlite::params![scope,telegram,id])?;
+                    tx.execute(
+                        "DELETE FROM native_video_watched WHERE scope=?1 AND telegram=?2 AND id=?3",
+                        rusqlite::params![scope, telegram, id],
+                    )?;
                 }
-                tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                    rusqlite::params![scope,format!("watched_override:{id}"),encode(&watched)?])?;
-                if let (Some(identity), Some((account, device))) = (identity, self.worker.identity()) {
+                tx.execute(
+                    "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                    rusqlite::params![scope, format!("watched_override:{id}"), encode(&watched)?],
+                )?;
+                if let (Some(identity), Some((account, device))) =
+                    (identity, self.worker.identity())
+                {
                     replica::stage_watched(&tx, account, device, telegram, identity, watched)?;
                 }
                 tx.commit()?;
                 ("activity", json!({"id":id,"watched":watched}))
             }
-            Command::SavePortableQueue { expected_account, queue } => {
+            Command::SavePortableQueue {
+                expected_account,
+                queue,
+            } => {
                 self.save_portable_queue(&expected_account, queue)?;
                 return Ok(json!({}));
             }
-            Command::ApplyPortableSettings { expected_account, expected_worker, cursor, records } => {
+            Command::ApplyPortableSettings {
+                expected_account,
+                expected_worker,
+                cursor,
+                records,
+            } => {
                 let (scope, _) = self.bookmark_scope(true, false, Some(&expected_account))?;
                 if self.worker.account() != Some(expected_worker.as_str())
                     || cursor != Replica::native_cursor(&self.repository.db, &expected_worker)?
@@ -1832,16 +2341,27 @@ impl Application {
                     return Err(Error::StaleGeneration);
                 }
                 let projection = portable_queue::project(records)?;
-                self.repository.save_document(&scope, &format!("portable_settings:{expected_worker}"),
-                    &json!({"cursor":cursor,"fields":projection["settings"]}))?;
+                self.repository.save_document(
+                    &scope,
+                    &format!("portable_settings:{expected_worker}"),
+                    &json!({"cursor":cursor,"fields":projection["settings"]}),
+                )?;
                 return Ok(json!({}));
             }
-            Command::RecordPlaybackSamples { batch, expected_account, samples } => {
+            Command::RecordPlaybackSamples {
+                batch,
+                expected_account,
+                samples,
+            } => {
                 let telegram = expected_account.is_some();
-                if samples.iter().any(|sample| sample.media.telegram != telegram) {
+                if samples
+                    .iter()
+                    .any(|sample| sample.media.telegram != telegram)
+                {
                     return Err(Error::InvalidInput);
                 }
-                let (scope, _) = self.bookmark_scope(telegram, false, expected_account.as_deref())?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, false, expected_account.as_deref())?;
                 return activity::record_samples(&self.repository.db, &scope, &batch, &samples);
             }
             Command::RecordPlaybackActivity { input } => {
@@ -1857,12 +2377,29 @@ impl Application {
                     input,
                 );
             }
-            Command::BindLocalMedia { id, path, fd, start, length, digest } => {
-                let Some(key) = id.strip_prefix("device:").filter(|key| backup::fingerprint(key))
-                    else { return Err(Error::InvalidInput); };
+            Command::BindLocalMedia {
+                id,
+                path,
+                fd,
+                start,
+                length,
+                digest,
+            } => {
+                let Some(key) = id
+                    .strip_prefix("device:")
+                    .filter(|key| backup::fingerprint(key))
+                else {
+                    return Err(Error::InvalidInput);
+                };
                 let digest = match (path, fd, digest) {
-                    (None, None, Some(digest)) if backup::fingerprint(&digest) && start == 0 && length.is_none() => digest,
-                    (Some(path), None, None) if path.is_absolute() && start == 0 && length.is_none() => {
+                    (None, None, Some(digest))
+                        if backup::fingerprint(&digest) && start == 0 && length.is_none() =>
+                    {
+                        digest
+                    }
+                    (Some(path), None, None)
+                        if path.is_absolute() && start == 0 && length.is_none() =>
+                    {
                         if !std::fs::metadata(&path).is_ok_and(|entry| entry.is_file()) {
                             return Err(Error::InvalidInput);
                         }
@@ -1870,7 +2407,8 @@ impl Application {
                         backup::media_fingerprint(file, start, length)?
                     }
                     (None, Some(fd), None) => {
-                        let file = crate::device_index::document_file(fd).ok_or(Error::InvalidInput)?;
+                        let file =
+                            crate::device_index::document_file(fd).ok_or(Error::InvalidInput)?;
                         backup::media_fingerprint(file, start, length)?
                     }
                     _ => return Err(Error::InvalidInput),
@@ -1878,7 +2416,8 @@ impl Application {
                 let service = format!("local_media_identity:device:{key}");
                 let old: Option<String> = self.repository.load_document(self.scope(), &service)?;
                 if old.as_deref() != Some(digest.as_str()) {
-                    self.repository.save_document(self.scope(), &service, &digest)?;
+                    self.repository
+                        .save_document(self.scope(), &service, &digest)?;
                 }
                 return Ok(json!({"linked":true}));
             }
@@ -1896,20 +2435,28 @@ impl Application {
                     self.bookmark_scope(telegram, video, expected_account.as_deref())?;
                 let position = bookmark.resume_position(video);
                 let portable = self.portable_playback(telegram, video, &bookmark.id)?;
-                if let (Some((kind, identity)), Some((account, device))) = (portable, self.worker.identity()) {
+                if let (Some((kind, identity)), Some((account, device))) =
+                    (portable, self.worker.identity())
+                {
                     let previous: Option<PlaybackBookmark> = if video {
-                        self.repository.load_document(&scope, &format!("video_position:{}", bookmark.id))?
+                        self.repository
+                            .load_document(&scope, &format!("video_position:{}", bookmark.id))?
                     } else {
                         self.repository.load_document(&scope, key)?
                     };
                     let tx = self.repository.db.unchecked_transaction()?;
-                    if previous.as_ref().is_none_or(|old| old.id != bookmark.id || old.resume_position(video) != position) {
-                        replica::stage_playback_position(&tx, account, device, kind, identity, position)?;
+                    if previous.as_ref().is_none_or(|old| {
+                        old.id != bookmark.id || old.resume_position(video) != position
+                    }) {
+                        replica::stage_playback_position(
+                            &tx, account, device, kind, identity, position,
+                        )?;
                     }
                     Repository::write_playback_bookmark(&tx, &scope, key, &bookmark, video)?;
                     tx.commit()?;
                 } else if video {
-                    self.repository.save_video_bookmark(&scope, key, &bookmark)?;
+                    self.repository
+                        .save_video_bookmark(&scope, key, &bookmark)?;
                 } else {
                     self.repository.save_document(&scope, key, &bookmark)?;
                 }
@@ -1945,12 +2492,23 @@ impl Application {
                     return Err(Error::StaleGeneration);
                 }
                 let mut request = request;
-                let plays = if request["video"] == false && matches!(request["op"].as_str(), Some("page" | "capture")) &&
-                    (request["sort"] == "mostPlayed" || request.get("sort").is_none() && self.preferences.library_sort == repository::LibrarySort::MostPlayed)
+                let plays = if request["video"] == false
+                    && matches!(request["op"].as_str(), Some("page" | "capture"))
+                    && (request["sort"] == "mostPlayed"
+                        || request.get("sort").is_none()
+                            && self.preferences.library_sort == repository::LibrarySort::MostPlayed)
                 {
-                    selected.as_deref().map(|account| self.saved_play_counts(account)).transpose()?.unwrap_or_else(|| json!({}))
-                } else { json!({}) };
-                if request["video"] == true && request["sort"] == "mostPlayed" { request["sort"] = json!("title"); }
+                    selected
+                        .as_deref()
+                        .map(|account| self.saved_play_counts(account))
+                        .transpose()?
+                        .unwrap_or_else(|| json!({}))
+                } else {
+                    json!({})
+                };
+                if request["video"] == true && request["sort"] == "mostPlayed" {
+                    request["sort"] = json!("title");
+                }
                 return crate::offline_index::desktop_saved(
                     &root,
                     selected.as_deref(),
@@ -1969,7 +2527,10 @@ impl Application {
                             return Err(Error::NotFound);
                         }
                         let mut player = Player::open(&library)?;
-                        let plan = self.repository.load_document::<audio::Profile>(self.scope(), "audio_profile")?.options()?;
+                        let plan = self
+                            .repository
+                            .load_document::<audio::Profile>(self.scope(), "audio_profile")?
+                            .options()?;
                         if plan["enabled"] == true {
                             player.audio_profile(&plan)?;
                         }
@@ -1990,65 +2551,117 @@ impl Application {
                     None
                 };
                 if let Request::StepStream { step } = request {
-                    if !player.has_remote_stream() { return Err(Error::InvalidTransition); }
-                    let telegram = self.desktop_telegram.as_ref().ok_or(Error::InvalidTransition)?;
+                    if !player.has_remote_stream() {
+                        return Err(Error::InvalidTransition);
+                    }
+                    let telegram = self
+                        .desktop_telegram
+                        .as_ref()
+                        .ok_or(Error::InvalidTransition)?;
                     let mut broker = telegram.lock().map_err(|_| Error::Closed)?;
                     let planned = broker.step_stream(step, self.preferences.repeat)?;
                     drop(broker);
-                    if planned { let _ = player.handle(Request::CancelMix, None); }
+                    if planned {
+                        let _ = player.handle(Request::CancelMix, None);
+                    }
                     return Ok(json!({"accepted":planned}));
                 }
                 let polling = matches!(request, Request::Poll);
                 let remote = player.has_remote_stream();
                 let mixable = player.mixes_remote();
-                let playback_scope = telegram_scope(self.account.as_deref().unwrap_or(""),
-                    self.telegram_account.as_deref().unwrap_or(""));
+                let playback_scope = telegram_scope(
+                    self.account.as_deref().unwrap_or(""),
+                    self.telegram_account.as_deref().unwrap_or(""),
+                );
                 let mut result = player.handle(request, stream.as_deref())?;
                 let mut queue_change = None;
                 let mut prepare = None;
-                if polling && remote && let Some(telegram) = &self.desktop_telegram {
+                if polling
+                    && remote
+                    && let Some(telegram) = &self.desktop_telegram
+                {
                     let mut broker = telegram.lock().map_err(|_| Error::Closed)?;
                     let video = broker.video_stream_queue();
-                    if video && result["outcome"] == "ended" && !self.preferences.video_auto_advance && !broker.manual_step() {
+                    if video
+                        && result["outcome"] == "ended"
+                        && !self.preferences.video_auto_advance
+                        && !broker.manual_step()
+                    {
                         broker.finish_stream_queue();
                     }
                     if let Some(key) = result["mixed"].as_str() {
                         if let Some(media) = broker.adopt_mix(key) {
                             result["stream_transition"] = media;
-                            result.as_object_mut().ok_or(Error::Storage)?.remove("mixed");
+                            result
+                                .as_object_mut()
+                                .ok_or(Error::Storage)?
+                                .remove("mixed");
                         }
                     } else if broker.waiting_for_next(result["outcome"] == "ended") {
                         let manual = broker.manual_step();
-                        if !manual && self.preferences.repeat == Repeat::One
+                        if !manual
+                            && self.preferences.repeat == Repeat::One
                             && let Some(url) = broker.replay_stream()
                         {
                             drop(broker);
                             if video {
-                                player.advance_video_stream(&url, 0, self.preferences.video_speed,
-                                    self.preferences.video_pitch_correction, false)?;
-                            } else { player.advance_stream(&url)?; }
+                                player.advance_video_stream(
+                                    &url,
+                                    0,
+                                    self.preferences.video_speed,
+                                    self.preferences.video_pitch_correction,
+                                    false,
+                                )?;
+                            } else {
+                                player.advance_stream(&url)?;
+                            }
                             result = player.handle(Request::Poll, None)?;
                             broker = telegram.lock().map_err(|_| Error::Closed)?;
                         } else {
                             let candidate = broker.poll_mix(self.preferences.repeat).ok().flatten();
                             let position = if video {
-                                if let Some(id) = broker.next_stream_media().and_then(|media| media["id"].as_str()) {
-                                    let bookmark: Option<PlaybackBookmark> = self.repository.load_document(
-                                        &playback_scope, &format!("video_position:{id}"))?;
+                                if let Some(id) = broker
+                                    .next_stream_media()
+                                    .and_then(|media| media["id"].as_str())
+                                {
+                                    let bookmark: Option<PlaybackBookmark> =
+                                        self.repository.load_document(
+                                            &playback_scope,
+                                            &format!("video_position:{id}"),
+                                        )?;
                                     match bookmark {
                                         Some(bookmark) => bookmark.resume_position(true),
-                                        None => activity::imported_position(&self.repository.db, &playback_scope, id)?,
+                                        None => activity::imported_position(
+                                            &self.repository.db,
+                                            &playback_scope,
+                                            id,
+                                        )?,
                                     }
-                                } else { 0 }
-                            } else { 0 };
+                                } else {
+                                    0
+                                }
+                            } else {
+                                0
+                            };
                             drop(broker);
                             let advanced = candidate.as_ref().is_some_and(|(url, _)| {
                                 if video {
-                                    player.advance_video_stream(url, position, self.preferences.video_speed,
-                                        self.preferences.video_pitch_correction, manual && result["paused"] == true).is_ok()
-                                } else { player.advance_stream(url).is_ok() }
+                                    player
+                                        .advance_video_stream(
+                                            url,
+                                            position,
+                                            self.preferences.video_speed,
+                                            self.preferences.video_pitch_correction,
+                                            manual && result["paused"] == true,
+                                        )
+                                        .is_ok()
+                                } else {
+                                    player.advance_stream(url).is_ok()
+                                }
                             });
-                            let switched = advanced.then(|| player.handle(Request::Poll, None)).transpose()?;
+                            let switched = advanced
+                                .then(|| player.handle(Request::Poll, None))
+                                .transpose()?;
                             broker = telegram.lock().map_err(|_| Error::Closed)?;
                             if let (Some((_, key)), Some(snapshot)) = (candidate, switched)
                                 && let Some(mut media) = broker.adopt_mix(&key)
@@ -2065,14 +2678,22 @@ impl Application {
                                 result["outcome"] = json!("ended");
                             }
                         }
-                    } else if mixable && self.preferences.auto_mix && self.preferences.repeat != Repeat::One
-                        && result["ready"] == true && result["paused"] == false && result["buffering"] == false
+                    } else if mixable
+                        && self.preferences.auto_mix
+                        && self.preferences.repeat != Repeat::One
+                        && result["ready"] == true
+                        && result["paused"] == false
+                        && result["buffering"] == false
                         && result["speed"].as_f64() == Some(1.0)
-                        && super::desktop_mpv::mix_window(result["duration_ms"].as_u64().unwrap_or_default(),
-                            result["position_ms"].as_u64().unwrap_or_default()).0
+                        && super::desktop_mpv::mix_window(
+                            result["duration_ms"].as_u64().unwrap_or_default(),
+                            result["position_ms"].as_u64().unwrap_or_default(),
+                        )
+                        .0
                     {
                         prepare = broker.poll_mix(self.preferences.repeat).ok().flatten();
-                    } else if result["outcome"].is_string() || !self.preferences.auto_mix
+                    } else if result["outcome"].is_string()
+                        || !self.preferences.auto_mix
                         || self.preferences.repeat == Repeat::One
                     {
                         broker.cancel_mix();
@@ -2086,7 +2707,9 @@ impl Application {
                 if let Some((url, key)) = prepare {
                     let _ = player.prepare_mix(url.clone(), key, Some(&url));
                 }
-                if let Some(queue) = queue_change && let Some(account) = result["stream_transition"]["account"].as_str() {
+                if let Some(queue) = queue_change
+                    && let Some(account) = result["stream_transition"]["account"].as_str()
+                {
                     let _ = self.save_portable_queue(account, queue);
                 }
                 return Ok(result);
@@ -2095,7 +2718,10 @@ impl Application {
                 use super::desktop_telegram::{DesktopTelegram, Request};
                 if matches!(
                     request,
-                    Request::StopStream | Request::Close | Request::SignOut | Request::SuspendForBackup
+                    Request::StopStream
+                        | Request::Close
+                        | Request::SignOut
+                        | Request::SuspendForBackup
                 ) && let Some(player) = &mut self.desktop_mpv
                 {
                     player.stop_remote();
@@ -2132,29 +2758,62 @@ impl Application {
                         self.desktop_telegram = Some(session);
                         Ok(status)
                     }
-                    Request::CatalogueRefreshCommit { chat, revision, offset, results, expected_account } => {
-                        let session = self.desktop_telegram.as_ref().ok_or(Error::InvalidTransition)?;
+                    Request::CatalogueRefreshCommit {
+                        chat,
+                        revision,
+                        offset,
+                        results,
+                        expected_account,
+                    } => {
+                        let session = self
+                            .desktop_telegram
+                            .as_ref()
+                            .ok_or(Error::InvalidTransition)?;
                         let inherited = self.catalogue_inherited_edits(chat, &expected_account)?;
                         session.lock().map_err(|_| Error::Closed)?.commit_catalogue(chat, &expected_account,
                             json!({"operation":"video_mixed_refresh_commit","chat":chat,"revision":revision,
                                 "offset":offset,"results":results,"edits":inherited["edits"],"pins":inherited["pins"]}))
                     }
-                    Request::PrepareSeries { chat, revision, provider } => {
-                        let session = self.desktop_telegram.as_ref().ok_or(Error::InvalidTransition)?;
+                    Request::PrepareSeries {
+                        chat,
+                        revision,
+                        provider,
+                    } => {
+                        let session = self
+                            .desktop_telegram
+                            .as_ref()
+                            .ok_or(Error::InvalidTransition)?;
                         let pins = self.video_season_pins(&self.media_scope(), chat)?;
-                        return session.lock().map_err(|_| Error::Closed)?.prepare_series(chat, revision, provider, pins);
+                        return session
+                            .lock()
+                            .map_err(|_| Error::Closed)?
+                            .prepare_series(chat, revision, provider, pins);
                     }
                     Request::SuspendForBackup => {
                         if let Some(session) = self.desktop_telegram.take() {
-                            session.lock().map_err(|_| Error::Closed)?.suspend_for_backup()?;
+                            session
+                                .lock()
+                                .map_err(|_| Error::Closed)?
+                                .suspend_for_backup()?;
                         }
                         Ok(json!({"state":"disconnected"}))
                     }
-                    Request::FallbackVideo { source, step, ended } => {
-                        let session = self.desktop_telegram.as_ref().ok_or(Error::InvalidTransition)?;
+                    Request::FallbackVideo {
+                        source,
+                        step,
+                        ended,
+                    } => {
+                        let session = self
+                            .desktop_telegram
+                            .as_ref()
+                            .ok_or(Error::InvalidTransition)?;
                         session.lock().map_err(|_| Error::Closed)?.fallback_video(
-                            &source, step, ended.unwrap_or(false),
-                            self.preferences.video_auto_advance, self.preferences.repeat)
+                            &source,
+                            step,
+                            ended.unwrap_or(false),
+                            self.preferences.video_auto_advance,
+                            self.preferences.repeat,
+                        )
                     }
                     Request::Close => {
                         self.close_desktop_telegram();
@@ -2165,14 +2824,27 @@ impl Application {
                             .desktop_telegram
                             .as_mut()
                             .ok_or(Error::InvalidTransition)?;
-                        let capture = matches!(request, Request::Stream { queue:Some(_), video:false, .. });
+                        let capture = matches!(
+                            request,
+                            Request::Stream {
+                                queue: Some(_),
+                                video: false,
+                                ..
+                            }
+                        );
                         let (result, queue) = {
                             let mut broker = session.lock().map_err(|_| Error::Closed)?;
                             let result = broker.handle(request)?;
-                            let queue = if capture { broker.portable_queue().ok().flatten() } else { None };
+                            let queue = if capture {
+                                broker.portable_queue().ok().flatten()
+                            } else {
+                                None
+                            };
                             (result, queue)
                         };
-                        if let Some(queue) = queue && let Some(account) = result["account"].as_str() {
+                        if let Some(queue) = queue
+                            && let Some(account) = result["account"].as_str()
+                        {
                             let _ = self.save_portable_queue(account, queue);
                         }
                         if result["signed_out"].as_bool() == Some(true)
@@ -2217,11 +2889,25 @@ impl Application {
                 self.jobs.cancel(id)?;
                 ("jobs", json!({"id":id, "state":"cancelled"}))
             }
-            Command::MigrateFlutterData { text, root, expected_account } => {
+            Command::MigrateFlutterData {
+                text,
+                root,
+                expected_account,
+            } => {
                 let fields = backup::migration_fields(&text, &self.repository.db)?;
-                return self.restore_flutter_data(fields, root, expected_account.as_deref(), None, true);
+                return self.restore_flutter_data(
+                    fields,
+                    root,
+                    expected_account.as_deref(),
+                    None,
+                    true,
+                );
             }
-            Command::MigrateFlutterDataFile { source, root, expected_account } => {
+            Command::MigrateFlutterDataFile {
+                source,
+                root,
+                expected_account,
+            } => {
                 use std::io::Read;
                 const LIMIT: u64 = 64 * 1024 * 1024;
                 if !source.is_absolute() || !source.is_file() {
@@ -2229,51 +2915,117 @@ impl Application {
                 }
                 let file = std::fs::File::open(source).map_err(|_| Error::Storage)?;
                 let metadata = file.metadata().map_err(|_| Error::Storage)?;
-                if !metadata.is_file() || metadata.len() > LIMIT { return Err(Error::Limit); }
+                if !metadata.is_file() || metadata.len() > LIMIT {
+                    return Err(Error::Limit);
+                }
                 let mut text = String::new();
-                file.take(LIMIT + 1).read_to_string(&mut text).map_err(|_| Error::InvalidInput)?;
-                if text.len() as u64 > LIMIT { return Err(Error::Limit); }
+                file.take(LIMIT + 1)
+                    .read_to_string(&mut text)
+                    .map_err(|_| Error::InvalidInput)?;
+                if text.len() as u64 > LIMIT {
+                    return Err(Error::Limit);
+                }
                 let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
                 let fields = backup::migration_fields(text, &self.repository.db)?;
-                return self.restore_flutter_data(fields, root, expected_account.as_deref(), None, true);
+                return self.restore_flutter_data(
+                    fields,
+                    root,
+                    expected_account.as_deref(),
+                    None,
+                    true,
+                );
             }
-            Command::RestoreAccountData { text, root, expected_account, artifacts } => {
+            Command::RestoreAccountData {
+                text,
+                root,
+                expected_account,
+                artifacts,
+            } => {
                 let fields = backup::verify(&text)?;
-                return self.restore_flutter_data(fields, root, expected_account.as_deref(), artifacts, false);
+                return self.restore_flutter_data(
+                    fields,
+                    root,
+                    expected_account.as_deref(),
+                    artifacts,
+                    false,
+                );
             }
             Command::UndoAccountArtifacts { expected_account } => {
-                let scope = expected_account.as_deref().map(|account| self.bookmark_scope(true, false, Some(account)))
-                    .transpose()?.map(|(scope, _)| scope);
-                let removed = account_backup::Artifacts::undo(&self.repository.db, self.scope(), scope.as_deref())?;
-                let plan = self.repository.load_document::<audio::Profile>(self.scope(), "audio_profile")?.options()?;
-                if removed > 0 && let Some(player) = &mut self.desktop_mpv {
+                let scope = expected_account
+                    .as_deref()
+                    .map(|account| self.bookmark_scope(true, false, Some(account)))
+                    .transpose()?
+                    .map(|(scope, _)| scope);
+                let removed = account_backup::Artifacts::undo(
+                    &self.repository.db,
+                    self.scope(),
+                    scope.as_deref(),
+                )?;
+                let plan = self
+                    .repository
+                    .load_document::<audio::Profile>(self.scope(), "audio_profile")?
+                    .options()?;
+                if removed > 0
+                    && let Some(player) = &mut self.desktop_mpv
+                {
                     player.audio_profile(&plan)?;
                 }
                 return Ok(json!({"removed":removed}));
             }
-            Command::HandoverInstalledAccount { source, target, credentials, source_vault, target_vault } => {
-                if self.desktop_telegram.is_some() || self.telegram_account.is_some()
+            Command::HandoverInstalledAccount {
+                source,
+                target,
+                credentials,
+                source_vault,
+                target_vault,
+            } => {
+                if self.desktop_telegram.is_some()
+                    || self.telegram_account.is_some()
                     || self.saved_telegram_account()?.is_some()
                 {
                     return Err(Error::InvalidTransition);
                 }
-                return account_backup::handover(&source, &target, credentials, source_vault.as_deref(), target_vault.as_deref());
+                return account_backup::handover(
+                    &source,
+                    &target,
+                    credentials,
+                    source_vault.as_deref(),
+                    target_vault.as_deref(),
+                );
             }
-            Command::InstallAccountBackup { payload, database, account, windows_vault } => {
+            Command::InstallAccountBackup {
+                payload,
+                database,
+                account,
+                windows_vault,
+            } => {
                 if self.desktop_telegram.is_some() || self.telegram_account.is_some() {
                     return Err(Error::InvalidTransition);
                 }
-                return account_backup::install(&payload, &database, &account, windows_vault.as_deref());
+                return account_backup::install(
+                    &payload,
+                    &database,
+                    &account,
+                    windows_vault.as_deref(),
+                );
             }
-            Command::WorkerStart { login, nonce, now_ms, library_root } => {
-                let mut device = self.repository.load_document::<Option<String>>(self.scope(), "native_worker_device")?;
+            Command::WorkerStart {
+                login,
+                nonce,
+                now_ms,
+                library_root,
+            } => {
+                let mut device = self
+                    .repository
+                    .load_document::<Option<String>>(self.scope(), "native_worker_device")?;
                 if login.is_some() && device.is_none() {
                     valid_key(&nonce, 64)?;
                     if nonce.len() < 32 {
                         return Err(Error::InvalidInput);
                     }
                     device = Some(worker::id(&(nonce, "device"))?);
-                    self.repository.save_document(self.scope(), "native_worker_device", &device)?;
+                    self.repository
+                        .save_document(self.scope(), "native_worker_device", &device)?;
                 }
                 let music = match (library_root, self.saved_telegram_account()?) {
                     (Some(root), Some(account)) => {
@@ -2283,16 +3035,25 @@ impl Application {
                     }
                     _ => None,
                 };
-                return self.worker.start(login, device.unwrap_or_default(), now_ms, music);
+                return self
+                    .worker
+                    .start(login, device.unwrap_or_default(), now_ms, music);
             }
             Command::WorkerReply { reply } => {
                 let local = self.scope().to_owned();
-                let linked = self.repository.load_document::<Option<String>>(&local, "native_worker_account")?;
+                let linked = self
+                    .repository
+                    .load_document::<Option<String>>(&local, "native_worker_account")?;
                 let previous = self.preferences.clone();
-                let result = self.worker.reply(reply, worker::Context {
-                    db: &mut self.repository.db, local: &local, preferences: &mut self.preferences,
-                    linked: linked.as_deref(),
-                });
+                let result = self.worker.reply(
+                    reply,
+                    worker::Context {
+                        db: &mut self.repository.db,
+                        local: &local,
+                        preferences: &mut self.preferences,
+                        linked: linked.as_deref(),
+                    },
+                );
                 self.emit_projected_preferences(previous);
                 if self.worker.account().is_none() {
                     self.clear_online_room();
@@ -2303,22 +3064,36 @@ impl Application {
                 self.worker.abort(lease);
                 return Ok(self.worker.state());
             }
-            Command::WorkerStageCredential { expected_worker, verification, request } => {
+            Command::WorkerStageCredential {
+                expected_worker,
+                verification,
+                request,
+            } => {
                 let (account, device) = self.worker.identity().ok_or(Error::InvalidTransition)?;
-                if account != expected_worker { return Err(Error::StaleGeneration); }
-                let staged = replica::stage_credential(&mut self.repository.db, account, device, &verification, request)?;
+                if account != expected_worker {
+                    return Err(Error::StaleGeneration);
+                }
+                let staged = replica::stage_credential(
+                    &mut self.repository.db,
+                    account,
+                    device,
+                    &verification,
+                    request,
+                )?;
                 return Ok(json!({"staged":staged}));
             }
             Command::WorkerRestore { saved } => return self.restore_worker(saved),
             Command::WorkerSaveWindows { path } => {
-                let mut bytes = serde_json::to_vec(&self.worker.saved_session()).map_err(|_| Error::Storage)?;
-                let result = crate::telegram_vault::write_private_document(&path, &mut bytes);
+                let mut bytes =
+                    serde_json::to_vec(&self.worker.saved_session()).map_err(|_| Error::Storage)?;
+                let result = crate::telegram_auth::vault::write_private_document(&path, &mut bytes);
                 bytes.fill(0);
                 result.ok_or(Error::Storage)?;
                 return Ok(self.worker.state());
             }
             Command::WorkerRestoreWindows { path } => {
-                let saved = crate::telegram_vault::read_private_document(&path).ok_or(Error::Storage)?;
+                let saved = crate::telegram_auth::vault::read_private_document(&path)
+                    .ok_or(Error::Storage)?;
                 return self.restore_worker(saved);
             }
             Command::WorkerLogout => {
@@ -2382,37 +3157,69 @@ impl Application {
                 return replica::reconcile(&device, cursor, end, changes);
             }
             Command::RoomChannelStart { id } => return self.start_room_channel(id),
-            Command::RoomChannelReply { lease, response } => return self.advance_room_channel(lease, response),
+            Command::RoomChannelReply { lease, response } => {
+                return self.advance_room_channel(lease, response);
+            }
             Command::RoomChannelAbort { lease } => {
-                if self.room_channel.as_ref().is_some_and(|job| job.lease == lease) {
+                if self
+                    .room_channel
+                    .as_ref()
+                    .is_some_and(|job| job.lease == lease)
+                {
                     self.room_channel = None;
                     if let Some(client) = &self.desktop_telegram {
-                        client.lock().map_err(|_| Error::Closed)?.abort_room_request();
+                        client
+                            .lock()
+                            .map_err(|_| Error::Closed)?
+                            .abort_room_request();
                     }
                 }
                 return Ok(json!({}));
             }
             Command::DesktopRoomChannel { id } => {
-                let client = self.desktop_telegram.clone().ok_or(Error::InvalidTransition)?;
+                let client = self
+                    .desktop_telegram
+                    .clone()
+                    .ok_or(Error::InvalidTransition)?;
                 let plan = self.start_room_channel(id)?;
                 return self.dispatch_desktop_room_channel(&client, plan);
             }
             Command::DesktopRoomChannelPoll { lease } => {
-                if self.room_channel.as_ref().is_none_or(|job| job.lease != lease) {
+                if self
+                    .room_channel
+                    .as_ref()
+                    .is_none_or(|job| job.lease != lease)
+                {
                     return Err(Error::StaleGeneration);
                 }
-                let client = self.desktop_telegram.clone().ok_or(Error::InvalidTransition)?;
-                let answer = client.lock().map_err(|_| Error::Closed)?.room_request_reply();
-                let Some(answer) = answer else { return Ok(json!({"lease":lease})) };
+                let client = self
+                    .desktop_telegram
+                    .clone()
+                    .ok_or(Error::InvalidTransition)?;
+                let answer = client
+                    .lock()
+                    .map_err(|_| Error::Closed)?
+                    .room_request_reply();
+                let Some(answer) = answer else {
+                    return Ok(json!({"lease":lease}));
+                };
                 let plan = self.advance_room_channel(lease, answer)?;
                 return self.dispatch_desktop_room_channel(&client, plan);
             }
             Command::OnlineRoomStart { request, now_ms } => {
                 let ready = self.authorization == Authorization::Ready
-                    || self.desktop_telegram.as_ref().and_then(|client| client.lock().ok())
+                    || self
+                        .desktop_telegram
+                        .as_ref()
+                        .and_then(|client| client.lock().ok())
                         .is_some_and(|client| client.require_ready().is_ok());
-                self.online_room_lease = self.online_room_lease.checked_add(1).ok_or(Error::Limit)?;
-                if self.room_recovery.as_ref().is_some_and(|saved| saved.expired(now_ms)) {
+                self.online_room_lease =
+                    self.online_room_lease.checked_add(1).ok_or(Error::Limit)?;
+                if self
+                    .room_recovery
+                    .as_ref()
+                    .is_some_and(|saved| saved.expired(now_ms))
+                {
                     self.clear_online_room();
                 }
                 if !self.online_room.active() && self.room_recovery.is_some() {
@@ -2427,25 +3234,49 @@ impl Application {
                     if self.telegram_account.as_deref() == Some(saved.telegram.as_str())
                         && self.worker.account() == Some(saved.worker.as_str())
                     {
-                        self.online_room.restore(&mut self.room, origin, &saved, self.online_room_lease)?;
+                        self.online_room.restore(
+                            &mut self.room,
+                            origin,
+                            &saved,
+                            self.online_room_lease,
+                        )?;
                         self.room_recovery = Some(saved);
                     }
                 }
                 if matches!(request, room::Online::Poll { .. }) && !self.online_room.active() {
                     return Ok(json!({"deferred":true}));
                 }
-                let result = self.online_room.start(request, self.worker.access(now_ms), ready, self.online_room_lease);
+                let result = self.online_room.start(
+                    request,
+                    self.worker.access(now_ms),
+                    ready,
+                    self.online_room_lease,
+                );
                 self.checkpoint_online_room()?;
                 return result;
             }
-            Command::OnlineRoomReply { lease, status, body, received_ms, sent_ms } => {
-                let result = self.online_room.reply(&mut self.room, lease, status, body, received_ms, sent_ms);
+            Command::OnlineRoomReply {
+                lease,
+                status,
+                body,
+                received_ms,
+                sent_ms,
+            } => {
+                let result = self.online_room.reply(
+                    &mut self.room,
+                    lease,
+                    status,
+                    body,
+                    received_ms,
+                    sent_ms,
+                );
                 self.checkpoint_online_room()?;
                 return result;
             }
             Command::OnlineRoomRestore { saved } => return self.restore_online_room(saved),
             Command::OnlineRoomRestoreWindows { path } => {
-                let saved = crate::telegram_vault::read_private_document(&path).ok_or(Error::Storage)?;
+                let saved = crate::telegram_auth::vault::read_private_document(&path)
+                    .ok_or(Error::Storage)?;
                 if saved.is_null() {
                     return Ok(json!({}));
                 }
@@ -2454,16 +3285,24 @@ impl Application {
             }
             Command::OnlineRoomSaveWindows { path } => {
                 let mut bytes = encode(&self.room_recovery)?.into_bytes();
-                let result = crate::telegram_vault::write_private_document(&path, &mut bytes);
+                let result = crate::telegram_auth::vault::write_private_document(&path, &mut bytes);
                 bytes.fill(0);
                 result.ok_or(Error::Storage)?;
                 return Ok(json!({}));
             }
             Command::OnlineRoomStream { id, token } => {
                 let source = self.online_room.source(&self.room, &id)?;
-                let client = self.desktop_telegram.as_ref().ok_or(Error::InvalidTransition)?;
-                return client.lock().map_err(|_| Error::Closed)?
-                    .stream_room(source.chat, source.message, source.username, source.bot, token);
+                let client = self
+                    .desktop_telegram
+                    .as_ref()
+                    .ok_or(Error::InvalidTransition)?;
+                return client.lock().map_err(|_| Error::Closed)?.stream_room(
+                    source.chat,
+                    source.message,
+                    source.username,
+                    source.bot,
+                    token,
+                );
             }
             Command::OnlineRoomAbort { lease, clock_ms } => {
                 self.online_room.abort(&mut self.room, lease, clock_ms);
@@ -2511,10 +3350,16 @@ impl Application {
     }
 
     fn dispatch_desktop_room_channel(
-        &mut self, client: &std::sync::Mutex<super::desktop_telegram::DesktopTelegram>, plan: Value,
+        &mut self,
+        client: &std::sync::Mutex<super::desktop_telegram::DesktopTelegram>,
+        plan: Value,
     ) -> Result<Value> {
-        let Some(request) = plan.get("request") else { return Ok(plan) };
-        let result = client.lock().map_err(|_| Error::Closed)
+        let Some(request) = plan.get("request") else {
+            return Ok(plan);
+        };
+        let result = client
+            .lock()
+            .map_err(|_| Error::Closed)
             .and_then(|mut client| client.room_request(request.clone()));
         if let Err(error) = result {
             self.room_channel = None;
@@ -2527,14 +3372,23 @@ impl Application {
         if self.room_channel.is_some() {
             return Err(Error::Busy);
         }
-        let telegram = self.telegram_account.as_deref().ok_or(Error::InvalidTransition)?;
+        let telegram = self
+            .telegram_account
+            .as_deref()
+            .ok_or(Error::InvalidTransition)?;
         let scope = telegram_scope(self.scope(), telegram);
-        let marker = self.room_recovery.as_ref().map(room::Recovery::marker).transpose()?;
+        let marker = self
+            .room_recovery
+            .as_ref()
+            .map(room::Recovery::marker)
+            .transpose()?;
         let lease = self.online_room_lease.checked_add(1).ok_or(Error::Limit)?;
         let next = if let Some(id) = id {
             let (chat, link) = self.online_room.private_channel(&self.room, &id)?;
             let room = marker.ok_or(Error::InvalidTransition)?;
-            Some(room_channels::Enrollment::join(lease, scope, room, chat, link))
+            Some(room_channels::Enrollment::join(
+                lease, scope, room, chat, link,
+            ))
         } else {
             room_channels::Enrollment::cleanup(lease, &self.repository, scope, marker.as_deref())?
         };
@@ -2548,11 +3402,19 @@ impl Application {
     }
 
     fn advance_room_channel(&mut self, lease: u64, response: Value) -> Result<Value> {
-        if self.room_channel.as_ref().is_none_or(|job| job.lease != lease) {
+        if self
+            .room_channel
+            .as_ref()
+            .is_none_or(|job| job.lease != lease)
+        {
             return Err(Error::StaleGeneration);
         }
         let job = self.room_channel.take().ok_or(Error::InvalidTransition)?;
-        let marker = self.room_recovery.as_ref().map(room::Recovery::marker).transpose()?;
+        let marker = self
+            .room_recovery
+            .as_ref()
+            .map(room::Recovery::marker)
+            .transpose()?;
         if !job.still_authorized(marker.as_deref()) {
             return Err(Error::InvalidTransition);
         }
@@ -2563,16 +3425,22 @@ impl Application {
 
     fn checkpoint_online_room(&mut self) -> Result<()> {
         if self.online_room.active() {
-            if let (Some(worker), Some(telegram)) = (self.worker.account(), self.telegram_account.as_deref())
+            if let (Some(worker), Some(telegram)) =
+                (self.worker.account(), self.telegram_account.as_deref())
                 && let Some(saved) = self.online_room.recovery(worker, telegram)
             {
                 if self.room_recovery.is_none() {
-                    self.repository.save_document(self.scope(), "native_room_marker", &Some(saved.marker()?))?;
+                    self.repository.save_document(
+                        self.scope(),
+                        "native_room_marker",
+                        &Some(saved.marker()?),
+                    )?;
                 }
                 self.room_recovery = Some(saved);
             }
         } else if self.room_recovery.take().is_some() {
-            self.repository.save_document(self.scope(), "native_room_marker", &None::<String>)?;
+            self.repository
+                .save_document(self.scope(), "native_room_marker", &None::<String>)?;
         }
         Ok(())
     }
@@ -2581,18 +3449,26 @@ impl Application {
         self.room = Room::default();
         self.online_room = room::OnlineRoom::default();
         if self.room_recovery.take().is_some() {
-            let _ = self.repository.save_document(self.scope(), "native_room_marker", &None::<String>);
+            let _ =
+                self.repository
+                    .save_document(self.scope(), "native_room_marker", &None::<String>);
         }
     }
 
     fn restore_online_room(&mut self, saved: room::Recovery) -> Result<Value> {
         saved.validate()?;
-        let marker = self.repository.load_document::<Option<String>>(self.scope(), "native_room_marker")?;
+        let marker = self
+            .repository
+            .load_document::<Option<String>>(self.scope(), "native_room_marker")?;
         if marker.as_deref() == Some(saved.marker()?.as_str())
-            && self.room_recovery.is_none() && !self.online_room.active()
+            && self.room_recovery.is_none()
+            && !self.online_room.active()
             && self.worker.account() == Some(saved.worker.as_str())
             && self.saved_telegram_account()?.as_deref() == Some(saved.telegram.as_str())
-            && self.repository.load_document::<bool>(&telegram_scope(self.scope(), &saved.telegram), "telegram_resume")?
+            && self.repository.load_document::<bool>(
+                &telegram_scope(self.scope(), &saved.telegram),
+                "telegram_resume",
+            )?
         {
             self.room_recovery = Some(saved);
         }
@@ -2603,9 +3479,13 @@ impl Application {
         if saved.is_null() {
             return Ok(self.worker.state());
         }
-        let device = self.repository.load_document::<Option<String>>(self.scope(), "native_worker_device")?
+        let device = self
+            .repository
+            .load_document::<Option<String>>(self.scope(), "native_worker_device")?
             .ok_or(Error::InvalidTransition)?;
-        let account = self.repository.load_document::<Option<String>>(self.scope(), "native_worker_account")?
+        let account = self
+            .repository
+            .load_document::<Option<String>>(self.scope(), "native_worker_account")?
             .ok_or(Error::InvalidTransition)?;
         self.worker.restore(saved, &device, &account)?;
         Ok(self.worker.state())
@@ -2697,10 +3577,16 @@ impl Application {
                     self.saved_lyric_record(&id, telegram, expected_account.as_deref())?;
                 let stored = stored.ok_or(Error::NotFound)?;
                 let (configured, mut providers) = self.preferences.translation();
-                if direction.as_deref().is_some_and(|name| !repository::valid_direction(name)) {
+                if direction
+                    .as_deref()
+                    .is_some_and(|name| !repository::valid_direction(name))
+                {
                     return Err(Error::InvalidInput);
                 }
-                let direction = direction.as_deref().map(repository::translation_direction).unwrap_or(configured);
+                let direction = direction
+                    .as_deref()
+                    .map(repository::translation_direction)
+                    .unwrap_or(configured);
                 if deepl {
                     providers = vec![provider_policy::Translator::DeepL];
                 }
@@ -2742,7 +3628,8 @@ impl Application {
             } => {
                 let (scope, _) =
                     self.bookmark_scope(telegram, video, expected_account.as_deref())?;
-                let mut report = activity::history(&self.repository.db, &scope, telegram, video, limit)?;
+                let mut report =
+                    activity::history(&self.repository.db, &scope, telegram, video, limit)?;
                 if video && let Some(rows) = report["recent"].as_array_mut() {
                     for row in rows {
                         if let Some(id) = row["id"].as_str() {
@@ -2779,59 +3666,126 @@ impl Application {
                     None => None,
                 };
                 if let Some((kind, identity)) = self.portable_playback(telegram, video, &id)? {
-                    let synced = self.worker.account().map(|account| replica::live_field(&self.repository.db, account,
-                        vec!["portable".into(), kind.into(), identity.clone()])).transpose()?.flatten();
+                    let synced = self
+                        .worker
+                        .account()
+                        .map(|account| {
+                            replica::live_field(
+                                &self.repository.db,
+                                account,
+                                vec!["portable".into(), kind.into(), identity.clone()],
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
                     let installed = if mark.is_none() && synced.is_none() {
-                        let key = if telegram { "telegramMusicPositions" } else { kind };
+                        let key = if telegram {
+                            "telegramMusicPositions"
+                        } else {
+                            kind
+                        };
                         let values: Value = self.repository.load_document(
-                            if telegram { &scope } else { self.scope() }, &format!("flutter_backup:portable:{key}"))?;
+                            if telegram { &scope } else { self.scope() },
+                            &format!("flutter_backup:portable:{key}"),
+                        )?;
                         values[identity].as_u64()
-                    } else { None };
+                    } else {
+                        None
+                    };
                     if let Some(position) = synced.and_then(|value| value.as_u64()).or(installed) {
                         let end = mark.as_ref().map_or(0, |entry| entry.duration_ms);
-                        let position = if end > 0 && position >= end.saturating_sub(if video { 0 } else { 500 }) {
+                        let position = if end > 0
+                            && position >= end.saturating_sub(if video { 0 } else { 500 })
+                        {
                             0
-                        } else { position };
+                        } else {
+                            position
+                        };
                         return Ok(json!({"position_ms":position}));
                     }
                 }
                 let position = match mark {
                     Some(entry) => entry.resume_position(video),
                     None if telegram && video => {
-                        let imported = activity::imported_position(&self.repository.db, &scope, &id)?;
+                        let imported =
+                            activity::imported_position(&self.repository.db, &scope, &id)?;
                         if imported > 0 {
                             imported
                         } else {
-                            let positions: Value = self.repository.load_document(&scope, "flutter_backup:video:positions")?;
-                            positions[format!("telegram:{id}")].as_u64()
-                                .filter(|ms| *ms <= 31_536_000_000).unwrap_or_default()
+                            let positions: Value = self
+                                .repository
+                                .load_document(&scope, "flutter_backup:video:positions")?;
+                            positions[format!("telegram:{id}")]
+                                .as_u64()
+                                .filter(|ms| *ms <= 31_536_000_000)
+                                .unwrap_or_default()
                         }
                     }
                     None => 0,
                 };
                 Ok(json!({"position_ms":position}))
             }
-            Query::VideoTimeline { telegram, id, expected_account } => {
+            Query::VideoTimeline {
+                telegram,
+                id,
+                expected_account,
+            } => {
                 valid_key(&id, 512)?;
-                let (scope, _) = self.bookmark_scope(telegram, true, expected_account.as_deref())?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, true, expected_account.as_deref())?;
                 let watched = self.video_watched(&scope, telegram, &id)?;
-                let id = if telegram { format!("telegram:{id}") } else {
-                    id.strip_prefix("device:").filter(|id| backup::fingerprint(id))
+                let id = if telegram {
+                    format!("telegram:{id}")
+                } else {
+                    id.strip_prefix("device:")
+                        .filter(|id| backup::fingerprint(id))
                         .map_or(id.clone(), |hash| format!("file:{hash}"))
                 };
-                let mut view = backup::timeline(&self.repository, &scope, self.scope(), &id, self.worker.account())?;
+                let mut view = backup::timeline(
+                    &self.repository,
+                    &scope,
+                    self.scope(),
+                    &id,
+                    self.worker.account(),
+                )?;
                 view["watched"] = json!(watched);
                 if let Some(presentation) = self.video_presentation(&scope)?.as_object() {
-                    view.as_object_mut().ok_or(Error::Storage)?.extend(presentation.clone());
+                    view.as_object_mut()
+                        .ok_or(Error::Storage)?
+                        .extend(presentation.clone());
                 }
-                let orientation = self.worker.account().map(|owner| replica::live_field(&self.repository.db,
-                    owner, vec!["videoRecord".into(), "orientations".into(), id.clone()])).transpose()?.flatten();
-                let local: Value = self.repository.load_document(self.scope(), "flutter_backup:video:orientations")?;
-                let scoped: Value = self.repository.load_document(&scope, "flutter_backup:video:orientations")?;
-                view["orientation"] = orientation.or_else(|| local.get(&id).cloned())
-                    .or_else(|| scoped.get(&id).cloned()).unwrap_or(Value::Null);
-                if let Some(chat) = id.strip_prefix("telegram:").and_then(|key| key.split_once(':').map(|(chat,_)| chat)) {
-                    view["channel_settings"] = json!(backup::channel_preferences(&self.repository, &scope, chat, self.worker.account())?);
+                let orientation = self
+                    .worker
+                    .account()
+                    .map(|owner| {
+                        replica::live_field(
+                            &self.repository.db,
+                            owner,
+                            vec!["videoRecord".into(), "orientations".into(), id.clone()],
+                        )
+                    })
+                    .transpose()?
+                    .flatten();
+                let local: Value = self
+                    .repository
+                    .load_document(self.scope(), "flutter_backup:video:orientations")?;
+                let scoped: Value = self
+                    .repository
+                    .load_document(&scope, "flutter_backup:video:orientations")?;
+                view["orientation"] = orientation
+                    .or_else(|| local.get(&id).cloned())
+                    .or_else(|| scoped.get(&id).cloned())
+                    .unwrap_or(Value::Null);
+                if let Some(chat) = id
+                    .strip_prefix("telegram:")
+                    .and_then(|key| key.split_once(':').map(|(chat, _)| chat))
+                {
+                    view["channel_settings"] = json!(backup::channel_preferences(
+                        &self.repository,
+                        &scope,
+                        chat,
+                        self.worker.account()
+                    )?);
                 }
                 Ok(view)
             }
@@ -2846,7 +3800,12 @@ impl Application {
             Query::TranslationBatches { provider, lengths } => {
                 provider_policy::translation_batches(provider, &lengths)
             }
-            Query::ExportAccountData { root, expected_account, created_at, device_seed } => {
+            Query::ExportAccountData {
+                root,
+                expected_account,
+                created_at,
+                device_seed,
+            } => {
                 let extract = |result: Value| -> Result<serde_json::Map<String, Value>> {
                     backup::verify(result["text"].as_str().ok_or(Error::Storage)?)
                 };
@@ -2855,32 +3814,60 @@ impl Application {
                 let collections = crate::music_repository::collections::export_portable(&path)
                     .map_err(collection_backup_error)?;
                 let mut data = extract(backup::export(&self.preferences, &created_at)?)?;
-                data.extend(extract(activity::export_video(&self.repository.db, &scope, &created_at)?)?);
-                data.extend(extract(backup::export_collections(collections, &created_at)?)?);
+                data.extend(extract(activity::export_video(
+                    &self.repository.db,
+                    &scope,
+                    &created_at,
+                )?)?);
+                data.extend(extract(backup::export_collections(
+                    collections,
+                    &created_at,
+                )?)?);
                 backup::restore_retained(&self.repository, &scope, &mut data)?;
                 if let Some(presentation) = self.video_presentation(&scope)?.as_object()
-                    && let Some(video) = data.get_mut("_videoPlayback").and_then(Value::as_object_mut)
+                    && let Some(video) = data
+                        .get_mut("_videoPlayback")
+                        .and_then(Value::as_object_mut)
                 {
                     video.extend(presentation.clone());
                 }
                 let visualizer = self.visualizer_settings()?;
                 let stored = data.entry("_musicVisualizer").or_insert_with(|| json!({}));
-                if let (Some(stored), Some(settings)) = (stored.as_object_mut(), visualizer.as_object()) {
+                if let (Some(stored), Some(settings)) =
+                    (stored.as_object_mut(), visualizer.as_object())
+                {
                     stored.extend(settings.clone());
                 }
-                let subtitles = backup::subtitle_style(&self.repository, &scope, self.scope(), self.worker.account())?;
+                let subtitles = backup::subtitle_style(
+                    &self.repository,
+                    &scope,
+                    self.scope(),
+                    self.worker.account(),
+                )?;
                 if !subtitles.is_empty() {
                     data["_videoPlayback"]["subtitleStyle"] = Value::Object(subtitles);
                 }
-                let mut device = self.repository.load_document::<Option<String>>(self.scope(), "native_worker_device")?;
-                if device.is_none() && let Some(seed) = device_seed {
+                let mut device = self
+                    .repository
+                    .load_document::<Option<String>>(self.scope(), "native_worker_device")?;
+                if device.is_none()
+                    && let Some(seed) = device_seed
+                {
                     valid_key(&seed, 64)?;
-                    if seed.len() < 32 { return Err(Error::InvalidInput); }
+                    if seed.len() < 32 {
+                        return Err(Error::InvalidInput);
+                    }
                     device = Some(worker::id(&(seed, "device"))?);
-                    self.repository.save_document(self.scope(), "native_worker_device", &device)?;
+                    self.repository
+                        .save_document(self.scope(), "native_worker_device", &device)?;
                 }
                 if let Some(device) = device.as_deref() {
-                    let counters = sync_activity::read(&self.repository.db, device, self.scope(), Some(&scope))?;
+                    let counters = sync_activity::read(
+                        &self.repository.db,
+                        device,
+                        self.scope(),
+                        Some(&scope),
+                    )?;
                     sync_activity::merge_backup(&mut data, counters);
                 }
                 backup::encode_backup(&data, &created_at)
@@ -2889,30 +3876,56 @@ impl Application {
             Query::WrapAccountBackup { salt, sealed } => account_backup::wrap(salt, sealed),
             Query::UnwrapAccountBackup { text } => account_backup::unwrap(&text),
             Query::InspectAccountBackup { payload } => account_backup::inspect(&payload),
-            Query::CaptureAccountBackup { backup, database, credentials, windows_vault } => {
+            Query::CaptureAccountBackup {
+                backup,
+                database,
+                credentials,
+                windows_vault,
+            } => {
                 if database.is_some() && self.desktop_telegram.is_some() {
                     return Err(Error::InvalidTransition);
                 }
                 let native = if database.is_some() {
-                    let account = self.saved_telegram_account()?.ok_or(Error::InvalidTransition)?;
+                    let account = self
+                        .saved_telegram_account()?
+                        .ok_or(Error::InvalidTransition)?;
                     let (scope, _) = self.bookmark_scope(true, false, Some(&account))?;
-                    Some(account_backup::Artifacts::read(&self.repository, self.scope(), &scope)?)
+                    Some(account_backup::Artifacts::read(
+                        &self.repository,
+                        self.scope(),
+                        &scope,
+                    )?)
                 } else {
                     None
                 };
                 account_backup::capture(backup, database, credentials, windows_vault, native)
             }
-            Query::WorkerLyrics { id, expected_account } => {
+            Query::WorkerLyrics {
+                id,
+                expected_account,
+            } => {
                 let (scope, saved) = self.saved_lyric_record(&id, true, Some(&expected_account))?;
                 let mut result = json!({"compressed":null,"portable_revision":null});
                 if let Some(account) = self.worker.account()
                     && backup::telegram_message_id(&id)
-                    && !saved.as_ref().is_some_and(|lyrics| lyrics.portable_revision.is_none())
-                    && !self.repository.load_document::<bool>(&scope, &format!("lyrics_sync_disabled:{id}"))?
-                    && let Some(compressed) = replica::portable_content(&self.repository.db, account, "lyrics", &id, 2 * 1024 * 1024)?
+                    && saved
+                        .as_ref()
+                        .is_none_or(|lyrics| lyrics.portable_revision.is_some())
+                    && !self
+                        .repository
+                        .load_document::<bool>(&scope, &format!("lyrics_sync_disabled:{id}"))?
+                    && let Some(compressed) = replica::portable_content(
+                        &self.repository.db,
+                        account,
+                        "lyrics",
+                        &id,
+                        2 * 1024 * 1024,
+                    )?
                 {
                     let revision = worker::id(&compressed)?;
-                    if saved.and_then(|lyrics| lyrics.portable_revision).as_deref() != Some(revision.as_str()) {
+                    if saved.and_then(|lyrics| lyrics.portable_revision).as_deref()
+                        != Some(revision.as_str())
+                    {
                         result = json!({"compressed":compressed,"portable_revision":revision});
                     }
                 }
@@ -2936,25 +3949,39 @@ impl Application {
             Query::WorkerSession => Ok(json!({"saved":self.worker.saved_session()})),
             Query::OnlineRoomRecovery => Ok(json!({"saved":self.room_recovery})),
             Query::ImportedFlutterActivity => {
-                let saved = self.saved_telegram_account()?.map(|account| telegram_scope(self.scope(), &account));
+                let saved = self
+                    .saved_telegram_account()?
+                    .map(|account| telegram_scope(self.scope(), &account));
                 if let Some(scope) = saved {
                     let report = sync_activity::imported(&self.repository, &scope)?;
-                    if report["available"] == true { return Ok(report); }
+                    if report["available"] == true {
+                        return Ok(report);
+                    }
                 }
                 sync_activity::imported(&self.repository, self.scope())
             }
             Query::VideoTools => self.video_tools(),
-            Query::VideoHdrPlan { profile } => video_render::hdr(&profile).ok_or(Error::InvalidInput),
-            Query::VideoAmbientPlan { mode, width, height, aspect } =>
-                Ok(json!({"filter":video_render::ambient(&mode, width, height, aspect)})),
-            Query::CatalogueInheritedEdits { chat, expected_account } =>
-                self.catalogue_inherited_edits(chat, &expected_account),
-            Query::VideoPresentation => self.video_presentation(&self.media_scope()),
-            Query::SavedPlayCounts { expected_account } => self.saved_play_counts(&expected_account),
-            Query::WorkerActivity => {
-                self.worker.account().map_or_else(|| Ok(json!({"available":false})),
-                    |account| sync_activity::summary(&self.repository.db, account))
+            Query::VideoHdrPlan { profile } => {
+                video_render::hdr(&profile).ok_or(Error::InvalidInput)
             }
+            Query::VideoAmbientPlan {
+                mode,
+                width,
+                height,
+                aspect,
+            } => Ok(json!({"filter":video_render::ambient(&mode, width, height, aspect)})),
+            Query::CatalogueInheritedEdits {
+                chat,
+                expected_account,
+            } => self.catalogue_inherited_edits(chat, &expected_account),
+            Query::VideoPresentation => self.video_presentation(&self.media_scope()),
+            Query::SavedPlayCounts { expected_account } => {
+                self.saved_play_counts(&expected_account)
+            }
+            Query::WorkerActivity => self.worker.account().map_or_else(
+                || Ok(json!({"available":false})),
+                |account| sync_activity::summary(&self.repository.db, account),
+            ),
             Query::WorkerState => Ok(self.worker.state()),
             Query::State => Ok(self.state()),
             Query::AndroidDownload { expected_account } => {
@@ -2983,105 +4010,228 @@ impl Application {
             Query::ExportPreferenceBackup { created_at } => {
                 backup::export(&self.preferences, &created_at)
             }
-            Query::AudioProfile => self.repository.load_document::<audio::Profile>(self.scope(), "audio_profile")?.options(),
+            Query::AudioProfile => self
+                .repository
+                .load_document::<audio::Profile>(self.scope(), "audio_profile")?
+                .options(),
             Query::WindowsTmdbToken { path } => {
-                let record = crate::telegram_vault::read_private_document(&path);
-                let token = record.as_ref()
-                    .filter(|record| record["owner"].is_null() || record["owner"].as_str() == self.worker.account())
-                    .and_then(|record| record["token"].as_str()).filter(|token| metadata_provider::valid_token(token));
+                let record = crate::telegram_auth::vault::read_private_document(&path);
+                let token = record
+                    .as_ref()
+                    .filter(|record| {
+                        record["owner"].is_null()
+                            || record["owner"].as_str() == self.worker.account()
+                    })
+                    .and_then(|record| record["token"].as_str())
+                    .filter(|token| metadata_provider::valid_token(token));
                 Ok(json!({"token":token}))
             }
             Query::MetadataLookup { title } => metadata_provider::lookup(&title),
-            Query::VideoSeasonPins { chat, expected_account } => {
+            Query::VideoSeasonPins {
+                chat,
+                expected_account,
+            } => {
                 let (scope, _) = self.bookmark_scope(true, true, Some(&expected_account))?;
                 Ok(json!(self.video_season_pins(&scope, chat)?))
             }
-            Query::ChannelSeriesProvider { title, response } => metadata_provider::channel_series(&title, response),
-            Query::MixedProviderEvidence { tmdb, anime } => Ok(json!({"recipe":metadata_provider::mixed_evidence(tmdb, anime)?})),
-            Query::MetadataMatches { title, year, response, anime, alternate } => metadata_provider::select(&title, year, response, anime, alternate),
+            Query::ChannelSeriesProvider { title, response } => {
+                metadata_provider::channel_series(&title, response)
+            }
+            Query::MixedProviderEvidence { tmdb, anime } => {
+                Ok(json!({"recipe":metadata_provider::mixed_evidence(tmdb, anime)?}))
+            }
+            Query::MetadataMatches {
+                title,
+                year,
+                response,
+                anime,
+                alternate,
+            } => metadata_provider::select(&title, year, response, anime, alternate),
             Query::MetadataSeason { record, response } => match response {
                 Some(response) => metadata_provider::season_response(record, &response),
                 None => metadata_provider::season_request(&record),
             },
-            Query::MediaMetadata { id, telegram, video, expected_account } => {
+            Query::MediaMetadata {
+                id,
+                telegram,
+                video,
+                expected_account,
+            } => {
                 valid_key(&id, 512)?;
-                let (scope, _) = self.bookmark_scope(telegram, video, expected_account.as_deref())?;
-                let record = self.media_metadata(&scope, &format!("metadata:{video}:{id}"), telegram, video, &id)?;
-                Ok(record.map_or_else(|| json!({"record":null,"poster_url":null}), |record| record.view()))
+                let (scope, _) =
+                    self.bookmark_scope(telegram, video, expected_account.as_deref())?;
+                let record = self.media_metadata(
+                    &scope,
+                    &format!("metadata:{video}:{id}"),
+                    telegram,
+                    video,
+                    &id,
+                )?;
+                Ok(record.map_or_else(
+                    || json!({"record":null,"poster_url":null}),
+                    |record| record.view(),
+                ))
             }
             Query::PortableQueue { expected_account } => {
                 let (scope, _) = self.bookmark_scope(true, false, Some(&expected_account))?;
-                let queue: Option<portable_queue::Queue> = self.repository.load_document(&scope, "portable_music_queue")?;
+                let queue: Option<portable_queue::Queue> = self
+                    .repository
+                    .load_document(&scope, "portable_music_queue")?;
                 Ok(json!({"queue":queue}))
             }
-            Query::QueueManifests { expected_account, changes_only } => {
+            Query::QueueManifests {
+                expected_account,
+                changes_only,
+            } => {
                 let (scope, _) = self.bookmark_scope(true, false, Some(&expected_account))?;
                 let owner = self.worker.account().ok_or(Error::InvalidTransition)?;
                 let cursor = Replica::native_cursor(&self.repository.db, owner)?;
                 if changes_only == Some(true) {
-                    let last: Value = self.repository.load_document(&scope, &format!("portable_settings:{owner}"))?;
+                    let last: Value = self
+                        .repository
+                        .load_document(&scope, &format!("portable_settings:{owner}"))?;
                     if last["cursor"].as_i64() == Some(cursor) {
                         return Ok(json!({"unchanged":true}));
                     }
                 }
-                Ok(json!({"owner":owner,"cursor":cursor,"manifests":replica::preference_manifests(&self.repository.db, owner)?}))
+                Ok(
+                    json!({"owner":owner,"cursor":cursor,"manifests":replica::preference_manifests(&self.repository.db, owner)?}),
+                )
             }
-            Query::ChannelPreferences { expected_account, video } => {
+            Query::ChannelPreferences {
+                expected_account,
+                video,
+            } => {
                 let (scope, _) = self.bookmark_scope(true, video, Some(&expected_account))?;
-                let key = if video { "_hiddenVideoChannelIds" } else { "_hiddenMusicChannelIds" };
-                let imported: Value = self.repository.load_document(&scope, &format!("flutter_backup:{key}"))?;
-                let mut hidden: std::collections::BTreeSet<i64> =
-                    imported.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+                let key = if video {
+                    "_hiddenVideoChannelIds"
+                } else {
+                    "_hiddenMusicChannelIds"
+                };
+                let imported: Value = self
+                    .repository
+                    .load_document(&scope, &format!("flutter_backup:{key}"))?;
+                let mut hidden: std::collections::BTreeSet<i64> = imported
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_i64)
+                    .collect();
                 let mut settings = Value::Null;
                 if let Some(owner) = self.worker.account() {
-                    settings = self.repository.load_document(&scope, &format!("portable_settings:{owner}"))?;
-                    let prefix = if video { "hidden:video:" } else { "hidden:music:" };
+                    settings = self
+                        .repository
+                        .load_document(&scope, &format!("portable_settings:{owner}"))?;
+                    let prefix = if video {
+                        "hidden:video:"
+                    } else {
+                        "hidden:music:"
+                    };
                     for (key, value) in settings["fields"].as_object().into_iter().flatten() {
-                        if value == true && let Some(id) = key.strip_prefix(prefix).and_then(|id| id.parse::<i64>().ok()) {
+                        if value == true
+                            && let Some(id) = key
+                                .strip_prefix(prefix)
+                                .and_then(|id| id.parse::<i64>().ok())
+                        {
                             hidden.insert(id);
                         }
                     }
                 }
-                let preferred: Value = self.repository.load_document(&scope, "flutter_backup:selectedChannels")?;
-                let preferred: Vec<_> = preferred.as_array().into_iter().flatten()
-                    .filter_map(|row| row["id"].as_i64()).collect();
+                let preferred: Value = self
+                    .repository
+                    .load_document(&scope, "flutter_backup:selectedChannels")?;
+                let preferred: Vec<_> = preferred
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row["id"].as_i64())
+                    .collect();
                 Ok(json!({"hidden":hidden,"preferred":preferred,
                     "hdr":settings["fields"]["video:hdrProfile"],
                     "gpu_next":settings["fields"]["video:gpuNext"],
                     "match_refresh_rate":settings["fields"]["video:matchRefreshRate"]}))
             }
-            Query::ProjectQueueManifests { expected_account, expected_worker, records } => {
+            Query::ProjectQueueManifests {
+                expected_account,
+                expected_worker,
+                records,
+            } => {
                 self.bookmark_scope(true, false, Some(&expected_account))?;
-                if self.worker.account() != Some(expected_worker.as_str()) { return Err(Error::StaleGeneration); }
+                if self.worker.account() != Some(expected_worker.as_str()) {
+                    return Err(Error::StaleGeneration);
+                }
                 portable_queue::project(records)
             }
             Query::ValidateArtwork { data } => Ok(json!(artwork::parse(data)?)),
-            Query::ValidatePlaylistArtwork { data } => Ok(json!(artwork::parse_bounded(data, 1536 * 1024)?)),
-            Query::PlaylistArtwork { name, expected_account } => {
+            Query::ValidatePlaylistArtwork { data } => {
+                Ok(json!(artwork::parse_bounded(data, 1536 * 1024)?))
+            }
+            Query::PlaylistArtwork {
+                name,
+                expected_account,
+            } => {
                 valid_key(&name, 60)?;
                 let (scope, _) = self.bookmark_scope(true, false, Some(&expected_account))?;
-                let identity = self.worker.account().map(|account|
-                    Replica::playlist_identity(&self.repository.db, account, &name)).transpose()?;
-                let (artwork, compressed) = self.artwork_view(&scope, &format!("playlist_artwork:{name}"),
-                    "playlistArtwork", identity)?;
+                let identity = self
+                    .worker
+                    .account()
+                    .map(|account| Replica::playlist_identity(&self.repository.db, account, &name))
+                    .transpose()?;
+                let (artwork, compressed) = self.artwork_view(
+                    &scope,
+                    &format!("playlist_artwork:{name}"),
+                    "playlistArtwork",
+                    identity,
+                )?;
                 Ok(json!({"artwork":artwork,"compressed":compressed}))
             }
-            Query::Artwork { id, telegram, video, expected_account } => {
+            Query::Artwork {
+                id,
+                telegram,
+                video,
+                expected_account,
+            } => {
                 valid_key(&id, 512)?;
-                let (scope, _) = self.bookmark_scope(telegram, video, expected_account.as_deref())?;
-                let kind = if video { "videoArtwork" } else { "mediaArtwork" };
-                let (mut artwork, compressed) = self.artwork_view(&scope, &format!("artwork:{video}:{id}"),
-                    kind, self.artwork_identity(telegram, video, &id)?)?;
+                let (scope, _) =
+                    self.bookmark_scope(telegram, video, expected_account.as_deref())?;
+                let kind = if video {
+                    "videoArtwork"
+                } else {
+                    "mediaArtwork"
+                };
+                let (mut artwork, compressed) = self.artwork_view(
+                    &scope,
+                    &format!("artwork:{video}:{id}"),
+                    kind,
+                    self.artwork_identity(telegram, video, &id)?,
+                )?;
                 let custom = artwork.is_some() || compressed.is_some();
                 if !custom {
-                    let metadata = self.media_metadata(&scope, &format!("metadata:{video}:{id}"), telegram, video, &id)?;
-                    if let Some(record) = metadata && let Some(tmdb_id) = record.tmdb_id {
+                    let metadata = self.media_metadata(
+                        &scope,
+                        &format!("metadata:{video}:{id}"),
+                        telegram,
+                        video,
+                        &id,
+                    )?;
+                    if let Some(record) = metadata
+                        && let Some(tmdb_id) = record.tmdb_id
+                    {
                         let url = self.repository.load_document::<Option<String>>(
-                            &scope, &format!("provider_artwork_url:{video}:{id}"))?;
-                        if (url.is_some() && url == record.poster_url()) || (url.is_none() && record.season.is_none()) {
-                            artwork = self.repository.load_document::<Option<(u64, artwork::Artwork)>>(
-                                &scope, &format!("provider_artwork:{video}:{id}"))?
-                                .filter(|(id, _)| *id == tmdb_id).map(|(_, artwork)| artwork);
+                            &scope,
+                            &format!("provider_artwork_url:{video}:{id}"),
+                        )?;
+                        if (url.is_some() && url == record.poster_url())
+                            || (url.is_none() && record.season.is_none())
+                        {
+                            artwork = self
+                                .repository
+                                .load_document::<Option<(u64, artwork::Artwork)>>(
+                                    &scope,
+                                    &format!("provider_artwork:{video}:{id}"),
+                                )?
+                                .filter(|(id, _)| *id == tmdb_id)
+                                .map(|(_, artwork)| artwork);
                         }
                     }
                 }
@@ -3109,11 +4259,17 @@ impl Application {
             Query::QueueNext { repeat, automatic } => {
                 Ok(json!({"index":self.queue.next(repeat, automatic)}))
             }
-            Query::AutoMixWindow { duration_ms, position_ms } => {
+            Query::AutoMixWindow {
+                duration_ms,
+                position_ms,
+            } => {
                 let (prepare, fade) = super::desktop_mpv::mix_window(duration_ms, position_ms);
                 Ok(json!({"prepare":prepare,"fade_ms":fade}))
             }
-            Query::AutoMixGains { elapsed_ms, span_ms } => {
+            Query::AutoMixGains {
+                elapsed_ms,
+                span_ms,
+            } => {
                 let (outgoing, incoming) = super::desktop_mpv::mix_gains(elapsed_ms, span_ms)?;
                 Ok(json!({"outgoing":outgoing,"incoming":incoming}))
             }
@@ -3160,11 +4316,17 @@ impl Application {
                 let scope = self.account.as_deref().ok_or(Error::InvalidTransition)?;
                 Replica::pending(&self.repository.db, scope, limit)
             }
-            Query::OnlineRoomSource { id } => {
-                Ok(json!(self.online_room.source(&self.room, &id)?))
-            }
-            Query::OnlineRoomPlayback { id, position_ms, now_ms, ready, ended } => {
-                Ok(self.online_room.correction(&self.room, &id, position_ms, now_ms, ready, ended))
+            Query::OnlineRoomSource { id } => Ok(json!(self.online_room.source(&self.room, &id)?)),
+            Query::OnlineRoomPlayback {
+                id,
+                position_ms,
+                now_ms,
+                ready,
+                ended,
+            } => {
+                Ok(self
+                    .online_room
+                    .correction(&self.room, &id, position_ms, now_ms, ready, ended))
             }
             Query::OnlineRoomBotMessage { id, history } => {
                 let source = self.online_room.source(&self.room, &id)?;
@@ -3239,7 +4401,11 @@ impl Application {
                 .save_document(self.scope(), "telegram_selected_account", &account)?;
         }
         if changed {
-            if self.room_recovery.as_ref().is_some_and(|saved| account.as_deref() != Some(saved.telegram.as_str())) {
+            if self
+                .room_recovery
+                .as_ref()
+                .is_some_and(|saved| account.as_deref() != Some(saved.telegram.as_str()))
+            {
                 self.clear_online_room();
             }
             self.telegram_account = account;
@@ -3287,40 +4453,64 @@ impl Application {
         migrate: bool,
     ) -> Result<Value> {
         if let Some(owner) = fields.remove("_nativeMusicCollectionScope")
-            && !owner.is_null() && !owner.as_str().is_some_and(|owner| Some(owner) == account)
+            && !owner.is_null()
+            && owner.as_str().is_none_or(|owner| Some(owner) != account)
         {
             return Err(Error::StaleGeneration);
         }
-        let scope = account.map(|account| self.bookmark_scope(true, false, Some(account)))
-            .transpose()?.map(|(scope, _)| scope);
+        let scope = account
+            .map(|account| self.bookmark_scope(true, false, Some(account)))
+            .transpose()?
+            .map(|(scope, _)| scope);
         let (mut preferences, imported) = backup::preferences(&self.preferences, &fields)?;
         // Existing native preferences win on migration. Explicit backup restore
         // keeps the existing overwrite and undo behavior.
-        if migrate && self.repository.load_document::<Option<Preferences>>(self.scope(), "preferences")?.is_some() {
+        if migrate
+            && self
+                .repository
+                .load_document::<Option<Preferences>>(self.scope(), "preferences")?
+                .is_some()
+        {
             preferences = self.preferences.clone();
         }
-        let video = fields.contains_key("videoActivity")
-            .then(|| backup::video_history_fields(&mut fields)).transpose()?;
+        let video = fields
+            .contains_key("videoActivity")
+            .then(|| backup::video_history_fields(&mut fields))
+            .transpose()?;
         let collections = (fields.contains_key("favoriteIds") || fields.contains_key("playlists"))
-            .then(|| backup::collections_fields(&mut fields)).transpose()?;
-        let installed = if migrate { backup::installed_media(&mut fields) } else { Default::default() };
+            .then(|| backup::collections_fields(&mut fields))
+            .transpose()?;
+        let installed = if migrate {
+            backup::installed_media(&mut fields)
+        } else {
+            Default::default()
+        };
         let inherited_tools = if migrate {
-            fields.get("_videoPlayback").and_then(video_tools::VideoTools::from_flutter)
-                .map(|settings| serde_json::to_value(settings).map_err(|_| Error::InvalidInput)).transpose()?
-        } else { None };
+            fields
+                .get("_videoPlayback")
+                .and_then(video_tools::VideoTools::from_flutter)
+                .map(|settings| serde_json::to_value(settings).map_err(|_| Error::InvalidInput))
+                .transpose()?
+        } else {
+            None
+        };
         let mut legacy = backup::retained(&fields);
-        if let Some(value) = &inherited_tools { legacy.push(("local_video_tools".into(), value)); }
+        if let Some(value) = &inherited_tools {
+            legacy.push(("local_video_tools".into(), value));
+        }
         legacy.extend(installed.iter().map(|(key, value)| (key.clone(), value)));
         let artifacts = artifacts.unwrap_or_default();
         artifacts.validate()?;
-        let collections = collections.filter(|value| !value.favorites.is_empty() || !value.playlists.is_empty());
+        let collections =
+            collections.filter(|value| !value.favorites.is_empty() || !value.playlists.is_empty());
         let video = video.filter(|value| !value.recent.is_empty() || !value.watched.is_empty());
         if (collections.is_some() || video.is_some()) && scope.is_none() {
             return Err(Error::InvalidTransition);
         }
         let mut changes = 0;
         if let Some(collections) = collections {
-            let path = self.music_collection_repository(root, account.ok_or(Error::InvalidTransition)?)?;
+            let path =
+                self.music_collection_repository(root, account.ok_or(Error::InvalidTransition)?)?;
             let result = crate::music_repository::collections::merge_portable(&path, collections)
                 .map_err(collection_backup_error)?;
             for key in ["playlists", "favorites", "items"] {
@@ -3329,19 +4519,32 @@ impl Application {
         }
         if let (Some(scope), Some(video)) = (scope.as_deref(), video) {
             let result = activity::import_video(&self.repository.db, scope, video)?;
-            changes += result["recent"].as_u64().unwrap_or_default() + result["watched"].as_u64().unwrap_or_default();
+            changes += result["recent"].as_u64().unwrap_or_default()
+                + result["watched"].as_u64().unwrap_or_default();
         }
         let applied = if preferences != self.preferences {
-            let point = backup::RestorePoint { before:self.preferences.clone(), after:preferences.clone() };
-            self.repository.write_preference_restore(self.scope(), &preferences, Some(&point))?;
+            let point = backup::RestorePoint {
+                before: self.preferences.clone(),
+                after: preferences.clone(),
+            };
+            self.repository
+                .write_preference_restore(self.scope(), &preferences, Some(&point))?;
             self.preferences = preferences;
             self.emit("preferences", json!(self.preferences));
             imported
-        } else { 0 };
-        let restored = artifacts.restore(&self.repository.db, self.scope(), scope.as_deref(), legacy)?;
+        } else {
+            0
+        };
+        let restored =
+            artifacts.restore(&self.repository.db, self.scope(), scope.as_deref(), legacy)?;
         if !migrate && restored > 0 {
-            let plan = self.repository.load_document::<audio::Profile>(self.scope(), "audio_profile")?.options()?;
-            if plan["enabled"] == true && let Some(player) = &mut self.desktop_mpv {
+            let plan = self
+                .repository
+                .load_document::<audio::Profile>(self.scope(), "audio_profile")?
+                .options()?;
+            if plan["enabled"] == true
+                && let Some(player) = &mut self.desktop_mpv
+            {
                 // The committed backup is still usable if the current output
                 // backend rejects a filter. It is retried on reopening mpv.
                 let _ = player.audio_profile(&plan);
@@ -3379,37 +4582,73 @@ impl Application {
     ) -> Result<(String, Option<SavedLyrics>)> {
         valid_key(id, 512)?;
         let (scope, _) = self.bookmark_scope(telegram, false, expected_account)?;
-        let mut stored: Option<SavedLyrics> = self.repository.load_document(&scope, &format!("lyrics:{id}"))?;
-        if !telegram && let Some(owner) = self.worker.account()
+        let mut stored: Option<SavedLyrics> = self
+            .repository
+            .load_document(&scope, &format!("lyrics:{id}"))?;
+        if !telegram
+            && let Some(owner) = self.worker.account()
             && let Some(digest) = backup::local_identity(&self.repository, self.scope(), id, false)?
         {
             let kind = replica::LOCAL_LYRICS_KIND;
-            if replica::content_removed(&self.repository.db, owner, kind, &digest)? { return Ok((scope, None)); }
-            if let Some(payload) = replica::stored_content(&self.repository.db, owner, kind, &digest, 2 * 1024 * 1024)?
-                && let Ok((text,qrc)) = serde_json::from_slice::<(String,bool)>(&payload)
+            if replica::content_removed(&self.repository.db, owner, kind, &digest)? {
+                return Ok((scope, None));
+            }
+            if let Some(payload) =
+                replica::stored_content(&self.repository.db, owner, kind, &digest, 2 * 1024 * 1024)?
+                && let Ok((text, qrc)) = serde_json::from_slice::<(String, bool)>(&payload)
                 && text.len() <= crate::lyrics::MAX_INPUT
-                && stored.as_ref().is_none_or(|old| old.text != text || old.qrc != qrc)
+                && stored
+                    .as_ref()
+                    .is_none_or(|old| old.text != text || old.qrc != qrc)
             {
-                let lyrics = SavedLyrics { text, qrc, translations:Vec::new(), portable_revision:None };
-                if lyrics.display(self.preferences.translation().0).is_some() { stored = Some(lyrics); }
+                let lyrics = SavedLyrics {
+                    text,
+                    qrc,
+                    translations: Vec::new(),
+                    portable_revision: None,
+                };
+                if lyrics.display(self.preferences.translation().0).is_some() {
+                    stored = Some(lyrics);
+                }
             }
         }
         Ok((scope, stored))
     }
 
-    fn save_local_lyric_edit(&self, db: &rusqlite::Connection, scope: &str, id: &str,
-        source: Option<(&str,bool)>,
+    fn save_local_lyric_edit(
+        &self,
+        db: &rusqlite::Connection,
+        scope: &str,
+        id: &str,
+        source: Option<(&str, bool)>,
     ) -> Result<()> {
-        if id.strip_prefix("device:").is_none_or(|key| !backup::fingerprint(key)) { return Ok(()); }
+        if id
+            .strip_prefix("device:")
+            .is_none_or(|key| !backup::fingerprint(key))
+        {
+            return Ok(());
+        }
         let payload = source.map(|source| encode(&source)).transpose()?;
         if let Some(digest) = backup::local_identity(&self.repository, self.scope(), id, false)?
-            && let Some((owner,device)) = self.worker.identity()
+            && let Some((owner, device)) = self.worker.identity()
         {
-            replica::stage_content(db, owner, device, replica::LOCAL_LYRICS_KIND, &digest,
-                payload.as_ref().map(|text| text.as_bytes()))?;
+            replica::stage_content(
+                db,
+                owner,
+                device,
+                replica::LOCAL_LYRICS_KIND,
+                &digest,
+                payload.as_ref().map(|text| text.as_bytes()),
+            )?;
         }
-        db.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-            rusqlite::params![scope,format!("local_lyrics_edit:{id}"),payload.as_deref().unwrap_or("null")])?;
+        db.execute(
+            "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+            rusqlite::params![
+                scope,
+                format!("local_lyrics_edit:{id}"),
+                payload.as_deref().unwrap_or("null")
+            ],
+        )?;
         Ok(())
     }
 
@@ -3421,50 +4660,82 @@ impl Application {
             let service = format!("portable_music_queue:{owner}");
             let previous = self.repository.load_document(&scope, &service)?;
             queue.stage(&tx, owner, device, previous)?;
-            tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                rusqlite::params![scope,service,encode(&queue)?])?;
+            tx.execute(
+                "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                rusqlite::params![scope, service, encode(&queue)?],
+            )?;
         }
-        tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,'portable_music_queue',?2)",
-            rusqlite::params![scope,encode(&queue)?])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO app_document VALUES(?1,'portable_music_queue',?2)",
+            rusqlite::params![scope, encode(&queue)?],
+        )?;
         tx.commit()?;
         Ok(())
     }
 
     fn video_watched(&self, scope: &str, telegram: bool, id: &str) -> Result<bool> {
-        if let (Some(identity), Some(account)) = (self.artwork_identity(telegram, true, id)?, self.worker.account())
-            && let Some(watched) = replica::watched_value(&self.repository.db, account, replica::watched_field(telegram, identity))?
-        {
+        if let (Some(identity), Some(account)) = (
+            self.artwork_identity(telegram, true, id)?,
+            self.worker.account(),
+        ) && let Some(watched) = replica::watched_value(
+            &self.repository.db,
+            account,
+            replica::watched_field(telegram, identity),
+        )? {
             return Ok(watched);
         }
-        if let Some(watched) = self.repository.load_document::<Option<bool>>(scope, &format!("watched_override:{id}"))? {
+        if let Some(watched) = self
+            .repository
+            .load_document::<Option<bool>>(scope, &format!("watched_override:{id}"))?
+        {
             return Ok(watched);
         }
         let native: bool = self.repository.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM native_video_watched WHERE scope=?1 AND telegram=?2 AND id=?3)
              OR (?2 AND EXISTS(SELECT 1 FROM fallback_video_watched WHERE scope=?1 AND id=?3))",
             rusqlite::params![scope,telegram,id], |row| row.get(0))?;
-        if native || telegram { return Ok(native); }
-        if let Some(identity) = backup::local_identity(&self.repository, self.scope(), id, true)? {
-            let portable: Value = self.repository.load_document(self.scope(), "flutter_backup:portable:localVideo")?;
-            if let Some(watched) = portable[format!("{identity}:watched")].as_bool() { return Ok(watched); }
+        if native || telegram {
+            return Ok(native);
         }
-        let files: Value = self.repository.load_document(scope, "flutter_backup:video:watchedFiles")?;
-        let file = id.strip_prefix("device:").map(|hash| format!("file:{hash}"));
+        if let Some(identity) = backup::local_identity(&self.repository, self.scope(), id, true)? {
+            let portable: Value = self
+                .repository
+                .load_document(self.scope(), "flutter_backup:portable:localVideo")?;
+            if let Some(watched) = portable[format!("{identity}:watched")].as_bool() {
+                return Ok(watched);
+            }
+        }
+        let files: Value = self
+            .repository
+            .load_document(scope, "flutter_backup:video:watchedFiles")?;
+        let file = id
+            .strip_prefix("device:")
+            .map(|hash| format!("file:{hash}"));
         Ok(files.as_array().into_iter().flatten().any(|item| {
-            item.as_str().is_some_and(|saved| saved == id || Some(saved) == file.as_deref())
+            item.as_str()
+                .is_some_and(|saved| saved == id || Some(saved) == file.as_deref())
         }))
     }
 
-    fn media_metadata(&self, scope: &str, key: &str, telegram: bool, video: bool, id: &str)
-        -> Result<Option<metadata_provider::Record>>
-    {
-        if !telegram && let Some(owner) = self.worker.account()
+    fn media_metadata(
+        &self,
+        scope: &str,
+        key: &str,
+        telegram: bool,
+        video: bool,
+        id: &str,
+    ) -> Result<Option<metadata_provider::Record>> {
+        if !telegram
+            && let Some(owner) = self.worker.account()
             && let Some(digest) = backup::local_identity(&self.repository, self.scope(), id, video)?
         {
             let identity = format!("{video}:{digest}");
             let kind = replica::LOCAL_METADATA_KIND;
-            if replica::content_removed(&self.repository.db, owner, kind, &identity)? { return Ok(None); }
-            if let Some(bytes) = replica::stored_content(&self.repository.db, owner, kind, &identity, 32768)?
+            if replica::content_removed(&self.repository.db, owner, kind, &identity)? {
+                return Ok(None);
+            }
+            if let Some(bytes) =
+                replica::stored_content(&self.repository.db, owner, kind, &identity, 32768)?
                 && let Ok(record) = serde_json::from_slice::<metadata_provider::Record>(&bytes)
                 && record.validate().is_ok()
             {
@@ -3475,44 +4746,77 @@ impl Application {
     }
 
     fn artwork_identity(&self, telegram: bool, video: bool, id: &str) -> Result<Option<String>> {
-        if telegram { return Ok(backup::telegram_message_id(id).then(|| id.to_owned())); }
-        Ok(backup::local_identity(&self.repository, self.scope(), id, video)?.map(|id| format!("media:{id}")))
+        if telegram {
+            return Ok(backup::telegram_message_id(id).then(|| id.to_owned()));
+        }
+        Ok(
+            backup::local_identity(&self.repository, self.scope(), id, video)?
+                .map(|id| format!("media:{id}")),
+        )
     }
 
     fn set_artwork(
-        &self, scope: &str, key: &str, kind: &str, identity: Option<String>, data: Option<String>,
+        &self,
+        scope: &str,
+        key: &str,
+        kind: &str,
+        identity: Option<String>,
+        data: Option<String>,
     ) -> Result<()> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let artwork = data.map(artwork::parse).transpose()?;
         let tx = self.repository.db.unchecked_transaction()?;
         if let (Some(identity), Some((account, device))) = (identity, self.worker.identity()) {
-            let bytes = artwork.as_ref().map(|artwork| STANDARD.decode(&artwork.data))
-                .transpose().map_err(|_| Error::InvalidInput)?;
+            let bytes = artwork
+                .as_ref()
+                .map(|artwork| STANDARD.decode(&artwork.data))
+                .transpose()
+                .map_err(|_| Error::InvalidInput)?;
             replica::stage_content(&tx, account, device, kind, &identity, bytes.as_deref())?;
-            tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-                rusqlite::params![scope,format!("{key}:worker"),encode(&account)?])?;
+            tx.execute(
+                "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+                rusqlite::params![scope, format!("{key}:worker"), encode(&account)?],
+            )?;
         } else {
-            tx.execute("DELETE FROM app_document WHERE account=?1 AND service=?2",
-                rusqlite::params![scope,format!("{key}:worker")])?;
+            tx.execute(
+                "DELETE FROM app_document WHERE account=?1 AND service=?2",
+                rusqlite::params![scope, format!("{key}:worker")],
+            )?;
         }
-        tx.execute("INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
-            rusqlite::params![scope,key,encode(&artwork)?])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
+            rusqlite::params![scope, key, encode(&artwork)?],
+        )?;
         tx.commit()?;
         Ok(())
     }
 
-    fn artwork_view(&self, scope: &str, key: &str, kind: &str, identity: Option<String>)
-        -> Result<(Option<artwork::Artwork>, Option<String>)>
-    {
+    fn artwork_view(
+        &self,
+        scope: &str,
+        key: &str,
+        kind: &str,
+        identity: Option<String>,
+    ) -> Result<(Option<artwork::Artwork>, Option<String>)> {
         let mut local: Option<artwork::Artwork> = self.repository.load_document(scope, key)?;
         if let (Some(identity), Some(account)) = (identity, self.worker.account()) {
-            let owner: Option<String> = self.repository.load_document(scope, &format!("{key}:worker"))?;
+            let owner: Option<String> = self
+                .repository
+                .load_document(scope, &format!("{key}:worker"))?;
             if local.is_none() || owner.as_deref() == Some(account) {
                 if replica::content_removed(&self.repository.db, account, kind, &identity)? {
                     local = None;
-                } else if let Some(bytes) = replica::portable_content(&self.repository.db, account, kind, &identity,
-                    if kind == "playlistArtwork" { 1536 * 1024 } else { 512 * 1024 })?
-                {
+                } else if let Some(bytes) = replica::portable_content(
+                    &self.repository.db,
+                    account,
+                    kind,
+                    &identity,
+                    if kind == "playlistArtwork" {
+                        1536 * 1024
+                    } else {
+                        512 * 1024
+                    },
+                )? {
                     return Ok((local, Some(bytes)));
                 }
             }
@@ -3531,7 +4835,7 @@ impl Application {
         let last = format!("video_season_pin:{chat};");
         let mut query = self.repository.db.prepare_cached(
             "SELECT service,body FROM app_document WHERE account=?1 AND service>=?2 AND service<?3 LIMIT 4096")?;
-        let rows = query.query_map(rusqlite::params![scope,prefix,last], |row| {
+        let rows = query.query_map(rusqlite::params![scope, prefix, last], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         let mut pins = BTreeMap::new();
@@ -3542,7 +4846,11 @@ impl Application {
             }
         }
         if let Some(owner) = self.worker.account() {
-            pins.extend(replica::season_pin_projection(&self.repository.db, owner, chat)?);
+            pins.extend(replica::season_pin_projection(
+                &self.repository.db,
+                owner,
+                chat,
+            )?);
         }
         Ok(pins)
     }
@@ -3550,13 +4858,36 @@ impl Application {
     fn visualizer_settings(&self) -> Result<Value> {
         let service = "flutter_backup:_musicVisualizer";
         let local: Value = self.repository.load_document(self.scope(), service)?;
-        let scoped: Value = self.repository.load_document(&self.media_scope(), service)?;
+        let scoped: Value = self
+            .repository
+            .load_document(&self.media_scope(), service)?;
         let mut result = json!({"spectrum":"line","palette":"prism","fps":30,"songMotion":true,"preset":"",
             "cycle":true,"cycleSeconds":30,"rotation":{"catalogue":"","seed":0,"position":0}});
-        for key in ["spectrum", "palette", "fps", "songMotion", "preset", "cycle", "cycleSeconds", "rotation"] {
-            let remote = self.worker.account().map(|account| replica::live_field(&self.repository.db, account,
-                vec!["visualizer".into(), key.into()])).transpose()?.flatten();
-            if let Some(value) = [remote.as_ref(), local.get(key), scoped.get(key)].into_iter().flatten()
+        for key in [
+            "spectrum",
+            "palette",
+            "fps",
+            "songMotion",
+            "preset",
+            "cycle",
+            "cycleSeconds",
+            "rotation",
+        ] {
+            let remote = self
+                .worker
+                .account()
+                .map(|account| {
+                    replica::live_field(
+                        &self.repository.db,
+                        account,
+                        vec!["visualizer".into(), key.into()],
+                    )
+                })
+                .transpose()?
+                .flatten();
+            if let Some(value) = [remote.as_ref(), local.get(key), scoped.get(key)]
+                .into_iter()
+                .flatten()
                 .find(|value| replica::visualizer_value(key, value))
             {
                 result[key] = value.clone();
@@ -3565,14 +4896,25 @@ impl Application {
         Ok(result)
     }
 
-    fn portable_playback(&self, telegram: bool, video: bool, id: &str) -> Result<Option<(&'static str, String)>> {
+    fn portable_playback(
+        &self,
+        telegram: bool,
+        video: bool,
+        id: &str,
+    ) -> Result<Option<(&'static str, String)>> {
         if telegram {
-            return Ok((!video && backup::telegram_message_id(id)).then(|| ("musicPositions", id.to_owned())));
+            return Ok((!video && backup::telegram_message_id(id))
+                .then(|| ("musicPositions", id.to_owned())));
         }
-        Ok(backup::local_identity(&self.repository, self.scope(), id, video)?.map(|digest| {
-            if video { ("localVideo", format!("{digest}:position")) }
-            else { ("musicPositions", format!("media:{digest}")) }
-        }))
+        Ok(
+            backup::local_identity(&self.repository, self.scope(), id, video)?.map(|digest| {
+                if video {
+                    ("localVideo", format!("{digest}:position"))
+                } else {
+                    ("musicPositions", format!("media:{digest}"))
+                }
+            }),
+        )
     }
 
     fn bookmark_scope(
@@ -3638,9 +4980,9 @@ impl Application {
         let mut query = self.repository.db.prepare_cached(
             "SELECT id,plays FROM native_playback_activity
              WHERE scope=?1 AND telegram=1 AND video=0 AND plays>0 ORDER BY plays DESC,id LIMIT 50000")?;
-        let mut counts: std::collections::BTreeMap<String, (u64,u64)> = query.query_map([scope], |row| {
-            Ok((row.get(0)?, (row.get(1)?, 0)))
-        })?.collect::<rusqlite::Result<_>>()?;
+        let mut counts: std::collections::BTreeMap<String, (u64, u64)> = query
+            .query_map([scope], |row| Ok((row.get(0)?, (row.get(1)?, 0))))?
+            .collect::<rusqlite::Result<_>>()?;
         if let Some((owner, device)) = self.worker.identity() {
             let mut query = self.repository.db.prepare_cached(
                 "SELECT json_extract(body,'$.path[1]'),json_extract(body,'$.path[2]'),json_extract(body,'$.value.plays')
@@ -3649,33 +4991,51 @@ impl Application {
             let mut rows = query.query([owner])?;
             while let Some(row) = rows.next()? {
                 let id: String = row.get(0)?;
-                if !backup::telegram_message_id(&id) || counts.len() >= 50_000 && !counts.contains_key(&id) { continue; }
+                if !backup::telegram_message_id(&id)
+                    || counts.len() >= 50_000 && !counts.contains_key(&id)
+                {
+                    continue;
+                }
                 let origin: String = row.get(1)?;
                 let plays: u64 = row.get(2)?;
                 let total = counts.entry(id).or_default();
-                if origin == device { total.0 = total.0.max(plays); }
-                else { total.1 = total.1.saturating_add(plays); }
+                if origin == device {
+                    total.0 = total.0.max(plays);
+                } else {
+                    total.1 = total.1.saturating_add(plays);
+                }
             }
         }
-        Ok(json!(counts.into_iter().map(|(id,(own,other))| (id,own.saturating_add(other)))
-            .collect::<std::collections::BTreeMap<_,_>>()))
+        Ok(json!(
+            counts
+                .into_iter()
+                .map(|(id, (own, other))| (id, own.saturating_add(other)))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        ))
     }
 
     fn catalogue_inherited_edits(&self, chat: i64, expected_account: &str) -> Result<Value> {
         let (scope, _) = self.bookmark_scope(true, true, Some(expected_account))?;
-        let edits: Option<serde_json::Map<String, Value>> = self.repository.load_document(&scope, "flutter_catalogue_edits")?;
+        let edits: Option<serde_json::Map<String, Value>> = self
+            .repository
+            .load_document(&scope, "flutter_catalogue_edits")?;
         let pins = self.video_season_pin_records(&scope, chat)?;
         Ok(json!({"edits":edits,"pins":pins}))
     }
 
     fn video_tools(&self) -> Result<Value> {
-        self.repository.load_document::<video_tools::VideoTools>(self.scope(), "local_video_tools")?.view()
+        self.repository
+            .load_document::<video_tools::VideoTools>(self.scope(), "local_video_tools")?
+            .view()
     }
 
     fn video_presentation(&self, scope: &str) -> Result<Value> {
         let get = |path| -> Result<Option<Value>> {
-            self.worker.account().map(|owner| replica::live_field(&self.repository.db, owner, path))
-                .transpose().map(Option::flatten)
+            self.worker
+                .account()
+                .map(|owner| replica::live_field(&self.repository.db, owner, path))
+                .transpose()
+                .map(Option::flatten)
         };
         let scopes = [self.scope(), scope];
         let mut result = serde_json::Map::new();
@@ -3683,24 +5043,39 @@ impl Application {
             let mut value = get(vec!["videoSetting".into(), key.into()])?;
             for scope in scopes {
                 if value.is_none() {
-                    value = self.repository.load_document(scope, &format!("flutter_backup:video:{key}"))?;
+                    value = self
+                        .repository
+                        .load_document(scope, &format!("flutter_backup:video:{key}"))?;
                 }
             }
-            if let Some(value) = value { result.insert(key.into(), value); }
+            if let Some(value) = value {
+                result.insert(key.into(), value);
+            }
         }
         let mut layouts = serde_json::Map::new();
         for scope in scopes.into_iter().rev() {
-            let stored: Value = self.repository.load_document(scope, "flutter_backup:video:controlLayouts")?;
-            if let Some(stored) = stored.as_object() { layouts.extend(stored.clone()); }
+            let stored: Value = self
+                .repository
+                .load_document(scope, "flutter_backup:video:controlLayouts")?;
+            if let Some(stored) = stored.as_object() {
+                layouts.extend(stored.clone());
+            }
         }
         if let Some(owner) = self.worker.account() {
             for zone in backup::VIDEO_ZONES {
-                match replica::field_state(&self.repository.db, owner,
-                    vec!["videoRecord".into(), "controlLayouts".into(), zone.into()])? {
-                    Some(Some(value)) if backup::valid_presentation("controlLayouts", Some(zone), &value) => {
+                match replica::field_state(
+                    &self.repository.db,
+                    owner,
+                    vec!["videoRecord".into(), "controlLayouts".into(), zone.into()],
+                )? {
+                    Some(Some(value))
+                        if backup::valid_presentation("controlLayouts", Some(zone), &value) =>
+                    {
                         layouts.insert(zone.into(), value);
                     }
-                    Some(None) => { layouts.remove(zone); }
+                    Some(None) => {
+                        layouts.remove(zone);
+                    }
                     _ => {}
                 }
             }
