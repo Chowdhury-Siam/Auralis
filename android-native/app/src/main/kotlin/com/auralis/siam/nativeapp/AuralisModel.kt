@@ -523,6 +523,42 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         reload()
     }
 
+    suspend fun home(video: Boolean): HomeContent? {
+        val account = currentTelegramAccount() ?: return null
+        return withContext(io) {
+            val activity = runCatching { shared?.query(json("op" to "playback_activity_history", "telegram" to true,
+                "video" to video, "limit" to 12, "expected_account" to account)) }.getOrNull()
+            val recent = activity?.optJSONArray("recent").objects().mapNotNull { row ->
+                row.optString("id").takeIf(String::isNotBlank)
+            }
+            val date = java.util.Calendar.getInstance()
+            val day = date.get(java.util.Calendar.YEAR) * 10000 +
+                (date.get(java.util.Calendar.MONTH) + 1) * 100 + date.get(java.util.Calendar.DAY_OF_MONTH)
+            library.home(account, video, recent, day, hiddenHomeChannels(account, video))
+        }.takeIf { currentTelegramAccount() == account }
+    }
+
+    private fun hiddenHomeChannels(account: String, video: Boolean): Set<Long> {
+        val prefs = runCatching { shared?.query(json("op" to "channel_preferences",
+            "expected_account" to account, "video" to video)) }.getOrNull()
+        val hidden = prefs?.optJSONArray("hidden") ?: return emptySet()
+        return (0 until hidden.length()).map(hidden::getLong).toSet()
+    }
+
+    suspend fun homeChannels(video: Boolean): List<Channel> {
+        val account = currentTelegramAccount() ?: return emptyList()
+        return withContext(io) {
+            val hidden = hiddenHomeChannels(account, video)
+            library.channels(account, video).filterNot { it.id in hidden }
+        }.takeIf { currentTelegramAccount() == account }.orEmpty()
+    }
+
+    fun playHome(home: HomeContent, tracks: List<Track>, selected: Int) = runAction("Opening media") {
+        check(currentTelegramAccount() == home.account)
+        val order = withContext(io) { library.captureHome(home, tracks, selected) }
+        runtime.play(tracks[selected], order, home.account)
+    }
+
     fun play(track: Track, position: Int) = runAction("Opening ${track.title}") {
         val current = screen.value
         val selection = current.selection
