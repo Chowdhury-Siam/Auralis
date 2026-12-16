@@ -1,0 +1,36 @@
+name: Shared Rust core
+on:
+  push:
+    paths: ['native/core/**', 'native/bindings/**', 'tool/test_native_bindings.sh', 'tool/fixtures/JniHost.java', 'tool/test_application_host.sh', 'tool/fixtures/application_host.c', 'tool/fixtures/td_media_fixture.c', 'tool/test_desktop_telegram.py', 'tool/fixtures/td_desktop_fixture.c', 'tool/fixtures/mpv_fixture.c', '.github/workflows/shared-core.yml']
+  pull_request:
+    paths: ['native/core/**', 'native/bindings/**', 'tool/test_native_bindings.sh', 'tool/fixtures/JniHost.java', 'tool/test_application_host.sh', 'tool/fixtures/application_host.c', 'tool/fixtures/td_media_fixture.c', 'tool/test_desktop_telegram.py', 'tool/fixtures/td_desktop_fixture.c', 'tool/fixtures/mpv_fixture.c', '.github/workflows/shared-core.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: native/core
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Check the public header in C and C++
+        run: |
+          printf '#include "auralis_core.h"\n' | cc -std=c11 -Werror -I include -x c -fsyntax-only -
+          printf '#include "auralis_core.h"\n' | c++ -std=c++17 -Werror -I include -x c++ -fsyntax-only -
+      - name: Verify native workflows, Music updates and interrupted recovery
+        run: ../../tool/test_application_host.sh
+      - name: Verify the desktop Telegram workflow
+        run: python3 ../../tool/test_desktop_telegram.py target/release/libauralis_core.so
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify native JNI entry points
+        run: ../../tool/test_native_bindings.sh
