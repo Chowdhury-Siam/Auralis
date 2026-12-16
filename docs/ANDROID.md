@@ -75,13 +75,14 @@ flutter analyze --no-pub --fatal-infos
 flutter test --no-pub --reporter expanded
 python3 -m unittest discover -s tool -p test_android_tools.py
 bash tool/build-tdlib-android.sh arm64-v8a
+bash tool/build-rust-android.sh arm64-v8a
 flutter build apk --release --target-platform android-arm64
 python3 tool/verify-android.py build/app/outputs/flutter-apk/app-release.apk arm64-v8a
 ```
 
 For a local release signed with a retained custom key, create the ignored `android/key.properties` with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, using an absolute keystore path or a path relative to `android/`. Then build with `--release`. Keep the same application ID and signing key across upgrades, and increment `pubspec.yaml` for each app update.
 
-To test on a connected x86_64 emulator, build TDLib for x86_64 and use `--target-platform android-x64`; the output is `app-debug.apk`. The native Android Keystore test can then run with `cd android && ./gradlew connectedDebugAndroidTest -Ptarget-platform=android-x64`. This is an actual device/emulator test; host bridge tests alone do not verify Android cryptography or hardware playback. See VERIFICATION.md for what was run for this delivery and THIRD_PARTY_NOTICES.md for native distribution limits.
+To test on a connected x86_64 emulator, build TDLib and the Rust core for x86_64 and use `--target-platform android-x64`; the output is `app-debug.apk`. The native Android Keystore test can then run with `cd android && ./gradlew connectedDebugAndroidTest -Ptarget-platform=android-x64`. This is an actual device/emulator test; host bridge tests alone do not verify Android cryptography or hardware playback. See VERIFICATION.md for what was run for this delivery and THIRD_PARTY_NOTICES.md for native distribution limits.
 
 
 ### CI SDK command-line setup
