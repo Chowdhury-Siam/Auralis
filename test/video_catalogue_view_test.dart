@@ -7,6 +7,7 @@ import 'package:auralis/channel_metadata.dart';
 import 'package:auralis/channel_metadata_view.dart';
 import 'package:auralis/library_content.dart';
 import 'package:auralis/models.dart';
+import 'package:auralis/native/core.dart';
 import 'package:auralis/telegram/stream_proxy.dart';
 import 'package:auralis/telegram/td_transport.dart' show Json;
 import 'package:auralis/telegram/telegram_service.dart';
@@ -271,6 +272,121 @@ class _IndirectCatalogueMetadata extends _CatalogueMetadata {
 }
 
 void main() {
+  testWidgets(
+    'saved Mixed Media shows collections and opens members from SQLite',
+    (tester) async {
+      if (NativeCore.instance?.supportsCatalogueSaveV2 != true) return;
+      final root = Directory.systemTemp.createTempSync('auralis-paged-view');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final td = FakeTd()
+        ..onRequest = (call) async => call['@type'] == 'getChatHistory'
+            ? {
+                'messages': [post(3000, 'Harbor AA S01E01.mkv')],
+              }
+            : null;
+      final telegram = TelegramService(root, MemoryVault(), transport: td);
+      final settings = MemorySettings()
+        ..reducedMotion = true
+        ..selectedChannels = [channel]
+        ..videoChannelId = channel.id;
+      final edits = VideoCatalogueEdits(PortableContent(settings), channel.id)
+        ..setMode(VideoChannelMode.mixedMedia);
+      final tracks = [
+        for (var group = 0; group < 40; group++)
+          Track.fromVideoMessage(
+            post(
+              3000 + group,
+              'Harbor ${String.fromCharCodes([65 + group ~/ 26, 65 + group % 26])} S01E01.mkv',
+            ),
+            channel.title,
+          )!,
+        Track.fromVideoMessage(
+          post(3100, 'Zenith Archive S01E01.mkv'),
+          channel.title,
+        )!,
+        Track.fromVideoMessage(
+          post(3101, 'Zenith Archive S01E02.mkv'),
+          channel.title,
+        )!,
+      ];
+      const label = 'Zenith saved pick';
+      edits.rename(catalogueVideo(tracks.last).autoKey, label);
+      await tester.runAsync(() async {
+        await telegram.start(apiId: 123, apiHash: 'a' * 32);
+        telegram.state = 'authorizationStateReady';
+        final disk = telegram.libraryIndex!;
+        await disk.writeVideo(channel, tracks);
+        final engine = VideoCatalogueEngine(channel.id);
+        try {
+          final wire = edits.workerEdits();
+          final rules = videoCatalogueRules(
+            wire,
+            sources: edits.metadataSources,
+            providerRevision: 0,
+            providerConfigured: false,
+            providersAvailable: false,
+          );
+          expect(await engine.update(upserts: tracks, edits: wire), isNotNull);
+          expect(
+            await engine.saveCatalogue(disk.catalogueDatabase, rules),
+            isTrue,
+          );
+        } finally {
+          engine.close();
+        }
+      });
+      final player = PlayerController(
+        FakeAudio(),
+        TelegramStreamProxy(telegram.request),
+        settings,
+      );
+      Future<void> waitFor(Finder finder) async {
+        final clock = Stopwatch()..start();
+        while (finder.evaluate().isEmpty &&
+            clock.elapsed < const Duration(seconds: 5)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+        expect(finder, findsWidgets);
+      }
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TelegramVideoView(telegram: telegram, music: player),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.byTooltip('Library'));
+        await waitFor(find.text('Harbor AA'));
+        await tester.tap(find.byTooltip('Search Library'));
+        await tester.pump();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Search titles or videos'),
+          label,
+        );
+        await waitFor(find.text(label).hitTestable().last);
+        final poster = find.byKey(
+          ValueKey(catalogueVideo(tracks.last).autoKey),
+        );
+        await waitFor(poster);
+        await tester.tap(poster);
+        await waitFor(find.byKey(ValueKey(tracks.last.id)));
+        expect(
+          td.requests.where((call) => call['@type'] == 'searchChatMessages'),
+          isEmpty,
+        );
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await drainVideoWork(tester, player.shutdown());
+        await drainVideoWork(tester, telegram.shutdown());
+        telegram.dispose();
+      }
+    },
+  );
+
   testWidgets('follows an unposted AniList season after its lookup recovers', (
     tester,
   ) async {
