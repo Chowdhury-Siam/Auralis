@@ -10,12 +10,16 @@ import 'package:crypto/crypto.dart';
 import 'channel_metadata.dart';
 import 'library_content.dart';
 import 'models.dart';
+import 'native/core.dart';
+import 'native/video_publication.dart';
 import 'storage.dart' show AppSettings;
+import 'video_playback_data.dart';
 import 'video_anime.dart' show animeCatalogueAliases, animeCatalogueParts;
 import 'video_channel_editions.dart' show animeEditionSeasonNumbers;
 import 'video_episode_title.dart';
 
 part 'video_catalogue_engine.dart';
+part 'video_catalogue_cache.dart';
 
 enum VideoChannelMode {
   automatic('Automatic'),
@@ -110,6 +114,13 @@ class VideoCatalogueEdits {
     (sources) => sources.name == _read('sources', '$channel'),
     orElse: () => MetadataSources.all,
   );
+
+  int? seasonPin(String id) {
+    final value = _read('seasonPin', id);
+    if (value case [final String media, final int season]
+        when media == id && season >= 1 && season <= 999) return season;
+    return null;
+  }
 
   String? assignment(String id) {
     final value = _read('video', id);
@@ -221,7 +232,7 @@ class VideoCatalogueEdits {
   }
 
   static String _key(String kind, String id) =>
-      PortableContent.key('video-catalogue-$kind', id);
+      PortableContent.key(kind == 'seasonPin' ? 'videoSeasonPin' : 'video-catalogue-$kind', id);
 }
 
 extension on String {
@@ -332,9 +343,10 @@ class VideoCatalogueEntry {
     edition: edition,
   );
   static final _searchTexts = Expando<String>();
-  String get searchable => _searchTexts[this] ??=
+  String _searchable() =>
       '${track.originalFilename ?? track.title} ${name ?? ''} ${year ?? ''}'
           .toLowerCase();
+  String get searchable => _searchTexts[this] ??= _searchable();
 
   String get displayTitle {
     final stem = stripVideoListNumber(cleanVideoReleaseTitle(track.title))
@@ -380,19 +392,24 @@ VideoCatalogueEntry catalogueVideo(Track track) =>
 VideoCatalogueEntry _catalogueVideo(
   Track track, {
   required bool ignoreListNumber,
+  CaptionHint? captionHint,
 }) {
   final raw = track.originalFilename ?? track.title;
   final caption = track.videoCaption ?? '';
-  final lines = caption
-      .charactersWithin(1200)
-      .split('\n')
-      .take(6)
-      .map((line) => line.trim());
+  final lines = captionHint == null
+      ? caption
+            .charactersWithin(1200)
+            .split('\n')
+            .take(6)
+            .map((line) => line.trim())
+      : const <String>[];
   final namedCaption = lines
       .map(_titleField.firstMatch)
       .whereType<RegExpMatch>()
       .firstOrNull;
-  final firstLine = lines.where((line) => line.isNotEmpty).firstOrNull;
+  final captionLabel = captionHint?.label ?? namedCaption?[0];
+  final firstLine =
+      captionHint?.first ?? lines.where((line) => line.isNotEmpty).firstOrNull;
   final cleaned = formatVideoTitle(raw, ignoreListNumber: ignoreListNumber);
   final fileEpisode =
       _numberedEpisode.firstMatch(cleaned) ??
@@ -410,6 +427,7 @@ VideoCatalogueEntry _catalogueVideo(
           .replaceAll(_separator, '');
   final generic = looseName.isEmpty || _generic.hasMatch(looseName);
   final captionTitle =
+      captionHint?.title ??
       namedCaption?[1] ??
       (generic &&
               firstLine != null &&
@@ -454,7 +472,7 @@ VideoCatalogueEntry _catalogueVideo(
   if (yearMatch != null && yearMatch.start > 0) {
     name = name.substring(0, yearMatch.start).replaceAll(_separator, '');
   }
-  final tags = '$raw ${namedCaption?[0] ?? ''}';
+  final tags = '$raw ${captionLabel ?? ''}';
   final format = _editionTag.firstMatch(cleaned)?.group(1)?.toLowerCase();
   final edition = switch (format) {
     'movie' || 'film' => 'Films',
@@ -503,11 +521,11 @@ VideoCatalogueEntry _catalogueVideo(
         when number != null ||
             multiple ||
             season != null ||
-            _seriesTag.hasMatch(namedCaption?[0] ?? '') =>
+            _seriesTag.hasMatch(captionLabel ?? '') =>
       CatalogueType.series,
     _
         when year != null ||
-            _standaloneTag.hasMatch(namedCaption?[0] ?? '') ||
+            _standaloneTag.hasMatch(captionLabel ?? '') ||
             edition == 'Films' =>
       CatalogueType.film,
     _ => CatalogueType.other,
@@ -542,7 +560,7 @@ VideoCatalogueEntry _catalogueVideo(
             multiple ||
             season != null ||
             year != null ||
-            namedCaption != null ||
+            captionLabel != null ||
             edition != null ||
             track.duration >= const Duration(minutes: 45)),
     season: season,
@@ -567,23 +585,53 @@ class PreparedVideoCatalogueBatch {
 
   final List<_PreparedCatalogueEntry> _entries;
 
-  static Future<PreparedVideoCatalogueBatch> parse(List<Track> tracks) =>
-      tracks.length < 16
-      ? Future.value(_parse(tracks))
-      : Isolate.run(() => _parse(tracks), debugName: 'Video catalogue parsing');
+  static Future<PreparedVideoCatalogueBatch> parse(
+    List<Track> tracks, {
+    bool useNative = true,
+  }) => tracks.length < 16
+      ? Future.value(_parse(tracks, useNative: useNative))
+      : Isolate.run(
+          () => _parse(tracks, useNative: useNative),
+          debugName: 'Video catalogue parsing',
+        );
 
-  static PreparedVideoCatalogueBatch _parse(Iterable<Track> tracks) =>
-      Timeline.timeSync(
-        'VideoCatalogue.parse',
-        () => PreparedVideoCatalogueBatch._(tracks.map(_prepare).toList()),
-      );
+  static PreparedVideoCatalogueBatch _parse(
+    Iterable<Track> tracks, {
+    bool useNative = true,
+  }) => Timeline.timeSync('VideoCatalogue.parse', () {
+    final rows = tracks.toList(growable: false);
+    final native = !useNative || rows.length < 16
+        ? null
+        : NativeCore.instance?.identifyMedia([
+            for (final track in rows)
+              (track.originalFilename ?? track.title, track.videoCaption ?? ''),
+          ]);
+    return PreparedVideoCatalogueBatch._([
+      for (final (slot, track) in rows.indexed)
+        _prepare(track, hint: native?[slot]),
+    ]);
+  });
 
-  static _PreparedCatalogueEntry _prepare(Track track) {
-    final entry = catalogueVideo(track);
+  static _PreparedCatalogueEntry _prepare(Track track, {MediaHint? hint}) {
+    final native = hint?.episode;
+    final entry = native == null
+        ? _catalogueVideo(
+            track,
+            ignoreListNumber: true,
+            captionHint: hint?.caption,
+          )
+        : _explicitRelease(track, native);
     final previous =
-        _possibleListNumber.hasMatch(track.originalFilename ?? track.title) ||
-            _possibleListNumber.hasMatch(track.videoCaption ?? '')
-        ? _catalogueVideo(track, ignoreListNumber: false).autoKey
+        native == null &&
+            (_possibleListNumber.hasMatch(
+                  track.originalFilename ?? track.title,
+                ) ||
+                _possibleListNumber.hasMatch(track.videoCaption ?? ''))
+        ? _catalogueVideo(
+            track,
+            ignoreListNumber: false,
+            captionHint: hint?.caption,
+          ).autoKey
         : null;
     final film = entry._numberedFilmMatch;
     final extra = film ?? _attachedAnimeEdition.firstMatch(entry.name ?? '');
@@ -601,6 +649,27 @@ class PreparedVideoCatalogueBatch {
                   ? 'Films'
                   : 'Specials',
             ),
+    );
+  }
+
+  static VideoCatalogueEntry _explicitRelease(Track track, EpisodeHint hint) {
+    final identity = cleanChannelTitle(hint.name);
+    final known = identity.isNotEmpty && !_generic.hasMatch(identity);
+    return VideoCatalogueEntry(
+      track: track,
+      name: known ? hint.name : null,
+      autoKey: known ? _automaticKey(identity) : uncategorizedVideos,
+      type: hint.anime
+          ? CatalogueType.anime
+          : hint.episode != null || hint.batch
+          ? CatalogueType.series
+          : hint.edition == 'Films'
+          ? CatalogueType.film
+          : CatalogueType.other,
+      strong: known,
+      edition: hint.edition,
+      season: hint.season,
+      episode: hint.episode,
     );
   }
 }
@@ -754,10 +823,71 @@ class VideoCatalogueGroup {
       .firstOrNull;
 }
 
+/// Local evidence needed by the provider matcher and preview scheduler.
+class CatalogueMatchEvidence {
+  const CatalogueMatchEvidence({
+    required this.id,
+    required this.sourceName,
+    required this.sourceType,
+    required this.sourceYear,
+    required this.singleDuration,
+    required this.hasEpisodes,
+    required this.explicitlyFilm,
+    required this.hasRegularMembers,
+    required this.maxEpisode,
+  });
+
+  factory CatalogueMatchEvidence.fromGroup(VideoCatalogueGroup group) {
+    var hasEpisodes = group.sourceType == CatalogueType.series;
+    var explicitlyFilm = true;
+    var hasRegularMembers = false;
+    int? maxEpisode;
+    for (final entry in group.entries) {
+      hasEpisodes |= entry.episode != null || entry.season != null;
+      explicitlyFilm &= entry.edition == 'Films';
+      hasRegularMembers |= entry.edition == null;
+      final episode = entry.episode ?? 1;
+      if (maxEpisode == null || episode > maxEpisode) maxEpisode = episode;
+    }
+    return CatalogueMatchEvidence(
+      id: group.id,
+      sourceName: group.sourceName,
+      sourceType: group.sourceType,
+      sourceYear: group.sourceYear,
+      singleDuration: group.entries.singleOrNull?.track.duration,
+      hasEpisodes: hasEpisodes,
+      explicitlyFilm: explicitlyFilm,
+      hasRegularMembers: hasRegularMembers,
+      maxEpisode: maxEpisode,
+    );
+  }
+
+  final String id, sourceName;
+  final CatalogueType sourceType;
+  final int? sourceYear, maxEpisode;
+  final Duration? singleDuration;
+  final bool hasEpisodes, explicitlyFilm, hasRegularMembers;
+
+  String get query =>
+      sourceYear == null ? sourceName : '$sourceName $sourceYear';
+}
+
 /// Use the local release year and episode markers to distinguish catalogue
 /// entries that share a title or synonym.
 ChannelTitle? matchVideoCatalogueTitle(
   VideoCatalogueGroup group,
+  Iterable<ChannelTitle> candidates, {
+  bool moviesOnly = false,
+  String? alternateName,
+}) => matchVideoCatalogueEvidence(
+  CatalogueMatchEvidence.fromGroup(group),
+  candidates,
+  moviesOnly: moviesOnly,
+  alternateName: alternateName,
+);
+
+ChannelTitle? matchVideoCatalogueEvidence(
+  CatalogueMatchEvidence group,
   Iterable<ChannelTitle> candidates, {
   bool moviesOnly = false,
   String? alternateName,
@@ -768,14 +898,8 @@ ChannelTitle? matchVideoCatalogueTitle(
           alternateName,
           if (group.sourceYear != null) '${group.sourceYear}',
         ].join(' ');
-  final hasEpisodes =
-      group.sourceType == CatalogueType.series ||
-      group.entries.any(
-        (entry) => entry.episode != null || entry.season != null,
-      );
-  final explicitlyFilm = group.entries.every(
-    (entry) => entry.edition == 'Films',
-  );
+  final hasEpisodes = group.hasEpisodes;
+  final explicitlyFilm = group.explicitlyFilm;
   final eligible = candidates.where((title) {
     if ((moviesOnly || explicitlyFilm) && !title.isMovie) return false;
     if (hasEpisodes && !explicitlyFilm && title.isMovie) return false;
@@ -787,17 +911,15 @@ ChannelTitle? matchVideoCatalogueTitle(
     if (hasEpisodes &&
         title.provider == 'AniList' &&
         const {'OVA', 'OAD', 'SPECIAL', 'TV_SPECIAL'}.contains(title.format) &&
-        group.entries.any((entry) => entry.edition == null)) {
+        group.hasRegularMembers) {
       // A short extra can also be numbered. Require its exact catalogue name
       // and reject an extra whose episode count conflicts with the files.
       final name = cleanChannelTitle(alternateName ?? group.sourceName);
-      return animeCatalogueAliases(
-            title,
-          ).map(cleanChannelTitle).contains(name) &&
+      return animeCatalogueAliases(title)
+              .map(cleanChannelTitle)
+              .contains(name) &&
           title.episodes != null &&
-          group.entries.every(
-            (entry) => (entry.episode ?? 1) <= title.episodes!,
-          );
+          (group.maxEpisode == null || group.maxEpisode! <= title.episodes!);
     }
     return true;
   });
@@ -1166,30 +1288,14 @@ class VideoCatalogueIndex {
         if (eligible?.length == 1) matched[key] = eligible!.single;
       }
     }
-    final parent = <String, String>{};
+    final sequenceEdges = <(String, String)>[];
     final before = <String, Set<String>>{};
-    String root(String id) {
-      var current = id;
-      while (true) {
-        final next = parent[current];
-        if (next == null) break;
-        current = next;
-      }
-      if (current != id) parent[id] = current;
-      return current;
-    }
-
-    void join(String a, String b) {
-      final x = root(a), y = root(b);
-      if (x != y) parent[y] = x;
-    }
-
     bool supported(ChannelTitle? title) =>
         title != null && (_tv(title) || _extra(title));
 
     void sequence(String a, String b) {
       if (a == b || !supported(titles[a]) || !supported(titles[b])) return;
-      join(a, b);
+      sequenceEdges.add((a, b));
       before.putIfAbsent(b, () => {}).add(a);
     }
 
@@ -1244,69 +1350,128 @@ class VideoCatalogueIndex {
     // Different AniList IDs can still explicitly name their seasons. Require
     // one unambiguous base TV title, not just a fuzzy prefix or a shared word.
     final bases = <String, Set<String>>{};
+    final editions = <(ChannelTitle, Set<String>)>[];
     for (final title in matched.values.where(_tv)) {
       final parts = animeCatalogueParts(title);
-      if ((parts.season ?? 1) != 1 || parts.cour != null) continue;
-      for (final name in _titleNames(title)) {
-        bases.putIfAbsent(name, () => {}).add(title.id);
+      if ((parts.season ?? 1) == 1 && parts.cour == null) {
+        for (final name in _titleNames(title)) {
+          bases.putIfAbsent(name, () => {}).add(title.id);
+        }
+      } else if ((parts.season ?? 1) > 1 || parts.cour != null) {
+        editions.add((
+          title,
+          {
+            for (final alias in animeCatalogueAliases(title))
+              if (animeTitleParts(alias)
+                  case (name: final name, season: final s, cour: final c)
+                  when (s ?? 1) > 1 || c != null)
+                cleanChannelTitle(name),
+          },
+        ));
       }
     }
-    for (final title in matched.values.where(_tv)) {
-      final parts = animeCatalogueParts(title);
-      if ((parts.season ?? 1) <= 1 && parts.cour == null) continue;
-      final candidates = <String>{
-        for (final alias in animeCatalogueAliases(title))
-          if (animeTitleParts(alias)
-              case (name: final name, season: final s, cour: final c)
-              when (s ?? 1) > 1 || c != null)
-            ...?bases[cleanChannelTitle(name)],
-      }..remove(title.id);
-      if (candidates.length == 1) {
-        final first = titles[candidates.single]!;
-        if (first.year == null ||
-            title.year == null ||
-            first.year! <= title.year!) {
-          sequence(first.id, title.id);
+    final linked = editions.isEmpty
+        ? null
+        : NativeCore.instance?.franchiseAliasParents({
+            'bases': bases.map((key, ids) => MapEntry(key, ids.toList())),
+            'years': titles.map((id, title) => MapEntry(id, title.year)),
+            'editions': [
+              for (final (title, aliases) in editions)
+                [title.id, aliases.toList(), title.year],
+            ],
+          });
+    for (final (index, (title, aliases)) in editions.indexed) {
+      if (linked != null && linked.length == editions.length) {
+        if (linked[index] case final first?) sequence(first, title.id);
+      } else {
+        final candidates = <String>{
+          for (final alias in aliases) ...?bases[alias],
+        }..remove(title.id);
+        if (candidates.length == 1) {
+          final first = titles[candidates.single]!;
+          if (first.year == null ||
+              title.year == null ||
+              first.year! <= title.year!) {
+            sequence(first.id, title.id);
+          }
         }
       }
     }
     // A crossover or compilation that belongs to two disconnected franchises
     // cannot be used to connect them. Follow only a unique parent lineage.
-    final parents = <String, Set<String>>{};
-    for (final (child, primary) in parentLinks) {
-      final from = root(child), to = root(primary);
-      if (from != to) parents.putIfAbsent(from, () => {}).add(to);
-    }
-    final children = <String, Set<String>>{};
-    final unresolved = <String, int>{};
-    for (final entry in parents.entries) {
-      unresolved[entry.key] = entry.value.length;
-      for (final primary in entry.value) {
-        children.putIfAbsent(primary, () => {}).add(entry.key);
-      }
-    }
-    final ready = children.keys
-        .where((id) => !parents.containsKey(id))
-        .toList();
-    final lineages = <String, String?>{for (final id in ready) id: id};
-    for (var offset = 0; offset < ready.length; offset++) {
-      final id = ready[offset];
-      for (final child in children[id] ?? const <String>{}) {
-        final primary = lineages[id];
-        if (!lineages.containsKey(child)) {
-          lineages[child] = primary;
-        } else if (lineages[child] != primary) {
-          lineages[child] = null;
+    final ids = {
+      ...titles.keys,
+      ...matched.values.map((title) => title.id),
+      for (final (child, primary) in parentLinks) ...[child, primary],
+    }.toList();
+    final slots = {for (final (slot, id) in ids.indexed) id: slot};
+    final graph = NativeCore.instance?.franchise(
+      nodes: ids.length,
+      sequence: [for (final (a, b) in sequenceEdges) (slots[a]!, slots[b]!)],
+      parents: [for (final (a, b) in parentLinks) (slots[a]!, slots[b]!)],
+    );
+    final String Function(String) root;
+    if (graph != null) {
+      root = (id) => ids[graph.roots[slots[id]!]];
+    } else {
+      final parent = <String, String>{};
+      String fallbackRoot(String id) {
+        var current = id;
+        while (true) {
+          final next = parent[current];
+          if (next == null) break;
+          current = next;
         }
-        if (unresolved.update(child, (count) => count - 1) == 0) {
-          ready.add(child);
+        if (current != id) parent[id] = current;
+        return current;
+      }
+
+      void join(String a, String b) {
+        final x = fallbackRoot(a), y = fallbackRoot(b);
+        if (x != y) parent[y] = x;
+      }
+
+      for (final (a, b) in sequenceEdges) {
+        join(a, b);
+      }
+      final parents = <String, Set<String>>{};
+      for (final (child, primary) in parentLinks) {
+        final from = fallbackRoot(child), to = fallbackRoot(primary);
+        if (from != to) parents.putIfAbsent(from, () => {}).add(to);
+      }
+      final children = <String, Set<String>>{};
+      final unresolved = <String, int>{};
+      for (final entry in parents.entries) {
+        unresolved[entry.key] = entry.value.length;
+        for (final primary in entry.value) {
+          children.putIfAbsent(primary, () => {}).add(entry.key);
         }
       }
-    }
-    for (final link in lineages.entries) {
-      if (link.value case final primary? when unresolved[link.key] == 0) {
-        join(primary, link.key);
+      final ready = children.keys
+          .where((id) => !parents.containsKey(id))
+          .toList();
+      final lineages = <String, String?>{for (final id in ready) id: id};
+      for (var offset = 0; offset < ready.length; offset++) {
+        final id = ready[offset];
+        for (final child in children[id] ?? const <String>{}) {
+          final primary = lineages[id];
+          if (!lineages.containsKey(child)) {
+            lineages[child] = primary;
+          } else if (lineages[child] != primary) {
+            lineages[child] = null;
+          }
+          if (unresolved.update(child, (count) => count - 1) == 0) {
+            ready.add(child);
+          }
+        }
       }
+      for (final link in lineages.entries) {
+        if (link.value case final primary? when unresolved[link.key] == 0) {
+          join(primary, link.key);
+        }
+      }
+
+      root = fallbackRoot;
     }
 
     final available = <String, List<MapEntry<String, ChannelTitle>>>{};
@@ -1469,6 +1634,7 @@ class VideoCatalogueIndex {
     _rememberName(old, entry);
     if (_renumberedKeys[old] == entry.autoKey) return false;
     _renumberedKeys[old] = entry.autoKey;
+    _destinations.clear();
     return _members.containsKey(old);
   }
 
@@ -1484,7 +1650,7 @@ class VideoCatalogueIndex {
     final changed = edits.takeChangedKinds();
     if (changed.isEmpty) return false;
     _revision++;
-    if (changed.contains('video') || changed.contains('merge')) {
+    if (changed.contains('video') || changed.contains('merge') || changed.contains('seasonPin')) {
       _refreshAnimeRoutes();
       _refreshFamilies();
       _rebuildGroups();
@@ -1495,7 +1661,37 @@ class VideoCatalogueIndex {
     return true;
   }
 
+  final _destinations = <String, String>{};
+
+  void _resolveDestinations() {
+    final core = NativeCore.instance;
+    if (core == null) return;
+    final edges = <String, String>{};
+    final seen = <String>{};
+    final pending = [..._rawKeys, ..._renumberedKeys.keys];
+    for (var offset = 0; offset < pending.length; offset++) {
+      final id = pending[offset];
+      if (!seen.add(id)) continue;
+      final next = edits.redirect(id) ?? _renumberedKeys[id];
+      if (next == null) continue;
+      edges[id] = next;
+      pending.add(next);
+    }
+    if (edges.length < 16) return;
+    final ids = {...edges.keys, ...edges.values}.toList()..sort();
+    final slots = {for (final (index, id) in ids.indexed) id: index};
+    final routes = core.collectionDestinations([
+      for (final id in ids) slots[edges[id]],
+    ]);
+    if (routes == null) return;
+    _destinations.addEntries([
+      for (final (slot, root) in routes.indexed) MapEntry(ids[slot], ids[root]),
+    ]);
+  }
+
   void _rebuildGroups() => Timeline.timeSync('VideoCatalogue.rebuild', () {
+    _destinations.clear();
+    _resolveDestinations();
     _members.clear();
     _groupIds.clear();
     _groupViews.clear();
@@ -1511,21 +1707,34 @@ class VideoCatalogueIndex {
       id.startsWith('auto-') && edits.redirect(id) == null;
 
   String destination(String id) {
-    final route = <String>[];
-    String? next = id;
-    while (next != null) {
-      final repeated = route.indexOf(next);
-      if (repeated >= 0) {
-        // Independently saved merges can form a cycle after sync.
-        final cycle = route.sublist(repeated)..sort();
-        return cycle.first;
+    if (_destinations[id] case final result?) return result;
+    final route = <String, int>{};
+    var next = id;
+    String result;
+    while (true) {
+      if (_destinations[next] case final target?) {
+        result = target;
+        break;
       }
-      route.add(next);
-      final redirect = edits.redirect(next);
-      final currentId = _renumberedKeys[next];
-      next = redirect ?? currentId;
+      if (route[next] case final repeated?) {
+        // Independently saved merges can form a cycle after sync.
+        result = route.keys
+            .skip(repeated)
+            .reduce((a, b) => a.compareTo(b) <= 0 ? a : b);
+        break;
+      }
+      route[next] = route.length;
+      final edge = edits.redirect(next) ?? _renumberedKeys[next];
+      if (edge == null) {
+        result = next;
+        break;
+      }
+      next = edge;
     }
-    return route.last;
+    for (final step in route.keys) {
+      _destinations[step] = result;
+    }
+    return result;
   }
 
   void _place(VideoCatalogueEntry original) {
@@ -1573,7 +1782,7 @@ class VideoCatalogueIndex {
             : base);
     _rememberName(entry.autoKey, entry);
     _groupIds[entry.track.id] = id;
-    final placed = family != null
+    var placed = family != null
         ? _editionsEntry(
             entry,
             family.$2,
@@ -1593,6 +1802,13 @@ class VideoCatalogueIndex {
             part: entry.part,
             edition: named!.$2,
           );
+    if (edits.seasonPin(entry.track.id) case final int season) {
+      placed = VideoCatalogueEntry(
+        track: placed.track, name: placed.name, autoKey: placed.autoKey,
+        type: placed.type, strong: placed.strong, year: placed.year,
+        season: season, episode: placed.episode,
+      );
+    }
     _placed[entry.track.id] = placed;
     _members.putIfAbsent(id, () => []).add(placed);
     if (automatic) {
