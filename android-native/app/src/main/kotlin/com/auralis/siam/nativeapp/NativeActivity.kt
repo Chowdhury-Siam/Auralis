@@ -170,7 +170,7 @@ class NativeActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val visualState by model.screen.collectAsStateWithLifecycle()
-            AuralisTheme(visualState.artwork ?: visualState.now?.track?.preview) {
+            AuralisTheme(visualState.artwork ?: visualState.now?.track?.preview, visualState.reducedMotion) {
                 App(model, controller, updates, inPictureInPicture) { showingVideo = it }
             }
         }
@@ -223,44 +223,11 @@ private enum class Destination(val label: String) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AuralisTheme(artwork: String?, content: @Composable () -> Unit) {
-    val accent by produceState<Color?>(null, artwork) {
-        value = withContext(Dispatchers.Default) {
-            artwork?.takeIf { it.length <= 700000 }?.let { raw ->
-                runCatching {
-                    val bytes = Base64.decode(raw, Base64.DEFAULT)
-                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    if (opts.outWidth !in 1..4096 || opts.outHeight !in 1..4096) return@runCatching null
-                    opts.inJustDecodeBounds = false
-                    opts.inSampleSize = 1
-                    while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 32) opts.inSampleSize *= 2
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@runCatching null
-                    try {
-                        val hsv = FloatArray(3)
-                        var best = 0f
-                        var hue: Float? = null
-                        for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
-                            android.graphics.Color.colorToHSV(bitmap.getPixel(x, y), hsv)
-                            val score = hsv[1] * hsv[2]
-                            if (score > best) { best = score; hue = hsv[0] }
-                        }
-                        hue?.let { Color(android.graphics.Color.HSVToColor(floatArrayOf(it, .26f, .98f))) }
-                    } finally { bitmap.recycle() }
-                }.getOrNull()
-            }
-        }
+private fun AuralisTheme(artwork: String?, reducedMotion: Boolean, content: @Composable () -> Unit) {
+    val colors by produceState(NativePalette.fallback, artwork) {
+        value = withContext(Dispatchers.Default) { NativePalette.artwork(artwork) }
     }
-    val colors = darkColorScheme(
-        primary = accent ?: Color(0xFFC7B5FF), onPrimary = Color(0xFF342359),
-        surfaceContainerLowest = Color(0xFF121017), surfaceContainer = Color(0xFF25222B),
-        surface = Color(0xFF19171E),
-        background = Color(0xFF19171E), onSurface = Color(0xFFE7E0EA),
-        primaryContainer = Color(0xFF4C397B), onPrimaryContainer = Color(0xFFEADDFF),
-        secondaryContainer = Color(0xFF494253), onSecondaryContainer = Color(0xFFECE0F6),
-        surfaceContainerLow = Color(0xFF211F27), surfaceContainerHigh = Color(0xFF302C38),
-        surfaceContainerHighest = Color(0xFF3B3642), outlineVariant = Color(0xFF4B4554))
-    MaterialExpressiveTheme(colorScheme = colors, shapes = Shapes(
+    MaterialExpressiveTheme(colorScheme = animatedNativePalette(colors, reducedMotion), shapes = Shapes(
         extraSmall = RoundedCornerShape(12.dp), small = NativeDesign.field,
         medium = NativeDesign.control, large = NativeDesign.card, extraLarge = NativeDesign.dialog),
         content = content)
