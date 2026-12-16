@@ -62,6 +62,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: cloud/worker/package-lock.json
       - name: Check and bundle the Sync Worker
         working-directory: cloud/worker
         run: |
@@ -77,6 +79,7 @@ jobs:
           python tool/release-notes.py
           if ($LASTEXITCODE -ne 0) { throw 'Release notes validation failed.' }
           node --test tool/release-policy.test.cjs
+      - uses: ./.github/actions/cache-rust-core
       - name: Test and build Rust core
         working-directory: native/core
         run: |
