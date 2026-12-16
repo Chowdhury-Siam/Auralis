@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:auralis/lyrics.dart';
 import 'package:auralis/models.dart';
+import 'package:auralis/native/core.dart';
+import 'package:auralis/storage.dart';
 import 'package:auralis/telegram/embedded_cover.dart';
 import 'package:auralis/telegram/td_transport.dart';
 import 'package:auralis/telegram/telegram_service.dart';
@@ -11,7 +14,106 @@ import 'package:path/path.dart' as p;
 
 import 'fakes.dart';
 
+class _ProtectedTestVault extends SecretVault {
+  _ProtectedTestVault(super.file);
+
+  String? retiredAccount;
+
+  @override
+  Future<Uint8List?> readNativeTelegramVault() async => Uint8List.fromList(
+    '{"apiId":23,"apiHash":"01234567890123456789012345678901",'
+    '"databaseKey":"test-key","libraryIndexScope":"test-account"}'.codeUnits,
+  );
+
+  @override
+  Future<Map<String, dynamic>> read() async {
+    throw StateError('Protected bootstrap and retirement should use the native adapter.');
+  }
+
+  @override
+  Future<bool> retireNativeTelegramVault(String account, String scope) async {
+    retiredAccount = account;
+    return true;
+  }
+}
+
+class _ProtectedTestTransport extends FakeTd {
+  final commands = <String>[];
+
+  @override
+  bool get usesNativeAuthorization => true;
+
+  @override
+  Future<Json> authorize(Json command) async {
+    commands.add(command['op'] as String);
+    return {'@type': 'ok'};
+  }
+
+  @override
+  Future<Json> authorizationStatus({
+    Duration timeout = const Duration(seconds: 30),
+  }) async => {'@type': 'authorizationStateReady'};
+}
+
 void main() {
+  final tdFixture = Platform.environment['AURALIS_TD_MEDIA_FIXTURE'];
+  test('protected bootstrap survives graceful close and sign-out retires the vault', () async {
+    final folder = await Directory.systemTemp.createTemp('auralis-protected-bootstrap');
+    addTearDown(() => folder.delete(recursive: true));
+    final vault = _ProtectedTestVault(
+      await File('${folder.path}/credentials.aesgcm').writeAsString('adapter fixture'),
+    );
+    final app = NativeApplication.open(storage: '${folder.path}/application.sqlite3')!;
+    addTearDown(app.close);
+    final td = _ProtectedTestTransport();
+    final service = TelegramService(folder, vault, transport: td, application: app);
+    await service.start(restoreOnly: true);
+    expect(service.ready, isTrue);
+    expect(td.commands, ['restore_platform_vault']);
+    final saved = app.query({'op': 'telegram_session'})!;
+    expect(saved['account'], isA<String>());
+    await service.shutdownPreservingSession();
+    expect(app.query({'op': 'telegram_session'})!['resume_saved_session'], isTrue);
+
+    final nextTd = _ProtectedTestTransport();
+    final next = TelegramService(folder, vault, transport: nextTd, application: app);
+    addTearDown(next.shutdown);
+    await next.start(restoreOnly: true);
+    expect(next.ready, isTrue);
+    await next.logout();
+    expect(nextTd.commands, ['restore_platform_vault', 'sign_out']);
+    expect(vault.retiredAccount, saved['account']);
+    expect(app.query({'op': 'telegram_session'})!['saved_account'], isNull);
+  }, skip: NativeCore.instance == null);
+
+  test(
+    'packaged Telegram transport owns its module across close and reopen',
+    () async {
+      final invalid = TdTransport();
+      await expectLater(invalid.start('$tdFixture.missing'), throwsStateError);
+      await invalid.close();
+
+      final first = TdTransport();
+      final second = TdTransport();
+      final reopened = TdTransport();
+      addTearDown(first.close);
+      addTearDown(second.close);
+      addTearDown(reopened.close);
+      await first.start(tdFixture!);
+      await second.start(tdFixture);
+      expect(first.usesRust, isTrue);
+      expect(first.usesNativeAuthorization, isTrue);
+      expect(second.usesRust, isTrue);
+
+      await first.close();
+      final remaining = await second.authorizationStatus();
+      expect(remaining['@type'], 'ok');
+      await reopened.start(tdFixture);
+      expect((await reopened.authorizationStatus())['@type'], 'ok');
+    },
+    skip: tdFixture == null || NativeCore.instance?.ownsTdLibrary != true,
+  );
+
   test(
     'updating lyrics protects the full FLAC download and edits the same post',
     () async {
@@ -708,38 +810,55 @@ void main() {
       expect(service.channels, isEmpty);
     },
   );
-  test('chat-list updates and refresh discover empty joined channels', () async {
-    final dir = await Directory.systemTemp.createTemp('auralis-live-channels-');
-    addTearDown(() => dir.delete(recursive: true));
-    final td = FakeTd();
-    final service = TelegramService(dir, MemoryVault(), transport: td);
-    addTearDown(service.shutdown);
-    td.onRequest = (request) async => switch (request['@type']) {
-      'getChat' => {
-        '@type': 'chat',
-        'id': request['chat_id'],
-        'title': 'New channel',
-        'type': {'@type': 'chatTypeSupergroup', 'is_channel': true},
-      },
-      'getChats' => {'@type': 'chats', 'chat_ids': [-10022]},
-      _ => null,
-    };
-    await service.start(apiId: 12345, apiHash: 'abcdef0123456789abcdef0123456789');
-    td.auth('authorizationStateReady');
-    await Future<void>.delayed(Duration.zero);
-    td.events.add({
-      '@type': 'updateChatAddedToList',
-      'chat_id': -10021,
-      'chat_list': {'@type': 'chatListMain'},
-    });
-    await Future<void>.delayed(Duration.zero);
-    final joined = service.channels.single;
-    expect(joined.id, -10021);
-    expect(service.browseChannelMatches(joined, mode: AppInterface.music), isTrue);
+  test(
+    'chat-list updates and refresh discover empty joined channels',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'auralis-live-channels-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final td = FakeTd();
+      final service = TelegramService(dir, MemoryVault(), transport: td);
+      addTearDown(service.shutdown);
+      td.onRequest = (request) async => switch (request['@type']) {
+        'getChat' => {
+          '@type': 'chat',
+          'id': request['chat_id'],
+          'title': 'New channel',
+          'type': {'@type': 'chatTypeSupergroup', 'is_channel': true},
+        },
+        'getChats' => {
+          '@type': 'chats',
+          'chat_ids': [-10022],
+        },
+        _ => null,
+      };
+      await service.start(
+        apiId: 12345,
+        apiHash: 'abcdef0123456789abcdef0123456789',
+      );
+      td.auth('authorizationStateReady');
+      await Future<void>.delayed(Duration.zero);
+      td.events.add({
+        '@type': 'updateChatAddedToList',
+        'chat_id': -10021,
+        'chat_list': {'@type': 'chatListMain'},
+      });
+      await Future<void>.delayed(Duration.zero);
+      final joined = service.channels.single;
+      expect(joined.id, -10021);
+      expect(
+        service.browseChannelMatches(joined, mode: AppInterface.music),
+        isTrue,
+      );
 
-    await service.refreshChats();
-    expect(service.channels.map((chat) => chat.id), containsAll([-10021, -10022]));
-  });
+      await service.refreshChats();
+      expect(
+        service.channels.map((chat) => chat.id),
+        containsAll([-10021, -10022]),
+      );
+    },
+  );
 
   test(
     'invalid credentials fail before any native client is started',
