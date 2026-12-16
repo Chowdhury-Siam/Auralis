@@ -1,3 +1,4 @@
+import 'local_media_identity.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
@@ -6,13 +7,19 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:crypto/crypto.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
 
 import 'models.dart';
+import 'native/core.dart' show restoreQueueOrder;
+import 'native/library_queue.dart';
+import 'offline_media.dart';
+import 'device_library.dart' show DeviceLibrary;
 import 'storage.dart';
 import 'sync/sync_coverage.dart';
 import 'data_backup.dart';
 import 'telegram/stream_proxy.dart';
+import 'telegram/library_index_cache.dart';
 
 abstract class AudioBackend extends ChangeNotifier {
   bool playing = false, buffering = false;
@@ -402,6 +409,7 @@ class PlayerController extends ChangeNotifier {
   }) : _now = now ?? DateTime.now,
        _elapsedOverride = elapsed {
     _restoreQueue();
+    if (!_sharedQueue) _replaceSharedQueue();
     _lastViewState = _audioViewState;
     audio.addListener(_audioChanged);
     audio.onCompleted = () => unawaited(_completed());
@@ -471,6 +479,16 @@ class PlayerController extends ChangeNotifier {
     if (changed) _viewChanges.notifyListeners();
     final second = audio.position.inSeconds;
     if (changed || second != _lastStatsSecond) {
+      settings.application?.command({
+        'op': 'playback_feedback',
+        'playback': {
+          'revision': _generation,
+          'playing': audio.playing,
+          'buffering': audio.buffering,
+          'position_ms': max(0, audio.position.inMilliseconds),
+          'duration_ms': max(0, audio.duration.inMilliseconds),
+        },
+      });
       _lastStatsSecond = second;
       _statsChanges.notifyListeners();
     }
@@ -604,6 +622,9 @@ class PlayerController extends ChangeNotifier {
           ? {...settings.toJson(), ...checked.snapshot}
           : checked.snapshot;
       await settings.replaceSnapshot(snapshot, utf8.encode(previous.encode()));
+      if (_musicRepository != null && _collectionMirror != _musicCollectionHash) {
+        _importMusicCollections(onlyMissing: false);
+      }
       _savedStatsRevision = _statsRevision;
       error = null;
       if (!_closed) await setVolume(settings.volume, persist: false);
@@ -619,6 +640,11 @@ class PlayerController extends ChangeNotifier {
 
   void refreshSettings() {
     if (_closed) return;
+    if (_musicRepository != null &&
+        _collectionRevision != null &&
+        _collectionMirror != _musicCollectionHash) {
+      _importMusicCollections(onlyMissing: false);
+    }
     _restoreQueue();
     _playCountRevision++;
     notifyListeners();
@@ -626,7 +652,224 @@ class PlayerController extends ChangeNotifier {
 
   late final StreamSubscription<String> _proxyErrors;
   Future<void>? _openingAudio, _clearing;
-  final List<Track> queue = [];
+  final List<Track> _explicitQueue = [];
+  RepositoryQueue? _repositoryQueue;
+  Object? _externalQueueOwner;
+  LibraryIndexCache? _musicRepository;
+  int? _collectionRevision;
+  String? _collectionMirror;
+  bool get hasMusicCollectionStore => _collectionRevision != null;
+
+  String get _musicCollectionHash => sha256
+      .convert(
+        utf8.encode(
+          jsonEncode([
+            settings.favoriteIds.toList(),
+            [
+              for (final item in settings.playlists.entries)
+                [item.key, item.value],
+            ],
+          ]),
+        ),
+      )
+      .toString();
+
+  void _rememberMusicCollectionMirror() {
+    if (_collectionRevision == null) return;
+    settings.nativeMusicCollectionMirror = _collectionMirror =
+        _musicCollectionHash;
+  }
+
+  void _importMusicCollections({required bool onlyMissing}) {
+    final cache = _musicRepository;
+    if (cache == null) return;
+    final scope = cache.directory.uri.pathSegments
+        .where((part) => part.isNotEmpty)
+        .last;
+    final adopt =
+        settings.nativeMusicCollectionScope == null ||
+        settings.nativeMusicCollectionScope == scope ||
+        !onlyMissing;
+    final changedMirror =
+        settings.nativeMusicCollectionScope == scope &&
+        settings.nativeMusicCollectionMirror != null &&
+        settings.nativeMusicCollectionMirror != _musicCollectionHash;
+    final result = cache.musicCommand({
+      'operation': 'collections_import',
+      'only_missing': onlyMissing && !changedMirror,
+      'favorites': adopt ? settings.favoriteIds.toList() : const [],
+      'playlists': adopt
+          ? [
+              for (final item in settings.playlists.entries)
+                [item.key, item.value],
+            ]
+          : const [],
+    });
+    if (result?['revision'] is! int) return;
+    _collectionRevision = result!['revision'] as int;
+    if (result['favorites'] case final List favorites) {
+      settings.favoriteIds = favorites.cast<String>().toSet();
+      settings.playlists = {
+        for (final row in (result['playlists'] as List).cast<List>())
+          row[0] as String: (row[1] as List).cast<String>(),
+      };
+    } else if (!adopt) {
+      settings.favoriteIds = {};
+      settings.playlists = {};
+    }
+    settings.nativeMusicCollectionScope = scope;
+    _rememberMusicCollectionMirror();
+  }
+
+  Map<String, dynamic>? _editMusicCollection(
+    String operation,
+    Map<String, Object?> values,
+  ) {
+    if (_musicRepository == null) return null;
+    if (_collectionRevision == null) _importMusicCollections(onlyMissing: true);
+    final result = _musicRepository!.musicCommand({
+      'operation': operation,
+      ...values,
+    });
+    if (result?['error'] case final String error) throw StateError(error);
+    if (result?['revision'] is! int) {
+      throw StateError('Could not save the Music collection. Try again.');
+    }
+    _collectionRevision = result!['revision'] as int;
+    return result;
+  }
+
+  List<Track> get queue => _repositoryQueue ?? _explicitQueue;
+  bool get hasRepositoryQueue => _repositoryQueue != null;
+  int get systemQueueOffset => hasRepositoryQueue ? max(0, index - 16) : 0;
+
+  List<Track> get systemQueue {
+    final offset = systemQueueOffset;
+    return hasRepositoryQueue
+        ? queue.getRange(offset, min(queue.length, offset + 64)).toList()
+        : queue;
+  }
+
+  void attachMusicRepository(LibraryIndexCache? cache) {
+    if (identical(cache, _musicRepository)) return;
+    _musicRepository = cache;
+    _collectionRevision = null;
+    _collectionMirror = null;
+    if (cache != null) _importMusicCollections(onlyMissing: true);
+    if (_repositoryQueue != null && _externalQueueOwner == null) {
+      _repositoryQueue = null;
+      index = -1;
+    }
+    if (cache == null || _repositoryQueue != null || current != null || loading || restoringData) return;
+    final info = cache.musicCommand({'operation': 'queue_current'});
+    if (info?['queue'] is int) {
+      _repositoryQueue = RepositoryQueue(cache.musicCommand, info!, recovering: true);
+      _explicitQueue.clear();
+      _sharedQueue = false;
+      shuffleEnabled = info['shuffled'] == true;
+      index = -1;
+    }
+  }
+
+  Future<void> playMusicQuery(
+    LibraryIndexCache cache,
+    Map<String, dynamic> info,
+  ) async {
+    if (_clearing case final pending?) await pending;
+    if (_closed || restoringData || !identical(cache, _musicRepository)) return;
+    await _playRepositoryQueue(RepositoryQueue(cache.musicCommand, info));
+  }
+
+  Future<void> playDownloads(OfflineMedia media, List<Track> tracks, int index) async {
+    if (tracks is! RepositoryQueue) {
+      await play(tracks[index], from: tracks);
+      return;
+    }
+    if (_clearing case final pending?) await pending;
+    if (_closed || restoringData) return;
+    await _playRepositoryQueue(tracks, owner: media);
+  }
+
+  Future<void> playDeviceQueue(DeviceLibrary library, RepositoryQueue queue) async {
+    if (_clearing case final pending?) await pending;
+    if (_closed || restoringData) return;
+    await _playRepositoryQueue(queue, owner: library);
+  }
+
+  Future<void> _playRepositoryQueue(RepositoryQueue replacement, {Object? owner}) async {
+    if (replacement.command('queue_activate') == null) return;
+    if (!identical(owner, _externalQueueOwner)) {
+      final previous = _repositoryQueue;
+      if (previous != null) {
+        previous.command('queue_clear');
+      } else if (owner != null) {
+        _musicRepository?.musicCommand({'operation': 'queue_clear'});
+      }
+    }
+    _externalQueueOwner = owner;
+    _retainedPlayingTrack = null;
+    _sharedQueue = false;
+    _explicitQueue.clear();
+    _repositoryQueue = replacement;
+    _shuffleOrder = [];
+    index = replacement.selected;
+    if (shuffleEnabled) replacement.change('queue_shuffle', {'enabled': true});
+    _saveQueue();
+    _videoInterrupted = false;
+    _resumeAfterInterruption = _focusInterrupted;
+    await _open(replacement[index], resume: owner is DeviceLibrary);
+  }
+
+  void _detachRepositoryQueue({bool forget = true}) {
+    final repository = _repositoryQueue;
+    if (repository == null) return;
+    if (forget) repository.command('queue_clear');
+    _repositoryQueue = null;
+    _externalQueueOwner = null;
+  }
+
+  void _insertRepositoryTrack(Track track, int position) {
+    final repository = _repositoryQueue!;
+    if (repository.change('queue_insert', {
+      'position': position,
+      'track': RepositoryQueue.record(track),
+    })) {
+      index = index < 0 ? -1 : repository.selected;
+    }
+  }
+
+  bool _sharedQueue = false;
+
+  Map<String, dynamic>? _editSharedQueue(Map<String, Object?> edit) {
+    if (!_sharedQueue) return null;
+    final value = settings.application?.command({'op': 'edit_queue', 'edit': edit});
+    if (value == null) _sharedQueue = false;
+    return value;
+  }
+
+  void _replaceSharedQueue() {
+    final core = settings.application;
+    if (core == null || hasRepositoryQueue) return;
+    _sharedQueue = core.command({
+      'op': 'edit_queue',
+      'edit': {
+        'action': 'replace',
+        'ids': [for (final track in queue) track.id],
+        'selected': index < 0 ? null : index,
+      },
+    }) != null;
+  }
+
+  void _selectSharedQueue(int target) {
+    if (_repositoryQueue case final repository?) {
+      repository.change('queue_select', {
+        'position': target,
+      }, invalidate: false);
+    } else {
+      _editSharedQueue({'action': 'select', 'index': target});
+    }
+  }
+
   int index = -1, _generation = 0;
   int _playbackRevision = 0;
   int get playbackRevision => _playbackRevision;
@@ -648,7 +891,7 @@ class PlayerController extends ChangeNotifier {
         !restoringData) {
       final saved = queuedResumeTrack;
       await _playAt(
-        saved == null ? 0 : queue.indexOf(saved),
+        saved == null ? 0 : _repositoryQueue?.selected ?? queue.indexOf(saved),
         resume: saved != null,
       );
       return;
@@ -841,6 +1084,7 @@ class PlayerController extends ChangeNotifier {
       ++_generation;
       ++_playbackRevision;
       index = target;
+      _selectSharedQueue(target);
       _listeningTrack = next;
       _sessionListened = 0;
       _qualifiedPlay = false;
@@ -873,6 +1117,9 @@ class PlayerController extends ChangeNotifier {
 
   Track? get queuedResumeTrack {
     if (current != null || queue.isEmpty) return null;
+    if (_repositoryQueue case final repository?) {
+      return repository.selected < 0 ? null : repository[repository.selected];
+    }
     final saved = _savedQueueCurrent;
     return queue.where((track) => track.id == saved).firstOrNull;
   }
@@ -905,7 +1152,10 @@ class PlayerController extends ChangeNotifier {
   }
 
   Duration? _musicStart(Track track) {
-    if (track.id != _savedQueueCurrent) return null;
+    if (_telegramTrack(track) && track.id != _savedQueueCurrent) return null;
+    if (track.localUri != null &&
+        settings.recentIds.contains(track.id) &&
+        settings.recentIds.firstOrNull != track.id) return null;
     final id = _portableTrackId(track);
     if (id == null) return null;
     final ms = settings.portableMedia['musicPositions']?[id];
@@ -918,6 +1168,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _saveQueue() {
+    if (_externalQueueOwner is DeviceLibrary) return;
     final existing = settings.portableMedia['musicSession']?['queue'] as Map?;
     final saved = existing?['current'];
     final active = current;
@@ -977,6 +1228,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     _appliedQueueRevision = settings.syncedQueueRevision;
+    if (hasRepositoryQueue && !synced) return;
     final value = settings.portableMedia['musicSession']?['queue'];
     if (value is! Map || value['tracks'] is! List) return;
     final tracks = <Track>[
@@ -996,7 +1248,7 @@ class PlayerController extends ChangeNotifier {
     var currentIndex = -1;
     _retainedPlayingTrack = null;
     if (currentTrack != null) {
-      final metadata = {for (final track in queue) track.id: track};
+      final metadata = {for (final track in systemQueue) track.id: track};
       for (var i = 0; i < tracks.length; i++) {
         final track = tracks[i];
         tracks[i] = metadata[track.id] ?? track;
@@ -1006,7 +1258,7 @@ class PlayerController extends ChangeNotifier {
         tracks[currentIndex] = currentTrack;
       }
     }
-    if (synced) {
+    if (synced && !hasRepositoryQueue) {
       for (final (position, track) in queue.indexed) {
         if (_telegramTrack(track)) continue;
         final target = position.clamp(0, tracks.length);
@@ -1023,11 +1275,13 @@ class PlayerController extends ChangeNotifier {
       tracks.insert(currentIndex, currentTrack);
       _retainedPlayingTrack = currentTrack;
     }
+    _detachRepositoryQueue();
     queue
       ..clear()
       ..addAll(tracks);
     index = currentIndex;
     shuffleEnabled = value['shuffle'] == true;
+    _replaceSharedQueue();
   }
 
   void toggleRepeat() {
@@ -1075,15 +1329,26 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> toggleFavorite(Track track) async {
     final id = _portableTrackId(track) ?? track.id;
-    final removed = settings.favoriteIds.remove(id);
-    final removedLegacy =
-        id != track.id && settings.favoriteIds.remove(track.id);
-    if (!removed && !removedLegacy) {
-      if (settings.favoriteIds.length >= 10000) {
-        throw StateError('Favorites is full. Remove a track first.');
+    final result = _editMusicCollection('collections_favorite', {
+      'id': id,
+      'legacy': track.id,
+    });
+    if (result != null) {
+      settings.favoriteIds.remove(id);
+      settings.favoriteIds.remove(track.id);
+      if (result['favorite'] == true) settings.favoriteIds.add(id);
+    } else {
+      final removed = settings.favoriteIds.remove(id);
+      final removedLegacy =
+          id != track.id && settings.favoriteIds.remove(track.id);
+      if (!removed && !removedLegacy) {
+        if (settings.favoriteIds.length >= 10000) {
+          throw StateError('Favorites is full. Remove a track first.');
+        }
+        settings.favoriteIds.add(id);
       }
-      settings.favoriteIds.add(id);
     }
+    _rememberMusicCollectionMirror();
     notifyListeners();
     await _persist();
   }
@@ -1106,7 +1371,9 @@ class PlayerController extends ChangeNotifier {
     if (settings.playlists.length >= 100) {
       throw StateError('You can save up to 100 playlists.');
     }
+    _editMusicCollection('collections_create', {'name': name});
     settings.playlists[name] = [];
+    _rememberMusicCollectionMirror();
     settings.playlistPhotos.remove('music', settings.musicPhotoScope, name);
     notifyListeners();
     await _persist();
@@ -1118,10 +1385,15 @@ class PlayerController extends ChangeNotifier {
       throw StateError('Playlist no longer exists.');
     }
     final name = _playlistName(value, replacing: previous);
+    _editMusicCollection('collections_rename', {
+      'name': previous,
+      'next': name,
+    });
     settings.playlists = {
       for (final entry in settings.playlists.entries)
         (entry.key == previous ? name : entry.key): entry.value,
     };
+    _rememberMusicCollectionMirror();
     settings.renameSyncPlaylist?.call(previous, name);
     settings.playlistPhotos.rename(
       'music',
@@ -1135,7 +1407,9 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> deletePlaylist(String name) async {
+    _editMusicCollection('collections_delete', {'name': name});
     settings.playlists.remove(name);
+    _rememberMusicCollectionMirror();
     settings.playlistPhotos.remove('music', settings.musicPhotoScope, name);
     notifyListeners();
     await _persist();
@@ -1146,20 +1420,33 @@ class PlayerController extends ChangeNotifier {
     if (ids == null) throw StateError('Playlist no longer exists.');
     if (ids.contains(track.id)) return;
     if (ids.length >= 5000) throw StateError('This playlist is full.');
+    _editMusicCollection('collections_add', {'name': name, 'id': track.id});
     ids.add(track.id);
+    _rememberMusicCollectionMirror();
     notifyListeners();
     await _persist();
   }
 
   Future<void> removeFromPlaylist(String name, Track track) async {
+    _editMusicCollection('collections_remove', {'name': name, 'id': track.id});
     settings.playlists[name]?.remove(track.id);
+    _rememberMusicCollectionMirror();
     notifyListeners();
     await _persist();
   }
 
   void playNext(Track track) {
     if (track.localUri != null) return;
-    queue.insert(index + 1, track);
+    if (hasRepositoryQueue) {
+      _insertRepositoryTrack(track, index + 1);
+    } else {
+      final mutation = _editSharedQueue({
+        'action': 'insert',
+        'id': track.id,
+        'next': true,
+      });
+      queue.insert(mutation?['inserted'] as int? ?? index + 1, track);
+    }
     _saveQueue();
     unawaited(_persist());
     notifyListeners();
@@ -1238,12 +1525,15 @@ class PlayerController extends ChangeNotifier {
   Future<void> _playAt(int target, {bool resume = false}) async {
     if (_clearing case final pending?) await pending;
     if (_closed || restoringData) return;
-    if (target < 0 || target >= queue.length || queue[target].localUri != null) return;
+    if (target < 0 || target >= queue.length) return;
+    final track = queue[target];
+    if (track.localUri != null && _externalQueueOwner is! DeviceLibrary) return;
     if (_startingTrack && target == index) return;
     _videoInterrupted = false;
     _resumeAfterInterruption = _focusInterrupted;
     index = target;
-    await _open(queue[target], resume: resume);
+    _selectSharedQueue(target);
+    await _open(track, resume: resume);
   }
 
   Future<void> play(Track track, {List<Track>? from}) async {
@@ -1254,20 +1544,48 @@ class PlayerController extends ChangeNotifier {
     _videoInterrupted = false;
     _resumeAfterInterruption = _focusInterrupted;
     if (from != null) {
+      _detachRepositoryQueue();
       _retainedPlayingTrack = null;
       queue
         ..clear()
         ..addAll(from.where((item) => item.localUri == null));
       index = queue.indexWhere((t) => t.id == track.id);
+    } else if (_repositoryQueue case final repository?) {
+      final result = repository.command('queue_find', {'id': track.id});
+      if (result == null) return;
+      if (result['position'] case final int position) {
+        index = position;
+      } else {
+        final target = queue.length;
+        _insertRepositoryTrack(track, target);
+        if (queue.length == target) return;
+        index = target;
+      }
+      _selectSharedQueue(index);
     } else {
-      index = queue.indexWhere((t) => t.id == track.id);
-      if (index < 0) {
-        queue.add(track);
-        index = queue.length - 1;
+      final mutation = _editSharedQueue({'action': 'ensure', 'id': track.id});
+      if (mutation?['selected'] case final int selected) {
+        if (mutation?['inserted'] case final int inserted) {
+          queue.insert(inserted, track);
+        }
+        index = selected;
+      } else {
+        index = queue.indexWhere((t) => t.id == track.id);
+        if (index < 0) {
+          queue.add(track);
+          index = queue.length - 1;
+        }
+        _replaceSharedQueue();
       }
     }
-    if (index < 0) return;
-    if (from != null && shuffleEnabled) _shuffleUpcoming();
+    if (index < 0) {
+      _replaceSharedQueue();
+      return;
+    }
+    if (from != null) {
+      if (shuffleEnabled) _shuffleUpcoming();
+      _replaceSharedQueue();
+    }
     await _open(track);
   }
 
@@ -1281,7 +1599,7 @@ class PlayerController extends ChangeNotifier {
       qualified: false,
     ),
   }) async {
-    if (track.localUri != null) return;
+    if (track.localUri != null && _externalQueueOwner is! DeviceLibrary) return;
     final saving = flushListeningStats();
     _samplePlaying = false;
     _listeningTrack = null;
@@ -1310,10 +1628,18 @@ class PlayerController extends ChangeNotifier {
         track = resolved;
       }
       final Uri uri;
-      final download = offlineUri?.call(track);
-      if (download != null) {
+      final local = track.localUri ?? offlineUri?.call(track);
+      if (local != null) {
         await proxy.stop();
-        uri = download;
+        uri = local;
+        if (!_telegramTrack(track) && !settings.localMediaLinks.containsKey(track.id)) {
+          final identity = await localMediaIdentity(local);
+          if (generation != _generation || _closed) return;
+          if (identity != null) {
+            settings.localMediaLinks[track.id] = identity;
+            unawaited(settings.save().catchError((_) {}));
+          }
+        }
       } else {
         uri = await proxy.uri(track);
       }
@@ -1330,7 +1656,9 @@ class PlayerController extends ChangeNotifier {
           if (generation != _generation || _closed) return;
         }
         openingPosition =
-            start ?? (resume ? _musicStart(track) : null) ?? Duration.zero;
+            start ??
+            (resume ? _musicStart(track) : null) ??
+            Duration.zero;
         await audio.open(
           uri.toString(),
           play: !_pauseAfterOpen && !_focusInterrupted && !_videoInterrupted,
@@ -1431,7 +1759,16 @@ class PlayerController extends ChangeNotifier {
 
   void enqueue(Track track) {
     if (track.localUri != null) return;
-    queue.add(track);
+    if (hasRepositoryQueue) {
+      _insertRepositoryTrack(track, queue.length);
+    } else {
+      final mutation = _editSharedQueue({
+        'action': 'insert',
+        'id': track.id,
+        'next': false,
+      });
+      queue.insert(mutation?['inserted'] as int? ?? queue.length, track);
+    }
     _saveQueue();
     unawaited(_persist());
     notifyListeners();
@@ -1439,6 +1776,17 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> next({bool automatic = false}) async {
     if (queue.isEmpty) return;
+    final shared = _sharedQueue
+        ? settings.application?.query({
+            'op': 'queue_next',
+            'repeat': repeatMode.name,
+            'automatic': false,
+          })
+        : null;
+    if (shared != null) {
+      if (shared['index'] case final int position) await playAt(position);
+      return;
+    }
     if (index + 1 < queue.length) {
       await playAt(index + 1);
     } else if (repeatMode != PlaybackRepeat.off) {
@@ -1457,9 +1805,26 @@ class PlayerController extends ChangeNotifier {
   }
 
   void reorder(int oldIndex, int newIndex) {
+    if (_repositoryQueue case final repository?) {
+      if (!repository.change('queue_move', {'from': oldIndex, 'to': newIndex})) {
+        return;
+      }
+      if (index >= 0) index = repository.selected;
+      _saveQueue();
+      unawaited(_persist());
+      notifyListeners();
+      return;
+    }
     final item = queue.removeAt(oldIndex);
     queue.insert(newIndex, item);
-    if (index == oldIndex) {
+    final shared = _editSharedQueue({
+      'action': 'move',
+      'from': oldIndex,
+      'to': newIndex,
+    });
+    if (shared != null) {
+      index = shared['selected'] as int? ?? -1;
+    } else if (index == oldIndex) {
       index = newIndex;
     } else if (oldIndex < index && newIndex >= index) {
       index--;
@@ -1482,26 +1847,30 @@ class PlayerController extends ChangeNotifier {
 
   void shuffle() {
     shuffleEnabled = !shuffleEnabled;
-    if (shuffleEnabled) {
+    if (_repositoryQueue case final repository?) {
+      if (!repository.change('queue_shuffle', {'enabled': shuffleEnabled})) {
+        shuffleEnabled = !shuffleEnabled;
+        return;
+      }
+    } else if (shuffleEnabled) {
       _shuffleUpcoming();
     } else {
       final remaining = queue.skip(index + 1).toList();
-      final ordered = <Track>[];
-      for (final track in _shuffleOrder) {
-        final position = remaining.indexWhere((t) => identical(t, track));
-        if (position >= 0) ordered.add(remaining.removeAt(position));
-      }
-      queue.replaceRange(index + 1, queue.length, [...ordered, ...remaining]);
+      queue.replaceRange(
+        index + 1,
+        queue.length,
+        restoreQueueOrder(remaining, _shuffleOrder),
+      );
       _shuffleOrder = [];
     }
+    _replaceSharedQueue();
     _saveQueue();
     unawaited(_persist());
     notifyListeners();
   }
 
   Future<void> setVolume(double value, {bool persist = true}) async {
-    final volume = value.clamp(0.0, 100.0);
-    settings.volume = volume;
+    final volume = settings.applyVolume(value);
     notifyListeners();
     try {
       await audio.volume(volume);
@@ -1518,7 +1887,10 @@ class PlayerController extends ChangeNotifier {
       return null;
     }
     _recordListening();
-    final tracks = List<Track>.of(queue);
+    final repository = _repositoryQueue;
+    final owner = _externalQueueOwner;
+    final music = _musicRepository;
+    final tracks = repository == null ? List<Track>.of(queue) : null;
     final selected = index;
     final position = loading ? Duration.zero : audio.position;
     final wasPlaying =
@@ -1545,8 +1917,18 @@ class PlayerController extends ChangeNotifier {
 
     return () async {
       if (!canRestore()) return;
-      queue.addAll(tracks);
+      if (repository == null) {
+        queue.addAll(tracks!);
+      } else {
+        if ((owner == null && !identical(music, _musicRepository)) ||
+            repository.command('queue_activate') == null) {
+          return;
+        }
+        _repositoryQueue = repository;
+        _externalQueueOwner = owner;
+      }
       index = selected;
+      _replaceSharedQueue();
       shuffleEnabled = wasShuffled;
       _shuffleOrder = shuffleOrder;
 
@@ -1588,11 +1970,13 @@ class PlayerController extends ChangeNotifier {
     } finally {
       await proxy.stop();
     }
+    _detachRepositoryQueue();
     queue.clear();
     _retainedPlayingTrack = null;
     shuffleEnabled = false;
     _shuffleOrder = [];
     index = -1;
+    _editSharedQueue({'action': 'clear'});
     _saveQueue();
     await _persist();
     notifyListeners();
