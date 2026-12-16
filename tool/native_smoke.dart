@@ -34,6 +34,9 @@ Future<void> main(List<String> arguments) async {
     report['dpapi'] = 'encrypted credential round-trip passed';
     td = TdTransport();
     await td.start(File(arguments[1]).absolute.path);
+    if (Platform.environment.containsKey('AURALIS_CORE_PATH') && !td.usesRust) {
+      throw StateError('The Rust TDLib transport was not loaded');
+    }
     final state = await td.request({'@type': 'getAuthorizationState'});
     if (state['@type'] != 'authorizationStateWaitTdlibParameters') {
       throw StateError('Unexpected TDLib auth state');
