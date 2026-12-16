@@ -495,6 +495,17 @@ internal class NativeRuntime(app: Application) {
         }
     }
 
+    suspend fun nextPreview(id: Long): Triple<Int, Int, Track>? = withContext(Dispatchers.IO) {
+        state.withLock {
+            val item = now.value?.takeIf { it.id == id } ?: return@withLock null
+            val queue = order ?: return@withLock null
+            if (queue.source.accountScoped && item.telegramAccount != telegram?.account?.value) return@withLock null
+            val index = queue.selected + 1
+            if (index >= queue.count) return@withLock null
+            queue.track(index)?.let { Triple(index, queue.count - index, it) }
+        }
+    }
+
     suspend fun queueWindow(id: Long, offset: Int?): Triple<Int, Int, List<Pair<Int, Track>>> = withContext(Dispatchers.IO) {
         state.withLock {
             val item = now.value?.takeIf { it.id == id }
