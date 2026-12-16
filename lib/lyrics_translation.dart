@@ -1,3 +1,5 @@
+import 'native/core.dart' show ApplicationJobs, ApplicationJobKind;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -27,6 +29,7 @@ class TranslationFailure implements Exception {
 class LyricsTranslator {
   LyricsTranslator({
     HttpClient Function()? createClient,
+    this.jobs,
     this.cache,
     this.portable,
     this.localCache,
@@ -34,6 +37,7 @@ class LyricsTranslator {
     this.usage,
   }) : _createClient = createClient ?? HttpClient.new;
   final HttpClient Function() _createClient;
+  final ApplicationJobs? jobs;
   final MediaCache Function()? cache;
   final PortableContent? portable;
   final MediaCache? localCache;
@@ -469,7 +473,7 @@ class LyricsTranslator {
     );
   }
 
-  static Iterable<(List<LyricPiece>, TranslationDirection)> _providerBatches(
+  Iterable<(List<LyricPiece>, TranslationDirection)> _providerBatches(
     List<LyricPiece> pending,
     TranslationSource provider,
     LyricTranslationPlan plan,
@@ -499,18 +503,37 @@ class LyricsTranslator {
     }
   }
 
-  static Iterable<List<LyricPiece>> _batches(
+  Iterable<List<LyricPiece>> _batches(
     Iterable<LyricPiece> pending,
     TranslationSource provider,
   ) sync* {
+    final pieces = pending.toList(growable: false);
+    final lengths = [
+      for (final piece in pieces)
+        switch (provider) {
+          TranslationSource.deepL => utf8.encode(jsonEncode(piece.text)).length,
+          TranslationSource.google => Uri.encodeQueryComponent(
+            piece.text,
+          ).length,
+          TranslationSource.myMemory => utf8.encode(piece.text).length,
+        },
+    ];
+    final wire = switch (provider) {
+      TranslationSource.deepL => 'deep_l',
+      TranslationSource.google => 'google',
+      TranslationSource.myMemory => 'my_memory',
+    };
+    if (jobs?.translationBatches(wire, lengths)?['batches']
+        case final List batches) {
+      for (final indices in batches.cast<List>()) {
+        yield [for (final index in indices.cast<int>()) pieces[index]];
+      }
+      return;
+    }
     var batch = <LyricPiece>[];
     var size = 0;
-    for (final piece in pending) {
-      final bytes = switch (provider) {
-        TranslationSource.deepL => utf8.encode(jsonEncode(piece.text)).length,
-        TranslationSource.google => Uri.encodeQueryComponent(piece.text).length,
-        TranslationSource.myMemory => utf8.encode(piece.text).length,
-      };
+    for (final (index, piece) in pieces.indexed) {
+      final bytes = lengths[index];
       final limit = switch (provider) {
         TranslationSource.deepL => 112 * 1024,
         TranslationSource.google => 5800,
@@ -695,6 +718,21 @@ class LyricsTranslator {
   }
 
   Future<dynamic> _request(
+    Uri uri, {
+    required void Function() onSubmit,
+    required void Function(int) onStatus,
+  }) async {
+    final generation = _generation;
+    Future<dynamic> fetch() => _fetch(
+      uri, onSubmit: onSubmit, onStatus: onStatus,
+    );
+    return jobs?.run(
+      ApplicationJobKind.translation, fetch,
+      active: () => !_closed && generation == _generation,
+    ) ?? fetch();
+  }
+
+  Future<dynamic> _fetch(
     Uri uri, {
     required void Function() onSubmit,
     required void Function(int) onStatus,
