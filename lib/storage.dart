@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'video_playback_data.dart';
 import 'models.dart';
 import 'listening.dart';
+import 'native/core.dart' show NativeApplication;
 import 'playlist_photo_data.dart';
 import 'music_visualizer_data.dart';
 import 'json_processing.dart';
@@ -93,6 +94,12 @@ class SecretVault {
     }
   }
 
+  /// The packaged mobile runners can open the existing vault directly.
+  /// A null response signals an older runner or an unrelated vault.
+  Future<Uint8List?> readNativeTelegramVault() async => null;
+
+  Future<bool> retireNativeTelegramVault(String account, String scope) async => false;
+
   Future<void> write(Map<String, dynamic> secrets) async {
     final bytes = utf8.encode(jsonEncode(secrets));
     try {
@@ -131,10 +138,11 @@ Future<void> atomicWrite(File file, List<int> data) async {
 }
 
 class AppSettings {
-  AppSettings(this.file) {
+  AppSettings(this.file, {this.application}) {
     videoPlayback = _videoPlayback;
   }
   final File file;
+  final NativeApplication? application;
   static const backupVideo = '_videoPlayback';
   static const backupVisualizer = '_musicVisualizer';
   static const backupHiddenMusicChannels = '_hiddenMusicChannelIds';
@@ -142,6 +150,7 @@ class AppSettings {
   // Retain the previous state for existing local storage scopes and upgrades.
   Map<String, dynamic> syncState = {};
   void Function(Map<String, dynamic>)? captureSync;
+  void Function()? Function()? prepareSyncCheckpoint;
   void Function(String, String)? renameSyncPlaylist;
   final portableMedia = <String, Map<String, dynamic>>{};
   int catalogueEditsRevision = 0;
@@ -196,6 +205,7 @@ class AppSettings {
   Iterable<MusicChat> get musicChannels => selectedChannels.where(
     (channel) => !hiddenMusicChannelIds.contains(channel.id),
   );
+  String? nativeMusicCollectionScope, nativeMusicCollectionMirror;
   Set<String> favoriteIds = {};
   Map<String, List<String>> playlists = {};
   final playlistPhotos = PlaylistPhotos();
@@ -219,9 +229,16 @@ class AppSettings {
 
   Future<void> load() async {
     _writtenDigest = null;
-    if (!await file.exists()) return;
+    if (!await file.exists()) {
+      _adoptPreferences(null);
+      return;
+    }
     final json =
         await decodeJsonBytes(await file.readAsBytes()) as Map<String, dynamic>;
+    final collectionScope = json['_nativeMusicCollectionScope'];
+    final collectionMirror = json['_nativeMusicCollectionMirror'];
+    nativeMusicCollectionScope = collectionScope is String ? collectionScope : null;
+    nativeMusicCollectionMirror = collectionMirror is String ? collectionMirror : null;
     musicVisualizer = MusicVisualizerSettings.fromJson(
       json['_musicVisualizer'],
     );
@@ -260,9 +277,14 @@ class AppSettings {
     lastSeenRelease = json['_lastSeenRelease'] as String?;
     // Existing installations keep their library; only a fresh install starts setup.
     setupComplete = json['_setupComplete'] != false;
+    _adoptPreferences(json);
   }
 
   Map<String, dynamic> _diskJson(Map<String, dynamic> snapshot) => {
+    if (nativeMusicCollectionScope != null)
+      '_nativeMusicCollectionScope': nativeMusicCollectionScope,
+    if (nativeMusicCollectionMirror != null)
+      '_nativeMusicCollectionMirror': nativeMusicCollectionMirror,
     ...snapshot,
     '_sync': syncState,
     '_portableMedia': portableMedia,
@@ -469,6 +491,7 @@ class AppSettings {
           ..addAll(ids.whereType<int>());
       }
       applyJson(snapshot);
+      _publishPreferences();
     });
     _saving = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return next;
@@ -478,10 +501,97 @@ class AppSettings {
 
   Future<void> saveSyncCommit() => _save(captureChanges: false);
 
+  static const _preferenceKeys = <String, String>{
+    'volume': 'volume',
+    'repeat': 'repeatMode',
+    'automatic_lyrics': 'automaticLyrics',
+    'automatic_translation': 'automaticTranslation',
+    'preload_video': '_preloadNextVideo',
+    'reduced_motion': '_reduceAnimations',
+    'automatic_updates': 'automaticUpdates',
+    'auto_mix': 'autoMix',
+    'lyrics_first': 'lyricsFirst',
+    'lyrics_fallback': 'lyricsFallback',
+    'translation_first': 'translationFirst',
+    'translation_fallback': 'translationFallback',
+    'translation_direction': 'translationDirection',
+    'default_interface': 'defaultInterface',
+    'navigation_style': 'navigationStyle',
+    'navigation_radius': 'navigationRadius',
+    'library_sort': 'librarySort',
+    'library_scroll_direction': 'libraryScrollDirection',
+    'video_channel_id': 'videoChannelId',
+  };
+  static const _preferenceMirrorKey = '_rustPreferenceMirror';
+
+  Map<String, Object?> _nativePreferences() => {
+    'volume': volume,
+    'repeat': repeatMode.name,
+    'automatic_lyrics': automaticLyrics,
+    'automatic_translation': automaticTranslation,
+    'preload_video': preloadNextVideo,
+    'reduced_motion': reducedMotion,
+    'automatic_updates': automaticUpdates,
+    'auto_mix': autoMix,
+    'lyrics_first': lyricsFirst.name,
+    'lyrics_fallback': lyricsFallback?.name,
+    'translation_first': translationFirst.name,
+    'translation_fallback': translationFallback?.name,
+    'translation_direction': translationDirection.name,
+    'default_interface': defaultInterface.name,
+    'navigation_style': navigationStyle.name,
+    'navigation_radius': navigationRadius,
+    'library_sort': librarySort.name,
+    'library_scroll_direction': libraryScrollDirection.name,
+    'video_channel_id': videoChannelId,
+  };
+
+  void _adoptPreferences(Map<String, dynamic>? legacy) {
+    final core = application;
+    if (core == null) return;
+    if (!core.supportsProduction) {
+      _publishPreferences();
+      return;
+    }
+    final restored = core.command({
+      'op': 'adopt_preferences',
+      'legacy': legacy == null ? null : _nativePreferences(),
+      'mirror': legacy?[_preferenceMirrorKey] is String
+          ? legacy![_preferenceMirrorKey]
+          : null,
+    });
+    if (restored == null) return;
+    applyJson({
+      for (final entry in _preferenceKeys.entries)
+        entry.value: restored[entry.key],
+    }, syncFields: {});
+    reducedMotion = restored['reduced_motion'] == true;
+    preloadNextVideo = restored['preload_video'] != false;
+  }
+
+  Map<String, dynamic>? _publishPreferences() => application?.command({
+    'op': 'set_preferences',
+    'preferences': _nativePreferences(),
+  });
+
+  double applyVolume(double value) {
+    final next = application?.command({'op': 'set_volume', 'volume': value});
+    volume = (next?['volume'] as num?)?.toDouble() ?? value.clamp(0.0, 100.0);
+    return volume;
+  }
+
   Future<void> _save({required bool captureChanges}) {
+    final shared = _publishPreferences();
     final snapshot = toJson();
     if (captureChanges) captureSync?.call(snapshot);
+    final checkpoint = prepareSyncCheckpoint?.call();
     final payload = _diskJson(snapshot);
+    final receipt = shared == null
+        ? null
+        : application?.query({'op': 'preference_mirror'})?['mirror'];
+    if (receipt case final String mirror) {
+      payload[_preferenceMirrorKey] = mirror;
+    }
     // Sending an isolate message copies the snapshot before returning to the
     // caller. Large histories encode and hash away from Flutter's UI isolate.
     final large =
@@ -515,6 +625,7 @@ class AppSettings {
         await atomicWrite(file, data);
         _writtenDigest = digest;
       }
+      checkpoint?.call();
     });
     _saving = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return next;
