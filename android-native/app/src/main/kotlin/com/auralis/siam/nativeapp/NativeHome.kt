@@ -1,5 +1,7 @@
 package com.auralis.siam.nativeapp
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -242,6 +244,7 @@ private fun HomeTrack(track: Track, action: () -> Unit) {
 @Composable
 internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: () -> Unit, previous: () -> Unit, next: () -> Unit) {
     val now = state.now ?: return
+    val open by rememberUpdatedState(onOpen)
     var playing by remember(player) { mutableStateOf(false) }
     var position by remember(now.id, player) { mutableStateOf(0L) }
     var duration by remember(now.id, player) { mutableStateOf(0L) }
@@ -278,7 +281,12 @@ internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: (
                 Column {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Row((if (inline) Modifier.width(minOf(252.dp, availableWidth * .30f)) else Modifier.weight(1f))
-                            .clip(RoundedCornerShape(22.dp)).clickable(onClick = onOpen),
+                            .clip(RoundedCornerShape(22.dp)).pointerInput(now.id) {
+                                var distance = 0f
+                                detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                                    if (distance < -48.dp.toPx()) open()
+                                }) { change, delta -> change.consume(); distance += delta }
+                            }.clickable(onClick = onOpen),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.size(44.dp).clip(CircleShape)) { Artwork(state.artwork ?: now.track.preview, Modifier.fillMaxSize(), 0) }
                             Column(Modifier.weight(1f)) {
