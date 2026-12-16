@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(AuralisVisualizer LANGUAGES CXX)
+add_library(auralis_visualizer SHARED capture.cpp ../../windows/runner/music_visualizer.cpp)
+target_compile_features(auralis_visualizer PRIVATE cxx_std_17)
+target_compile_definitions(auralis_visualizer PRIVATE AURALIS_CAPTURE_STANDALONE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(auralis_visualizer PRIVATE ole32 mmdevapi ksuser propsys)
