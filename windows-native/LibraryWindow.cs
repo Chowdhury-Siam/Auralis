@@ -129,6 +129,15 @@ internal sealed class LibraryWindow : Window
     private TextBlock? homeTitle;
     private Button? modeButton;
     private Border? miniDock;
+    private NativeWaveSeek? dockWave, musicWave;
+    private TextBlock? dockElapsed, dockDuration, dockArtist;
+    private Button? dockPlay, dockPrevious, dockNext;
+    private bool dockScrubbing, updatingDock, reducedMotion;
+    private string navigationStyle = "fullWidth";
+    private double navigationRadius = 28;
+    private string currentDestination = "Home";
+    private string playerOrigin = "Home";
+    private Action? updateChrome;
     private Grid? videoArea;
     private Image? playerArtwork;
     private Border? musicArtworkFrame;
@@ -379,10 +388,10 @@ internal sealed class LibraryWindow : Window
         mpvControls.Children.Add(mpvTimeline);
         mpvControls.Children.Add(mpvButtons);
         var layout = new Grid { RequestedTheme = ElementTheme.Dark };
-        layout.Background = Ink(0x19, 0x17, 0x1e);
+        layout.Background = NativeChrome.Surface;
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(202) });
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var side = new Grid { Padding = new Thickness(14), Background = Ink(0x15, 0x13, 0x1a), RowSpacing = 8 };
+        var side = new Grid { Padding = new Thickness(14), Background = NativeChrome.Lowest, RowSpacing = 8 };
         var brand = new TextBlock { Text = "♫  Auralis", FontSize = 27, FontWeight = FontWeights.Bold,
             Foreground = Ink(0xc7, 0xb5, 0xff), Margin = new Thickness(8, 8, 0, 12) };
         Add(side, brand);
@@ -390,7 +399,8 @@ internal sealed class LibraryWindow : Window
         var browseNav = NavButton("◈", "Browse");
         var libraryNav = NavButton("♫", "Library");
         var playerNav = NavButton("▶", "Now Playing");
-        foreach (var nav in new[] { homeNav, browseNav, libraryNav, playerNav }) Add(side, nav);
+        foreach (var nav in new[] { homeNav, browseNav, libraryNav }) Add(side, nav);
+        // Now Playing is reached from the dock, not a fourth navigation destination.
         Add(side, new Border(), new GridLength(1, GridUnitType.Star));
         modeButton = NavButton("↔", "Music");
         Add(side, modeButton);
@@ -400,8 +410,18 @@ internal sealed class LibraryWindow : Window
         var main = new Grid { Padding = new Thickness(20), RowSpacing = 12 };
         Grid.SetColumn(main, 1);
         layout.Children.Add(main);
-        var title = new TextBlock { Text = "Home", FontSize = 26, FontWeight = FontWeights.SemiBold };
-        Add(main, title);
+        var title = new TextBlock { Text = "AURALIS", FontSize = 14, FontWeight = FontWeights.Bold, CharacterSpacing = 143 };
+        var header = new Grid { ColumnSpacing = 10 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var backToPage = new Button { Content = NativeChrome.Icon("Down", 24, NativeChrome.OnPrimaryContainer),
+            Width = 40, Height = 40, MinWidth = 0, CornerRadius = new CornerRadius(20), Background = NativeChrome.PrimaryContainer, Visibility = Visibility.Collapsed };
+        header.Children.Add(backToPage); Grid.SetColumn(title, 1); header.Children.Add(title);
+        var mobileSettings = new Button { Content = NativeChrome.Icon("Settings", 24, NativeChrome.OnSurfaceVariant),
+            Width = 40, Height = 40, Padding = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        Grid.SetColumn(mobileSettings, 2); header.Children.Add(mobileSettings);
+        Add(main, header);
         var content = new Grid();
         Add(main, content, new GridLength(1, GridUnitType.Star));
         var home = new StackPanel { Spacing = 14 };
@@ -478,6 +498,7 @@ internal sealed class LibraryWindow : Window
             ("Playback and audio processing", () => Run(ShowAudioProfile)),
             ("Video playback", () => Run(EditVideoBehavior)),
             ("Advanced video controls", () => Run(EditVideoTools)),
+            ("Appearance & startup", () => Run(EditNativeChrome)),
             ("Playback activity", ShowActivity),
             ("Account & sync", () => Run(ShowSync)),
             ("Listen Together", () => Run(ShowRoom)),
@@ -515,7 +536,9 @@ internal sealed class LibraryWindow : Window
         musicArtist = new TextBlock { FontSize = 17, TextWrapping = TextWrapping.Wrap, Opacity = .75 };
         playerDetails.Children.Add(musicArtist);
         musicTransport = new StackPanel { Spacing = 12 };
-        musicPosition = new Slider { Minimum = 0, Maximum = 1, StepFrequency = 1000, SmallChange = 1000, LargeChange = 10000 };
+        musicWave = new NativeWaveSeek(NativeChrome.Primary, NativeChrome.Color(0xca, 0xc3, 0xd1, 61)) { Height = 44 };
+        musicPosition = musicWave.Input;
+        musicPosition.StepFrequency = musicPosition.SmallChange = 1000; musicPosition.LargeChange = 10000;
         AutomationProperties.SetName(musicPosition, "Playback position");
         musicPosition.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => scrubbingMusic = true), true);
         musicPosition.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) =>
@@ -532,7 +555,7 @@ internal sealed class LibraryWindow : Window
         {
             if (!updatingMusicPosition && !scrubbingMusic) SeekPlaybackTo((long)musicPosition.Value);
         };
-        musicTransport.Children.Add(musicPosition);
+        musicTransport.Children.Add(musicWave);
         var times = new Grid();
         musicElapsed = new TextBlock { Text = "0:00", Opacity = .75 };
         musicDuration = new TextBlock { Text = "0:00", Opacity = .75, HorizontalAlignment = HorizontalAlignment.Right };
@@ -586,34 +609,144 @@ internal sealed class LibraryWindow : Window
         var playbackPage = new ScrollViewer { Content = Card(playbackPanel, 24) };
         content.Children.Add(playbackPage);
         Add(main, message);
-        var mini = new Grid { ColumnSpacing = 12 };
-        mini.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var dock = new StackPanel { Spacing = 0 };
+        var mini = new Grid { ColumnSpacing = 8 };
         mini.ColumnDefinitions.Add(new ColumnDefinition());
         mini.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         mini.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        mini.Children.Add(coverArtwork);
-        var openPlayer = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
-            Content = nowPlaying };
-        Grid.SetColumn(openPlayer, 1); mini.Children.Add(openPlayer);
-        var toggle = new Button { Content = "▶ / Ⅱ", CornerRadius = new CornerRadius(16) };
-        AutomationProperties.SetName(toggle, "Play or pause");
-        toggle.Click += (_, _) =>
+        var preview = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        coverArtwork.Width = coverArtwork.Height = 44;
+        var art = new Border { Child = coverArtwork, Width = 44, Height = 44, CornerRadius = new CornerRadius(22),
+            Background = NativeChrome.Skip };
+        coverArtwork.Stretch = Stretch.UniformToFill;
+        preview.Children.Add(art);
+        var dockInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        nowPlaying.FontSize = 14; nowPlaying.FontWeight = FontWeights.Bold; nowPlaying.Foreground = NativeChrome.OnPrimaryContainer;
+        dockArtist = new TextBlock { FontSize = 12, Foreground = NativeChrome.OnPrimaryContainer, Opacity = .8, TextTrimming = TextTrimming.CharacterEllipsis };
+        dockInfo.Children.Add(nowPlaying); dockInfo.Children.Add(dockArtist);
+        var previewLayout = new Grid { ColumnSpacing = 10 };
+        previewLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        previewLayout.ColumnDefinitions.Add(new ColumnDefinition());
+        preview.Children.Remove(art); previewLayout.Children.Add(art);
+        Grid.SetColumn(dockInfo, 1); previewLayout.Children.Add(dockInfo);
+        var openPlayer = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(22), Content = previewLayout };
+        mini.Children.Add(openPlayer);
+        var dockTimes = new Grid { ColumnSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        dockTimes.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dockTimes.ColumnDefinitions.Add(new ColumnDefinition());
+        dockTimes.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dockElapsed = new TextBlock { FontSize = 11, Foreground = NativeChrome.OnPrimaryContainer, VerticalAlignment = VerticalAlignment.Center };
+        dockDuration = new TextBlock { FontSize = 11, Foreground = NativeChrome.OnPrimaryContainer, VerticalAlignment = VerticalAlignment.Center };
+        dockWave = new NativeWaveSeek(NativeChrome.OnPrimaryContainer, NativeChrome.Color(0xea, 0xdd, 0xff, 61)) { Height = 44 };
+        dockWave.Input.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => dockScrubbing = true), true);
+        dockWave.Input.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => {
+            if (dockScrubbing) SeekPlaybackTo((long)dockWave.Input.Value); dockScrubbing = false;
+        }), true);
+        dockWave.Input.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => {
+            if (dockScrubbing) SeekPlaybackTo((long)dockWave.Input.Value); dockScrubbing = false;
+        }), true);
+        dockWave.Input.ValueChanged += (_, _) => { if (!updatingDock && !dockScrubbing) SeekPlaybackTo((long)dockWave.Input.Value); };
+        dockTimes.Children.Add(dockElapsed); Grid.SetColumn(dockWave, 1); dockTimes.Children.Add(dockWave);
+        Grid.SetColumn(dockDuration, 2); dockTimes.Children.Add(dockDuration);
+        var dockButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        dockPrevious = NativeChrome.Transport("Previous", "Previous track");
+        dockPrevious.Click += async (_, _) => await Run(() => Advance(-1));
+        dockPlay = NativeChrome.Transport("Play", "Play or pause", true);
+        dockPlay.Click += (_, _) =>
         {
             if (mpvPlaying && mpvStatus is { Ready: true } status) MpvAction(new { action = "pause", paused = !status.Paused });
             else if (player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing) player.Pause();
             else if (activityMedia != null) player.Play();
         };
-        Grid.SetColumn(toggle, 2); mini.Children.Add(toggle);
-        var miniNext = new Button { Content = "▶▏", CornerRadius = new CornerRadius(16) };
-        AutomationProperties.SetName(miniNext, "Next track");
-        miniNext.Click += async (_, _) => await Run(() => Advance(1));
-        Grid.SetColumn(miniNext, 3); mini.Children.Add(miniNext);
-        miniDock = Card(mini, 21);
+        dockNext = NativeChrome.Transport("Next", "Next track");
+        dockNext.Click += async (_, _) => await Run(() => Advance(1));
+        dockButtons.Children.Add(dockPrevious); dockButtons.Children.Add(dockPlay); dockButtons.Children.Add(dockNext);
+        Grid.SetColumn(dockButtons, 2); mini.Children.Add(dockButtons);
+        dock.Children.Add(mini); dock.Children.Add(dockTimes);
+        miniDock = new Border { Child = dock, Padding = new Thickness(12,7,12,3), CornerRadius = new CornerRadius(28),
+            Background = NativeChrome.PrimaryContainer, BorderBrush = NativeChrome.Color(0x4b,0x45,0x54,115), BorderThickness = new Thickness(1),
+            MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(12,6,12,6) };
         Add(main, miniDock);
+        miniDock.SizeChanged += (_, args) => {
+            bool inline = args.NewSize.Width >= 576;
+            if (inline && dock.Children.Contains(dockTimes)) {
+                dock.Children.Remove(dockTimes); Grid.SetColumn(dockTimes, 1); mini.Children.Add(dockTimes);
+            } else if (!inline && mini.Children.Contains(dockTimes)) {
+                mini.Children.Remove(dockTimes); dock.Children.Add(dockTimes);
+            }
+            openPlayer.MaxWidth = inline ? Math.Min(252, args.NewSize.Width * .30) : double.PositiveInfinity;
+            mini.ColumnDefinitions[0].Width = inline ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            mini.ColumnDefinitions[1].Width = inline ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            dockElapsed.Visibility = dockDuration.Visibility = inline ? Visibility.Visible : Visibility.Collapsed;
+            dockWave.Height = inline ? 44 : 22;
+        };
+        var bottomRow = new Grid();
+        for (int i = 0; i < 3; i++) bottomRow.ColumnDefinitions.Add(new ColumnDefinition());
+        var bottomButtons = new List<Button>();
+        for (int i = 0; i < 3; i++) {
+            var button = new Button { BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(0) };
+            Grid.SetColumn(button, i); bottomRow.Children.Add(button); bottomButtons.Add(button);
+        }
+        var bottom = new Border { Child = bottomRow, Height = 80, Visibility = Visibility.Collapsed };
+        Add(main, bottom);
+        var navNames = new[] { "Home", "Browse", "Library" };
+        void SetChrome()
+        {
+            bool mobile = layout.ActualWidth < 900;
+            bool narrow = layout.ActualWidth < 1180;
+            bool shortWindow = layout.ActualHeight < 560;
+            side.Visibility = mobile ? Visibility.Collapsed : Visibility.Visible;
+            layout.ColumnDefinitions[0].Width = new GridLength(mobile ? 0 : narrow ? 72 : 202);
+            side.Padding = new Thickness(narrow ? 8 : 14, shortWindow ? 8 : 16, narrow ? 8 : 14, shortWindow ? 8 : 16);
+            brand.Visibility = shortWindow ? Visibility.Collapsed : Visibility.Visible;
+            brand.Text = narrow ? "♫" : "♫  Auralis";
+            modeButton!.Content = narrow ? "↔" : (source.SelectedIndex % 2 == 1 ? "Video" : "Music");
+            settingsNav.Content = NativeChrome.Icon("Settings", 24, NativeChrome.OnSurfaceVariant);
+            settingsNav.HorizontalContentAlignment = HorizontalAlignment.Center;
+            var primary = currentDestination == "Now Playing" ? playerOrigin : currentDestination;
+            var navs = new[]{homeNav,browseNav,libraryNav};
+            for (int i = 0; i < 3; i++) {
+                string name = navNames[i], icon = i == 2 && source.SelectedIndex % 2 == 1 ? "Video" : name;
+                bool active = primary == name;
+                var tint = active ? NativeChrome.Primary : NativeChrome.OnSurfaceVariant;
+                var sideContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12,
+                    HorizontalAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left };
+                sideContent.Children.Add(NativeChrome.Icon(icon,23,tint));
+                if (!narrow) sideContent.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, Foreground = tint, VerticalAlignment = VerticalAlignment.Center });
+                navs[i].Content = sideContent; navs[i].Background = active ? NativeChrome.PrimaryContainer : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                navs[i].HorizontalContentAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+                navs[i].Padding = new Thickness(14,shortWindow?10:16,14,shortWindow?10:16);
+                var navContent = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                bool full = navigationStyle == "fullWidth", expressive = navigationStyle == "expressive";
+                navContent.Children.Add(new Border { Width = active || full ? 56 : 42, Height = full ? 32 : expressive ? 28 : 40,
+                    CornerRadius = new CornerRadius(20), Background = active ? NativeChrome.PrimaryContainer : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                    Child = NativeChrome.Icon(icon, full ? 24 : 21, active ? NativeChrome.OnPrimaryContainer : NativeChrome.OnSurfaceVariant) });
+                if (full || expressive) navContent.Children.Add(new TextBlock { Text = name, FontSize = full ? 12 : 11,
+                    FontWeight = active && full ? FontWeights.Bold : FontWeights.Medium, Foreground = tint, HorizontalAlignment = HorizontalAlignment.Center });
+                bottomButtons[i].Content = navContent; AutomationProperties.SetName(bottomButtons[i], name);
+            }
+            bottom.Margin = navigationStyle == "fullWidth" ? new Thickness(0) : new Thickness(12,8,12,8);
+            bottom.Height = navigationStyle == "fullWidth" ? 80 : 64;
+            bottom.Background = navigationStyle == "fullWidth" ? NativeChrome.Lowest : NativeChrome.High;
+            bottom.CornerRadius = new CornerRadius(navigationStyle == "fullWidth" ? 0 : navigationRadius);
+            bottom.Visibility = mobile && currentDestination != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
+            mobileSettings.Visibility = mobile && currentDestination != "Now Playing" && currentDestination != "Settings" ? Visibility.Visible : Visibility.Collapsed;
+            backToPage.Visibility = currentDestination is "Now Playing" or "Settings" ? Visibility.Visible : Visibility.Collapsed;
+            header.Visibility = currentDestination == "Home" && !mobile && !narrow ? Visibility.Collapsed : Visibility.Visible;
+            miniDock.Visibility = activityMedia != null && currentDestination != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
+        }
+        updateChrome = SetChrome;
         void Navigate(string destination)
         {
-            title.Text = destination;
+            if (destination == "Now Playing" && currentDestination != "Now Playing") playerOrigin = currentDestination;
+            currentDestination = destination;
+            title.Text = destination == "Home" ? "AURALIS" : destination == "Now Playing" ? "Now playing" : destination;
+            title.FontSize = destination == "Home" ? 14 : 22;
+            title.CharacterSpacing = destination == "Home" ? 143 : -16;
+            title.Foreground = destination == "Home" ? NativeChrome.Primary : NativeChrome.OnPrimaryContainer;
             if (destination == "Browse") EnsureTelegram();
             homePage.Visibility = destination == "Home" ? Visibility.Visible : Visibility.Collapsed;
             browsePanel.Visibility = destination == "Browse" ? Visibility.Visible : Visibility.Collapsed;
@@ -623,8 +756,12 @@ internal sealed class LibraryWindow : Window
             foreach (var pair in new[] { (homeNav, "Home"), (browseNav, "Browse"), (libraryNav, "Library"), (playerNav, "Now Playing"), (settingsNav, "Settings") })
                 pair.Item1.Background = destination == pair.Item2 ? Ink(0x4c, 0x39, 0x7b) :
                     new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            SetChrome();
             RefreshHome();
         }
+        backToPage.Click += (_, _) => Navigate(currentDestination == "Now Playing" ? playerOrigin : "Home");
+        mobileSettings.Click += (_, _) => Navigate("Settings");
+        for (int i = 0; i < bottomButtons.Count; i++) { int index = i; bottomButtons[i].Click += (_, _) => Navigate(navNames[index]); }
         navigateBrowse = () => Navigate("Browse");
         navigatePlayer = () => Navigate("Now Playing");
         homeNav.Click += (_, _) => { Navigate("Home"); _ = LoadDailyMix(force: true); };
@@ -640,25 +777,16 @@ internal sealed class LibraryWindow : Window
         }
         modeButton.Click += (_, _) => { SwitchMode(); _ = LoadDailyMix(); };
         homeNav.RightTapped += (_, _) => SwitchMode();
+        homeNav.Holding += (_, args) => { if (args.HoldingState == Microsoft.UI.Input.HoldingState.Started) SwitchMode(); };
+        bottomButtons[0].Holding += (_, args) => { if (args.HoldingState == Microsoft.UI.Input.HoldingState.Started) SwitchMode(); };
+        bottomButtons[0].RightTapped += (_, _) => SwitchMode();
         device.Click += (_, _) => { source.SelectedIndex %= 2; Navigate("Library"); };
         downloads.Click += (_, _) => { source.SelectedIndex = 2 + source.SelectedIndex % 2; Navigate("Library"); };
         Navigate("Home");
         Content = layout;
         layout.SizeChanged += (_, _) =>
         {
-            bool compact = layout.ActualWidth < 850;
-            layout.ColumnDefinitions[0].Width = new GridLength(compact ? 72 : 202);
-            brand.Text = compact ? "♫" : "♫  Auralis";
-            homeNav.Content = compact ? "⌂" : "⌂  Home";
-            browseNav.Content = compact ? "◈" : "◈  Browse";
-            libraryNav.Content = compact ? "♫" : "♫  Library";
-            playerNav.Content = compact ? "▶" : "▶  Now Playing";
-            settingsNav.Content = compact ? "⚙" : "⚙  Settings";
-            AutomationProperties.SetName(homeNav, "Home");
-            AutomationProperties.SetName(browseNav, "Browse");
-            AutomationProperties.SetName(libraryNav, "Library");
-            AutomationProperties.SetName(playerNav, "Now Playing");
-            AutomationProperties.SetName(settingsNav, "Settings");
+            SetChrome();
             ApplyPlayerLayout();
         };
         browsePanel.Loaded += (_, _) => { if (browsePanel.Visibility == Visibility.Visible) EnsureTelegram(); };
@@ -2446,7 +2574,7 @@ internal sealed class LibraryWindow : Window
 
     private void UpdatePlayerPresentation()
     {
-        if (miniDock != null) miniDock.Visibility = activityMedia == null ? Visibility.Collapsed : Visibility.Visible;
+        if (miniDock != null) miniDock.Visibility = activityMedia != null && currentDestination != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
         if (videoArea != null) videoArea.Visibility = activityMedia != null ? Visibility.Visible : Visibility.Collapsed;
         nativeOutput.MinHeight = activityMedia?.Video == true ? 128 : 72;
         nativeOutput.MaxHeight = activityMedia?.Video == true ? 320 : 100;
@@ -2459,10 +2587,31 @@ internal sealed class LibraryWindow : Window
 
     private void RefreshMusicTransport()
     {
-        if (musicPosition == null || musicPlay == null || activityMedia is not { Video: false }) return;
+        if (activityMedia == null) return;
+        if (musicPosition == null || musicPlay == null) return;
         var duration = mpvPlaying ? mpvStatus?.Duration ?? 0L : (long)Math.Max(0, player.PlaybackSession.NaturalDuration.TotalMilliseconds);
         var position = PlaybackPosition;
         bool playing = mpvPlaying ? mpvStatus is { Playing: true } : player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+        if (dockWave != null && dockPlay != null)
+        {
+            updatingDock = true;
+            if (!dockScrubbing) {
+                dockWave.Input.Maximum = Math.Max(1, duration);
+                dockWave.Input.Value = Math.Clamp(position, 0, Math.Max(1, duration));
+            }
+            dockWave.Input.IsEnabled = duration > 0;
+            dockElapsed!.Text = FormatMusicTime(position); dockDuration!.Text = FormatMusicTime(duration);
+            dockArtist!.Text = activityMedia.Artist;
+            if (dockPlay.Tag is not bool last || last != playing) {
+                dockPlay.Tag = playing;
+                dockPlay.Content = NativeChrome.Icon(playing ? "Pause" : "Play", 24, NativeChrome.OnPrimary);
+            }
+            dockPrevious!.IsEnabled = previous.IsEnabled; dockNext!.IsEnabled = next.IsEnabled;
+            if (miniDock?.Visibility == Visibility.Visible) dockWave.UpdateMotion(playing, reducedMotion);
+            updatingDock = false;
+        }
+        if (activityMedia.Video) return;
+        musicWave?.UpdateMotion(playing, reducedMotion);
         updatingMusicPosition = true;
         if (!scrubbingMusic)
         {
@@ -2496,6 +2645,8 @@ internal sealed class LibraryWindow : Window
         repeat.IsEnabled = !busy && session != null;
         previous.IsEnabled = !busy && (streamPrevious || queue != null && (queue.Selected > 0 || repeatMode == "all" && queue.Count > 1));
         next.IsEnabled = !busy && (streamNext || queue != null && (queue.Selected + 1 < queue.Count || repeatMode == "all" && queue.Count > 1));
+        if (dockPrevious != null) dockPrevious.IsEnabled = previous.IsEnabled;
+        if (dockNext != null) dockNext.IsEnabled = next.IsEnabled;
     }
 
     private JsonElement Index(bool saved, object request, string? account = null)
@@ -3752,8 +3903,39 @@ internal sealed class LibraryWindow : Window
         }
     }
 
+    private async Task EditNativeChrome()
+    {
+        if (session is not { } active) return;
+        var choices = new ComboBox { Header = "App navigation", ItemsSource = new[] { "Classic", "Expressive", "Full width" },
+            SelectedIndex = navigationStyle == "classic" ? 0 : navigationStyle == "expressive" ? 1 : 2 };
+        var radius = new Slider { Header = "Corner radius", Minimum = 0, Maximum = 40, StepFrequency = 5, Value = navigationRadius };
+        var motion = new ToggleSwitch { Header = "Reduce motion", IsOn = reducedMotion };
+        var controls = new StackPanel { Spacing = 14 };
+        controls.Children.Add(choices); controls.Children.Add(radius); controls.Children.Add(motion);
+        radius.Visibility = choices.SelectedIndex == 2 ? Visibility.Collapsed : Visibility.Visible;
+        choices.SelectionChanged += (_, _) => radius.Visibility = choices.SelectedIndex == 2 ? Visibility.Collapsed : Visibility.Visible;
+        var dialog = new ContentDialog { Title = "Appearance & startup", Content = controls,
+            XamlRoot = ((FrameworkElement)Content).XamlRoot, PrimaryButtonText = "Save", CloseButtonText = "Cancel" };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var selected = new[] { "classic", "expressive", "fullWidth" }[Math.Clamp(choices.SelectedIndex,0,2)];
+        var value = radius.Value; var reduced = motion.IsOn;
+        var settings = await Task.Run(() =>
+        {
+            var prefs = active.Query(new { op = "preferences" }).EnumerateObject()
+                .ToDictionary(item => item.Name, item => (object)item.Value.Clone());
+            prefs["navigation_style"] = selected; prefs["navigation_radius"] = value; prefs["reduced_motion"] = reduced;
+            Write(active, new { op = "set_preferences", preferences = prefs });
+            return active.Query(new { op = "preferences" });
+        });
+        ApplyRepeat(settings);
+    }
+
     private void ApplyRepeat(JsonElement settings)
     {
+        if (settings.TryGetProperty("navigation_style", out var nav)) navigationStyle = nav.GetString() ?? "fullWidth";
+        if (settings.TryGetProperty("navigation_radius", out var radius) && radius.TryGetDouble(out var r)) navigationRadius = Math.Clamp(r, 0, 40);
+        reducedMotion = settings.TryGetProperty("reduced_motion", out var motion) && motion.ValueKind == JsonValueKind.True;
+        updateChrome?.Invoke();
         defaultVideoSpeed = settings.GetProperty("video_speed").GetDouble();
         autoMixEnabled = settings.GetProperty("auto_mix").GetBoolean();
         videoAutoplay = settings.GetProperty("video_autoplay").GetBoolean();
