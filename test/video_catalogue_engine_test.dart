@@ -86,6 +86,20 @@ void main() {
         progress: const {},
       ));
       expect(search, [changedId]);
+
+      // The worker can prepare its native index after returning the first
+      // search. Check the same result while exercising a filename-only query.
+      if (Platform.environment.containsKey('AURALIS_CORE_PATH')) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        final indexed = await worker.order((
+          sort: 'title',
+          filter: null,
+          query: 'beaconaawood s01e1',
+          titles: const {},
+          progress: const {},
+        ));
+        expect(indexed, [changedId]);
+      }
       final progress = await worker.order((
         sort: 'progress',
         filter: null,
