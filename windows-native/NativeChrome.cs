@@ -13,15 +13,48 @@ internal static class NativeChrome
 {
     internal static SolidColorBrush Color(byte r, byte g, byte b, byte a = 255) =>
         new(Windows.UI.Color.FromArgb(a, r, g, b));
-    internal static SolidColorBrush Surface => Color(0x19, 0x17, 0x1e);
-    internal static SolidColorBrush Lowest => Color(0x12, 0x10, 0x17);
-    internal static SolidColorBrush High => Color(0x30, 0x2c, 0x38);
-    internal static SolidColorBrush Primary => Color(0xc7, 0xb5, 0xff);
-    internal static SolidColorBrush PrimaryContainer => Color(0x4c, 0x39, 0x7b);
-    internal static SolidColorBrush OnPrimaryContainer => Color(0xea, 0xdd, 0xff);
-    internal static SolidColorBrush OnSurfaceVariant => Color(0xca, 0xc3, 0xd1);
-    internal static SolidColorBrush Skip => Color(0x39, 0x2b, 0x5c);
-    internal static SolidColorBrush OnPrimary => Color(0x34, 0x23, 0x59);
+    internal static SolidColorBrush Surface { get; } = Color(0x19,0x17,0x1e);
+    internal static SolidColorBrush Lowest { get; } = Color(0x12,0x10,0x17);
+    internal static SolidColorBrush High { get; } = Color(0x30,0x2c,0x38);
+    internal static SolidColorBrush Low { get; } = Color(0x21,0x1f,0x27);
+    internal static SolidColorBrush Container { get; } = Color(0x25,0x22,0x2b);
+    internal static SolidColorBrush Highest { get; } = Color(0x3b,0x36,0x42);
+    internal static SolidColorBrush Primary { get; } = Color(0xc7,0xb5,0xff);
+    internal static SolidColorBrush PrimaryContainer { get; } = Color(0x4c,0x39,0x7b);
+    internal static SolidColorBrush OnPrimaryContainer { get; } = Color(0xea,0xdd,0xff);
+    internal static SolidColorBrush OnSurfaceVariant { get; } = Color(0xca,0xc3,0xd1);
+    internal static SolidColorBrush OnSurface { get; } = Color(0xe7,0xe0,0xea);
+    internal static SolidColorBrush Outline { get; } = Color(0x4b,0x45,0x54);
+    internal static SolidColorBrush Skip { get; } = Color(0x39,0x2b,0x5c);
+    internal static SolidColorBrush OnPrimary { get; } = Color(0x34,0x23,0x59);
+    internal static SolidColorBrush DockTrack { get; } = Color(0xea,0xdd,0xff,61);
+    internal static SolidColorBrush PlayerTrack { get; } = Color(0xca,0xc3,0xd1,61);
+    internal static SolidColorBrush DockOutline { get; } = Color(0x4b,0x45,0x54,115);
+
+    private static Dictionary<string,uint>? fallback;
+    internal static void SetFallback(Dictionary<string,uint>? palette, bool apply)
+    {
+        fallback = palette;
+        if (apply) ApplyPalette(palette);
+    }
+    internal static void ApplyPalette(Dictionary<string,uint>? palette)
+    {
+        palette ??= fallback;
+        if (palette == null) return;
+        void Set(SolidColorBrush brush,string role,byte alpha=255)
+        {
+            if (palette.TryGetValue(role,out uint rgb))
+                brush.Color = Windows.UI.Color.FromArgb(alpha,(byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb);
+        }
+        Set(Surface,"surface"); Set(Lowest,"surfaceContainerLowest"); Set(Low,"surfaceContainerLow");
+        Set(Container,"surfaceContainer"); Set(High,"surfaceContainerHigh"); Set(Highest,"surfaceContainerHighest");
+        Set(Primary,"primary"); Set(OnPrimary,"onPrimary"); Set(PrimaryContainer,"primaryContainer");
+        Set(OnPrimaryContainer,"onPrimaryContainer"); Set(OnSurface,"onSurface"); Set(OnSurfaceVariant,"onSurfaceVariant");
+        Set(Outline,"outlineVariant"); Set(DockTrack,"onPrimaryContainer",61); Set(PlayerTrack,"onSurfaceVariant",61);
+        Set(DockOutline,"outlineVariant",115);
+        var c = PrimaryContainer.Color;
+        Skip.Color = Windows.UI.Color.FromArgb(255,(byte)(c.R*.75),(byte)(c.G*.75),(byte)(c.B*.75));
+    }
 
     internal static FrameworkElement Icon(string name, double size, Brush tint)
     {
@@ -64,8 +97,16 @@ internal sealed class NativeWaveSeek : Grid
     private readonly Ellipse thumb = new() { Width = 10, Height = 10 };
     private double phase;
     private bool reducedMotion;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer motionTimer;
     internal NativeWaveSeek(Brush active, Brush inactive)
     {
+        motionTimer = DispatcherQueue.CreateTimer();
+        motionTimer.Interval = TimeSpan.FromMilliseconds(33);
+        motionTimer.Tick += (_, _) => {
+            phase = (DateTime.UtcNow.TimeOfDay.TotalSeconds % 2) / 2;
+            Redraw();
+        };
+        Unloaded += (_, _) => motionTimer.Stop();
         track.Stroke = inactive; wave.Stroke = active; thumb.Fill = active;
         drawing.Children.Add(track); drawing.Children.Add(wave); drawing.Children.Add(thumb);
         Children.Add(drawing); Children.Add(Input);
@@ -76,7 +117,12 @@ internal sealed class NativeWaveSeek : Grid
     internal void UpdateMotion(bool playing, bool reduced)
     {
         reducedMotion = reduced;
-        phase = playing && !reduced ? (DateTime.UtcNow.TimeOfDay.TotalSeconds % 2) / 2 : 0;
+        if (playing && !reduced && IsLoaded) {
+            if (!motionTimer.IsRunning) motionTimer.Start();
+        } else {
+            motionTimer.Stop();
+            phase = 0;
+        }
         Redraw();
     }
     private void Redraw()
