@@ -10,6 +10,34 @@ class MacosSecretVault extends SecretVault {
   static const _channel = MethodChannel('app.auralis/macos-vault');
 
   @override
+  Future<Uint8List?> readNativeTelegramVault() async {
+    if (account != 'credentials' && account != 'telegram-proxy') return null;
+    try {
+      final result = await _channel.invokeMethod<Uint8List>('readTelegramVault', {
+        'account': account,
+        'directory': file.absolute.parent.path,
+      });
+      return result == null ? null : Uint8List.fromList(result);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> retireNativeTelegramVault(String account, String scope) async {
+    if (!(this.account == 'credentials')) return false;
+    try {
+      return await _channel.invokeMethod<bool>('retireTelegramVault', {
+        'directory': file.absolute.parent.path,
+        'account': account,
+        'scope': scope,
+      }) == true;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
   Future<void> resetProtection() =>
       _channel.invokeMethod<void>('reset', {'account': account});
 
