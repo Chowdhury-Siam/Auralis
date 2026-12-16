@@ -18,6 +18,8 @@ import 'app_motion.dart';
 import 'app_popups.dart';
 import 'discovery_widgets.dart';
 import 'models.dart';
+import 'local_media_identity.dart';
+import 'library_content.dart';
 import 'player.dart';
 import 'telegram/stream_proxy.dart';
 import 'telegram/telegram_service.dart';
@@ -156,7 +158,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
   final _log = <String>[];
   Completer<Null>? _cancelSourceLookup;
   Future<void>? _openingTask, _releaseTask;
-  late final _queue = List<VideoSource>.of(widget.sources);
+  late final _queue = VideoSessionQueue(widget.sources);
   late int _index = widget.initialIndex;
   int? _shuffleNext;
   String? _preloadCandidate;
@@ -167,8 +169,12 @@ class _VideoPlaybackState extends State<VideoPlayback>
   String _audioChannels = 'auto-safe';
   final _activeAudioFilters = <String>{};
   VideoSource get _source => _queue[_index];
-  String _displayTitle(VideoSource source) =>
-      widget.displayTitle?.call(source) ?? source.displayTitle();
+  late final _nativeContent = PortableContent(widget.music.settings);
+
+  String _displayTitle(VideoSource source) {
+    final metadata = _nativeContent.localMetadata(_data.localMediaLinks[source.id], video: true);
+    return metadata.title ?? widget.displayTitle?.call(source) ?? source.displayTitle();
+  }
   VideoPlaybackData get _data => widget.music.settings.videoPlayback;
 
   mpv.Player? _player;
@@ -243,7 +249,8 @@ class _VideoPlaybackState extends State<VideoPlayback>
       !_closed &&
       !_invalidated &&
       _source.canPlay &&
-      (widget.telegram.ready ||
+      (_source.device != null ||
+          widget.telegram.ready ||
           _usingOfflineVideo ||
           widget.telegram.offline.contains(_source.telegram!.id, video: true));
   mpv.NativePlayer get _native => _player!.platform as mpv.NativePlayer;
@@ -253,9 +260,29 @@ class _VideoPlaybackState extends State<VideoPlayback>
     return duration > Duration.zero ? duration : _data.durationOf(_source);
   }
 
-  List<VideoBookmark> get _bookmarks => _data.bookmarks[_source.id] ?? const [];
+  (String, Object?, VideoPlaybackData)? _nativeTimelineCache;
+
+  ({List<VideoBookmark> bookmarks, List<VideoSkipSegment> segments}) _nativeTimeline() {
+    final id = _source.id;
+    final fingerprint = _data.localMediaLinks[id];
+    final value = fingerprint == null ? null : _nativeContent.nativeRecord(
+      'nativeLocalVideoTimeline', fingerprint, limit: 256 * 1024,
+    );
+    if (value is! Map) return (bookmarks: const [], segments: const []);
+    final previous = _nativeTimelineCache;
+    final data = previous != null && previous.$1 == id && identical(previous.$2, value)
+        ? previous.$3
+        : VideoPlaybackData.fromJson({
+            'bookmarks': {id: value['bookmarks']},
+            'skipSegments': {id: value['skipSegments']},
+          });
+    _nativeTimelineCache = (id, value, data);
+    return (bookmarks: data.bookmarks[id] ?? const [], segments: data.skipSegments[id] ?? const []);
+  }
+
+  List<VideoBookmark> get _bookmarks => _data.bookmarks[_source.id] ?? _nativeTimeline().bookmarks;
   List<VideoSkipSegment> get _segments =>
-      _data.skipSegments[_source.id] ?? const [];
+      _data.skipSegments[_source.id] ?? _nativeTimeline().segments;
   VideoSkipSegment? get _currentSegment => _segments
       .where(
         (segment) => segment.end <= _duration && segment.contains(_position),
@@ -594,7 +621,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
     _automaticAudio = _automaticSubtitles = true;
     _positionReady = false;
     _reachedWatchedThreshold = false;
-    final savedPosition = resume ? _data.resumePosition(_source.id) : null;
+    var savedPosition = resume ? _data.resumePosition(_source.id) : null;
     _error = null;
     _chapters = const [];
     _chapterSegments = const [];
@@ -612,6 +639,17 @@ class _VideoPlaybackState extends State<VideoPlayback>
     try {
       await _trackUpdates;
       if (!_canPlay) return;
+      final source = _source;
+      if (source.telegram == null && source.uri != null &&
+          !_data.localMediaLinks.containsKey(source.id)) {
+        final identity = await localMediaIdentity(source.uri!);
+        if (!_canPlay || !identical(source, _source)) return;
+        if (identity != null) {
+          _data.bindLocalMedia(source.id, identity);
+          if (resume) savedPosition = _data.resumePosition(source.id);
+          unawaited(widget.music.settings.save().catchError((_) {}));
+        }
+      }
       if (_player == null) {
         final video = _video =
             widget.createController?.call() ?? _createController();
@@ -786,35 +824,41 @@ class _VideoPlaybackState extends State<VideoPlayback>
         );
       }
       var source = _source;
-      final reference = source.telegram!;
-      final offline = widget.telegram.offline.availableUri(reference.id, video: true);
-      if (!_canPlay) return;
-      _usingOfflineVideo = offline != null;
-      if (offline == null && !widget.telegram.ready) {
-        throw const FormatException('The offline copy is unavailable.');
-      }
-      if (offline == null && (reference.fileId == null || refreshReference)) {
-        final restored = await _resolveSource(
-          () => widget.telegram.restoreVideo(reference),
+      final start = position ?? savedPosition;
+      final Uri uri;
+      if (source.device != null) {
+        _usingOfflineVideo = true;
+        await widget.proxy.stop();
+        uri = source.uri!;
+      } else {
+        final reference = source.telegram!;
+        final offline = widget.telegram.offline.availableUri(
+          reference.id,
+          video: true,
         );
         if (!_canPlay) return;
-        if (restored == null || restored.localUri != null) {
-          throw const FormatException('This Telegram video is unavailable.');
+        _usingOfflineVideo = offline != null;
+        if (offline == null && !widget.telegram.ready) {
+          throw const FormatException('The offline copy is unavailable.');
         }
-        _queue[_index] = source = VideoSource.telegram(restored);
-        _changed();
-      }
-      final start = position ?? savedPosition;
-      if (offline != null) await widget.proxy.stop();
-      final uri = offline ??
-          await widget.proxy.uri(
-            source.telegram!,
-            warmStart:
-                switchingEpisode &&
-                play &&
-                !_appInBackground &&
-                (start ?? Duration.zero) == Duration.zero,
+        if (offline == null && (reference.fileId == null || refreshReference)) {
+          final restored = await _resolveSource(
+            () => widget.telegram.restoreVideo(reference),
           );
+          if (!_canPlay) return;
+          if (restored == null || restored.localUri != null) {
+            throw const FormatException('This Telegram video is unavailable.');
+          }
+          _queue[_index] = source = VideoSource.telegram(restored);
+          _changed();
+        }
+        if (offline != null) await widget.proxy.stop();
+        uri = offline ?? await widget.proxy.uri(
+          source.telegram!,
+          warmStart: switchingEpisode && play && !_appInBackground &&
+              (start ?? Duration.zero) == Duration.zero,
+        );
+      }
       if (!_canPlay || _error != null) return;
       if (play) await _takeAudioFocus();
       if (!_canPlay) return;
@@ -1017,14 +1061,15 @@ class _VideoPlaybackState extends State<VideoPlayback>
     }
     final next = _queue[index];
     final track = next.telegram;
-    if (!next.canPlay || track == null) return;
-    if (!widget.telegram.ready &&
+    if (!next.canPlay) return;
+    if (track != null && !widget.telegram.ready &&
         !widget.telegram.offline.contains(track.id, video: true)) {
       _notice('Reconnect Telegram to play this video.');
       return;
     }
     _saveProgress();
-    final switchingEpisode = !_waitingForVideo && _error == null && _source.canPlay;
+    final switchingEpisode =
+        !_waitingForVideo && _error == null && _source.canPlay;
     _index = index;
     _refreshedReference = false;
     _countedVideoPlay = false;
@@ -1289,9 +1334,7 @@ class _VideoPlaybackState extends State<VideoPlayback>
       _refreshedReference = _invalidated = false;
       _countedVideoPlay = _usingOfflineVideo = false;
     }
-    _queue
-      ..clear()
-      ..addAll(sources);
+    _queue.reset(sources);
     _index = index;
     if (same) _queue[index] = current;
     _preloadBrowsingBlocked = false;
@@ -1310,6 +1353,13 @@ class _VideoPlaybackState extends State<VideoPlayback>
   void _applyLibraryOrder() {
     final order = widget.libraryOrder;
     if (order == null || _queue.length < 2) return;
+    if (_queue.hasNativeOrder) {
+      if (_queue.applyLibraryOrder(order, _index) case final position?) {
+        _index = position;
+        _queueChanged();
+      }
+      return;
+    }
     final ranks = {for (var i = 0; i < order.length; i++) order[i].id: i};
     if (_queue.any((entry) => !ranks.containsKey(entry.telegram?.id))) return;
     final current = _source;
