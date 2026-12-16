@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.22)
+project(auralis_android_players C)
+
+add_subdirectory(../../../../../native/bindings/kotlin core)
+if(NOT EXISTS "${AURALIS_MPV_LIBRARY}")
+    message(FATAL_ERROR "Build the pinned Android libmpv with tool/build-mpv-android.sh.")
+endif()
+
+add_library(mpv SHARED IMPORTED)
+set_target_properties(mpv PROPERTIES IMPORTED_LOCATION "${AURALIS_MPV_LIBRARY}")
+add_library(auralis_mpv_jni SHARED mpv_jni.c)
+target_link_libraries(auralis_mpv_jni PRIVATE mpv)
+target_link_options(auralis_mpv_jni PRIVATE "-Wl,-z,max-page-size=16384")
+set_target_properties(auralis_mpv_jni PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_compile_options(auralis_mpv_jni PRIVATE -Wall -Wextra -Werror)
