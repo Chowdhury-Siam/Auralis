@@ -32,6 +32,7 @@ internal data class NowPlaying(
 )
 internal data class Screen(
     val selection: Selection = Selection(),
+    val musicOrder: String = "title", val videoOrder: String = "title",
     val page: Page = Page(0, null, emptyList()),
     val pageAccount: String? = null,
     val offset: Int = 0, val indexed: List<Channel> = emptyList(), val available: List<Channel> = emptyList(),
@@ -243,14 +244,14 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         screen.update { it.copy(videoPresentation = settings) }
     }
 
-    fun changeLibraryOrder(order: String) {
+    fun changeLibraryOrder(order: String, video: Boolean? = null) {
         val selection = screen.value.selection
-        if (!selection.source.saved) {
+        if (video == null && !selection.source.saved) {
             select(selection.copy(sort = order))
             return
         }
         runAction("Saving library order") {
-            withContext(io) { command("set_library_order", "video" to selection.source.video, "sort" to order) }
+            withContext(io) { command("set_library_order", "video" to (video ?: selection.source.video), "sort" to order) }
             readPreferences()
         }
     }
@@ -573,6 +574,8 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun videoQueue(id: Long, offset: Int?) = runtime.queueWindow(id, offset)
+
+    suspend fun nextPreview(id: Long) = runtime.nextPreview(id)
 
     fun openQueueItem(id: Long, position: Int) = runAction("Opening queue item") {
         runtime.advance(0, automatic = false, expected = id, selected = position)
@@ -1401,6 +1404,7 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         val preloadVideo = prefs.optBoolean("preload_video", true)
         runtime.setPreloadVideo(preloadVideo)
         screen.update { it.copy(volume = runtime.volume.value, repeat = runtime.repeat.value,
+            musicOrder = savedMusicOrder, videoOrder = savedVideoOrder,
             automaticUpdates = prefs.optBoolean("automatic_updates", true),
             reducedMotion = prefs.optBoolean("reduced_motion"), preloadVideo = preloadVideo,
             autoMix = runtime.autoMix.value, videoAutoplay = runtime.videoAutoplay.value,
