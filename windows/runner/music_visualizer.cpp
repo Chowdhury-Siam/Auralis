@@ -12,15 +12,19 @@
 #include <mmreg.h>
 #include <wrl/client.h>
 #include <wrl/implements.h>
+#ifndef AURALIS_CAPTURE_STANDALONE
 #include <flutter/standard_method_codec.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <utility>
 
 using Microsoft::WRL::ComPtr;
+#ifndef AURALIS_CAPTURE_STANDALONE
 using flutter::EncodableMap;
 using flutter::EncodableValue;
+#endif
 
 #if defined(AURALIS_PROCESS_LOOPBACK)
 namespace {
@@ -90,16 +94,14 @@ class ProcessCaptureActivation final
 }  // namespace
 #endif
 
+#ifndef AURALIS_CAPTURE_STANDALONE
 MusicVisualizer::MusicVisualizer(flutter::BinaryMessenger* messenger) {
   channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
       messenger, "app.auralis/visualizer",
       &flutter::StandardMethodCodec::GetInstance());
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() == "start") {
-      Stop();
-      running_ = true;
-      status_ = 1;
-      thread_ = std::thread(&MusicVisualizer::Capture, this);
+      Start();
       result->Success();
     } else if (call.method_name() == "stop") {
       Stop();
@@ -129,9 +131,31 @@ MusicVisualizer::MusicVisualizer(flutter::BinaryMessenger* messenger) {
   });
 }
 
+#endif
+
 MusicVisualizer::~MusicVisualizer() {
+#ifndef AURALIS_CAPTURE_STANDALONE
   channel_->SetMethodCallHandler(nullptr);
+#endif
   Stop();
+}
+
+void MusicVisualizer::Start() {
+  Stop();
+  running_ = true;
+  status_ = 1;
+  thread_ = std::thread(&MusicVisualizer::Capture, this);
+}
+
+int MusicVisualizer::Read(uint8_t* output, int capacity, int* rate) {
+  if (status_ < 0 || !output || !rate || capacity < 0) return -1;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (samples_.size() > static_cast<size_t>(capacity)) return -1;
+  const auto size = static_cast<int>(samples_.size());
+  if (size != 0) std::memcpy(output, samples_.data(), size);
+  *rate = rate_;
+  samples_.clear();
+  return size;
 }
 
 void MusicVisualizer::Stop() {
@@ -182,6 +206,9 @@ void MusicVisualizer::Capture() {
 #endif
     if (!running_) return S_OK;
     const bool process_capture = SUCCEEDED(hr);
+#ifdef AURALIS_CAPTURE_STANDALONE
+    if (!process_capture) return hr;
+#endif
     if (!process_capture) {
       // Older Windows builds do not offer process loopback. Preserve the
       // endpoint capture path on those systems.
