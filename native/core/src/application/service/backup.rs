@@ -1,5 +1,8 @@
 //! Exchange supported sections of the Flutter partial backup format.
-use super::{Error, Result, repository::{Preferences, Repository}};
+use super::{
+    Error, Result,
+    repository::{Preferences, Repository},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -130,9 +133,10 @@ pub fn export(preferences: &Preferences, created_at: &str) -> Result<Value> {
         };
         data.insert(wire.into(), value);
     }
-    let video: Map<String, Value> = VIDEO_FIELDS.iter().map(|&(wire, native)| {
-        (wire.to_owned(), settings[native].clone())
-    }).collect();
+    let video: Map<String, Value> = VIDEO_FIELDS
+        .iter()
+        .map(|&(wire, native)| (wire.to_owned(), settings[native].clone()))
+        .collect();
     data.insert("_videoPlayback".into(), Value::Object(video));
     encode_backup(&data, created_at)
 }
@@ -155,70 +159,148 @@ pub(super) fn encode_backup(data: &Map<String, Value>, created_at: &str) -> Resu
     )
 }
 
-pub(super) fn migration_fields(text: &str, db: &rusqlite::Connection) -> Result<Map<String, Value>> {
-    if text.len() > 64 * 1024 * 1024 { return Err(Error::Limit); }
+pub(super) fn migration_fields(
+    text: &str,
+    db: &rusqlite::Connection,
+) -> Result<Map<String, Value>> {
+    if text.len() > 64 * 1024 * 1024 {
+        return Err(Error::Limit);
+    }
     // Installed Flutter settings contain private runtime state alongside
     // preferences. Only the known portable fields are allowed past this point.
-    let keys: std::collections::BTreeMap<String, &RawValue> = serde_json::from_str(text).map_err(|_| Error::InvalidInput)?;
-    if keys.contains_key("format") { return verify(text); }
+    let keys: std::collections::BTreeMap<String, &RawValue> =
+        serde_json::from_str(text).map_err(|_| Error::InvalidInput)?;
+    if keys.contains_key("format") {
+        return verify(text);
+    }
     let raw: Map<String, Value> = serde_json::from_str(text).map_err(|_| Error::InvalidInput)?;
-    if !raw.contains_key("volume") || !raw.contains_key("repeatMode")
-        || !raw.contains_key("playlists") || !raw.contains_key("selectedChannels")
+    if !raw.contains_key("volume")
+        || !raw.contains_key("repeatMode")
+        || !raw.contains_key("playlists")
+        || !raw.contains_key("selectedChannels")
     {
         return Err(Error::InvalidInput);
     }
-    let history = raw.get("_videoPlayback").and_then(Value::as_object)
-        .map(|video| legacy_history(db, video)).transpose()?.flatten();
+    let history = raw
+        .get("_videoPlayback")
+        .and_then(Value::as_object)
+        .map(|video| legacy_history(db, video))
+        .transpose()?
+        .flatten();
     let mut fields = raw;
     if let Some(value) = fields.remove("_reduceAnimations").filter(Value::is_boolean) {
         fields.insert("reducedMotion".into(), value);
     }
-    fields.retain(|key, _| FIELDS.iter().any(|(wire, _)| *wire == key.as_str())
-        || RETAINED.contains(&key.as_str())
-        || matches!(key.as_str(), "_videoPlayback" | "favoriteIds" | "playlists" | "videoActivity"
-            | "_nativeMusicCollectionScope" | "_localMediaLinks" | "_portableMedia"));
-    if let Some(video) = fields.get_mut("_videoPlayback").and_then(Value::as_object_mut) {
+    fields.retain(|key, _| {
+        FIELDS.iter().any(|(wire, _)| *wire == key.as_str())
+            || RETAINED.contains(&key.as_str())
+            || matches!(
+                key.as_str(),
+                "_videoPlayback"
+                    | "favoriteIds"
+                    | "playlists"
+                    | "videoActivity"
+                    | "_nativeMusicCollectionScope"
+                    | "_localMediaLinks"
+                    | "_portableMedia"
+            )
+    });
+    if let Some(video) = fields
+        .get_mut("_videoPlayback")
+        .and_then(Value::as_object_mut)
+    {
         if let Some(counters) = video.remove("videoWatching").filter(Value::is_object) {
             fields.entry("videoWatching").or_insert(counters);
         }
     }
-    if let Some(video) = fields.get_mut("_videoPlayback").and_then(Value::as_object_mut) {
-        video.retain(|key, _| RETAINED_VIDEO.contains(&key.as_str())
-            || matches!(key.as_str(), "mpvConfig" | "inputConfig" | "commands")
-            || VIDEO_FIELDS.iter().any(|(wire, _)| *wire == key.as_str()));
+    if let Some(video) = fields
+        .get_mut("_videoPlayback")
+        .and_then(Value::as_object_mut)
+    {
+        video.retain(|key, _| {
+            RETAINED_VIDEO.contains(&key.as_str())
+                || matches!(key.as_str(), "mpvConfig" | "inputConfig" | "commands")
+                || VIDEO_FIELDS.iter().any(|(wire, _)| *wire == key.as_str())
+        });
     }
     if let Some(history) = history {
-        fields.entry("videoActivity").or_insert(serde_json::to_value(history).map_err(|_| Error::Storage)?);
+        fields
+            .entry("videoActivity")
+            .or_insert(serde_json::to_value(history).map_err(|_| Error::Storage)?);
     }
     Ok(fields)
 }
 
-fn legacy_history(db: &rusqlite::Connection, video: &Map<String, Value>) -> Result<Option<VideoHistory>> {
+fn legacy_history(
+    db: &rusqlite::Connection,
+    video: &Map<String, Value>,
+) -> Result<Option<VideoHistory>> {
     let mut recent = std::collections::BTreeMap::<String, VideoRecent>::new();
     let positions = video.get("positions").and_then(Value::as_object);
-    let mut date = db.prepare_cached("SELECT CAST(round((julianday(?1) - 2440587.5) * 86400000) AS INTEGER)")?;
+    let mut date =
+        db.prepare_cached("SELECT CAST(round((julianday(?1) - 2440587.5) * 86400000) AS INTEGER)")?;
     if let Some(entries) = video.get("history").and_then(Value::as_array) {
         for entry in entries.iter().rev() {
-            if recent.len() == 300 { break; }
+            if recent.len() == 300 {
+                break;
+            }
             let source = &entry["source"];
-            let Some(id) = source["message"].as_str().filter(|id| telegram_message_id(id)) else { continue; };
-            let Some(title) = source["title"].as_str().filter(|text| text.encode_utf16().count() <= 512) else { continue; };
-            let Some(at) = entry["at"].as_str().filter(|text| text.len() <= 35) else { continue; };
+            let Some(id) = source["message"]
+                .as_str()
+                .filter(|id| telegram_message_id(id))
+            else {
+                continue;
+            };
+            let Some(title) = source["title"]
+                .as_str()
+                .filter(|text| text.encode_utf16().count() <= 512)
+            else {
+                continue;
+            };
+            let Some(at) = entry["at"].as_str().filter(|text| text.len() <= 35) else {
+                continue;
+            };
             let opened_at = date.query_row([at], |row| row.get::<_, Option<i64>>(0))?;
-            let Some(opened_at) = opened_at.filter(|value| (0..=8_640_000_000_000_000).contains(value)) else { continue; };
-            let channel = source["channel"].as_str()
-                .filter(|text| text.encode_utf16().count() <= 256).unwrap_or_default();
-            let position = positions.and_then(|map| map.get(&format!("telegram:{id}")))
-                .and_then(Value::as_u64).unwrap_or_default().min(31_536_000_000);
-            let item = VideoRecent { title: title.into(), channel: channel.into(), opened_at: opened_at as u64, position };
-            if recent.get(id).is_none_or(|old| old.opened_at < item.opened_at) {
+            let Some(opened_at) =
+                opened_at.filter(|value| (0..=8_640_000_000_000_000).contains(value))
+            else {
+                continue;
+            };
+            let channel = source["channel"]
+                .as_str()
+                .filter(|text| text.encode_utf16().count() <= 256)
+                .unwrap_or_default();
+            let position = positions
+                .and_then(|map| map.get(&format!("telegram:{id}")))
+                .and_then(Value::as_u64)
+                .unwrap_or_default()
+                .min(31_536_000_000);
+            let item = VideoRecent {
+                title: title.into(),
+                channel: channel.into(),
+                opened_at: opened_at as u64,
+                position,
+            };
+            if recent
+                .get(id)
+                .is_none_or(|old| old.opened_at < item.opened_at)
+            {
                 recent.insert(id.into(), item);
             }
         }
     }
-    let watched: Vec<String> = video.get("watched").and_then(Value::as_array).into_iter()
-        .flatten().filter_map(Value::as_str).filter(|id| telegram_message_id(id))
-        .take(50_000).collect::<std::collections::BTreeSet<_>>().into_iter().map(str::to_owned).collect();
+    let watched: Vec<String> = video
+        .get("watched")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| telegram_message_id(id))
+        .take(50_000)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     Ok((!recent.is_empty() || !watched.is_empty()).then_some(VideoHistory { recent, watched }))
 }
 
@@ -355,11 +437,16 @@ pub(super) fn export_collections(
 pub fn import(current: &Preferences, text: &str) -> Result<(Preferences, usize)> {
     let fields = verify(text)?;
     let (preferences, count) = preferences(current, &fields)?;
-    if count == 0 { return Err(Error::NotFound); }
+    if count == 0 {
+        return Err(Error::NotFound);
+    }
     Ok((preferences, count))
 }
 
-pub(super) fn preferences(current: &Preferences, fields: &Map<String, Value>) -> Result<(Preferences, usize)> {
+pub(super) fn preferences(
+    current: &Preferences,
+    fields: &Map<String, Value>,
+) -> Result<(Preferences, usize)> {
     let mut candidate = serde_json::to_value(current).map_err(|_| Error::InvalidInput)?;
     let mut imported = 0;
     for &(wire, native) in FIELDS {
@@ -385,15 +472,39 @@ pub(super) fn preferences(current: &Preferences, fields: &Map<String, Value>) ->
 // Keep currently unprojected Flutter sections in the selected account. The
 // allowlist is the Flutter v3 backup schema, excluding fields native owns.
 const RETAINED: &[&str] = &[
-    "keepArtwork", "artworkPreload", "recentIds", "selectedChannels", "listening",
-    "videoWatching", "_hiddenMusicChannelIds", "_hiddenVideoChannelIds", "_musicVisualizer",
+    "keepArtwork",
+    "artworkPreload",
+    "recentIds",
+    "selectedChannels",
+    "listening",
+    "videoWatching",
+    "_hiddenMusicChannelIds",
+    "_hiddenVideoChannelIds",
+    "_musicVisualizer",
 ];
 const RETAINED_VIDEO: &[&str] = &[
-    "watchingDays", "bookmarks", "skipSegments", "positions", "watchedFiles", "background",
-    "autoPip", "volumeBoost", "gpuNext",
-    "matchRefreshRate", "hdrProfile", "ambientMode", "gestures", "gestureOptions",
-    "strictDoubleTap", "transparentControls", "animation", "controlLayouts", "orientations",
-    "subtitleStyle", "snapshotSubtitles", "channelSettings",
+    "watchingDays",
+    "bookmarks",
+    "skipSegments",
+    "positions",
+    "watchedFiles",
+    "background",
+    "autoPip",
+    "volumeBoost",
+    "gpuNext",
+    "matchRefreshRate",
+    "hdrProfile",
+    "ambientMode",
+    "gestures",
+    "gestureOptions",
+    "strictDoubleTap",
+    "transparentControls",
+    "animation",
+    "controlLayouts",
+    "orientations",
+    "subtitleStyle",
+    "snapshotSubtitles",
+    "channelSettings",
 ];
 
 pub(super) fn retained(fields: &Map<String, Value>) -> Vec<(String, &Value)> {
@@ -401,8 +512,13 @@ pub(super) fn retained(fields: &Map<String, Value>) -> Vec<(String, &Value)> {
     for key in RETAINED {
         if let Some(value) = fields.get(*key).filter(|value| match *key {
             "listening" => value.as_object().is_some_and(|map| {
-                map.get("tracks").and_then(Value::as_object).is_none_or(|tracks| tracks.len() <= 100_000)
-                    && map.get("days").and_then(Value::as_object).is_none_or(|days| days.len() <= 36_600)
+                map.get("tracks")
+                    .and_then(Value::as_object)
+                    .is_none_or(|tracks| tracks.len() <= 100_000)
+                    && map
+                        .get("days")
+                        .and_then(Value::as_object)
+                        .is_none_or(|days| days.len() <= 36_600)
             }),
             "videoWatching" => value.as_object().is_some_and(|map| map.len() <= 50_000),
             _ => true,
@@ -412,7 +528,10 @@ pub(super) fn retained(fields: &Map<String, Value>) -> Vec<(String, &Value)> {
     }
     if let Some(video) = fields.get("_videoPlayback").and_then(Value::as_object) {
         for key in RETAINED_VIDEO {
-            if let Some(value) = video.get(*key).filter(|value| *key != "watchingDays" || value.is_object()) {
+            if let Some(value) = video
+                .get(*key)
+                .filter(|value| *key != "watchingDays" || value.is_object())
+            {
                 result.push((format!("flutter_backup:video:{key}"), value));
             }
         }
@@ -421,18 +540,32 @@ pub(super) fn retained(fields: &Map<String, Value>) -> Vec<(String, &Value)> {
 }
 
 pub(super) fn fingerprint(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// Content-derived identity across platforms. No file path or metadata is synchronized.
-pub(super) fn media_fingerprint(mut file: std::fs::File, start: u64, length: Option<u64>) -> Result<String> {
-    use std::io::{Read, Seek, SeekFrom};
+pub(super) fn media_fingerprint(
+    mut file: std::fs::File,
+    start: u64,
+    length: Option<u64>,
+) -> Result<String> {
     use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek, SeekFrom};
     let metadata = file.metadata().map_err(|_| Error::Storage)?;
-    if !metadata.is_file() { return Err(Error::InvalidInput); }
-    let size = metadata.len().checked_sub(start).ok_or(Error::InvalidInput)?;
+    if !metadata.is_file() {
+        return Err(Error::InvalidInput);
+    }
+    let size = metadata
+        .len()
+        .checked_sub(start)
+        .ok_or(Error::InvalidInput)?;
     let length = length.unwrap_or(size);
-    if length == 0 || length > size { return Err(Error::InvalidInput); }
+    if length == 0 || length > size {
+        return Err(Error::InvalidInput);
+    }
     let mut hash = Sha256::new();
     hash.update(b"auralis-local-media-v1");
     hash.update(length.to_be_bytes());
@@ -441,14 +574,20 @@ pub(super) fn media_fingerprint(mut file: std::fs::File, start: u64, length: Opt
     let mut sample = vec![0; (128 * 1024).min(length) as usize];
     let remaining = length - sample.len() as u64;
     for offset in [0, remaining / 2, remaining] {
-        file.seek(SeekFrom::Start(start + offset)).map_err(|_| Error::Storage)?;
+        file.seek(SeekFrom::Start(start + offset))
+            .map_err(|_| Error::Storage)?;
         file.read_exact(&mut sample).map_err(|_| Error::Storage)?;
         hash.update(&sample);
     }
     Ok(format!("{:x}", hash.finalize()))
 }
 
-pub(super) fn local_identity(repository: &Repository, scope: &str, id: &str, video: bool) -> Result<Option<String>> {
+pub(super) fn local_identity(
+    repository: &Repository,
+    scope: &str,
+    id: &str,
+    video: bool,
+) -> Result<Option<String>> {
     let links: Value = repository.load_document(scope, "flutter_backup:local_media_links")?;
     if let Some(digest) = linked_identity(&links, id, video) {
         return Ok(Some(digest.to_owned()));
@@ -457,9 +596,19 @@ pub(super) fn local_identity(repository: &Repository, scope: &str, id: &str, vid
 }
 
 pub(super) fn linked_identity<'a>(links: &'a Value, id: &str, video: bool) -> Option<&'a str> {
-    let legacy_id = id.strip_prefix("device:").filter(|id| fingerprint(id))
-        .map(|hash| if video { format!("file:{hash}") } else { format!("device:{hash}") });
-    let digest = links[id].as_str().or_else(|| legacy_id.as_ref().and_then(|key| links[key].as_str()));
+    let legacy_id = id
+        .strip_prefix("device:")
+        .filter(|id| fingerprint(id))
+        .map(|hash| {
+            if video {
+                format!("file:{hash}")
+            } else {
+                format!("device:{hash}")
+            }
+        });
+    let digest = links[id]
+        .as_str()
+        .or_else(|| legacy_id.as_ref().and_then(|key| links[key].as_str()));
     digest.filter(|value| fingerprint(value))
 }
 
@@ -470,16 +619,38 @@ fn catalogue_edits(media: &Map<String, Value>) -> Option<Map<String, Value>> {
     let mut edits = Map::new();
     let mut total = 0;
     for (key, header) in manifests {
-        if !crate::catalogue_store::portable_edit_key(key) || header["parts"] != 1 { continue; }
-        let Some(digest) = header["digest"].as_str().filter(|digest| fingerprint(digest)) else { continue; };
-        let Some(encoded) = parts.and_then(|parts| parts.get(&format!("{digest}:0")))
-            .and_then(Value::as_str).filter(|part| part.len() <= 10_000) else { continue; };
-        let Ok(compressed) = STANDARD.decode(encoded) else { continue; };
-        if format!("{:x}", Sha256::digest(&compressed)) != digest { continue; }
-        let Some(raw) = super::gzip::decode(&compressed, 6000) else { continue; };
-        let Ok(value) = serde_json::from_slice::<Value>(&raw) else { continue; };
+        if !crate::catalogue_store::portable_edit_key(key) || header["parts"] != 1 {
+            continue;
+        }
+        let Some(digest) = header["digest"]
+            .as_str()
+            .filter(|digest| fingerprint(digest))
+        else {
+            continue;
+        };
+        let Some(encoded) = parts
+            .and_then(|parts| parts.get(&format!("{digest}:0")))
+            .and_then(Value::as_str)
+            .filter(|part| part.len() <= 10_000)
+        else {
+            continue;
+        };
+        let Ok(compressed) = STANDARD.decode(encoded) else {
+            continue;
+        };
+        if format!("{:x}", Sha256::digest(&compressed)) != digest {
+            continue;
+        }
+        let Some(raw) = super::gzip::decode(&compressed, 6000) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&raw) else {
+            continue;
+        };
         total += raw.len() + key.len();
-        if total > 4 * 1024 * 1024 || edits.len() >= 50_000 { break; }
+        if total > 4 * 1024 * 1024 || edits.len() >= 50_000 {
+            break;
+        }
         edits.insert(key.clone(), value);
     }
     (!edits.is_empty()).then_some(edits)
@@ -488,26 +659,48 @@ fn catalogue_edits(media: &Map<String, Value>) -> Option<Map<String, Value>> {
 pub(super) fn installed_media(fields: &mut Map<String, Value>) -> Map<String, Value> {
     let mut retained = Map::new();
     if let Some(Value::Object(links)) = fields.remove("_localMediaLinks") {
-        let entries: Map<String, Value> = links.into_iter().filter(|(key, value)| {
-            key.len() <= 512 && value.as_str().is_some_and(fingerprint)
-        }).take(50_000).collect();
-        if !entries.is_empty() { retained.insert("flutter_backup:local_media_links".into(), Value::Object(entries)); }
+        let entries: Map<String, Value> = links
+            .into_iter()
+            .filter(|(key, value)| key.len() <= 512 && value.as_str().is_some_and(fingerprint))
+            .take(50_000)
+            .collect();
+        if !entries.is_empty() {
+            retained.insert(
+                "flutter_backup:local_media_links".into(),
+                Value::Object(entries),
+            );
+        }
     }
     if let Some(Value::Object(mut media)) = fields.remove("_portableMedia") {
         if let Some(edits) = catalogue_edits(&media) {
             retained.insert("flutter_catalogue_edits".into(), Value::Object(edits));
         }
-        if let Some(queue) = media.remove("musicSession").and_then(|mut state| state.as_object_mut()?.remove("queue"))
+        if let Some(queue) = media
+            .remove("musicSession")
+            .and_then(|mut state| state.as_object_mut()?.remove("queue"))
             && let Some(rows) = queue["tracks"].as_array()
         {
-            let rows: Vec<_> = rows.iter().take(super::portable_queue::LIMIT).filter_map(|row| {
-                let id = row[0].as_str().filter(|id| telegram_message_id(id))?;
-                Some(serde_json::json!({"id":id,"title":row[1],"artist":row[2]}))
-            }).collect();
-            let selected = queue["current"].as_str().and_then(|current| rows.iter()
-                .position(|track| track["id"].as_str() == Some(current))).unwrap_or(0);
+            let rows: Vec<_> = rows
+                .iter()
+                .take(super::portable_queue::LIMIT)
+                .filter_map(|row| {
+                    let id = row[0].as_str().filter(|id| telegram_message_id(id))?;
+                    Some(serde_json::json!({"id":id,"title":row[1],"artist":row[2]}))
+                })
+                .collect();
+            let selected = queue["current"]
+                .as_str()
+                .and_then(|current| {
+                    rows.iter()
+                        .position(|track| track["id"].as_str() == Some(current))
+                })
+                .unwrap_or(0);
             if !rows.is_empty()
-                && let Ok(queue) = super::portable_queue::Queue::from_rows(&Value::Array(rows), selected, queue["shuffle"] == true)
+                && let Ok(queue) = super::portable_queue::Queue::from_rows(
+                    &Value::Array(rows),
+                    selected,
+                    queue["shuffle"] == true,
+                )
                 && let Ok(value) = serde_json::to_value(queue)
             {
                 retained.insert("portable_music_queue".into(), value);
@@ -515,28 +708,39 @@ pub(super) fn installed_media(fields: &mut Map<String, Value>) -> Map<String, Va
         }
         for key in ["localVideo", "musicPositions"] {
             if let Some(Value::Object(rows)) = media.remove(key) {
-                let rows: Map<String, Value> = rows.into_iter().filter(|(id, value)| {
-                    let position = value.as_u64().is_some_and(|value| value <= 31_536_000_000);
-                    if key == "musicPositions" {
-                        return position && super::replica::portable_id(id);
-                    }
-                    match id.split_once(':') {
-                        Some((digest, "position")) => fingerprint(digest) && position,
-                        Some((digest, "watched")) => fingerprint(digest) && value.is_boolean(),
-                        _ => false,
-                    }
-                }).take(50_000).collect();
+                let rows: Map<String, Value> = rows
+                    .into_iter()
+                    .filter(|(id, value)| {
+                        let position = value.as_u64().is_some_and(|value| value <= 31_536_000_000);
+                        if key == "musicPositions" {
+                            return position && super::replica::portable_id(id);
+                        }
+                        match id.split_once(':') {
+                            Some((digest, "position")) => fingerprint(digest) && position,
+                            Some((digest, "watched")) => fingerprint(digest) && value.is_boolean(),
+                            _ => false,
+                        }
+                    })
+                    .take(50_000)
+                    .collect();
                 let mut rows = rows;
                 if key == "musicPositions" {
-                    let (telegram, local): (Map<String, Value>, Map<String, Value>) =
-                        rows.into_iter().partition(|(id, _)| telegram_message_id(id));
+                    let (telegram, local): (Map<String, Value>, Map<String, Value>) = rows
+                        .into_iter()
+                        .partition(|(id, _)| telegram_message_id(id));
                     rows = local;
                     if !telegram.is_empty() {
-                        retained.insert("flutter_backup:portable:telegramMusicPositions".into(), Value::Object(telegram));
+                        retained.insert(
+                            "flutter_backup:portable:telegramMusicPositions".into(),
+                            Value::Object(telegram),
+                        );
                     }
                 }
                 if !rows.is_empty() {
-                    retained.insert(format!("flutter_backup:portable:{key}"), Value::Object(rows));
+                    retained.insert(
+                        format!("flutter_backup:portable:{key}"),
+                        Value::Object(rows),
+                    );
                 }
             }
         }
@@ -545,13 +749,29 @@ pub(super) fn installed_media(fields: &mut Map<String, Value>) -> Map<String, Va
 }
 
 pub(super) const VIDEO_ZONES: [&str; 8] = [
-    "portrait:topStart", "portrait:topEnd", "portrait:bottomStart", "portrait:bottomEnd",
-    "landscape:topStart", "landscape:topEnd", "landscape:bottomStart", "landscape:bottomEnd",
+    "portrait:topStart",
+    "portrait:topEnd",
+    "portrait:bottomStart",
+    "portrait:bottomEnd",
+    "landscape:topStart",
+    "landscape:topEnd",
+    "landscape:bottomStart",
+    "landscape:bottomEnd",
 ];
 pub(super) const VIDEO_PRESENTATION: [&str; 13] = [
-    "gestures", "gestureOptions", "strictDoubleTap", "transparentControls", "animation",
-    "ambientMode", "background", "autoPip", "snapshotSubtitles", "volumeBoost",
-    "gpuNext", "matchRefreshRate", "hdrProfile",
+    "gestures",
+    "gestureOptions",
+    "strictDoubleTap",
+    "transparentControls",
+    "animation",
+    "ambientMode",
+    "background",
+    "autoPip",
+    "snapshotSubtitles",
+    "volumeBoost",
+    "gpuNext",
+    "matchRefreshRate",
+    "hdrProfile",
 ];
 
 pub(super) fn valid_presentation(key: &str, slot: Option<&str>, value: &Value) -> bool {
@@ -560,46 +780,121 @@ pub(super) fn valid_presentation(key: &str, slot: Option<&str>, value: &Value) -
             value.as_array().is_some_and(|controls| {
                 let mut unique = std::collections::BTreeSet::new();
                 controls.len() <= (if zone.contains(":top") { 3 } else { 5 })
-                    && controls.iter().all(|name| name.as_str().is_some_and(|name| {
-                        matches!(name, "decoder" | "audio" | "subtitles" | "lock" | "orientation" | "speed" |
-                            "queue" | "zoom" | "screenshot" | "fullscreen" | "pip" | "skipBack" | "skipForward" |
-                            "stats" | "skipSegments" | "customOne" | "customTwo" | "customThree") && unique.insert(name)
-                    }))
+                    && controls.iter().all(|name| {
+                        name.as_str().is_some_and(|name| {
+                            matches!(
+                                name,
+                                "decoder"
+                                    | "audio"
+                                    | "subtitles"
+                                    | "lock"
+                                    | "orientation"
+                                    | "speed"
+                                    | "queue"
+                                    | "zoom"
+                                    | "screenshot"
+                                    | "fullscreen"
+                                    | "pip"
+                                    | "skipBack"
+                                    | "skipForward"
+                                    | "stats"
+                                    | "skipSegments"
+                                    | "customOne"
+                                    | "customTwo"
+                                    | "customThree"
+                            ) && unique.insert(name)
+                        })
+                    })
             })
         }
-        ("gestures" | "strictDoubleTap" | "transparentControls" | "background" | "autoPip" | "snapshotSubtitles" | "volumeBoost", None) => value.is_boolean(),
+        (
+            "gestures"
+            | "strictDoubleTap"
+            | "transparentControls"
+            | "background"
+            | "autoPip"
+            | "snapshotSubtitles"
+            | "volumeBoost",
+            None,
+        ) => value.is_boolean(),
         ("gestureOptions", None) => value.as_object().is_some_and(|fields| {
             fields.iter().all(|(field, value)| match field.as_str() {
-                "disabled" => value.as_array().is_some_and(|names| names.len() <= 13 &&
-                    names.iter().all(|name| name.as_str().is_some_and(|name| matches!(name,
-                        "tapControls" | "seekDoubleTap" | "pauseDoubleTap" | "swipeSeek" | "swipeVolume" |
-                        "swipeBrightness" | "pinchZoom" | "panZoom" | "holdSpeed" | "hoverControls" |
-                        "keyboard" | "spaceHold" | "tapTime")))),
-                "seekZonePercent" => value.as_u64().is_some_and(|n| [25,30,36,40].contains(&n)),
-                "swipeSeekSeconds" => value.as_u64().is_some_and(|n| [30,60,120,240,600].contains(&n)),
-                "spaceHoldMs" => value.as_u64().is_some_and(|n| [250,400,600,800].contains(&n)),
-                "hideSeconds" => value.as_u64().is_some_and(|n| [0,2,4,6,10].contains(&n)),
-                "swipeSensitivity" | "zoomSensitivity" => value.as_f64().is_some_and(|n| [0.5,1.0,1.5,2.0].contains(&n)),
-                "boostRate" => value.as_f64().is_some_and(|n| [1.25,1.5,1.75,2.0,2.5,3.0].contains(&n)),
+                "disabled" => value.as_array().is_some_and(|names| {
+                    names.len() <= 13
+                        && names.iter().all(|name| {
+                            name.as_str().is_some_and(|name| {
+                                matches!(
+                                    name,
+                                    "tapControls"
+                                        | "seekDoubleTap"
+                                        | "pauseDoubleTap"
+                                        | "swipeSeek"
+                                        | "swipeVolume"
+                                        | "swipeBrightness"
+                                        | "pinchZoom"
+                                        | "panZoom"
+                                        | "holdSpeed"
+                                        | "hoverControls"
+                                        | "keyboard"
+                                        | "spaceHold"
+                                        | "tapTime"
+                                )
+                            })
+                        })
+                }),
+                "seekZonePercent" => value
+                    .as_u64()
+                    .is_some_and(|n| [25, 30, 36, 40].contains(&n)),
+                "swipeSeekSeconds" => value
+                    .as_u64()
+                    .is_some_and(|n| [30, 60, 120, 240, 600].contains(&n)),
+                "spaceHoldMs" => value
+                    .as_u64()
+                    .is_some_and(|n| [250, 400, 600, 800].contains(&n)),
+                "hideSeconds" => value
+                    .as_u64()
+                    .is_some_and(|n| [0, 2, 4, 6, 10].contains(&n)),
+                "swipeSensitivity" | "zoomSensitivity" => value
+                    .as_f64()
+                    .is_some_and(|n| [0.5, 1.0, 1.5, 2.0].contains(&n)),
+                "boostRate" => value
+                    .as_f64()
+                    .is_some_and(|n| [1.25, 1.5, 1.75, 2.0, 2.5, 3.0].contains(&n)),
                 _ => false,
             })
         }),
         ("gpuNext" | "matchRefreshRate", None) => value.is_boolean(),
-        ("hdrProfile", None) => value.as_str().is_some_and(|profile| super::video_render::hdr(profile).is_some()),
-        ("ambientMode", None) => value.as_str().is_some_and(|mode| matches!(mode, "off" | "glow" | "frame")),
-        ("animation", None) => value.as_str().is_some_and(|name| matches!(name, "standard" | "scale" | "slide" | "fade" | "elastic")),
+        ("hdrProfile", None) => value
+            .as_str()
+            .is_some_and(|profile| super::video_render::hdr(profile).is_some()),
+        ("ambientMode", None) => value
+            .as_str()
+            .is_some_and(|mode| matches!(mode, "off" | "glow" | "frame")),
+        ("animation", None) => value.as_str().is_some_and(|name| {
+            matches!(name, "standard" | "scale" | "slide" | "fade" | "elastic")
+        }),
         _ => false,
     }
 }
 
 pub(crate) const SUBTITLE_KEYS: &[&str] = &[
-    "sub-scale", "secondary-sub-scale", "sub-pos", "secondary-sub-pos",
-    "sub-border-size", "sub-shadow-offset", "sub-ass-override", "sub-bold", "sub-italic",
-    "sub-delay", "secondary-sub-delay",
+    "sub-scale",
+    "secondary-sub-scale",
+    "sub-pos",
+    "secondary-sub-pos",
+    "sub-border-size",
+    "sub-shadow-offset",
+    "sub-ass-override",
+    "sub-bold",
+    "sub-italic",
+    "sub-delay",
+    "secondary-sub-delay",
 ];
 
 pub(crate) fn subtitle_value(key: &str, value: &str) -> bool {
-    if value.len() > 24 { return false; }
+    if value.len() > 24 {
+        return false;
+    }
     let range = match key {
         "sub-scale" | "secondary-sub-scale" => (0.4, 2.5),
         "sub-pos" | "secondary-sub-pos" => (0.0, 100.0),
@@ -610,35 +905,64 @@ pub(crate) fn subtitle_value(key: &str, value: &str) -> bool {
         "sub-bold" | "sub-italic" => return matches!(value, "yes" | "no"),
         _ => return false,
     };
-    value.parse::<f64>().is_ok_and(|value| (range.0..=range.1).contains(&value))
+    value
+        .parse::<f64>()
+        .is_ok_and(|value| (range.0..=range.1).contains(&value))
 }
 
 pub(super) fn timeline(
-    repository: &Repository, scope: &str, local: &str, id: &str, sync_account: Option<&str>,
+    repository: &Repository,
+    scope: &str,
+    local: &str,
+    id: &str,
+    sync_account: Option<&str>,
 ) -> Result<Value> {
     let portable = if let Some(owner) = sync_account
         && let Some(hash) = id.strip_prefix("file:").filter(|hash| fingerprint(hash))
         && let Some(digest) = local_identity(repository, local, &format!("device:{hash}"), true)?
     {
-        super::replica::stored_content(&repository.db, owner, super::replica::LOCAL_TIMELINE_KIND,
-            &digest, 256 * 1024)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-    } else { None };
+        super::replica::stored_content(
+            &repository.db,
+            owner,
+            super::replica::LOCAL_TIMELINE_KIND,
+            &digest,
+            256 * 1024,
+        )?
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    } else {
+        None
+    };
     let rows = |kind: &str| -> Result<Vec<Value>> {
         let remote = if id.starts_with("telegram:") {
-            sync_account.map(|account| super::replica::live_field(&repository.db, account,
-                vec!["videoRecord".into(), kind.into(), id.into()])).transpose()?.flatten()
-        } else { portable.as_ref().and_then(|value| value.get(kind)).cloned() };
+            sync_account
+                .map(|account| {
+                    super::replica::live_field(
+                        &repository.db,
+                        account,
+                        vec!["videoRecord".into(), kind.into(), id.into()],
+                    )
+                })
+                .transpose()?
+                .flatten()
+        } else {
+            portable.as_ref().and_then(|value| value.get(kind)).cloned()
+        };
         let source = match remote {
             Some(value) => value,
             None => {
-                let group: Value = repository.load_document(scope, &format!("flutter_backup:video:{kind}"))?;
+                let group: Value =
+                    repository.load_document(scope, &format!("flutter_backup:video:{kind}"))?;
                 group[id].clone()
             }
         };
         let limit = if kind == "bookmarks" { 100 } else { 30 };
         let millis = |value: &Value| value.as_u64().filter(|ms| *ms <= 31_536_000_000);
-        let label = |value: &Value| value.as_str().filter(|text| text.encode_utf16().count() <= 512)
-            .map(str::to_owned);
+        let label = |value: &Value| {
+            value
+                .as_str()
+                .filter(|text| text.encode_utf16().count() <= 512)
+                .map(str::to_owned)
+        };
         Ok(source.as_array().into_iter().flatten().take(limit).filter_map(|row| {
             if kind == "bookmarks" {
                 return Some(serde_json::json!({"at":millis(&row["position"])?,"label":label(&row["name"])?}));
@@ -650,20 +974,35 @@ pub(super) fn timeline(
         }).collect())
     };
     let style = subtitle_style(repository, scope, local, sync_account)?;
-    Ok(serde_json::json!({"bookmarks":rows("bookmarks")?,"segments":rows("skipSegments")?,"subtitle_style":style}))
+    Ok(
+        serde_json::json!({"bookmarks":rows("bookmarks")?,"segments":rows("skipSegments")?,"subtitle_style":style}),
+    )
 }
 
-pub(super) fn channel_preferences(repository: &Repository, scope: &str, chat: &str, owner: Option<&str>)
-    -> Result<Map<String, Value>>
-{
+pub(super) fn channel_preferences(
+    repository: &Repository,
+    scope: &str,
+    chat: &str,
+    owner: Option<&str>,
+) -> Result<Map<String, Value>> {
     let stored: Value = repository.load_document(scope, "flutter_backup:video:channelSettings")?;
-    let sync = owner.map(|account| super::replica::live_field(&repository.db, account,
-        vec!["videoRecord".into(),"channelSettings".into(),chat.into()])).transpose()?.flatten();
+    let sync = owner
+        .map(|account| {
+            super::replica::live_field(
+                &repository.db,
+                account,
+                vec!["videoRecord".into(), "channelSettings".into(), chat.into()],
+            )
+        })
+        .transpose()?
+        .flatten();
     let mut result = Map::new();
     for source in [stored.get(chat), sync.as_ref()].into_iter().flatten() {
         if let Some(source) = source.as_object() {
-            for (key,value) in source {
-                if valid_channel_preference(key,value) { result.insert(key.clone(),value.clone()); }
+            for (key, value) in source {
+                if valid_channel_preference(key, value) {
+                    result.insert(key.clone(), value.clone());
+                }
             }
         }
     }
@@ -673,30 +1012,58 @@ pub(super) fn channel_preferences(repository: &Repository, scope: &str, chat: &s
 pub(crate) fn valid_channel_preference(key: &str, value: &Value) -> bool {
     match key {
         "audio" | "subtitles" => value.as_object().is_some_and(|fields| {
-            fields.len() <= 3 && fields.keys().all(|key| matches!(key.as_str(),"id" | "title" | "language"))
-                && value["id"].as_str().is_some_and(|id| (id == "no" && key == "subtitles")
-                    || id.parse::<i64>().is_ok_and(|id| id > 0))
-                && ["title","language"].iter().all(|field| value.get(*field).is_none_or(|field|
-                    field.as_str().is_some_and(|text| text.encode_utf16().count() <= 128)))
+            fields.len() <= 3
+                && fields
+                    .keys()
+                    .all(|key| matches!(key.as_str(), "id" | "title" | "language"))
+                && value["id"].as_str().is_some_and(|id| {
+                    (id == "no" && key == "subtitles") || id.parse::<i64>().is_ok_and(|id| id > 0)
+                })
+                && ["title", "language"].iter().all(|field| {
+                    value.get(*field).is_none_or(|field| {
+                        field
+                            .as_str()
+                            .is_some_and(|text| text.encode_utf16().count() <= 128)
+                    })
+                })
         }),
         "volume" => value.as_f64().is_some_and(|n| (0.0..=130.0).contains(&n)),
         "brightness" => value.as_f64().is_some_and(|n| (0.01..=1.0).contains(&n)),
-        "pictureBrightness" => value.as_f64().is_some_and(|n| (-100.0..=100.0).contains(&n)),
+        "pictureBrightness" => value
+            .as_f64()
+            .is_some_and(|n| (-100.0..=100.0).contains(&n)),
         _ => false,
     }
 }
 
-pub(super) fn subtitle_style(repository: &Repository, scope: &str, local: &str, sync_account: Option<&str>)
-    -> Result<Map<String, Value>>
-{
+pub(super) fn subtitle_style(
+    repository: &Repository,
+    scope: &str,
+    local: &str,
+    sync_account: Option<&str>,
+) -> Result<Map<String, Value>> {
     let defaults: Value = repository.load_document(scope, "flutter_backup:video:subtitleStyle")?;
     let global: Value = repository.load_document(local, "flutter_backup:video:subtitleStyle")?;
     let mut style = Map::new();
     for &key in SUBTITLE_KEYS {
-        let synced = sync_account.map(|account| super::replica::live_field(&repository.db, account,
-            vec!["videoRecord".into(), "subtitleStyle".into(), key.into()])).transpose()?.flatten();
-        if let Some(value) = [synced.as_ref(), global.get(key), defaults.get(key)].into_iter().flatten()
-            .find(|value| value.as_str().is_some_and(|value| subtitle_value(key, value)))
+        let synced = sync_account
+            .map(|account| {
+                super::replica::live_field(
+                    &repository.db,
+                    account,
+                    vec!["videoRecord".into(), "subtitleStyle".into(), key.into()],
+                )
+            })
+            .transpose()?
+            .flatten();
+        if let Some(value) = [synced.as_ref(), global.get(key), defaults.get(key)]
+            .into_iter()
+            .flatten()
+            .find(|value| {
+                value
+                    .as_str()
+                    .is_some_and(|value| subtitle_value(key, value))
+            })
         {
             style.insert(key.into(), value.clone());
         }
@@ -704,18 +1071,29 @@ pub(super) fn subtitle_style(repository: &Repository, scope: &str, local: &str, 
     Ok(style)
 }
 
-pub(super) fn restore_retained(repository: &Repository, scope: &str, data: &mut Map<String, Value>) -> Result<()> {
+pub(super) fn restore_retained(
+    repository: &Repository,
+    scope: &str,
+    data: &mut Map<String, Value>,
+) -> Result<()> {
     for &key in RETAINED {
-        let value = repository.load_document::<Option<Value>>(scope, &format!("flutter_backup:{key}"))?;
+        let value =
+            repository.load_document::<Option<Value>>(scope, &format!("flutter_backup:{key}"))?;
         if let Some(value) = value {
             data.entry(key).or_insert(value);
         }
     }
-    let video = data.get_mut("_videoPlayback").and_then(Value::as_object_mut).ok_or(Error::Storage)?;
+    let video = data
+        .get_mut("_videoPlayback")
+        .and_then(Value::as_object_mut)
+        .ok_or(Error::Storage)?;
     for &key in RETAINED_VIDEO {
         // Installed-only positions are represented by videoActivity in a Flutter v3 export.
-        if matches!(key, "positions" | "watchedFiles") { continue; }
-        let value = repository.load_document::<Option<Value>>(scope, &format!("flutter_backup:video:{key}"))?;
+        if matches!(key, "positions" | "watchedFiles") {
+            continue;
+        }
+        let value = repository
+            .load_document::<Option<Value>>(scope, &format!("flutter_backup:video:{key}"))?;
         if let Some(value) = value {
             video.entry(key).or_insert(value);
         }
