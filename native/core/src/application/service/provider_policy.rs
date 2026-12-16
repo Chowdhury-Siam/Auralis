@@ -391,7 +391,9 @@ pub(super) fn lyric_translation_plan(
             .iter()
             .map(|(_, line)| match provider {
                 Translator::Google => escape(line).len(),
-                Translator::DeepL => serde_json::to_string(line).map_or(usize::MAX, |value| value.len()),
+                Translator::DeepL => {
+                    serde_json::to_string(line).map_or(usize::MAX, |value| value.len())
+                }
                 Translator::MyMemory => line.len(),
             })
             .collect();
@@ -408,9 +410,14 @@ pub(super) fn lyric_translation_plan(
                 if source != "auto" {
                     body["source_lang"] = json!(source.to_ascii_uppercase());
                 }
-                let indices = batch.into_iter().map(|index| eligible[index].0).collect::<Vec<_>>();
-                requests.push(json!({"provider":provider,"url":"https://api-free.deepl.com/v2/translate",
-                    "indices":indices,"body":body}));
+                let indices = batch
+                    .into_iter()
+                    .map(|index| eligible[index].0)
+                    .collect::<Vec<_>>();
+                requests.push(
+                    json!({"provider":provider,"url":"https://api-free.deepl.com/v2/translate",
+                    "indices":indices,"body":body}),
+                );
                 continue;
             }
             let text = escape(
@@ -470,13 +477,22 @@ pub(super) fn lyric_translation_response(
             )
         }
         Translator::DeepL => {
-            let translations = response["translations"].as_array()
-                .filter(|lines| lines.len() == count).ok_or(Error::InvalidInput)?;
-            let lines = translations.iter().map(|sample| {
-                sample["text"].as_str().map(str::trim)
-                    .filter(|text| !text.is_empty() && text.len() <= 8192 && !text.contains(['\r', '\n']))
-                    .ok_or(Error::InvalidInput)
-            }).collect::<Result<Vec<_>>>()?;
+            let translations = response["translations"]
+                .as_array()
+                .filter(|lines| lines.len() == count)
+                .ok_or(Error::InvalidInput)?;
+            let lines = translations
+                .iter()
+                .map(|sample| {
+                    sample["text"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|text| {
+                            !text.is_empty() && text.len() <= 8192 && !text.contains(['\r', '\n'])
+                        })
+                        .ok_or(Error::InvalidInput)
+                })
+                .collect::<Result<Vec<_>>>()?;
             return Ok(json!({"lines":lines}));
         }
     };
