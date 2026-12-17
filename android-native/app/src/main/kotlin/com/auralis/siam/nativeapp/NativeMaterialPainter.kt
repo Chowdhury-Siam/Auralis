@@ -40,6 +40,15 @@ internal fun nativeMaterialPainter(resource: Int): Painter {
     return remember(font,code) { MaterialFontPainter(font.typeface,String(Character.toChars(code))) }
 }
 
+@Composable
+internal fun nativeMaterialPainter(name: String, fallback: Int): Painter {
+    val context = LocalContext.current
+    val font = remember(context) { FlutterMaterialAssets.load(context.assets) }
+    val code = font?.mapping?.optInt(name, -1) ?: -1
+    if (font == null || code < 0) return nativeMaterialPainter(fallback)
+    return remember(font, code) { MaterialFontPainter(font.typeface, String(Character.toChars(code))) }
+}
+
 private class MaterialFontPainter(typeface: Typeface, private val glyph: String): Painter() {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { this.typeface=typeface; color=android.graphics.Color.BLACK }
     override val intrinsicSize=Size.Unspecified
