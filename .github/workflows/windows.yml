@@ -29,6 +29,15 @@ jobs:
             throw 'The Windows runner image version is required for the TDLib cache key.'
           }
           "version=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+      - name: Ensure unzip is available for Flutter setup
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip --yes --no-progress
+            hash -r
+          fi
+          command -v unzip
+          unzip -v
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         id: flutter
         with:
