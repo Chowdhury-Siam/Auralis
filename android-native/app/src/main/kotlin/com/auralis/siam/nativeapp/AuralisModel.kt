@@ -1,6 +1,7 @@
 package com.auralis.siam.nativeapp
 
 import android.app.Application
+import com.auralis.siam.BuildConfig
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -456,7 +457,12 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         checkNotNull(telegram).connect(id.trim().toLong(), hash.trim())
     }
 
-    fun startTelegram() = runAction("Connecting to Telegram") { checkNotNull(telegram).connect(restoreOnly = false) }
+    fun startTelegram(useApplicationIdentity: Boolean = false) = runAction("Connecting to Telegram") {
+        val client = checkNotNull(telegram)
+        if (useApplicationIdentity && Telegram.hasApplicationCredentials) {
+            client.connect(BuildConfig.TELEGRAM_API_ID.toLong(), BuildConfig.TELEGRAM_API_HASH, restoreOnly = false)
+        } else client.connect(restoreOnly = false)
+    }
 
     suspend fun loginCountries() = checkNotNull(telegram).countries()
     suspend fun savedTelegramProxy() = checkNotNull(telegram).savedProxy()
