@@ -27,6 +27,30 @@ on:
       - 'tool/locate-inno.ps1'
       - 'tool/installer.iss'
       - 'tool/package-macos.sh'
+      - 'tool/import-flutter-material-icons.py'
+      - 'tool/verify-native-material-icons.py'
+  push:
+    paths:
+      - '.github/workflows/native-desktop.yml'
+      - 'windows-native/**'
+      - 'windows/runner/music_visualizer.*'
+      - 'assets/visualizer/**'
+      - 'macos-native/**'
+      - 'macos/Runner/MainFlutterWindow.swift'
+      - 'native/bindings/csharp/**'
+      - 'native/bindings/swift/**'
+      - 'native/core/**'
+      - 'native/ui-color/**'
+      - 'pubspec.yaml'
+      - 'tool/build-tdlib.ps1'
+      - 'tool/build-tdlib-macos.sh'
+      - 'tool/build-mpv-macos.sh'
+      - 'tool/build-mpv-windows.ps1'
+      - 'tool/locate-inno.ps1'
+      - 'tool/installer.iss'
+      - 'tool/package-macos.sh'
+      - 'tool/import-flutter-material-icons.py'
+      - 'tool/verify-native-material-icons.py'
 permissions:
   contents: read
 jobs:
@@ -44,6 +68,16 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.1'
+          channel: stable
+      - name: Load Flutter Material icon font
+        shell: bash
+        run: |
+          flutter --version
+          flutter precache
+          python tool/import-flutter-material-icons.py auto native/material-icons --expected-version 3.47.1
       - name: Build the shared Rust library
         working-directory: native/core
         run: cargo build --locked --release
@@ -77,7 +111,14 @@ jobs:
           if (!(Test-Path desktop-artifacts/windows/tdjson.dll)) { throw 'Missing TDLib' }
           if (!(Test-Path desktop-artifacts/windows/auralis_core.dll)) { throw 'Missing shared core' }
           if (!(Test-Path desktop-artifacts/windows/Auralis.Native.exe)) { throw 'Missing WinUI executable' }
-      - name: Package libmpv and standalone installer
+      - name: Prepare and verify portable Windows application
+        id: windows-ready
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./tool/build-mpv-windows.ps1 desktop-artifacts/windows
+          python tool/verify-native-material-icons.py native/material-icons desktop-artifacts/windows/material-icons
+      - name: Package standalone installer
         shell: pwsh
         env:
           NATIVE_SIGNED: ${{ inputs.signed && 'true' || 'false' }}
@@ -85,7 +126,6 @@ jobs:
           WINDOWS_SIGNING_PASSWORD: ${{ inputs.signed && secrets.NATIVE_WINDOWS_SIGNING_PASSWORD || '' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          ./tool/build-mpv-windows.ps1 desktop-artifacts/windows
           ./tool/locate-inno.ps1
           $version = ./tool/package.ps1 -ValidateOnly
           $source = Join-Path $PWD 'desktop-artifacts/windows'
@@ -127,6 +167,7 @@ jobs:
             }
           }
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.windows-ready.outcome == 'success' && (!inputs.signed || success()) }}
         with:
           name: auralis-standalone-windows-x64-${{ inputs.signed && 'signed' || 'test' }}
           path: |
@@ -144,6 +185,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.1'
+          channel: stable
+      - name: Load Flutter Material icon font
+        shell: bash
+        run: |
+          flutter --version
+          flutter precache
+          python tool/import-flutter-material-icons.py auto native/material-icons --expected-version 3.47.1
       - name: Cache pinned macOS TDLib
         id: tdlib
         uses: actions/cache@v4
@@ -158,6 +209,13 @@ jobs:
           AURALIS_MACOS_MPV_ARCHIVE: ${{ vars.NATIVE_MACOS_MPV_ARCHIVE }}
           AURALIS_MACOS_MPV_SHA256: ${{ vars.NATIVE_MACOS_MPV_SHA256 }}
         run: bash macos-native/build.sh desktop-artifacts/macos
+      - name: Verify and archive macOS test application
+        id: mac-ready
+        run: |
+          python3 tool/verify-native-material-icons.py native/material-icons "desktop-artifacts/macos/Auralis Standalone.app/Contents/Resources/material-icons"
+          if [[ "${{ inputs.signed && 'true' || 'false' }}" != true ]]; then
+            ditto -c -k --keepParent "desktop-artifacts/macos/Auralis Standalone.app" desktop-artifacts/auralis-standalone-macos-test.zip
+          fi
       - name: Package standalone macOS installer
         env:
           NATIVE_SIGNED: ${{ inputs.signed && 'true' || 'false' }}
@@ -203,6 +261,7 @@ jobs:
             ditto -c -k --keepParent "desktop-artifacts/macos/Auralis Standalone.app" desktop-artifacts/auralis-standalone-macos-test.zip
           fi
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.mac-ready.outcome == 'success' && (!inputs.signed || success()) }}
         with:
           name: auralis-standalone-macos-${{ inputs.signed && 'signed' || 'test' }}
           path: |
