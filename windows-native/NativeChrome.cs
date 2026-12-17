@@ -56,30 +56,74 @@ internal static class NativeChrome
         Skip.Color = Windows.UI.Color.FromArgb(255,(byte)(c.R*.75),(byte)(c.G*.75),(byte)(c.B*.75));
     }
 
+    // AuralisDialog's shared surface and viewport bounds; retain WinUI's modal focus and button result contract.
+    internal static async Task<ContentDialogResult> ShowAuralisAsync(this ContentDialog dialog, double width=440, double height=680)
+    {
+        var size=dialog.XamlRoot?.Size;
+        bool compact=(size?.Height ?? 680)<420;
+        double inset=compact?12:20;
+        width=Math.Min(width,Math.Max(0,(size?.Width ?? width+inset*2)-inset*2));
+        height=Math.Min(height,Math.Max(0,(size?.Height ?? height+40)-(compact?16:40)));
+        var gutter=width<360?14:22;
+        var outline=Outline.Color;var primary=Primary.Color;
+        var border=Color((byte)(outline.R*.85+primary.R*.15),(byte)(outline.G*.85+primary.G*.15),(byte)(outline.B*.85+primary.B*.15));
+        dialog.Resources["ContentDialogMaxWidth"]=width;
+        dialog.Resources["ContentDialogMinWidth"]=width;
+        dialog.Resources["ContentDialogMaxHeight"]=height;
+        dialog.Resources["ContentDialogPadding"]=new Thickness(gutter,compact?11:18,gutter,compact?4:9);
+        dialog.Resources["ContentDialogBackground"]=High;
+        dialog.Resources["ContentDialogBorderBrush"]=border;
+        dialog.Resources["ContentDialogCornerRadius"]=new CornerRadius(28);
+        dialog.Resources["ContentDialogBorderThickness"]=new Thickness(1);
+        dialog.Resources["ContentDialogTitleFontSize"]=compact?16d:22d;
+        dialog.Resources["ContentDialogTitleFontWeight"]=Microsoft.UI.Text.FontWeights.Bold;
+        dialog.Resources["ContentDialogContentForeground"]=OnSurface;
+        dialog.Background=High;dialog.Foreground=OnSurface;dialog.BorderBrush=border;
+        dialog.BorderThickness=new Thickness(1);dialog.CornerRadius=new CornerRadius(28);
+        dialog.MaxWidth=width;dialog.MaxHeight=height;
+        return await dialog.ShowAsync();
+    }
+
+    private static readonly Lazy<Dictionary<string,int>> FlutterGlyphs = new(() =>
+    {
+        var file=System.IO.Path.Combine(AppContext.BaseDirectory,"material-icons","glyphs.json");
+        try { return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,int>>(System.IO.File.ReadAllText(file)) ?? new(); }
+        catch (System.IO.IOException) { return new(); }
+        catch (System.Text.Json.JsonException) { return new(); }
+    });
     internal static FrameworkElement Icon(string name, double size, Brush tint)
     {
+        if(FlutterGlyphs.Value.TryGetValue(name,out int codepoint)){
+            return new FontIcon { FontFamily=new Microsoft.UI.Xaml.Media.FontFamily("ms-appx:///material-icons/MaterialIcons-Regular.otf#Material Icons"),
+                Glyph=char.ConvertFromUtf32(codepoint),FontSize=size,Width=size,Height=size,Foreground=tint };
+        }
         string data = name switch
         {
-            "Chevron" => "M9,6 L15,12 9,18 7.6,16.6 12.2,12 7.6,7.4 Z",
-            "Music playback" => "M2,10 L4,10 4,14 2,14 Z M6,6 L8,6 8,18 6,18 Z M10,2 L12,2 12,22 10,22 Z M14,7 L16,7 16,17 14,17 Z M18,10 L20,10 20,14 18,14 Z",
-            "Video player" => "M4,4 L7,4 9,8 12,8 10,4 13,4 15,8 18,8 16,4 20,4 Q22,4 22,6 L22,20 2,20 2,6 Q2,4 4,4 Z M4,10 L4,18 20,18 20,10 Z",
-            "Library order" => "M3,6 L21,6 21,8 3,8 Z M3,11 L15,11 15,13 3,13 Z M3,16 L9,16 9,18 3,18 Z",
-            "Lyrics & translation" => "M4,3 L20,3 20,17 11,17 6,22 6,17 4,17 Z M7,6 L17,6 17,8 7,8 Z M7,10 L14,10 14,12 7,12 Z",
-            "Appearance & startup" => "M12,2 A10,10 0 1 0 12,22 L14,22 Q16,22 15,18 Q14,16 17,16 L20,16 Q22,16 22,12 A10,10 0 0 0 12,2 Z M7,7 A1.5,1.5 0 1 0 7,10 A1.5,1.5 0 1 0 7,7 Z M12,4 A1.5,1.5 0 1 0 12,7 A1.5,1.5 0 1 0 12,4 Z M17,7 A1.5,1.5 0 1 0 17,10 A1.5,1.5 0 1 0 17,7 Z",
-            "Accounts & sync" => "M10,3 A4,4 0 1 0 10,11 A4,4 0 1 0 10,3 Z M2,19 L2,17 Q2,13 10,13 Q18,13 18,17 L18,19 Z M17,7 L23,7 23,9 17,9 Z M19,5 L21,5 21,11 19,11 Z",
-            "Listen Together" => "M8,4 A3,3 0 1 0 8,10 A3,3 0 1 0 8,4 Z M17,4 A3,3 0 1 0 17,10 A3,3 0 1 0 17,4 Z M1,19 L1,16 Q1,12 8,12 Q15,12 15,16 L15,19 Z M16,12 Q23,12 23,16 L23,19 17,19 17,16 Q17,14 16,12 Z",
-            "Storage & backup" => "M3,3 L21,3 21,8 3,8 Z M3,10 L21,10 21,15 3,15 Z M3,17 L21,17 21,22 3,22 Z M5,4 L7,4 7,7 5,7 Z M5,11 L7,11 7,14 5,14 Z M5,18 L7,18 7,21 5,21 Z",
-            "About & updates" => "M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 Z M12,4 A8,8 0 1 1 12,20 A8,8 0 1 1 12,4 Z M11,10 L13,10 13,17 11,17 Z M11,7 L13,7 13,9 11,9 Z",
-            "Search" => "M10,2 A8,8 0 1 0 10,18 A8,8 0 1 0 10,2 Z M10,4 A6,6 0 1 1 10,16 A6,6 0 1 1 10,4 Z M16,15 L22,21 21,22 15,16 Z",
-            "Home" => "M10,20 L10,14 14,14 14,20 19,20 19,11 22,11 12,2 2,11 5,11 5,20 Z",
-            "Browse" => "M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 Z M12,4 A8,8 0 1 1 12,20 A8,8 0 1 1 12,4 Z M16.5,7.5 L10.5,10 7.5,16.5 14,13.5 Z",
-            "Library" => "M20,2 L8,2 Q6,2 6,4 L6,16 Q6,18 8,18 L20,18 Q22,18 22,16 L22,4 Q22,2 20,2 Z M18,7 L14,7 14,12.5 A2.5,2.5 0 1 1 12,10.05 L12,5 18,5 Z M2,6 L2,20 Q2,22 4,22 L18,22 18,20 4,20 4,6 Z",
-            "Video" => "M20,2 L8,2 Q6,2 6,4 L6,16 Q6,18 8,18 L20,18 Q22,18 22,16 L22,4 Q22,2 20,2 Z M12,6 L18,10 12,14 Z M2,6 L2,20 Q2,22 4,22 L18,22 18,20 4,20 4,6 Z",
-            "Previous" => "M18,5 L18,19 9,12 Z M5,5 L7,5 7,19 5,19 Z",
-            "Next" => "M6,5 L6,19 15,12 Z M17,5 L19,5 19,19 17,19 Z",
-            "Pause" => "M6,4 L10,4 10,20 6,20 Z M14,4 L18,4 18,20 14,20 Z",
-            "Settings" => "M3,6 L18,6 18,4 21,4 21,10 18,10 18,8 3,8 Z M3,11 L9,11 9,9 13,9 13,15 9,15 9,13 3,13 Z M3,16 L18,16 18,14 21,14 21,20 18,20 18,18 3,18 Z M13,11 L21,11 21,13 13,13 Z",
-            "Down" => "M6,10 L7.4,8.6 12,13.2 16.6,8.6 18,10 12,16 Z",
+            "Back" or "arrow.left" => "F0 M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.42,-1.41L7.83,13H20z",
+            "Browse" => "F0 M12,2a10,10 0,1 0,0 20a10,10 0,0 0,0 -20zM12,4a8,8 0,1 1,0 16a8,8 0,0 1,0 -16zM16.5,7.5l-6,2.5 -3,6.5 6.5,-3zM12,10.8a1.2,1.2 0,1 0,0 2.4a1.2,1.2 0,0 0,0 -2.4z",
+            "Chevron" or "chevron.right" => "F0 M9,6l6,6 -6,6 -1.4,-1.4 4.6,-4.6 -4.6,-4.6z",
+            "Down" or "chevron.down" => "F0 M7.4,8.6 12,13.2 16.6,8.6 18,10 12,16 6,10z",
+            "Home" => "F0 M10,20v-6h4v6h5v-9h3L12,2 2,11h3v9z",
+            "Library" => "F0 M20,2H8c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM18,7h-4v5.5a2.5,2.5 0,1 1,-2 -2.45V5h6zM2,6v14c0,1.1 0.9,2 2,2h14v-2H4V6z",
+            "Video" => "F0 M20,2H8c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM12,6l6,4 -6,4zM2,6v14c0,1.1 0.9,2 2,2h14v-2H4V6z",
+            "More" => "F0 M12,4a2,2 0,1 0,0 4a2,2 0,1 0,0 -4M12,10a2,2 0,1 0,0 4a2,2 0,1 0,0 -4M12,16a2,2 0,1 0,0 4a2,2 0,1 0,0 -4",
+            "Next" => "F0 M6,5v14l9,-7zM17,5h2v14h-2z",
+            "Pause" => "F0 M6,4h4v16H6zM14,4h4v16h-4z",
+            "Play" => "F0 M8,5v14l11,-7z",
+            "Previous" => "F0 M18,5v14l-9,-7zM5,5h2v14H5z",
+            "Settings" => "F0 M3,6h18v2H3zM3,11h18v2H3zM3,16h18v2H3zM7,4h4v6H7zM14,9h4v6h-4zM7,14h4v6H7z",
+            "Shuffle" => "F0 M3,5h3c3,0 5,3 7,6 2,3 3,5 6,5v-3l4,4 -4,4v-3c-4,0 -6,-3 -8,-6 -2,-3 -3,-5 -5,-5H3zM3,17h3c1.5,0 3,-1.5 4,-3l1.4,1.5C9.6,18 8,19 6,19H3zM14,9.5C15.4,7 17,6 19,6V3l4,4 -4,4V8c-1.6,0 -2.4,1 -3.6,3z",
+            "Wave" => "F0 M3,9h2v6h-2zM7,5h2v14h-2zM11,2h2v20h-2zM15,7h2v10h-2zM19,10h2v4h-2z",
+            "About & updates" or "info.circle" => "F0 M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 Z M12,4 A8,8 0 1 1 12,20 A8,8 0 1 1 12,4 Z M11,10 L13,10 13,17 11,17 Z M11,7 L13,7 13,9 11,9 Z",
+            "Accounts & sync" or "person.crop.circle" => "F0 M10,3 A4,4 0 1 0 10,11 A4,4 0 1 0 10,3 Z M2,19 L2,17 Q2,13 10,13 Q18,13 18,17 L18,19 Z M17,7 L23,7 23,9 17,9 Z M19,5 L21,5 21,11 19,11 Z",
+            "Appearance & startup" or "paintpalette" => "F0 M12,2 A10,10 0 1 0 12,22 L14,22 Q16,22 15,18 Q14,16 17,16 L20,16 Q22,16 22,12 A10,10 0 0 0 12,2 Z M7,7 A1.5,1.5 0 1 0 7,10 A1.5,1.5 0 1 0 7,7 Z M12,4 A1.5,1.5 0 1 0 12,7 A1.5,1.5 0 1 0 12,4 Z M17,7 A1.5,1.5 0 1 0 17,10 A1.5,1.5 0 1 0 17,7 Z",
+            "Lyrics & translation" or "captions.bubble" => "F0 M4,3 L20,3 20,17 11,17 6,22 6,17 4,17 Z M7,6 L17,6 17,8 7,8 Z M7,10 L14,10 14,12 7,12 Z",
+            "Music playback" or "waveform" => "F0 M2,10 L4,10 4,14 2,14 Z M6,6 L8,6 8,18 6,18 Z M10,2 L12,2 12,22 10,22 Z M14,7 L16,7 16,17 14,17 Z M18,10 L20,10 20,14 18,14 Z",
+            "Listen Together" or "person.3.fill" => "F0 M8,4 A3,3 0 1 0 8,10 A3,3 0 1 0 8,4 Z M17,4 A3,3 0 1 0 17,10 A3,3 0 1 0 17,4 Z M1,19 L1,16 Q1,12 8,12 Q15,12 15,16 L15,19 Z M16,12 Q23,12 23,16 L23,19 17,19 17,16 Q17,14 16,12 Z",
+            "Search" or "magnifyingglass" => "F0 M10,2 A8,8 0 1 0 10,18 A8,8 0 1 0 10,2 Z M10,4 A6,6 0 1 1 10,16 A6,6 0 1 1 10,4 Z M16,15 L22,21 21,22 15,16 Z",
+            "Library order" or "line.3.horizontal.decrease" => "F0 M3,6 L21,6 21,8 3,8 Z M3,11 L15,11 15,13 3,13 Z M3,16 L9,16 9,18 3,18 Z",
+            "Storage & backup" or "internaldrive" => "F0 M3,3 L21,3 21,8 3,8 Z M3,10 L21,10 21,15 3,15 Z M3,17 L21,17 21,22 3,22 Z M5,4 L7,4 7,7 5,7 Z M5,11 L7,11 7,14 5,14 Z M5,18 L7,18 7,21 5,21 Z",
+            "Video player" or "film" => "F0 M4,4 L7,4 9,8 12,8 10,4 13,4 15,8 18,8 16,4 20,4 Q22,4 22,6 L22,20 2,20 2,6 Q2,4 4,4 Z M4,10 L4,18 20,18 20,10 Z",
             _ => "M8,5 L8,19 19,12 Z"
         };
         var icon = (PathIcon)XamlReader.Load($"<PathIcon xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Data='{data}' />");
