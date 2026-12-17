@@ -23,11 +23,44 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.siam.R
 import kotlin.math.PI
 import kotlin.math.sin
+
+// Flutter requests Segoe UI, which is not distributable with Android. Flutter's
+// Android Latin fallback is Roboto, independent of vendor system-font overrides.
+private val flutterAndroidFont = FontFamily(
+    Font(R.font.native_roboto_regular, FontWeight.Normal),
+    Font(R.font.native_roboto_bold, FontWeight.Bold),
+    Font(R.font.native_roboto_italic, FontWeight.Normal, FontStyle.Italic),
+    Font(R.font.native_roboto_bold_italic, FontWeight.Bold, FontStyle.Italic),
+)
+
+internal fun nativeFlutterTypography(): Typography {
+    val base = Typography()
+    return Typography(
+        displayLarge = base.displayLarge.copy(fontFamily = flutterAndroidFont),
+        displayMedium = base.displayMedium.copy(fontFamily = flutterAndroidFont),
+        displaySmall = base.displaySmall.copy(fontFamily = flutterAndroidFont),
+        headlineLarge = base.headlineLarge.copy(fontFamily = flutterAndroidFont),
+        headlineMedium = base.headlineMedium.copy(fontFamily = flutterAndroidFont),
+        headlineSmall = base.headlineSmall.copy(fontFamily = flutterAndroidFont),
+        titleLarge = base.titleLarge.copy(fontFamily = flutterAndroidFont),
+        titleMedium = base.titleMedium.copy(fontFamily = flutterAndroidFont),
+        titleSmall = base.titleSmall.copy(fontFamily = flutterAndroidFont),
+        bodyLarge = base.bodyLarge.copy(fontFamily = flutterAndroidFont),
+        bodyMedium = base.bodyMedium.copy(fontFamily = flutterAndroidFont),
+        bodySmall = base.bodySmall.copy(fontFamily = flutterAndroidFont),
+        labelLarge = base.labelLarge.copy(fontFamily = flutterAndroidFont),
+        labelMedium = base.labelMedium.copy(fontFamily = flutterAndroidFont),
+        labelSmall = base.labelSmall.copy(fontFamily = flutterAndroidFont),
+    )
+}
 
 internal object NativeDesign {
     val card = RoundedCornerShape(24.dp)
@@ -68,8 +101,8 @@ internal fun NativeNavigation(style: String, radius: Float, reducedMotion: Boole
                             tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (full || expressive) Text(label,
-                        style = if (full) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
-                        fontWeight = if (full && active) FontWeight.Bold else FontWeight.Medium,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -173,7 +206,7 @@ internal fun NativeWaveSeek(value: Float, enabled: Boolean, playing: Boolean, re
 internal fun NativePreferenceTile(title: String, detail: String, open: () -> Unit) {
     Surface(onClick = open, shape = NativeDesign.control, color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 2.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .55f)),
                 contentAlignment = Alignment.Center) {
