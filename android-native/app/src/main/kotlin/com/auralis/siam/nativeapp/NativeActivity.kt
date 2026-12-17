@@ -19,6 +19,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -92,9 +98,7 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -120,7 +124,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -235,7 +238,7 @@ private fun AuralisTheme(artwork: String?, reducedMotion: Boolean, content: @Com
     val colors by produceState(NativePalette.fallback, artwork) {
         value = withContext(Dispatchers.Default) { NativePalette.artwork(artwork) }
     }
-    MaterialExpressiveTheme(colorScheme = animatedNativePalette(colors, reducedMotion), typography = androidx.compose.material3.Typography(), shapes = Shapes(
+    MaterialExpressiveTheme(colorScheme = animatedNativePalette(colors, reducedMotion), typography = nativeFlutterTypography(), shapes = Shapes(
         extraSmall = RoundedCornerShape(12.dp), small = NativeDesign.field,
         medium = NativeDesign.control, large = NativeDesign.card, extraLarge = NativeDesign.dialog),
         content = { androidx.compose.runtime.CompositionLocalProvider(LocalNativeReducedMotion provides reducedMotion, content = content) })
@@ -262,8 +265,11 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
     }
     var tab by rememberSaveable { mutableStateOf(Destination.Home) }
     var returnTab by rememberSaveable { mutableStateOf(Destination.Home) }
+    var telegramOrigin by rememberSaveable { mutableStateOf(Destination.Home) }
     var settingsOrigin by rememberSaveable { mutableStateOf(Destination.Home) }
+    var roomDialog by rememberSaveable { mutableStateOf(false) }
     fun openSettings() { if (tab != Destination.Settings) settingsOrigin = tab; tab = Destination.Settings }
+    fun openTelegram() { if (tab != Destination.Telegram) telegramOrigin = tab; tab = Destination.Telegram }
     val videoMode = state.selection.source.video
     fun openPlayer() {
         model.showRoomPlayer()
@@ -281,7 +287,7 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
     val immersive = (fullscreen || pictureInPicture) && videoVisible
     BackHandler(enabled = immersive || tab !in listOf(Destination.Home, Destination.Browse, Destination.Library)) {
         if (immersive) fullscreen = false
-        else tab = if (tab == Destination.Player) returnTab else if (tab == Destination.Settings) settingsOrigin else Destination.Home
+        else tab = if (tab == Destination.Player) returnTab else if (tab == Destination.Settings) settingsOrigin else if (tab == Destination.Telegram) telegramOrigin else Destination.Home
     }
     val activity = LocalActivity.current
     DisposableEffect(immersive, activity) {
@@ -314,7 +320,12 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
         }
     }
     val destinations = listOf(Destination.Home, Destination.Browse, Destination.Library)
-    val primary = if (tab == Destination.Player) returnTab else tab
+    val primary = when (tab) {
+        Destination.Player -> returnTab
+        Destination.Settings -> settingsOrigin
+        Destination.Telegram -> if (telegramOrigin == Destination.Settings) settingsOrigin else telegramOrigin
+        else -> tab
+    }
     val expandedMusic = tab == Destination.Player && state.now?.video == false
     val pageTab = if (expandedMusic) returnTab else tab
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
@@ -341,7 +352,19 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!immersive) {
-            if (pageTab != Destination.Settings) Row(Modifier.fillMaxWidth().then(
+            if (pageTab == Destination.Telegram) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (short) 8.dp else 28.dp, bottom = if (short) 8.dp else 28.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { tab = telegramOrigin }) { Icon(nativeMaterialPainter(R.drawable.native_back), "Back") }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        if (!short) { Text("YOUR TELEGRAM ACCOUNT", fontSize = 9.sp, letterSpacing = 1.7.sp, color = MaterialTheme.colorScheme.primary); Spacer(Modifier.height(7.dp)) }
+                        Text("Connect Telegram", fontSize = if (short) 24.sp else if (narrow) 28.sp else 36.sp, fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-1.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            } else if (pageTab != Destination.Settings && pageTab != Destination.Browse &&
+                !(pageTab == Destination.Home && !videoMode) && !(pageTab == Destination.Library && state.selection.source == Source.Music)) Row(Modifier.fillMaxWidth().then(
                 if (pageTab == Destination.Player && !videoMode && !state.reducedMotion) Modifier.pointerInput(returnTab, playerTravel) {
                     var distance = 0f
                     var tracker = VelocityTracker()
@@ -411,26 +434,29 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
                 when (pageTab) {
                     Destination.Home -> NativeHome(state, model, videoMode,
                         openBrowse = { tab = Destination.Browse },
-                        openAccount = { tab = Destination.Telegram },
+                        openAccount = ::openTelegram,
                         openLibrary = { source -> model.select(Selection(source)); tab = Destination.Library },
-                        openPlayer = { playbackPermission(); openPlayer() })
+                        openPlayer = { playbackPermission(); openPlayer() }, openRoom = { roomDialog = true })
                     Destination.Browse -> NativeChannelBrowse(state, model, videoMode,
-                        onAccount = { tab = Destination.Telegram },
+                        onAccount = ::openTelegram,
                         onChannel = { channel ->
                             model.select(Selection(if (videoMode) Source.Video else Source.Music, channel = channel.id,
                                 sort = if (videoMode) "newest" else "title"))
                             tab = Destination.Library
                         })
-                    Destination.Library -> Browse(state, model, { picker.launch(null) }) { track, index ->
+                    Destination.Library -> Browse(state, model, { picker.launch(null) }, ::openTelegram, ::openSettings, { playbackPermission(); openPlayer() }) { track, index ->
                         playbackPermission()
                         model.play(track, index)
                         openPlayer()
                     }
                     Destination.Telegram -> Account(state, model) { player?.stop(); player?.clearMediaItems() }
                     Destination.Player -> Playback(state, player, model, immersive, pictureInPicture) { fullscreen = !immersive }
-                    Destination.Settings -> Settings(state, model, updates, ::switchMode, { tab = settingsOrigin }) { tab = Destination.Telegram }
+                    Destination.Settings -> Settings(state, model, updates, ::switchMode, { tab = settingsOrigin }, ::openTelegram)
                 }
             }
+            if (roomDialog) NativeDialog(onDismissRequest = { roomDialog = false }, title = { Text("Listen Together") },
+                text = { ListenTogetherSettings(state, model, showHeading = false) },
+                confirmButton = { TextButton(onClick = { roomDialog = false }) { Text("Close") } })
             val now = state.now
             if (state.room != null && state.hiddenRoomPlayer == now?.id && now != null && pageTab != Destination.Player && state.notice != "Queue dismissed") {
                 TextButton(onClick = ::openPlayer) { Text("Show player") }
@@ -470,8 +496,18 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
 }
 
 @Composable
-private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit, play: (Track, Int) -> Unit) {
+private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit, openAccount: () -> Unit, openSettings: () -> Unit, openPlayer: () -> Unit, play: (Track, Int) -> Unit) {
     val selection = state.selection
+    var historyTab by rememberSaveable { mutableStateOf(false) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var musicMenu by rememberSaveable { mutableStateOf(false) }
+    val ready = state.authorization == "authorizationStateReady"
+    val colors = MaterialTheme.colorScheme
+    val music = selection.source == Source.Music
+    val historyData by produceState<HomeContent?>(null, historyTab, ready, state.now?.id, state.indexed) {
+        value = if (historyTab && ready) try { model.home(false) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } else null
+    }
     var channelPicker by rememberSaveable { mutableStateOf(false) }
     var sortPicker by rememberSaveable { mutableStateOf(false) }
     var editionPicker by rememberSaveable { mutableStateOf(false) }
@@ -497,7 +533,23 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
     val list = rememberLazyListState()
     LaunchedEffect(selection, state.offset) { if (list.layoutInfo.totalItemsCount > 0) list.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+        if (music) {
+            Spacer(Modifier.height(28.dp))
+            NativeMusicLibraryHeader(selection, historyTab, state.reducedMotion,
+                selectView = { view ->
+                    historyTab = view == null
+                    if (view != null) model.select(selection.copy(view = view, artist = null, album = null, playlist = null))
+                }, openMenu = { musicMenu = true }, openSearch = { historyTab = false; searchOpen = !searchOpen; if (!searchOpen) model.select(selection.copy(search = "")) },
+                openSettings = openSettings)
+            if (searchOpen || selection.search.isNotEmpty()) {
+                OutlinedTextField(selection.search, { model.select(selection.copy(search = it.take(256))) },
+                    placeholder = { Text("Search music") }, singleLine = true, shape = NativeDesign.field,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            val filter = selection.artist ?: selection.album
+            if (filter != null) FilterChip(selected = true, onClick = { model.select(selection.copy(artist = null, album = null)) },
+                label = { Text(filter) }, modifier = Modifier.padding(start = 16.dp))
+        } else Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .clip(NativeDesign.card).background(Brush.linearGradient(listOf(
                 lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.primaryContainer, .55f),
                 MaterialTheme.colorScheme.surfaceContainerLow)))
@@ -535,21 +587,36 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
             FilterChip(selected = sortPicker, onClick = { sortPicker = true },
                 label = { Text("Saved order · ${selection.sort.replaceFirstChar(Char::uppercase)}") })
         }
-        if (selection.source == Source.Music) {
-            SecondaryScrollableTabRow(selectedTabIndex = selection.view.ordinal, edgePadding = 4.dp, containerColor = Color.Transparent) {
-                MusicView.entries.forEach { view ->
-                    Tab(selected = view == selection.view,
-                        onClick = { model.select(selection.copy(view = view, artist = null, album = null, playlist = null)) },
-                        text = { Text(view.label) })
+        }
+        Spacer(Modifier.height(if (music) 8.dp else 4.dp))
+        Column(Modifier.weight(1f).fillMaxWidth().then(if (music)
+            Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                .background(colors.surfaceContainerLowest).padding(horizontal = 8.dp, vertical = 4.dp) else Modifier)) {
+        if (music && historyTab) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)) {
+                historyData?.let { data ->
+                    data.recent.forEachIndexed { index, track -> HomeTrack(track) { model.playHome(data, data.recent, index); openPlayer() } }
+                }
+                ActivitySummary(ready, "Listening", historyOnly = true)
+            }
+        } else if (music && !ready) {
+            Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = NativeDesign.card, color = colors.surfaceContainerLow,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .55f))) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(colors.primaryContainer.copy(alpha = .55f)), contentAlignment = Alignment.Center) {
+                            Icon(nativeMaterialPainter("send_rounded", R.drawable.native_chevron), null, Modifier.size(20.dp), tint = colors.primary)
+                        }
+                        Text("Connect Telegram for your music", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    androidx.compose.material3.FilledTonalButton(onClick = openAccount, shape = NativeDesign.control) {
+                        Icon(nativeMaterialPainter("send_rounded", R.drawable.native_chevron), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp)); Text("Connect Telegram")
+                    }
+                    Text("Sign in and choose channels to fill your Library.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            val filter = selection.artist ?: selection.album
-            if (filter != null) FilterChip(selected = true,
-                onClick = { model.select(selection.copy(artist = null, album = null)) },
-                label = { Text(filter) }, modifier = Modifier.padding(start = 16.dp))
-        }
-        }
-        Spacer(Modifier.height(4.dp))
+        } else {
         if (selection.view == MusicView.Playlists) {
             if (selection.playlist != null) {
                 TextButton(onClick = { model.select(selection.copy(playlist = null)) }) {
@@ -687,6 +754,25 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
             }
         }
     }
+    }
+    }
+    if (musicMenu) NativeDialog(onDismissRequest = { musicMenu = false }, title = { Text("Library") },
+        text = {
+            NativePreferenceTile("Sort library", selection.sort.replaceFirstChar(Char::uppercase)) { musicMenu = false; sortPicker = true }
+            NativePreferenceTile("Channels", state.indexed.firstOrNull { it.id == selection.channel }?.title ?: "All channels") {
+                musicMenu = false; if (ready) channelPicker = true else openAccount()
+            }
+            NativePreferenceTile("Albums", "Browse albums") {
+                historyTab = false; musicMenu = false
+                model.select(selection.copy(view = MusicView.Albums, artist = null, album = null, playlist = null))
+            }
+            NativePreferenceTile("On Device", "Browse music in a folder") {
+                historyTab = false; musicMenu = false; model.select(Selection(Source.DeviceMusic))
+            }
+            NativePreferenceTile("Downloads", "Available offline") {
+                historyTab = false; musicMenu = false; model.select(Selection(Source.SavedMusic))
+            }
+        }, confirmButton = { TextButton(onClick = { musicMenu = false }) { Text("Close") } })
     removeDownload?.let { track ->
         NativeDialog(onDismissRequest = { removeDownload = null }, title = { Text("Remove download?") },
             text = { Text(track.title) },
@@ -715,6 +801,9 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
     if (channelPicker) NativeDialog(onDismissRequest = { channelPicker = false }, title = { Text("Telegram channels") },
         text = {
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                if (selection.source == Source.Music) item {
+                    TextButton(onClick = { channelPicker = false; model.select(selection.copy(channel = null)) }) { Text("All channels") }
+                }
                 items((state.indexed + state.available).distinctBy(Channel::id), key = Channel::id) { channel ->
                     val indexed = state.indexed.any { it.id == channel.id }
                     TextButton(onClick = {
@@ -753,6 +842,79 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
                 }
             }
         }, confirmButton = { TextButton(onClick = { sortPicker = false }) { Text("Cancel") } })
+}
+
+/** Native counterpart of _LibraryHeader, _LibraryToolbar and _LibraryCollectionTabs. */
+@Composable
+private fun NativeMusicLibraryHeader(selection: Selection, history: Boolean, reduced: Boolean,
+                                     selectView: (MusicView?) -> Unit, openMenu: () -> Unit,
+                                     openSearch: () -> Unit, openSettings: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val views = listOf(
+        Triple(MusicView.Songs, "All songs", "library_music_rounded"),
+        Triple(MusicView.Artists, "Artists", "person_rounded"),
+        Triple(MusicView.Favorites, "Favorites", "favorite_rounded"),
+        Triple(MusicView.Playlists, "Playlists", "playlist_play_rounded"),
+        Triple(null, "Recently played", "history_rounded"),
+    )
+    val selected = if (history) views.last() else views.firstOrNull { it.first == selection.view }
+        ?: Triple(MusicView.Albums, "Albums", "album_rounded")
+    val shape = RoundedCornerShape(24.dp)
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(shape)
+        .background(Brush.linearGradient(listOf(lerp(colors.surfaceContainer, colors.primaryContainer, .55f), colors.surfaceContainerLow)))
+        .border(1.dp, colors.outlineVariant, shape)) {
+        Canvas(Modifier.matchParentSize()) {
+            val center = androidx.compose.ui.geometry.Offset(size.width - 72.dp.toPx(), 44.dp.toPx())
+            for (radius in 26..114 step 11) drawCircle(colors.primary.copy(alpha = .13f), radius.dp.toPx(), center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            drawCircle(colors.primary.copy(alpha = .13f), 5.dp.toPx(), center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        }
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).padding(start = 5.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(colors.primaryContainer),
+                        contentAlignment = Alignment.Center) {
+                        Icon(nativeMaterialPainter(selected.third, R.drawable.native_library_music), null, Modifier.size(20.dp), tint = colors.onPrimaryContainer)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(selected.second, fontSize = 21.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
+                        letterSpacing = (-.6).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Row(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.surfaceContainerLowest.copy(alpha = .65f)),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = openMenu) {
+                        Icon(nativeMaterialPainter("sort_rounded", R.drawable.native_pref_sort), "Sort and library options", Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = openSearch) {
+                        Icon(nativeMaterialPainter("search_rounded", R.drawable.native_pref_search), "Search music", Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = openSettings) {
+                        Icon(nativeMaterialPainter("settings_outlined", R.drawable.native_settings), "Settings", Modifier.size(20.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(colors.surfaceContainerLowest.copy(alpha = .36f))) {
+                views.forEach { (view, label, glyph) ->
+                    val active = selected.first == view
+                    val width by androidx.compose.animation.core.animateDpAsState(if (active) 50.dp else 34.dp,
+                        animationSpec = tween(if (reduced) 0 else 180), label = "Library collection")
+                    Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(18.dp))
+                        .semantics { this.selected = active }
+                        .clickable(role = Role.Tab) { selectView(view) }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(width).height(32.dp).clip(RoundedCornerShape(16.dp))
+                            .background(if (active) colors.primaryContainer else Color.Transparent), contentAlignment = Alignment.Center) {
+                            Icon(nativeMaterialPainter(glyph, R.drawable.native_library_music), label, Modifier.size(19.dp),
+                                tint = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -844,76 +1006,7 @@ internal fun Artwork(preview: String?, modifier: Modifier = Modifier.size(48.dp)
 
 @Composable
 private fun Account(state: Screen, model: AuralisModel, stop: () -> Unit) {
-    var apiId by androidx.compose.runtime.remember { mutableStateOf("") }
-    var secret by androidx.compose.runtime.remember { mutableStateOf("") }
-    var confirm by rememberSaveable { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 500.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Telegram sign-in", Modifier.padding(start = 4.dp, top = 10.dp), color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(if (state.selection.source.video) "Connect Telegram to browse videos from your channels." else "Connect Telegram to browse music from your channels.",
-                Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Surface(shape = NativeDesign.control, color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        when (state.authorization) {
-            "authorizationStateReady" -> {
-                Text("Connected", style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = model::refresh, enabled = state.task == null) { Text("Refresh channels") }
-                TextButton(onClick = { confirm = true }, enabled = state.task == null) { Text("Sign out") }
-            }
-            "connecting", "authorizationStateWaitTdlibParameters", "authorizationStateLoggingOut",
-            "authorizationStateClosing" -> Text("Waiting for Telegram")
-            "authorizationStateWaitOtherDeviceConfirmation" -> {
-                val link = state.qrLink
-                if (link != null) TelegramCode(link)
-                Text("Scan with Telegram from Settings › Devices › Link Desktop Device.")
-                TextButton(onClick = model::cancelQr, enabled = state.task == null) { Text("Cancel QR login") }
-            }
-            "authorizationStateWaitPhoneNumber", "authorizationStateWaitCode", "authorizationStateWaitPassword",
-            "authorizationStateWaitEmailAddress", "authorizationStateWaitEmailCode" -> {
-                val label = when (state.authorization) {
-                    "authorizationStateWaitPhoneNumber" -> "Phone number"
-                    "authorizationStateWaitPassword" -> "Telegram password"
-                    "authorizationStateWaitEmailAddress" -> "Email address"
-                    else -> "Verification code"
-                }
-                OutlinedTextField(value = secret, onValueChange = { secret = it.take(512) },
-                    singleLine = true, label = { Text(label) }, visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth())
-                Button(enabled = state.task == null && secret.isNotBlank(), onClick = {
-                    model.submit(secret); secret = ""
-                }) { Text("Continue") }
-                if (state.authorization == "authorizationStateWaitPhoneNumber" ||
-                    state.authorization == "authorizationStateWaitCode") {
-                    TextButton(onClick = { secret = ""; model.requestQr() },
-                        enabled = state.task == null) { Text("Use QR code") }
-                }
-            }
-            else -> {
-                Text("Connect your Telegram account")
-                if (state.authorization == "connectionError") {
-                    TextButton(onClick = model::restore, enabled = state.task == null) { Text("Retry saved account") }
-                }
-                OutlinedTextField(value = apiId, onValueChange = { apiId = it.filter(Char::isDigit).take(10) },
-                    label = { Text("Telegram API ID") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                OutlinedTextField(value = secret, onValueChange = { secret = it.take(32) },
-                    singleLine = true, label = { Text("Telegram API hash") },
-                    visualTransformation = PasswordVisualTransformation())
-                Button(enabled = state.task == null && apiId.isNotBlank() && secret.length == 32, onClick = {
-                    model.connect(apiId, secret); secret = ""
-                }) { Text("Connect") }
-            }
-        }
-                }
-            }
-        }
-    }
-    if (confirm) NativeDialog(onDismissRequest = { confirm = false }, title = { Text("Sign out of Telegram?") },
-        text = { Text("You’ll need to authorize Telegram again to access your channels.") },
-        confirmButton = { TextButton(onClick = { confirm = false; stop(); model.signOut() }) { Text("Sign out") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+    NativeTelegramAccount(state, model, stop) { TelegramCode(it) }
 }
 
 @Composable
@@ -931,7 +1024,7 @@ private fun TelegramCode(link: String) {
                 android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
         }
     }
-    code?.let { Image(it, contentDescription = "Telegram sign-in QR code", modifier = Modifier.size(240.dp)) }
+    code?.let { Image(it, contentDescription = "Telegram sign-in QR code", modifier = Modifier.size(208.dp)) }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -1658,26 +1751,41 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates,
         scroll.scrollTo(0)
         entryOffset.animateTo(0f, tween(if (state.reducedMotion) 0 else 150, easing = CubicBezierEasing(.33f, 1f, .68f, 1f)))
     }
-    Column(Modifier.fillMaxHeight().widthIn(max = if (category == null) 1000.dp else 760.dp).fillMaxWidth().graphicsLayer { translationY = entryOffset.value.dp.toPx() }.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
+    Column(Modifier.fillMaxHeight().widthIn(max = if (category == null) 1000.dp else 760.dp).fillMaxWidth().graphicsLayer { translationY = entryOffset.value.dp.toPx() }.verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalIconButton(onClick = { if (category == null) close() else category = null }) { Icon(nativeMaterialPainter(R.drawable.native_back), if (category == null) "Back" else "Back to Settings") }
+        Row(Modifier.padding(start = 4.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalIconButton(onClick = { if (category == null) close() else category = null },
+                colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
+                Icon(nativeMaterialPainter(R.drawable.native_back), if (category == null) "Back" else "Back to Settings", Modifier.size(20.dp))
+            }
             Column {
-                if (category != null) Text("Settings", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                Text(if (category != null) "Settings" else if (state.selection.source.video) "Video" else "Music",
+                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 Text(category ?: "Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, letterSpacing = (-.35).sp)
             }
         }
         if (category == null) {
-            androidx.compose.material3.TextField(settingsSearch, { settingsSearch = it.take(100) },
-                placeholder = { Text("Search settings") }, singleLine = true, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            val searchColors = MaterialTheme.colorScheme
+            BasicTextField(settingsSearch, { settingsSearch = it.take(100) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(searchColors.surfaceContainerHigh),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = searchColors.onSurface),
+                cursorBrush = SolidColor(searchColors.primary),
                 keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (matches.size == 1) category = matches.first().first }),
-                trailingIcon = if (settingsSearch.isNotEmpty()) { { IconButton(onClick = { settingsSearch = "" }) { Text("×", fontSize = 20.sp) } } } else null,
-                shape = RoundedCornerShape(24.dp), colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                leadingIcon = { Icon(nativeMaterialPainter(R.drawable.native_pref_search), null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary) })
+                decorationBox = { field ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(nativeMaterialPainter(R.drawable.native_pref_search), null, Modifier.size(21.dp), tint = searchColors.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (settingsSearch.isEmpty()) Text("Search settings", color = searchColors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                            field()
+                        }
+                        if (settingsSearch.isNotEmpty()) IconButton(onClick = { settingsSearch = "" }, modifier = Modifier.size(36.dp)) {
+                            Icon(nativeMaterialPainter("close_rounded", R.drawable.native_back), "Clear settings search")
+                        }
+                    }
+                })
             val groups = listOf("Playback & library" to listOf("Music playback","Video player","Library","Lyrics & translation"),
                 "App & accounts" to listOf("Appearance & startup","Accounts & sync","Listen Together"),
                 "Storage & support" to listOf("Storage & backup","About & updates"))
@@ -1687,7 +1795,7 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates,
                     groups.forEach { (heading, keys) ->
                         val groupMatches = keys.mapNotNull { key -> matches.firstOrNull { it.first == key } }
                         if (groupMatches.isNotEmpty()) {
-                            Text(heading, Modifier.padding(start = 4.dp, top = 10.dp, bottom = 7.dp),
+                            Text(heading, Modifier.padding(start = 4.dp, top = 13.dp, bottom = 7.dp),
                                 style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                             groupMatches.chunked(columns).forEach { row ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2066,10 +2174,10 @@ private fun LyricChoices(title: String, options: List<LyricSource?>, selected: L
 }
 
 @Composable
-private fun ListenTogetherSettings(state: Screen, model: AuralisModel) {
+private fun ListenTogetherSettings(state: Screen, model: AuralisModel, showHeading: Boolean = true) {
     val navigator = androidx.compose.ui.platform.LocalUriHandler.current
     val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
-    Text("Listen Together", style = MaterialTheme.typography.titleMedium)
+    if (showHeading) Text("Listen Together", style = MaterialTheme.typography.titleMedium)
     val room = state.room
     var channelHandle by androidx.compose.runtime.remember { mutableStateOf("") }
     var shareChannel by androidx.compose.runtime.remember { mutableStateOf(false) }
