@@ -95,6 +95,7 @@ val prepareSharedResources by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("shared-res"))
 }
 val prepareVisualizerAssets by tasks.registering(Sync::class) {
+    from(repo.resolve("native/material-icons")) { into("material-icons") }
     from(repo.resolve("assets/shaders/hdr-toys")) { into("hdr-toys") }
     from(repo.resolve("assets/visualizer")) { into("visualizer") }
     into(layout.buildDirectory.dir("shared-assets"))
@@ -108,7 +109,11 @@ tasks.matching { it.name == "packageRelease" || it.name == "packageDebug" }.conf
     }
 }
 tasks.matching { it.name == "packageRelease" }.configureEach {
-    doFirst { check(signingFile.isFile) { "Auralis release signing identity is required" } }
+    doFirst {
+        check(signingFile.isFile) { "Auralis release signing identity is required" }
+        check(repo.resolve("native/material-icons/MaterialIcons-Regular.otf").isFile &&
+            repo.resolve("native/material-icons/glyphs.json").isFile) { "Import the original Flutter MaterialIcons font using tool/import-flutter-material-icons.py" }
+    }
 }
 
 dependencies {
