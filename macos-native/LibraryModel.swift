@@ -1,10 +1,41 @@
 import AppKit
 import AVKit
 import Combine
+import CryptoKit
 import CoreMedia
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
+
+struct NativeDeepLUsage:Identifiable,Sendable {
+  let id:String
+  let label:String
+  let selected:Bool
+  let submitted:Int64
+  let billed:Int64
+  let requests:Int64
+  let segments:Int64
+  let used:Int64?
+  let limit:Int64?
+  let issue:String?
+}
+private struct NativeDeepLFailure:LocalizedError {
+  let message:String
+  var errorDescription:String? {message}
+}
+private struct NativeDeepLKey:Codable,Sendable {
+  let id:String
+  let label:String
+  let secret:String
+  var submitted:Int64=0
+  var billed:Int64=0
+  var requests:Int64=0
+  var segments:Int64=0
+}
+private struct NativeDeepLVault:Codable {
+  var keys:[NativeDeepLKey]=[]
+  var selected:String?
+}
 
 struct DesktopActivityMedia: Sendable {
   let id: String
@@ -137,6 +168,7 @@ final class LibraryModel: ObservableObject {
     let label: String
     let args: [String]
   }
+  @Published private(set) var deepLUsageRevision=0
   @Published private(set) var lyricText = AttributedString()
   @Published private(set) var lyricsEnabled = false
   private var lyrics: LyricDocument?
@@ -295,6 +327,45 @@ final class LibraryModel: ObservableObject {
     return (item, current.ticket.count-current.ticket.selected, artwork)
   }
 
+  struct VideoQueuePage:Sendable {
+    struct Row:Decodable,Sendable {let id:String;let title:String;let artist:String?}
+    let ticket:UInt64
+    let count:Int
+    let selected:Int
+    let rows:[Row]
+    let remote:Bool
+  }
+  func videoQueuePage(offset:Int) async throws -> VideoQueuePage {
+    if let current=queue,current.source.video {
+      return try await service.videoQueuePage(current,offset:offset)
+    }
+    guard playingVideo,let core=mpvCore else{throw AuralisError(code:"queue_unavailable")}
+    let raw=try core.query(["op":"video_stream_queue_page","offset":offset,"limit":64])
+    return try Self.decodeVideoQueue(raw,remote:true)
+  }
+  nonisolated static func decodeVideoQueue(_ raw:[String:Any],remote:Bool) throws -> VideoQueuePage {
+    guard let ticket=raw["ticket"] as? UInt64,let count=raw["count"] as? Int,
+          let selected=raw["selected"] as? Int,let rows=raw["rows"] as? [[String:Any]] else{throw AuralisError(code:"queue_unavailable")}
+    let decoded=try JSONDecoder().decode([VideoQueuePage.Row].self,from:JSONSerialization.data(withJSONObject:rows))
+    return VideoQueuePage(ticket:ticket,count:count,selected:selected,rows:decoded,remote:remote)
+  }
+  func selectVideoQueue(_ page:VideoQueuePage,index:Int,expectedIdentity:UInt64) async {
+    guard index>=0,index<page.count,index != page.selected,playingVideo,playbackIdentity==expectedIdentity else{return}
+    await run{
+      if page.remote {
+        guard queue==nil else{return}
+        await saveBookmark()
+        guard playbackIdentity==expectedIdentity else{return}
+        _ = try sendMpv(["action":"select_video_queue","ticket":page.ticket,"index":index])
+      }else if var current=queue,current.source.video,UInt64(current.ticket.queue)==page.ticket {
+        current.ticket.selected=index
+        current.media=try await service.queueMedia(current)
+        guard playbackIdentity==expectedIdentity else{return}
+        try await play(current,resume:false)
+      }
+    }
+  }
+
   func canAdvance(_ step: Int) -> Bool {
     guard let ticket = queue?.ticket else {
       if mpvSource == nil && fallbackVideoURL != nil { return step < 0 ? fallbackPrevious : fallbackNext }
@@ -375,7 +446,7 @@ final class LibraryModel: ObservableObject {
     try? await service.saveVisualizerSetting(key, value)
   }
 
-  func showActivity() async {
+  func showActivity(video filter: Bool? = nil) async {
     var selected: DesktopActivityMedia?
     await run {
       var recent: [(DesktopActivityMedia, Bool)] = []
@@ -388,7 +459,7 @@ final class LibraryModel: ObservableObject {
         }
       }
       var lines: [String] = []
-      for video in [false, true] {
+      for video in [false, true] where filter == nil || filter == video {
         let label = video ? "Video" : "Music"
         let local = try await service.activityHistory(video: video)
         collect(local, video: video, account: nil)
@@ -399,15 +470,15 @@ final class LibraryModel: ObservableObject {
         }
       }
       if let synced = try await service.syncedActivity() {
-        if let listening = synced["listening"] as? [String: Any] { lines.append(activityText("Synced listening", listening)) }
-        if let watching = synced["watching"] as? [String: Any] { lines.append(activityText("Synced watching", watching)) }
+        if filter != true, let listening = synced["listening"] as? [String: Any] { lines.append(activityText("Synced listening", listening)) }
+        if filter != false, let watching = synced["watching"] as? [String: Any] { lines.append(activityText("Synced watching", watching)) }
       }
       if let imported = try await service.syncedActivity(imported: true) {
-        if let listening = imported["listening"] as? [String: Any] { lines.append(activityText("Imported Flutter listening", listening)) }
-        if let watching = imported["watching"] as? [String: Any] { lines.append(activityText("Imported Flutter watching", watching)) }
+        if filter != true, let listening = imported["listening"] as? [String: Any] { lines.append(activityText("Imported Flutter listening", listening)) }
+        if filter != false, let watching = imported["watching"] as? [String: Any] { lines.append(activityText("Imported Flutter watching", watching)) }
       }
-      let alert = NSAlert()
-      alert.messageText = "Playback Activity"
+      let alert = NativePrompt(palette:palette,reduced:reducedMotion)
+      alert.messageText = filter.map { $0 ? "Watching stats" : "Listening stats" } ?? "Playback Activity"
       let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 260))
       text.isEditable = false
       text.string = lines.joined(separator: "\n\n")
@@ -495,7 +566,7 @@ final class LibraryModel: ObservableObject {
   }
 
   func unlockTmdb() async {
-    let prompt = NSAlert()
+    let prompt = NativePrompt(palette:palette,reduced:reducedMotion)
     prompt.messageText = "Unlock synced TMDB token"
     let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
     input.placeholderString = "Sync passphrase"
@@ -506,6 +577,11 @@ final class LibraryModel: ObservableObject {
     let passphrase = input.stringValue
     input.stringValue = ""
     await run { try await service.loadSyncedTmdb(passphrase) }
+  }
+
+  func configureTmdbToken(_ token:String) async -> Bool {
+    do {try await service.configureTmdbToken(token);return true}
+    catch {return false}
   }
 
   func forgetTmdbToken() async {
@@ -596,7 +672,7 @@ final class LibraryModel: ObservableObject {
   func transferAccount(exporting: Bool) async {
     let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
     password.placeholderString = "Backup password"
-    let dialog = NSAlert()
+    let dialog = NativePrompt(palette:palette,reduced:reducedMotion)
     dialog.messageText = exporting ? "Export Encrypted Account" : "Restore Encrypted Account"
     dialog.informativeText = exporting ? "Use a backup password of at least 10 characters." : "Enter the backup password."
     dialog.accessoryView = password
@@ -627,6 +703,38 @@ final class LibraryModel: ObservableObject {
         repeatMode = settings.1
       }
     }
+  }
+
+  func backupAccountAvailable() async -> Bool {
+    (try? await service.selectedTelegramAccount()) != nil
+  }
+
+  func exportSelectedBackup(_ sections:[String],includeTelegram:Bool) async throws -> Bool {
+    guard !busy, !sections.isEmpty || includeTelegram else {return false}
+    busy=true
+    defer {busy=false}
+    let panel=NSSavePanel()
+    panel.allowedContentTypes=[.json]
+    panel.nameFieldStringValue=includeTelegram ? "Auralis-encrypted-backup.json":"Auralis-backup.json"
+    guard panel.runModal() == .OK,let destination=panel.url else{return false}
+    if includeTelegram {
+      let password=NSSecureTextField(frame:NSRect(x:0,y:0,width:300,height:24))
+      password.placeholderString="Backup password"
+      let dialog=NativePrompt(palette:palette,reduced:reducedMotion)
+      dialog.messageText="Export Encrypted Account"
+      dialog.informativeText="Use a backup password of at least 10 characters. Playback briefly pauses."
+      dialog.accessoryView=password;dialog.addButton(withTitle:"Export");dialog.addButton(withTitle:"Cancel")
+      guard dialog.runModal() == .alertFirstButtonReturn else{return false}
+      let secret=password.stringValue;password.stringValue=""
+      guard secret.count>=10 else{throw AuralisError(code:"backup_password_too_short")}
+      await saveBookmark()
+      stopTelegram(signedOut:false)
+      try await telegram.exportAccount(to:destination,password:secret,sections:sections)
+    } else {
+      let snapshot=try await service.exportSelectedBackup(sections)
+      try Data(snapshot.utf8).write(to:destination,options:.atomic)
+    }
+    return true
   }
 
   func exportBackup(video: Bool = false) async {
@@ -735,14 +843,14 @@ final class LibraryModel: ObservableObject {
         error = "No standalone macOS update is available."
         return
       }
-      let alert = NSAlert()
+      let alert = NativePrompt(palette:palette,reduced:reducedMotion)
       alert.messageText = "Auralis \(selection.version)"
       alert.informativeText = "A standalone installer is available."
       alert.addButton(withTitle: "Download")
       alert.addButton(withTitle: "Close")
       if alert.runModal() == .alertFirstButton {
         let installer = try await service.downloadUpdate(selection)
-        let ready = NSAlert()
+        let ready = NativePrompt(palette:palette,reduced:reducedMotion)
         ready.messageText = "Auralis update downloaded"
         ready.informativeText = "The installer passed verification and is ready to open."
         ready.addButton(withTitle: "Open Installer")
@@ -753,9 +861,96 @@ final class LibraryModel: ObservableObject {
     }
   }
 
+  private struct DismissedQueue {
+    let order: PlayOrder?
+    let stream: URL?
+    let media: DesktopActivityMedia
+    let position: Int64
+    let paused: Bool
+    let serial: UInt64
+    let epoch: UInt64
+    let expiry: Date
+  }
+  private var dismissedQueue: DismissedQueue?
+  @Published private(set) var queueDismissed = false
+  @Published private(set) var hiddenRoomPlayer: UInt64?
+  var roomPlayerHidden: Bool { inRoom && hiddenRoomPlayer == activitySerial }
+  func revealRoomPlayer() {
+    hiddenRoomPlayer=nil
+    if dismissedQueue == nil {queueDismissed=false}
+  }
+  private var activeMusicStream: URL? {
+    guard activityMedia?.telegram==true,activityMedia?.video==false,queue==nil else{return nil}
+    let url=mpvSource ?? (player.currentItem?.asset as? AVURLAsset)?.url
+    guard let url,url.scheme=="http",url.host=="127.0.0.1" else{return nil}
+    return url
+  }
+  var canDismissMusicQueue: Bool { !busy && activityMedia?.video == false &&
+    (inRoom || queue?.source.video == false || activeMusicStream != nil) }
+
+  func dismissMusicQueue(expected: UInt64) async {
+    guard canDismissMusicQueue, expected == activitySerial else { return }
+    if inRoom {
+      guard !roomPlayerHidden else{return}
+      hiddenRoomPlayer=expected;queueDismissed=true
+      Task { [weak self] in
+        try? await Task.sleep(for:.seconds(6))
+        guard let self,self.hiddenRoomPlayer==expected,self.dismissedQueue==nil else{return}
+        self.queueDismissed=false
+      }
+      return
+    }
+    await run {
+      guard let media=activityMedia, !media.video else{return}
+      let order=queue,stream=activeMusicStream
+      guard order != nil || stream != nil else{return}
+      if let stream {
+        guard let account=media.account,await telegram.isCurrentStream(stream,account:account) else{return}
+      }
+      let snapshot=musicPlaybackSnapshot
+      let epoch=telegramEpoch
+      await saveBookmark(position:snapshot.position)
+      guard activitySerial==expected,telegramEpoch==epoch else{return}
+      queue=nil;transport=nil;status=nil;pendingMix=nil
+      releaseMpv();player.replaceCurrentItem(with:nil)
+      activityMedia=nil;mediaMetadata=nil;metadataMatches=[];videoTimeline=nil
+      artwork=nil;palette = .initial
+      fallbackPrevious=false;fallbackNext=false
+      activitySerial += 1;resetLyrics()
+      let serial=activitySerial
+      dismissedQueue=DismissedQueue(order:order,stream:stream,media:media,position:snapshot.position,paused:!snapshot.playing,serial:serial,epoch:epoch,expiry:Date().addingTimeInterval(6))
+      queueDismissed=true
+      Task { [weak self] in
+        try? await Task.sleep(for:.seconds(6))
+        guard let self,self.dismissedQueue?.serial==serial else{return}
+        self.dismissedQueue=nil;self.queueDismissed=false
+        if let stream,let account=media.account {await self.telegram.stopStreamIfCurrent(stream,account:account)}
+      }
+    }
+  }
+
+  func undoDismissMusicQueue() async {
+    if roomPlayerHidden {revealRoomPlayer();return}
+    await run {
+      guard let saved=dismissedQueue else{return}
+      dismissedQueue=nil;queueDismissed=false
+      guard activityMedia==nil,activitySerial==saved.serial,telegramEpoch==saved.epoch,Date()<saved.expiry else{return}
+      let url:URL
+      if let candidate=saved.order {
+        url=try await service.resolve(candidate)
+        try await service.commit(candidate)
+      } else if let stream=saved.stream,let account=saved.media.account,
+        await telegram.isCurrentStream(stream,account:account) {url=stream}
+      else {error="The Telegram stream changed. Choose the song again.";return}
+      guard activitySerial==saved.serial,telegramEpoch==saved.epoch else{return}
+      queue=saved.order
+      await startPlayback(url,position:saved.position,media:saved.media,paused:saved.paused)
+    }
+  }
+
   func stopTelegram(signedOut: Bool) {
     fallbackVideoURL = nil
-    if signedOut { telegramEpoch += 1 }
+    if signedOut { telegramEpoch += 1; dismissedQueue=nil;queueDismissed=false }
     if signedOut, page?.source.saved == true { page = nil }
     if activityMedia?.telegram == true && (queue == nil || signedOut) {
       queue = nil
@@ -802,6 +997,7 @@ final class LibraryModel: ObservableObject {
 
   private func startPlayback(_ url: URL, position: Int64, media: DesktopActivityMedia?, paused: Bool = false,
                              nativeOnly: Bool = false) async {
+    dismissedQueue=nil;queueDismissed=false
     transport = nil
     status = nil
     fallbackVideoURL = nil
@@ -810,6 +1006,7 @@ final class LibraryModel: ObservableObject {
     player.replaceCurrentItem(with: nil)
     activityMedia = media
     activitySerial += 1
+    revealRoomPlayer()
     let playbackSerial = activitySerial
     let speed = media?.video == true ? ((try? await service.videoSpeed()) ?? 1) : 1
     let paused = paused || (media?.video == true && !videoAutoplay)
@@ -876,10 +1073,22 @@ final class LibraryModel: ObservableObject {
       lyricsEnabled = true
       let revision = lyricRevision
       Task { [weak self] in
-        guard let self, let document = try? await self.service.readLyrics(media),
+        guard let self, var document = try? await self.service.readLyrics(media),
               revision == self.lyricRevision else { return }
-        self.lyrics = document
+        if !document.found, self.automaticLyrics {
+          let duration=self.mpvState?.duration ?? self.milliseconds(self.player.currentItem?.duration ?? .zero)
+          if let text=try? await self.service.findLyrics(media,duration:duration),revision == self.lyricRevision {
+            if let saved=try? await self.service.storeLyrics(media,text:text) {document=saved}
+          }
+        }
+        guard revision == self.lyricRevision else{return}
+        self.lyrics=document.found ? document:nil
         self.updateLyricText()
+        if document.found,document.translation==nil,self.automaticTranslation {
+          let translated=try? await self.service.translateLyrics(media,deepL:nil)
+          self.deepLUsageRevision+=1
+          if let translated,revision==self.lyricRevision {self.lyrics=translated;self.updateLyricText()}
+        }
       }
     }
   }
@@ -1166,7 +1375,7 @@ final class LibraryModel: ObservableObject {
   }
 
   func publishProviderCredential(provider: String) async {
-    let prompt = NSAlert()
+    let prompt = NativePrompt(palette:palette,reduced:reducedMotion)
     prompt.messageText = provider == "deep_l" ? "Sync DeepL API key" : "Sync TMDB read token"
     let token = NSSecureTextField(frame: NSRect(x: 0, y: 32, width: 280, height: 24))
     let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
@@ -1189,10 +1398,39 @@ final class LibraryModel: ObservableObject {
     }
   }
 
+  func deepLKeys(refresh:Bool=false) async throws -> [NativeDeepLUsage] {
+    try await service.deepLKeys(refresh:refresh)
+  }
+  func addDeepLKey(label:String,secret:String) async throws -> [NativeDeepLUsage] {
+    try await service.addDeepLKey(label:label,secret:secret)
+  }
+  func importSyncedDeepLKey(passphrase:String,label:String) async throws -> [NativeDeepLUsage] {
+    let secret=try await service.syncedDeepL(passphrase)
+    return try await service.addDeepLKey(label:label,secret:secret)
+  }
+  func selectDeepLKey(_ id:String) async throws -> [NativeDeepLUsage] {
+    try await service.changeDeepLKey(id:id,remove:false)
+  }
+  func removeDeepLKey(_ id:String) async throws -> [NativeDeepLUsage] {
+    try await service.changeDeepLKey(id:id,remove:true)
+  }
+
   func promptDeepL() async {
+    if (try? await service.deepLKeys(refresh:false))?.contains(where:{$0.selected}) == true {
+      await run {
+        guard let media=activityMedia,!media.video,lyrics != nil else{error="Save lyrics for this track first.";return}
+        let revision=lyricRevision
+        defer {deepLUsageRevision+=1}
+        let result=try await service.translateWithSelectedDeepL(media)
+        guard revision==lyricRevision else{return}
+        if let result {lyrics=result;updateLyricText()}
+        else {error="No aligned DeepL translation was available."}
+      }
+      return
+    }
     let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
     input.placeholderString = "DeepL API Free key"
-    let alert = NSAlert()
+    let alert = NativePrompt(palette:palette,reduced:reducedMotion)
     alert.messageText = "Translate with DeepL"
     alert.accessoryView = input
     alert.addButton(withTitle: "Translate")
@@ -1201,7 +1439,7 @@ final class LibraryModel: ObservableObject {
     let choice = alert.runModal()
     let secret: String
     if choice == .alertSecondButtonReturn {
-      let passphrase = NSAlert()
+      let passphrase = NativePrompt(palette:palette,reduced:reducedMotion)
       passphrase.messageText = "Unlock synced DeepL key"
       input.stringValue = ""
       input.placeholderString = "Sync passphrase"
@@ -1236,6 +1474,7 @@ final class LibraryModel: ObservableObject {
         return
       }
       let revision = lyricRevision
+      defer {deepLUsageRevision+=1}
       let result = try await service.translateLyrics(media, deepL: deepL)
       guard revision == lyricRevision else { return }
       if let result {
@@ -1368,6 +1607,7 @@ final class LibraryModel: ObservableObject {
     do {
       room = try await service.room(action)
       if !inRoom {
+        revealRoomPlayer()
         if roomTrack != nil || roomStreamToken != nil {
           stopTelegram(signedOut: false)
           await telegram.stopStream()
@@ -1468,6 +1708,7 @@ final class LibraryModel: ObservableObject {
   struct VideoTimeline: Decodable, Sendable {
     let gestureOptions: VideoGestureOptions?
     let transparentControls: Bool?
+    let animation: String?
     let snapshotSubtitles: Bool?
     let controlLayouts: [String: [String]]?
     let bookmarks: [VideoMark]
@@ -1478,6 +1719,7 @@ final class LibraryModel: ObservableObject {
   }
 
   @Published private(set) var videoTimeline: VideoTimeline?
+  @Published var videoControlsLocked=false
 
   func changeWatched(_ watched: Bool) async {
     guard let media = activityMedia, media.video else { return }
@@ -1513,7 +1755,7 @@ final class LibraryModel: ObservableObject {
   var playbackIdentity: UInt64 { activitySerial }
 
   func gestureEnabled(_ name: String) -> Bool {
-    videoTimeline?.gestureOptions?.disabled?.contains(name) != true
+    !videoControlsLocked && videoTimeline?.gestureOptions?.disabled?.contains(name) != true
   }
 
   func toggleVideoPlayback() {
@@ -1587,7 +1829,7 @@ final class LibraryModel: ObservableObject {
   }
 
   func configureRoomBot() async {
-    let prompt = NSAlert()
+    let prompt = NativePrompt(palette:palette,reduced:reducedMotion)
     prompt.messageText = "Room delivery bot"
     prompt.informativeText = "Add the bot to the source channel before queuing a song."
     let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
@@ -1646,6 +1888,42 @@ final class LibraryModel: ObservableObject {
   }
 
   @Published private(set) var lyricPreferences: [String:String] = [:]
+  @Published private(set) var automaticLyrics = true
+  @Published private(set) var automaticTranslation = true
+  @Published private(set) var libraryScrollDirection = "vertical"
+
+  func setSetupPreference(_ key:String,_ value:Any) async {
+    do {
+      try await service.setSetupPreference(key,value)
+      await refreshVideoPreferences()
+    } catch {error="Preferences could not be saved."}
+  }
+  func setupTelegramReady() async -> Bool { await telegram.readyForSetup() }
+  func cacheEntries(video:Bool) async throws -> [NativeCacheEntry] {
+    let active=activityMedia
+    let roomActive=inRoom
+    let records=try await service.mediaCacheEntries(video:video,active:active,roomActive:roomActive)
+    let files=try await telegram.cacheEntries(video:video,protected:active?.telegram == true || roomActive)
+    return (records+files).sorted{$0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending}
+  }
+  func removeCache(_ entries:[NativeCacheEntry]) async throws -> Int {
+    guard !busy,!inRoom else {throw AuralisError(code:"cache_in_use")}
+    let active=activityMedia
+    let records=entries.filter{$0.record != nil}
+    let files=entries.filter{$0.record == nil}
+    guard !records.contains(where:{ entry in
+      guard let active,let record=entry.record else{return false}
+      return record.id==active.id && record.video==active.video && entry.account==(active.account ?? "")
+    }),files.isEmpty || active?.telegram != true else {throw AuralisError(code:"cache_in_use")}
+    busy=true
+    defer {busy=false}
+    var count=0
+    if !records.isEmpty {count += try await service.evictMediaCache(records)}
+    if !files.isEmpty && !inRoom && activityMedia?.telegram != true {
+      count += (try? await telegram.removeCache(files)) ?? 0
+    }
+    return count
+  }
 
   func setLyricPreference(_ key:String,_ value:String) async {
     do {
@@ -1671,6 +1949,9 @@ final class LibraryModel: ObservableObject {
 
   private func refreshVideoPreferences() async {
     lyricPreferences=(try? await service.lyricPreferences()) ?? lyricPreferences
+    if let prefs=try? await service.setupPreferences() {
+      automaticLyrics=prefs.0; automaticTranslation=prefs.1; libraryScrollDirection=prefs.2
+    }
     if let chrome = try? await service.chromePreferences() {
       navigationStyle = chrome.0; navigationRadius = chrome.1; reducedMotion = chrome.2
     }
@@ -1696,6 +1977,28 @@ final class LibraryModel: ObservableObject {
     } catch { error = "Appearance preferences could not be saved." }
   }
 
+  func loadControlLayout() async throws -> NativeVideoControlLayout {
+    try await service.controlLayout()
+  }
+  func saveControlLayout(key:String,slot:String?=nil,value:Any) async throws -> NativeVideoControlLayout {
+    let layout=try await service.saveControlLayout(key:key,slot:slot,value:value)
+    if let media=activityMedia,media.video {
+      let serial=activitySerial
+      let timeline=try await service.videoTimeline(media)
+      if serial==activitySerial {videoTimeline=timeline}
+    }
+    return layout
+  }
+  func loadGestureOptions() async -> [String:Any] {
+    (try? await service.gestureOptions()) ?? [:]
+  }
+  func saveGestureOptions(_ options:[String:Any]) async {
+    do {
+      try await service.saveGestureOptions(options)
+      if let media=activityMedia,media.video {videoTimeline=try await service.videoTimeline(media)}
+      nativeKeysSerial=nil
+    } catch {error="Gesture preferences could not be saved."}
+  }
   func setVideoAppearance(_ key: String, _ value: String) async {
     do {
       try await service.setVideoAppearance(key, value)
@@ -1715,28 +2018,70 @@ final class LibraryModel: ObservableObject {
   }
 
   func editVideoTools() {
+    let menu=NativePrompt(palette:palette,reduced:reducedMotion)
+    menu.messageText="Advanced configuration"
+    menu.informativeText="Changes load when you reopen the player."
+    let options=NSPopUpButton(frame:NSRect(x:0,y:0,width:396,height:34))
+    options.addItems(withTitles:["Playback configuration","Keyboard bindings","Custom button 1","Custom button 2","Custom button 3"])
+    menu.accessoryView=options;menu.addButton(withTitle:"Open");menu.addButton(withTitle:"Cancel")
+    guard menu.runModal() == .alertFirstButtonReturn else{return}
+    let index=options.indexOfSelectedItem
+    if index==0 || index==1 {editVideoConfiguration(input:index==1)}
+    else if (2...4).contains(index) {editVideoCommand(slot:["customOne","customTwo","customThree"][index-2])}
+  }
+
+  func editVideoConfiguration(input:Bool) {
     do {
-      guard let core = mpvCore else { throw AuralisError(code: "application_unavailable") }
-      let view = try core.query(["op": "video_tools"])
-      guard let settings = view["settings"] else { return }
-      let existing = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys])
-      let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 240))
-      text.string = String(decoding: existing, as: UTF8.self)
-      text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-      let scroll = NSScrollView(frame: text.frame)
-      scroll.documentView = text
-      scroll.hasVerticalScroller = true
-      let alert = NSAlert()
-      alert.messageText = "Advanced Video Settings"
-      alert.accessoryView = scroll
-      alert.addButton(withTitle: "Save")
-      alert.addButton(withTitle: "Cancel")
-      guard alert.runModal() == .alertFirstButtonReturn else { return }
-      let settingsValue = try JSONSerialization.jsonObject(with: Data(text.string.utf8))
-      guard let generation = try core.query(["op": "state"])["generation"] as? UInt64 else { return }
-      _ = try core.command(generation: generation, ["op": "set_video_tools", "settings": settingsValue])
-      applyVideoTools()
-    } catch { self.error = "The advanced video settings could not be saved." }
+      guard let core=mpvCore else {throw AuralisError(code:"application_unavailable")}
+      guard var settings=try core.query(["op":"video_tools"])["settings"] as? [String:Any] else{return}
+      let key=input ? "inputConfig":"mpvConfig"
+      let filename=input ? "input.conf":"mpv.conf"
+      let text=NSTextView(frame:NSRect(x:0,y:0,width:396,height:180))
+      text.string=settings[key] as? String ?? ""
+      text.font = .monospacedSystemFont(ofSize:13,weight:.regular)
+      text.isAutomaticQuoteSubstitutionEnabled=false;text.isAutomaticDashSubstitutionEnabled=false
+      let scroll=NSScrollView(frame:text.frame);scroll.documentView=text;scroll.hasVerticalScroller=true
+      let prompt=NativePrompt(palette:palette,reduced:reducedMotion)
+      prompt.messageText=filename;prompt.informativeText="Advanced options. Changes load when you reopen the player."
+      prompt.accessoryView=scroll;prompt.addButton(withTitle:"Save");prompt.addButton(withTitle:"Cancel")
+      guard prompt.runModal() == .alertFirstButtonReturn else{return}
+      guard text.string.count<=32768,!text.string.contains("\0") else {error="Enter a valid configuration.";return}
+      settings[key]=text.string
+      guard let generation=try core.query(["op":"state"])["generation"] as? UInt64 else{return}
+      _=try core.command(generation:generation,["op":"set_video_tools","settings":settings]);applyVideoTools()
+    } catch {error="The advanced video settings could not be saved."}
+  }
+
+  func editVideoCommand(slot:String) {
+    do {
+      guard ["customOne","customTwo","customThree"].contains(slot),let core=mpvCore else{return}
+      guard var settings=try core.query(["op":"video_tools"])["settings"] as? [String:Any] else{return}
+      var commands=settings["commands"] as? [String:[String:Any]] ?? [:]
+      let existing=commands[slot]
+      let label=NSTextField(string:existing?["label"] as? String ?? "")
+      label.placeholderString="Button label"
+      let oldArgs=existing?["args"] as? [String] ?? []
+      let oldCommand=(try? JSONSerialization.data(withJSONObject:oldArgs)).map{String(decoding:$0,as:UTF8.self)} ?? ""
+      let command=NSTextField(string:oldCommand)
+      command.placeholderString="JSON command arguments"
+      let fields=NSStackView(views:[label,command]);fields.orientation = .vertical;fields.alignment = .leading;fields.spacing=10
+      label.widthAnchor.constraint(equalToConstant:396).isActive=true;command.widthAnchor.constraint(equalToConstant:396).isActive=true
+      fields.frame=NSRect(x:0,y:0,width:396,height:64)
+      let prompt=NativePrompt(palette:palette,reduced:reducedMotion)
+      prompt.messageText=["customOne":"Custom button 1","customTwo":"Custom button 2","customThree":"Custom button 3"][slot] ?? slot
+      prompt.informativeText="Enter a button label and mpv command arguments."
+      prompt.accessoryView=fields
+      for title in ["Save","Remove","Cancel"]{prompt.addButton(withTitle:title)}
+      let response=prompt.runModal()
+      if response == .alertSecondButtonReturn {commands.removeValue(forKey:slot)}
+      else if response == .alertFirstButtonReturn {
+        guard let args=try JSONSerialization.jsonObject(with:Data(command.stringValue.utf8)) as? [String],!args.isEmpty,!label.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {error="Enter a valid label and command.";return}
+        commands[slot]=["label":label.stringValue,"args":args]
+      } else {return}
+      settings["commands"]=commands
+      guard let generation=try core.query(["op":"state"])["generation"] as? UInt64 else{return}
+      _=try core.command(generation:generation,["op":"set_video_tools","settings":settings]);applyVideoTools()
+    } catch {error="The custom command could not be saved."}
   }
 
   private func applyVideoTools() {
@@ -1816,6 +2161,70 @@ private actor LibraryService {
     return (preferences["volume"] as? Double ?? 70, preferences["repeat"] as? String ?? "off", core)
   }
 
+  func mediaCacheEntries(video:Bool,active:DesktopActivityMedia?,roomActive:Bool) throws -> [NativeCacheEntry] {
+    guard let session else {throw AuralisError(code:"application_unavailable")}
+    let owner=try selectedTelegramAccount()
+    var result:[NativeCacheEntry]=[]
+    for account in [""]+(owner.map{[$0]} ?? []) {
+      var after:String?
+      repeat {
+        let response=try session.query([
+          "op":"media_cache_inventory","telegram":!account.isEmpty,"video":video,
+          "expected_account":account.isEmpty ? NSNull():account as Any,
+          "after":after as Any? ?? NSNull(),"limit":128
+        ])
+        let rows=response["items"] as? [[String:Any]] ?? []
+        for row in rows {
+          var record:NativeCacheRecord=try decode(row)
+          record.video=video
+          let category:NativeCacheEntry.Category
+          switch record.kind {
+          case "artwork","provider_artwork": category=video ? .videoThumbnails:.artwork
+          case "lyrics": category = .lyrics
+          case "translation": category = .translations
+          default: continue
+          }
+          let inUse=roomActive || (active?.id==record.id && active?.video==video && (active?.account ?? "")==account)
+          result.append(NativeCacheEntry(url:nil,account:account,category:category,bytes:record.bytes,modified:nil,inUse:inUse,record:record))
+        }
+        let next=response["after"] as? String
+        if next==after {break}
+        after=next
+      } while after != nil
+    }
+    return result
+  }
+
+  func evictMediaCache(_ entries:[NativeCacheEntry]) throws -> Int {
+    let owner=try selectedTelegramAccount()
+    guard entries.allSatisfy({ !$0.inUse && ($0.account.isEmpty || $0.account==owner) }) else {
+      throw AuralisError(code:"cache_account_changed")
+    }
+    var deleted=0
+    // Keep entries for the same lyric document together, so selecting a
+    // source and its translations is one consistent repository transaction.
+    for account in Set(entries.map(\.account)) {
+      for video in [false,true] {
+        let records=entries.filter{$0.account==account && $0.record?.video==video}.compactMap(\.record)
+        let groups=Dictionary(grouping:records,by:{$0.kind=="lyrics" || $0.kind=="translation" ? "lyrics:"+$0.id:$0.kind+":"+$0.id})
+        var batch:[NativeCacheRecord]=[]
+        func flush() throws {
+          guard !batch.isEmpty else{return}
+          let response=try write(["op":"evict_media_cache","telegram":!account.isEmpty,"video":video,
+            "expected_account":account.isEmpty ? NSNull():account as Any,"selections":batch.map(\.selection)])
+          deleted += response["deleted"] as? Int ?? 0
+          batch.removeAll(keepingCapacity:true)
+        }
+        for group in groups.values {
+          if batch.count+group.count>128 {try flush()}
+          batch.append(contentsOf:group)
+        }
+        try flush()
+      }
+    }
+    return deleted
+  }
+
   func undoAccountArtifacts() throws {
     let account = try session?.query(["op": "telegram_session"])["saved_account"] as? String
     try write(["op": "undo_account_artifacts", "expected_account": account as Any? ?? NSNull()])
@@ -1869,6 +2278,13 @@ private actor LibraryService {
       (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || [45, 95, 46].contains(byte)
     }) else { throw AuralisError(code: "invalid_synced_tmdb_token") }
     try saveTmdbToken(token, owner: owner)
+  }
+
+  func configureTmdbToken(_ token:String) throws {
+    guard (1...4096).contains(token.utf8.count), token.utf8.allSatisfy({ byte in
+      (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || [45,95,46].contains(byte)
+    }) else {throw AuralisError(code:"invalid_metadata_lookup")}
+    try saveTmdbToken(token)
   }
 
   private func saveTmdbToken(_ token: String, owner: String? = nil) throws {
@@ -2074,6 +2490,140 @@ private actor LibraryService {
     try NativeAccountBackup.publishCredential(session, provider: provider, secret: secret, passphrase: passphrase)
   }
 
+  private var deepLQuota:[String:(used:Int64,limit:Int64)]=[:]
+  private var deepLIssues:[String:String]=[:]
+  private var deepLRateLimited:[String:Date]=[:]
+  private var deepLVaultURL:URL {
+    let state=try? session?.query(["op":"worker_state"])
+    if let owner=state?["owner"] as? String {
+      let digest=SHA256.hash(data:Data(owner.utf8)).map{String(format:"%02x",$0)}.joined()
+      return root.appendingPathComponent("native-deepl-"+digest+".aesgcm")
+    }
+    return root.appendingPathComponent("native-deepl.aesgcm")
+  }
+  private func readDeepLVault(at location:URL?=nil) throws -> NativeDeepLVault {
+    let path=location ?? deepLVaultURL
+    guard FileManager.default.fileExists(atPath:path.path) else{return NativeDeepLVault()}
+    let file=try FileHandle(forReadingFrom:path)
+    defer{try? file.close()}
+    guard let encrypted=try file.read(upToCount:64*1024+1),encrypted.count<=64*1024 else {
+      throw NativeDeepLFailure(message:"Could not read the saved DeepL keys.")
+    }
+    let data=try KeychainVault.transform(encrypted,account:"deepl",encrypt:false)
+    let vault=try JSONDecoder().decode(NativeDeepLVault.self,from:data)
+    guard vault.keys.count<=10 else{throw NativeDeepLFailure(message:"Invalid DeepL key vault.")}
+    return vault
+  }
+  private func saveDeepLVault(_ vault:NativeDeepLVault,at location:URL?=nil) throws {
+    let path=location ?? deepLVaultURL
+    let data=try JSONEncoder().encode(vault)
+    let encrypted=try KeychainVault.transform(data,account:"deepl",encrypt:true)
+    try encrypted.write(to:path,options:.atomic)
+    try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:path.path)
+  }
+  private func deepLUsage(_ vault:NativeDeepLVault)->[NativeDeepLUsage] {
+    vault.keys.map {key in
+      NativeDeepLUsage(id:key.id,label:key.label,selected:key.id==vault.selected,submitted:key.submitted,
+        billed:key.billed,requests:key.requests,segments:key.segments,used:deepLQuota[key.id]?.used,
+        limit:deepLQuota[key.id]?.limit,issue:deepLIssues[key.id])
+    }
+  }
+  private func fetchDeepLQuota(_ secret:String) async throws -> (used:Int64,limit:Int64) {
+    let url=URL(string:"https://api-free.deepl.com/v2/usage")!
+    let configuration=URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForResource=12
+    let network=URLSession(configuration:configuration,delegate:WorkerRedirects(),delegateQueue:nil)
+    defer{network.invalidateAndCancel()}
+    var request=URLRequest(url:url,timeoutInterval:8)
+    request.setValue("DeepL-Auth-Key "+secret,forHTTPHeaderField:"Authorization")
+    let (stream,reply)=try await network.bytes(for:request)
+    guard let http=reply as? HTTPURLResponse,http.url==url,http.statusCode==200 else {
+      throw NativeDeepLFailure(message:"Could not verify the DeepL API Free key or account quota.")
+    }
+    var data=Data()
+    for try await byte in stream {
+      guard data.count<64*1024 else{throw NativeDeepLFailure(message:"Invalid DeepL quota response.")}
+      data.append(byte)
+    }
+    guard let json=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+      let used=json["character_count"] as? Int64,let limit=json["character_limit"] as? Int64,used>=0,limit>=0 else {
+      throw NativeDeepLFailure(message:"DeepL returned an invalid account quota.")
+    }
+    return (used,limit)
+  }
+  func deepLKeys(refresh:Bool) async throws -> [NativeDeepLUsage] {
+    let vault=try readDeepLVault()
+    let path=deepLVaultURL
+    if refresh {
+      for key in vault.keys {
+        do {
+          let quota=try await fetchDeepLQuota(key.secret)
+          guard path==deepLVaultURL else{break}
+          let current=try readDeepLVault()
+          guard current.keys.contains(where:{$0.id==key.id}) else{continue}
+          deepLQuota[key.id]=quota;deepLIssues[key.id]=nil
+        } catch {
+          deepLIssues[key.id]="Could not refresh account quota."
+        }
+      }
+    }
+    return deepLUsage(try readDeepLVault())
+  }
+  func addDeepLKey(label:String,secret:String) async throws -> [NativeDeepLUsage] {
+    let label=label.trimmingCharacters(in:.whitespacesAndNewlines)
+    let secret=secret.trimmingCharacters(in:.whitespacesAndNewlines)
+    guard !label.isEmpty,label.utf16.count<=60 else{throw NativeDeepLFailure(message:"Enter an account label of up to 60 characters.")}
+    guard secret.range(of:"^[A-Za-z0-9-]{12,128}:fx$",options:.regularExpression) != nil else {
+      throw NativeDeepLFailure(message:"Enter a DeepL API Free key ending in :fx.")
+    }
+    func validate(_ vault:NativeDeepLVault) throws {
+      guard vault.keys.count<10 else{throw NativeDeepLFailure(message:"You can save up to 10 DeepL keys.")}
+      guard !vault.keys.contains(where:{$0.secret==secret}) else{throw NativeDeepLFailure(message:"This DeepL key is already saved.")}
+    }
+    let path=deepLVaultURL
+    try validate(readDeepLVault())
+    let quota=try await fetchDeepLQuota(secret)
+    guard path==deepLVaultURL else{throw NativeDeepLFailure(message:"The sync account changed. Add the key again.")}
+    var vault=try readDeepLVault()
+    try validate(vault)
+    let key=NativeDeepLKey(id:UUID().uuidString,label:label,secret:secret)
+    vault.keys.append(key);if vault.selected==nil{vault.selected=key.id}
+    try saveDeepLVault(vault);deepLQuota[key.id]=quota
+    return deepLUsage(vault)
+  }
+  func changeDeepLKey(id:String,remove:Bool) throws -> [NativeDeepLUsage] {
+    var vault=try readDeepLVault()
+    guard vault.keys.contains(where:{$0.id==id}) else{return deepLUsage(vault)}
+    if remove {
+      vault.keys.removeAll{$0.id==id}
+      if vault.selected==id{vault.selected=vault.keys.first?.id}
+    }else{vault.selected=id}
+    try saveDeepLVault(vault)
+    if remove {deepLQuota[id]=nil;deepLIssues[id]=nil;deepLRateLimited[id]=nil}
+    return deepLUsage(vault)
+  }
+  private func selectedDeepLKey() throws -> NativeDeepLKey? {
+    let vault=try readDeepLVault()
+    return vault.keys.first{$0.id==vault.selected}
+  }
+  private func recordDeepL(_ id:String,at path:URL,submitted:Int64=0,billed:Int64=0,requests:Int64=0,segments:Int64=0) {
+    do {
+      var vault=try readDeepLVault(at:path)
+      guard let index=vault.keys.firstIndex(where:{$0.id==id}) else{return}
+      func add(_ old:Int64,_ count:Int64)->Int64 {min(Int64.max-count,old)+count}
+      vault.keys[index].submitted=add(vault.keys[index].submitted,submitted)
+      vault.keys[index].billed=add(vault.keys[index].billed,billed)
+      vault.keys[index].requests=add(vault.keys[index].requests,requests)
+      vault.keys[index].segments=add(vault.keys[index].segments,segments)
+      try saveDeepLVault(vault,at:path)
+      if let quota=deepLQuota[id]{deepLQuota[id]=(min(Int64.max-billed,quota.used)+billed,quota.limit)}
+    }catch{deepLIssues[id]="Could not save the local usage count."}
+  }
+  func translateWithSelectedDeepL(_ media:DesktopActivityMedia) async throws -> LyricDocument? {
+    guard let key=try selectedDeepLKey() else{throw NativeDeepLFailure(message:"Select a DeepL API Free key first.")}
+    return try await translateLyricsPass(media,deepL:key.secret)
+  }
+
   func syncedDeepL(_ passphrase: String) throws -> String {
     guard let session else { throw AuralisError(code: "application_unavailable") }
     return try NativeAccountBackup.syncedDeepL(session, passphrase: passphrase)
@@ -2101,6 +2651,20 @@ private actor LibraryService {
     return options.compactMapValues { $0 as? String }
   }
 
+  func controlLayout() throws -> NativeVideoControlLayout {
+    guard let session else{throw AuralisError(code:"application_unavailable")}
+    return NativeVideoControlLayout(try session.query(["op":"video_presentation"]))
+  }
+  func saveControlLayout(key:String,slot:String?,value:Any) throws -> NativeVideoControlLayout {
+    let result=try write(["op":"set_video_presentation","key":key,"slot":slot as Any? ?? NSNull(),"value":value])
+    return NativeVideoControlLayout(result)
+  }
+  func gestureOptions() throws -> [String:Any] {
+    (try session?.query(["op":"video_presentation"])["gestureOptions"] as? [String:Any]) ?? [:]
+  }
+  func saveGestureOptions(_ options:[String:Any]) throws {
+    try write(["op":"set_video_presentation","key":"gestureOptions","value":options])
+  }
   func videoAppearance() throws -> [String: String] {
     let result = try session?.query(["op": "video_presentation"]) ?? [:]
     return result.compactMapValues { $0 as? String }
@@ -2108,6 +2672,21 @@ private actor LibraryService {
 
   func setVideoAppearance(_ key: String, _ value: String) throws {
     try write(["op": "set_video_presentation", "key": key, "value": value])
+  }
+
+  func setupPreferences() throws -> (Bool,Bool,String) {
+    let prefs=try session?.query(["op":"preferences"]) ?? [:]
+    return (prefs["automatic_lyrics"] as? Bool ?? true,
+            prefs["automatic_translation"] as? Bool ?? true,
+            prefs["library_scroll_direction"] as? String ?? "vertical")
+  }
+  func setSetupPreference(_ key:String,_ value:Any) throws {
+    guard let session,["automatic_lyrics","automatic_translation","library_scroll_direction"].contains(key) else {
+      throw AuralisError(code:"invalid_preference")
+    }
+    var preferences=try session.query(["op":"preferences"])
+    preferences[key]=value
+    try write(["op":"set_preferences","preferences":preferences])
   }
 
   func lyricPreferences() throws -> [String:String] {
@@ -2260,6 +2839,12 @@ private actor LibraryService {
     ]], account: queue.account))
   }
 
+  func videoQueuePage(_ queue:LibraryModel.PlayOrder,offset:Int) throws -> LibraryModel.VideoQueuePage {
+    let raw=try index(queue.source,["op":"queue","command":["operation":"queue_window","queue":queue.ticket.queue,"offset":offset,"limit":64]],account:queue.account)
+    var page=raw
+    page["ticket"]=UInt64(queue.ticket.queue);page["count"]=queue.ticket.count;page["selected"]=queue.ticket.selected
+    return try LibraryModel.decodeVideoQueue(page,remote:false)
+  }
   func queueMedia(_ queue: LibraryModel.PlayOrder) throws -> LibraryModel.Media {
     let raw = try index(queue.source, ["op": "queue", "command": [
       "operation": "queue_window", "queue": queue.ticket.queue, "offset": queue.ticket.selected, "limit": 1
@@ -2340,10 +2925,6 @@ private actor LibraryService {
     return result["available"] as? Bool == true ? result : nil
   }
 
-  func selectedTelegramAccount() throws -> String? {
-    try session?.query(["op": "telegram_session"])["saved_account"] as? String
-  }
-
   func historyFile(_ media: DesktopActivityMedia) throws -> URL? {
     let source: LibraryModel.Source = media.telegram ? (media.video ? .savedVideo : .savedMusic) : (media.video ? .video : .music)
     let result = try index(source, ["op": media.telegram ? "locate" : "find", "id": media.id, "video": media.video],
@@ -2357,6 +2938,18 @@ private actor LibraryService {
     guard let session, let account = try session.query(["op": "telegram_session"])["saved_account"] as? String else { return nil }
     return try session.query(["op": "playback_activity_history", "telegram": true, "video": video,
                               "limit": 20, "expected_account": account])
+  }
+
+  func exportSelectedBackup(_ sections:[String]) throws -> String {
+    guard let session else {throw AuralisError(code:"application_unavailable")}
+    let account=try selectedTelegramAccount()
+    let value=try session.query(["op":"export_selected_backup",
+      "root":root.appendingPathComponent("telegram").path,
+      "expected_account":account as Any? ?? NSNull(),
+      "created_at":ISO8601DateFormatter().string(from:Date()),"device_seed":NativeWorker.nonce(),
+      "sections":sections])
+    guard let text=value["text"] as? String else{throw AuralisError(code:"invalid_backup")}
+    return text
   }
 
   func exportBackup(videoAccount: String?) throws -> String {
@@ -2515,7 +3108,25 @@ private actor LibraryService {
     return nil
   }
 
-  func translateLyrics(_ media: DesktopActivityMedia, deepL: String?) async throws -> LyricDocument? {
+  func translateLyrics(_ media:DesktopActivityMedia,deepL:String?) async throws -> LyricDocument? {
+    if let deepL{return try await translateLyricsPass(media,deepL:deepL)}
+    let preferences=try lyricPreferences()
+    let first=preferences["translation_first"],fallback=preferences["translation_fallback"]
+    let selected=try? selectedDeepLKey()
+    if first=="deepL" || first=="deepl" {
+      var result:LyricDocument?
+      if let selected {result=try await translateLyricsPass(media,deepL:selected.secret)}
+      if fallback != "none" {return try await translateLyricsPass(media,deepL:nil) ?? result}
+      return result
+    }
+    let result=try await translateLyricsPass(media,deepL:nil)
+    if (fallback=="deepL" || fallback=="deepl"),let selected {
+      return try await translateLyricsPass(media,deepL:selected.secret) ?? result
+    }
+    return result
+  }
+
+  private func translateLyricsPass(_ media: DesktopActivityMedia, deepL: String?) async throws -> LyricDocument? {
     guard let session else { throw AuralisError(code: "application_unavailable") }
     var prepare = lyricsRequest("prepare_lyric_translation", media)
     prepare["deepl"] = deepL != nil
@@ -2530,6 +3141,8 @@ private actor LibraryService {
     let network = URLSession(configuration: configuration, delegate: WorkerRedirects(), delegateQueue: nil)
     defer { network.invalidateAndCancel() }
     let deadline = DispatchTime.now().uptimeNanoseconds + 45_000_000_000
+    let trackingPath=deepLVaultURL
+    let trackedKey = deepL.flatMap { secret in (try? readDeepLVault(at:trackingPath))?.keys.first{$0.secret==secret} }
     var changed = false
     for batch in plan["requests"] as? [[String: Any]] ?? [] {
       try Task.checkCancellation()
@@ -2540,14 +3153,32 @@ private actor LibraryService {
       do {
         var request = URLRequest(url: url, timeoutInterval: 6)
         request.setValue("Auralis-Standalone", forHTTPHeaderField: "User-Agent")
-        if let deepL, let body = batch["body"] as? [String: Any] {
+        var submitted: Int64=0
+        if let deepL, var body = batch["body"] as? [String: Any] {
+          let texts=body["text"] as? [String] ?? []
+          submitted=Int64(texts.reduce(0){$0+$1.unicodeScalars.count})
+          if let key=trackedKey {
+            guard trackingPath==deepLVaultURL,try readDeepLVault(at:trackingPath).keys.contains(where:{$0.id==key.id}) else{break}
+            if deepLRateLimited[key.id].map({$0>Date()}) == true {break}
+            if let quota=deepLQuota[key.id],submitted>max(0,quota.limit-quota.used){deepLIssues[key.id]="This request exceeds the remaining account quota.";break}
+          }
+          body["show_billed_characters"]=true
           request.httpMethod = "POST"
           request.setValue("DeepL-Auth-Key \(deepL)", forHTTPHeaderField: "Authorization")
           request.setValue("application/json", forHTTPHeaderField: "Content-Type")
           request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
+        if let key=trackedKey {recordDeepL(key.id,at:trackingPath,submitted:submitted,requests:1)}
         let (stream, reply) = try await network.bytes(for: request)
-        guard let http = reply as? HTTPURLResponse, http.statusCode == 200, http.url == url else { continue }
+        guard let http = reply as? HTTPURLResponse,http.url==url else{continue}
+        if let key=trackedKey,http.statusCode==429 {
+          deepLRateLimited[key.id]=Date().addingTimeInterval(30);deepLIssues[key.id]="DeepL is receiving too many requests.";break
+        }
+        if let key=trackedKey,http.statusCode==456 {
+          if let quota=deepLQuota[key.id]{deepLQuota[key.id]=(quota.limit,quota.limit)}
+          deepLIssues[key.id]="Account quota exhausted.";break
+        }
+        guard http.statusCode==200 else{continue}
         var data = Data()
         for try await byte in stream {
           guard data.count < 1024 * 1024 else { throw AuralisError(code: "translation_too_large") }
@@ -2557,6 +3188,17 @@ private actor LibraryService {
         let result = try session.query(["op": "lyric_translation_response", "provider": provider,
                                         "count": indices.count, "response": response])
         if let translations = result["lines"] as? [String] {
+          if let key=trackedKey {
+            let entries=(response as? [String:Any])?["translations"] as? [[String:Any]] ?? []
+            let texts=(batch["body"] as? [String:Any])?["text"] as? [String] ?? []
+            let billed=entries.enumerated().reduce(Int64(0)){sum,item in
+              let reported=item.element["billed_characters"] as? Int64
+              let estimate=item.offset<texts.count ? Int64(texts[item.offset].unicodeScalars.count):0
+              let value=reported.map{max(0,$0)} ?? estimate
+              return min(Int64.max-value,sum)+value
+            }
+            recordDeepL(key.id,at:trackingPath,billed:billed,segments:Int64(translations.count))
+          }
           for (index, translated) in zip(indices, translations) where lines[index].isEmpty {
             lines[index] = translated
             changed = true
