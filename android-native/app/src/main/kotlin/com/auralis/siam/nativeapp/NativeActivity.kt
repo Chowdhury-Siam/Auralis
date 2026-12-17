@@ -46,6 +46,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
@@ -78,7 +80,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
@@ -110,6 +111,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -231,10 +235,10 @@ private fun AuralisTheme(artwork: String?, reducedMotion: Boolean, content: @Com
     val colors by produceState(NativePalette.fallback, artwork) {
         value = withContext(Dispatchers.Default) { NativePalette.artwork(artwork) }
     }
-    MaterialExpressiveTheme(colorScheme = animatedNativePalette(colors, reducedMotion), shapes = Shapes(
+    MaterialExpressiveTheme(colorScheme = animatedNativePalette(colors, reducedMotion), typography = androidx.compose.material3.Typography(), shapes = Shapes(
         extraSmall = RoundedCornerShape(12.dp), small = NativeDesign.field,
         medium = NativeDesign.control, large = NativeDesign.card, extraLarge = NativeDesign.dialog),
-        content = content)
+        content = { androidx.compose.runtime.CompositionLocalProvider(LocalNativeReducedMotion provides reducedMotion, content = content) })
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -262,6 +266,7 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
     fun openSettings() { if (tab != Destination.Settings) settingsOrigin = tab; tab = Destination.Settings }
     val videoMode = state.selection.source.video
     fun openPlayer() {
+        model.showRoomPlayer()
         if (tab != Destination.Player) returnTab = tab
         tab = Destination.Player
     }
@@ -310,17 +315,25 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
     }
     val destinations = listOf(Destination.Home, Destination.Browse, Destination.Library)
     val primary = if (tab == Destination.Player) returnTab else tab
+    val expandedMusic = tab == Destination.Player && state.now?.video == false
+    val pageTab = if (expandedMusic) returnTab else tab
+    var dockBounds by remember { mutableStateOf<Rect?>(null) }
+    var hostBounds by remember { mutableStateOf<Rect?>(null) }
+    var dockOpening by remember { mutableStateOf<Float?>(null) }
+    var dockOpeningVelocity by remember { mutableStateOf(0f) }
+    LaunchedEffect(state.now?.id) {dockOpening=null}
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val desktop = maxWidth >= 900.dp && !immersive
         val narrow = maxWidth < 1180.dp
         val short = maxHeight < 560.dp
+        val playerTravel = maxHeight
         Row(Modifier.fillMaxSize()) {
             if (desktop) NativeSidebar(destinations.indexOf(primary), videoMode, narrow, short,
                 select = { tab = destinations[it] }, hold = ::switchMode,
                 settings = ::openSettings, settingsSelected = tab == Destination.Settings)
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+            Box(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { hostBounds = it.boundsInRoot() }) {
     Scaffold(bottomBar = {
-        if (!desktop && !immersive && tab != Destination.Player) {
+        if (!desktop && !immersive && pageTab != Destination.Player) {
             NativeNavigation(state.navigationStyle, state.navigationRadius, state.reducedMotion,
                 destinations.indexOf(primary).coerceAtLeast(0), videoMode,
                 select = { tab = destinations[it] }, hold = ::switchMode)
@@ -328,28 +341,41 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!immersive) {
-            if (tab != Destination.Settings) Row(Modifier.fillMaxWidth().padding(horizontal = if (narrow) 16.dp else 30.dp,
+            if (pageTab != Destination.Settings) Row(Modifier.fillMaxWidth().then(
+                if (pageTab == Destination.Player && !videoMode && !state.reducedMotion) Modifier.pointerInput(returnTab, playerTravel) {
+                    var distance = 0f
+                    var tracker = VelocityTracker()
+                    detectVerticalDragGestures(onDragStart = { distance = 0f; tracker = VelocityTracker() }, onDragEnd = {
+                        val speed = tracker.calculateVelocity().y
+                        if (if (kotlin.math.abs(speed) > 500.dp.toPx()) speed > 0 else distance > playerTravel.toPx() * .18f) tab = returnTab
+                    }) { change, delta ->
+                        change.consume()
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        distance = (distance + delta).coerceAtLeast(0f)
+                    }
+                } else Modifier
+            ).padding(horizontal = if (narrow) 16.dp else 30.dp,
                 vertical = if (short) 6.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                val special = tab == Destination.Player || tab == Destination.Settings || tab == Destination.Telegram
+                val special = pageTab == Destination.Player || pageTab == Destination.Settings || pageTab == Destination.Telegram
                 if (special) {
-                    FilledTonalIconButton(onClick = { tab = if (tab == Destination.Player) returnTab else Destination.Home }) {
-                        Icon(painterResource(if (tab == Destination.Player) R.drawable.native_down else R.drawable.native_back), "Back")
+                    FilledTonalIconButton(onClick = { tab = if (pageTab == Destination.Player) returnTab else Destination.Home }) {
+                        Icon(nativeMaterialPainter(if (pageTab == Destination.Player) R.drawable.native_down else R.drawable.native_back), "Back")
                     }
                     Spacer(Modifier.width(10.dp))
                 }
                 Column(Modifier.weight(1f)) {
-                    if (tab == Destination.Settings && !short) Text("Music", style = MaterialTheme.typography.labelMedium,
+                    if (pageTab == Destination.Settings && !short) Text("Music", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary)
-                    if (tab == Destination.Home) {
+                    if (pageTab == Destination.Home) {
                         Text("AURALIS", style = MaterialTheme.typography.labelLarge, letterSpacing = 2.sp,
                             fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                    } else Text(if (tab == Destination.Player) "Now playing" else if (tab == Destination.Telegram) "Connect Telegram" else tab.label,
-                        fontSize = if (tab == Destination.Player || short) 22.sp else 24.sp,
+                    } else Text(if (pageTab == Destination.Player) "Now playing" else if (pageTab == Destination.Telegram) "Connect Telegram" else pageTab.label,
+                        fontSize = if (pageTab == Destination.Player || short) 22.sp else 24.sp,
                         letterSpacing = (-.35).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (!desktop && !special) {
                     IconButton(onClick = ::openSettings) {
-                        Icon(painterResource(R.drawable.native_settings), "Settings")
+                        Icon(nativeMaterialPainter(R.drawable.native_settings), "Settings")
                     }
                 }
             }
@@ -375,11 +401,14 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
             }
             state.notice?.let {
                 ListItem(headlineContent = { Text(it) },
-                    trailingContent = { TextButton(onClick = model::clearNotice) { Text("Dismiss") } })
+                    trailingContent = {
+                        if (it == "Queue dismissed") TextButton(onClick = model::undoDismissMusicQueue) { Text("Undo") }
+                        else TextButton(onClick = model::clearNotice) { Text("Dismiss") }
+                    })
             }
             }
             Box(Modifier.weight(1f)) {
-                when (tab) {
+                when (pageTab) {
                     Destination.Home -> NativeHome(state, model, videoMode,
                         openBrowse = { tab = Destination.Browse },
                         openAccount = { tab = Destination.Telegram },
@@ -403,9 +432,35 @@ private fun App(model: AuralisModel, player: MediaController?, updates: NativeUp
                 }
             }
             val now = state.now
-            if (now != null && tab != Destination.Player) {
+            if (state.room != null && state.hiddenRoomPlayer == now?.id && now != null && pageTab != Destination.Player && state.notice != "Queue dismissed") {
+                TextButton(onClick = ::openPlayer) { Text("Show player") }
+            }
+            if (now != null && pageTab != Destination.Player && !(state.room != null && state.hiddenRoomPlayer == now.id)) {
                 NativeMiniPlayer(state, player, onOpen = ::openPlayer, previous = { model.advance(-1) },
-                    next = { model.advance(1) })
+                    next = { model.advance(1) }, onBounds = { dockBounds = it },
+                    dismiss = if (!now.video && player != null) {
+                        { model.dismissMusicQueue(now.id, player.currentPosition, !player.playWhenReady) }
+                    } else null,
+                    expandVelocity = { dockOpeningVelocity = it },
+                    expandDrag = if (!now.video) { { dockOpening = it } } else null,
+                    travelPx = dockBounds?.let { dock -> hostBounds?.let { host -> (dock.top-host.top).coerceAtLeast(1f) } })
+            }
+        }
+    }
+    if (state.now?.video == false) {
+        NativePlayerMorph(expandedMusic, state.reducedMotion, dockBounds, hostBounds, dockOpening, dockOpeningVelocity,
+            close = { tab = returnTab },
+            preview = { NativeMiniPlayer(state, player, {}, {}, {}, transitionCopy = true) }) { drag ->
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Row(Modifier.fillMaxWidth().then(drag).padding(horizontal = if (narrow) 16.dp else 30.dp,
+                    vertical = if (short) 6.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilledTonalIconButton(onClick = { tab = returnTab }) {
+                        Icon(nativeMaterialPainter(R.drawable.native_down), "Close now playing")
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text("Now playing", fontSize = 22.sp, letterSpacing = (-.35).sp, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.weight(1f)) { Playback(state, player, model, false, false) {} }
             }
         }
     }
@@ -609,7 +664,7 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
                     trailingContent = {
                         Row {
                             if (selection.source == Source.Music) IconButton(onClick = { editTrack = media },
-                                enabled = state.task == null) { Icon(painterResource(R.drawable.native_more), "More options") }
+                                enabled = state.task == null) { Icon(nativeMaterialPainter(R.drawable.native_more), "More options") }
                             else if (selection.source == Source.Video) TextButton(onClick = { model.save(media) },
                                 enabled = state.task == null) { Text("Save") }
                             else if (selection.source == Source.SavedMusic || selection.source == Source.SavedVideo) {
@@ -633,7 +688,7 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
         }
     }
     removeDownload?.let { track ->
-        AlertDialog(onDismissRequest = { removeDownload = null }, title = { Text("Remove download?") },
+        NativeDialog(onDismissRequest = { removeDownload = null }, title = { Text("Remove download?") },
             text = { Text(track.title) },
             confirmButton = { TextButton(onClick = { removeDownload = null; model.removeDownload(track) }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { removeDownload = null }) { Text("Cancel") } })
@@ -649,7 +704,7 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
         }
     }
     removePlaylist?.let { current ->
-        AlertDialog(onDismissRequest = { removePlaylist = null }, title = { Text("Delete playlist?") },
+        NativeDialog(onDismissRequest = { removePlaylist = null }, title = { Text("Delete playlist?") },
             text = { Text("Tracks in ${current} will stay in your library.") },
             confirmButton = { TextButton(onClick = { removePlaylist = null; model.deletePlaylist(current) }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { removePlaylist = null }) { Text("Cancel") } })
@@ -657,7 +712,7 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
     editTrack?.let {
         TrackActions(it, state.playlists, selection.playlist, { editTrack = null }, model)
     }
-    if (channelPicker) AlertDialog(onDismissRequest = { channelPicker = false }, title = { Text("Telegram channels") },
+    if (channelPicker) NativeDialog(onDismissRequest = { channelPicker = false }, title = { Text("Telegram channels") },
         text = {
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
                 items((state.indexed + state.available).distinctBy(Channel::id), key = Channel::id) { channel ->
@@ -674,7 +729,7 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
                 Text(if (selection.showHidden) "Hide restored hidden channels" else "Show hidden channels")
             }
         })
-    if (editionPicker) AlertDialog(onDismissRequest = { editionPicker = false }, title = { Text("Editions") },
+    if (editionPicker) NativeDialog(onDismissRequest = { editionPicker = false }, title = { Text("Editions") },
         text = {
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 item { TextButton(onClick = {
@@ -687,7 +742,7 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
                 }
             }
         }, confirmButton = { TextButton(onClick = { editionPicker = false }) { Text("Close") } })
-    if (sortPicker) AlertDialog(onDismissRequest = { sortPicker = false }, title = { Text("Sort library") },
+    if (sortPicker) NativeDialog(onDismissRequest = { sortPicker = false }, title = { Text("Sort library") },
         text = {
             Column {
                 val orders = listOf("title", "artist", "newest", "oldest", "duration")
@@ -703,7 +758,7 @@ private fun Browse(state: Screen, model: AuralisModel, chooseFolder: () -> Unit,
 @Composable
 private fun PlaylistName(heading: String, initial: String, close: () -> Unit, apply: (String) -> Unit) {
     var name by androidx.compose.runtime.remember(initial) { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest = close, title = { Text(heading) },
+    NativeDialog(onDismissRequest = close, title = { Text(heading) },
         text = { OutlinedTextField(name, { name = it.take(60) }, label = { Text("Name") }, singleLine = true) },
         confirmButton = { TextButton(onClick = { apply(name) }, enabled = name.isNotBlank()) { Text("Save") } },
         dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
@@ -716,7 +771,7 @@ private fun LibraryCollectionCard(title: String, subtitle: String, icon: Int, op
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                Icon(painterResource(icon), null, Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Icon(nativeMaterialPainter(icon), null, Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
             }
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -731,7 +786,7 @@ internal fun TrackActions(track: Track, lists: List<String>, activeList: String?
     var title by androidx.compose.runtime.remember(track.id) { mutableStateOf(track.title) }
     var artist by androidx.compose.runtime.remember(track.id) { mutableStateOf(track.artist) }
     var album by androidx.compose.runtime.remember(track.id) { mutableStateOf(track.album) }
-    AlertDialog(onDismissRequest = close, title = { Text(if (edit) "Track information" else track.title) },
+    NativeDialog(onDismissRequest = close, title = { Text(if (edit) "Track information" else track.title) },
         text = {
             Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
                 if (edit) {
@@ -855,7 +910,7 @@ private fun Account(state: Screen, model: AuralisModel, stop: () -> Unit) {
             }
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Sign out of Telegram?") },
+    if (confirm) NativeDialog(onDismissRequest = { confirm = false }, title = { Text("Sign out of Telegram?") },
         text = { Text("You’ll need to authorize Telegram again to access your channels.") },
         confirmButton = { TextButton(onClick = { confirm = false; stop(); model.signOut() }) { Text("Sign out") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
@@ -1261,17 +1316,17 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
             onValueChangeFinished = { player.seekTo(position.toLong()); dragging = false })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             IconButton(onClick = { model.advance(-1) }, enabled = state.task == null, modifier = Modifier.size(58.dp)) {
-                Icon(painterResource(R.drawable.native_previous), "Previous track", Modifier.size(30.dp))
+                Icon(nativeMaterialPainter(R.drawable.native_previous), "Previous track", Modifier.size(30.dp))
             }
             Button(onClick = { if (player.isPlaying) player.pause() else {
                 if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
                 player.play()
             } }, modifier = Modifier.size(80.dp), shape = RoundedCornerShape(28.dp), contentPadding = PaddingValues(0.dp)) {
-                Icon(painterResource(if (playing) R.drawable.native_pause else R.drawable.native_play),
+                Icon(nativeMaterialPainter(if (playing) R.drawable.native_pause else R.drawable.native_play),
                     if (playing) "Pause" else "Play", Modifier.size(36.dp))
             }
             IconButton(onClick = { model.advance(1) }, enabled = state.task == null, modifier = Modifier.size(58.dp)) {
-                Icon(painterResource(R.drawable.native_next), "Next track", Modifier.size(30.dp))
+                Icon(nativeMaterialPainter(R.drawable.native_next), "Next track", Modifier.size(30.dp))
             }
         }
         if (now.video) {
@@ -1339,7 +1394,7 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
             TextButton(onClick = { showPin = true }) { Text("Season override") }
             if (showPin) {
                 val number = season.toIntOrNull()?.takeIf { it in 1..999 }
-                AlertDialog(onDismissRequest = { showPin = false },
+                NativeDialog(onDismissRequest = { showPin = false },
                     title = { Text("Pin episode to season") },
                     text = { OutlinedTextField(value = season,
                         onValueChange = { value -> if (value.length <= 3 && value.all(Char::isDigit)) season = value },
@@ -1416,7 +1471,7 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
             }
         }
         }
-        if (chooseFit) AlertDialog(onDismissRequest = { chooseFit = false }, title = { Text("Video size") },
+        if (chooseFit) NativeDialog(onDismissRequest = { chooseFit = false }, title = { Text("Video size") },
             text = {
                 Column {
                     listOf("Fit", "Crop", "Stretch").forEachIndexed { index, title ->
@@ -1430,7 +1485,7 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
             val result by produceState(Triple(0, 0, emptyList<Pair<Int, Track>>()), now.id, offset) {
                 value = model.videoQueue(now.id, offset)
             }
-            AlertDialog(onDismissRequest = { showQueue = false }, title = { Text("Playback queue") }, text = {
+            NativeDialog(onDismissRequest = { showQueue = false }, title = { Text("Playback queue") }, text = {
                 Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
                     for ((index, track) in result.third) {
                         TextButton(onClick = { showQueue = false; model.openQueueItem(now.id, index) }) {
@@ -1447,10 +1502,10 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
                 }
             })
         }
-        if (showInfo) AlertDialog(onDismissRequest = { showInfo = false }, title = { Text("Playback information") },
+        if (showInfo) NativeDialog(onDismissRequest = { showInfo = false }, title = { Text("Playback information") },
             text = { Text("${now.track.title} · ${player.videoSize.width} × ${player.videoSize.height} · ×$speed") },
             confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Close") } })
-        if (orientationPicker) AlertDialog(onDismissRequest = { orientationPicker = false }, title = { Text("Video orientation") },
+        if (orientationPicker) NativeDialog(onDismissRequest = { orientationPicker = false }, title = { Text("Video orientation") },
             text = {
                 Column {
                     for ((value, label) in listOf("free" to "Free", "video" to "Match video",
@@ -1470,7 +1525,7 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
             val tracks by produceState(emptyList<MpvPlayer.TrackChoice>(), now.id, kind) {
                 value = model.videoTracks(now.id).filter { it.subtitle == (kind != 2) }
             }
-            AlertDialog(onDismissRequest = { trackPicker = 0 }, title = { Text(if (kind == 2) "Audio tracks" else "Subtitles") },
+            NativeDialog(onDismissRequest = { trackPicker = 0 }, title = { Text(if (kind == 2) "Audio tracks" else "Subtitles") },
                 text = {
                     Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
                         if (kind != 2) TextButton(onClick = { model.selectVideoTrack(now.id, kind, 0); trackPicker = 0 }) { Text("Off") }
@@ -1481,7 +1536,7 @@ private fun Playback(state: Screen, player: MediaController?, model: AuralisMode
                 }, confirmButton = { TextButton(onClick = { trackPicker = 0 }) { Text("Close") } })
         }
         if (chooseSpeed) {
-            AlertDialog(onDismissRequest = { chooseSpeed = false },
+            NativeDialog(onDismissRequest = { chooseSpeed = false },
                 title = { Text("Playback speed") }, text = {
                     Column {
                         listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
@@ -1508,7 +1563,7 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates,
         var origin by androidx.compose.runtime.remember { mutableStateOf("") }
         var username by androidx.compose.runtime.remember { mutableStateOf("") }
         var password by androidx.compose.runtime.remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { syncDialog = false }, title = { Text("Connect Online Sync") },
+        NativeDialog(onDismissRequest = { syncDialog = false }, title = { Text("Connect Online Sync") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(origin, { origin = it }, label = { Text("Worker HTTPS URL") }, singleLine = true)
@@ -1535,7 +1590,7 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates,
     }
     encryptedAction?.let { action ->
         var password by androidx.compose.runtime.remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { encryptedAction = null }, title = { Text("$action encrypted account") },
+        NativeDialog(onDismissRequest = { encryptedAction = null }, title = { Text("$action encrypted account") },
             text = {
                 OutlinedTextField(password, { password = it }, label = { Text("Backup password") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation())
@@ -1606,7 +1661,7 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates,
     Column(Modifier.fillMaxHeight().widthIn(max = if (category == null) 1000.dp else 760.dp).fillMaxWidth().graphicsLayer { translationY = entryOffset.value.dp.toPx() }.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalIconButton(onClick = { if (category == null) close() else category = null }) { Icon(painterResource(R.drawable.native_back), if (category == null) "Back" else "Back to Settings") }
+            FilledTonalIconButton(onClick = { if (category == null) close() else category = null }) { Icon(nativeMaterialPainter(R.drawable.native_back), if (category == null) "Back" else "Back to Settings") }
             Column {
                 if (category != null) Text("Settings", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 Text(category ?: "Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, letterSpacing = (-.35).sp)
@@ -1622,7 +1677,7 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates,
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                leadingIcon = { Icon(painterResource(R.drawable.native_pref_search), null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary) })
+                leadingIcon = { Icon(nativeMaterialPainter(R.drawable.native_pref_search), null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary) })
             val groups = listOf("Playback & library" to listOf("Music playback","Video player","Library","Lyrics & translation"),
                 "App & accounts" to listOf("Appearance & startup","Accounts & sync","Listen Together"),
                 "Storage & support" to listOf("Storage & backup","About & updates"))
@@ -1731,7 +1786,10 @@ private fun Settings(state: Screen, model: AuralisModel, updates: NativeUpdates,
         NativePreferenceSwitch("Look up lyrics when the panel opens", state.automaticLyrics, model::automaticLyrics)
         NativePreferenceChoice("Primary lyrics source", state.lyricsFirst, LyricSource.entries, { it.label }, model::lyricsFirst)
         NativePreferenceChoice("Fallback lyrics source", state.lyricsFallback, listOf(null) + LyricSource.entries, { it?.label ?: "None" }, model::lyricsFallback)
-        NativePreferenceChoice("Default translation provider", state.translationFirst, LyricTranslator.entries, { it?.label ?: "None" }) { it?.let(model::translationFirst) }
+        var directionPicker by remember { mutableStateOf(false) }
+        NativePreferenceTile("Direction",nativeDirectionLabel(state.translationDirection)) { directionPicker = true }
+        if (directionPicker) NativeTranslationDirection(state.translationDirection,{ directionPicker = false }) { value -> directionPicker = false; model.translationDirection(value) }
+        NativePreferenceChoice("Preferred translation provider", state.translationFirst, LyricTranslator.entries, { it?.label ?: "None" }) { it?.let(model::translationFirst) }
         }
         if (category == "Accounts & sync") {
         NativePreferenceSection("Telegram account")
@@ -1855,7 +1913,7 @@ private fun VideoPresentationSettings(state: Screen, model: AuralisModel) {
         var input by rememberSaveable { mutableStateOf(settings.optString("inputConfig")) }
         var commands by rememberSaveable { mutableStateOf(settings.optJSONObject("commands")?.toString(2) ?: "{}") }
         var invalid by rememberSaveable { mutableStateOf(false) }
-        AlertDialog(onDismissRequest = { advanced = false }, title = { Text("Advanced video settings") }, text = {
+        NativeDialog(onDismissRequest = { advanced = false }, title = { Text("Advanced video settings") }, text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                 OutlinedTextField(mpv, { mpv = it }, label = { Text("mpv.conf") }, supportingText = { Text("Playback options in key=value form") })
                 OutlinedTextField(input, { input = it }, label = { Text("input.conf") }, supportingText = { Text("Key and playback command on each line") })
@@ -1891,7 +1949,7 @@ private fun VideoPresentationSettings(state: Screen, model: AuralisModel) {
     var showGestures by rememberSaveable { mutableStateOf(false) }
     val options = listOf("audio", "subtitles", "speed", "lock", "orientation", "queue", "zoom", "fullscreen", "screenshot",
         "pip", "skipBack", "skipForward", "skipSegments", "stats", "decoder", "customOne", "customTwo", "customThree")
-    AlertDialog(onDismissRequest = { edit = false }, title = { Text("Player layout and presentation") },
+    NativeDialog(onDismissRequest = { edit = false }, title = { Text("Player layout and presentation") },
         text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                 for ((name, label) in listOf("gestures" to "Video gestures", "strictDoubleTap" to "Require double-tap for each seek",
@@ -1909,28 +1967,37 @@ private fun VideoPresentationSettings(state: Screen, model: AuralisModel) {
                     val config = settings.optJSONObject("gestureOptions") ?: org.json.JSONObject()
                     val disabled = config.optJSONArray("disabled")
                     val ignored = (0 until (disabled?.length() ?: 0)).mapNotNull { disabled?.optString(it) }.toSet()
-                    for ((name, title) in listOf("tapControls" to "Tap for controls", "seekDoubleTap" to "Double-tap to seek",
-                        "pauseDoubleTap" to "Double-tap to play or pause", "swipeSeek" to "Swipe to seek",
-                        "swipeVolume" to "Swipe for volume", "swipeBrightness" to "Swipe for brightness",
-                        "pinchZoom" to "Pinch to zoom", "panZoom" to "Drag to pan", "holdSpeed" to "Hold for temporary speed",
-                        "tapTime" to "Tap time to switch display")) {
-                        FilterChip(name !in ignored, onClick = {
-                            val next = if (name in ignored) ignored - name else ignored + name
-                            model.videoPresentation("gestureOptions", org.json.JSONObject(config.toString())
-                                .put("disabled", org.json.JSONArray(next.toList())))
-                        }, enabled = state.task == null, label = { Text(title) })
+                    NativePreferenceSection("Individual gestures")
+                    for ((name, title) in listOf("tapControls" to "Tap to show or hide controls", "seekDoubleTap" to "Double-tap sides to seek",
+                        "pauseDoubleTap" to "Double-tap center to play or pause", "swipeSeek" to "Swipe horizontally to seek",
+                        "swipeVolume" to "Swipe vertically on the right for volume", "swipeBrightness" to "Swipe vertically on the left for brightness",
+                        "pinchZoom" to "Pinch to zoom", "panZoom" to "Drag to pan a zoomed video", "holdSpeed" to "Long-press for temporary speed",
+                        "tapTime" to "Tap time to switch elapsed or remaining")) {
+                        NativePreferenceSwitch(title,name !in ignored,{ enabled ->
+                            if(state.task==null) {
+                                val next=if(enabled) ignored-name else ignored+name
+                                model.videoPresentation("gestureOptions",org.json.JSONObject(config.toString()).put("disabled",org.json.JSONArray(next.toList())))
+                            }
+                        })
                     }
-                    for ((key, values) in listOf("boostRate" to listOf(1.25,1.5,1.75,2.0,2.5,3.0),
-                        "zoomSensitivity" to listOf(.5,1.0,1.5,2.0), "swipeSensitivity" to listOf(.5,1.0,1.5,2.0))) {
-                        val current = config.optDouble(key, if (key == "boostRate") 2.0 else 1.0)
-                        TextButton(enabled = state.task == null, onClick = {
-                            val next = values[(values.indexOf(current) + 1) % values.size]
-                            model.videoPresentation("gestureOptions", org.json.JSONObject(config.toString()).put(key, next))
-                        }) { Text(when (key) {
-                            "boostRate" -> "Temporary speed · ×$current"
-                            "zoomSensitivity" -> "Pinch sensitivity · ×$current"
-                            else -> "Swipe sensitivity · ×$current"
-                        }) }
+                    NativePreferenceSection("Sensitivity & timing")
+                    for ((key,title,values) in listOf(
+                        Triple("seekZonePercent","Side seek zones",listOf(25,30,36,40)),
+                        Triple("swipeSeekSeconds","Swipe seek range",listOf(30,60,120,240,600)),
+                        Triple("hideSeconds","Hide controls after",listOf(0,2,4,6,10)))) {
+                        val default=when(key){"seekZonePercent"->36;"swipeSeekSeconds"->240;else->4}
+                        NativePreferenceChoice(title,config.optInt(key,default),values,{ value -> when(key){
+                            "seekZonePercent"->"$value% each side";"swipeSeekSeconds"->"$value seconds per width";else->if(value==0)"Never" else "$value seconds"
+                        }}) { value -> if(state.task==null)model.videoPresentation("gestureOptions",org.json.JSONObject(config.toString()).put(key,value)) }
+                    }
+                    for ((key, title, values) in listOf(
+                        Triple("boostRate","Temporary speed",listOf(1.25,1.5,1.75,2.0,2.5,3.0)),
+                        Triple("zoomSensitivity","Pinch zoom sensitivity",listOf(.5,1.0,1.5,2.0)),
+                        Triple("swipeSensitivity","Volume / brightness sensitivity",listOf(.5,1.0,1.5,2.0)))) {
+                        val current=config.optDouble(key,if(key=="boostRate")2.0 else 1.0)
+                        NativePreferenceChoice(title,current,values,{"${it}×"}) { value ->
+                            if(state.task==null)model.videoPresentation("gestureOptions",org.json.JSONObject(config.toString()).put(key,value))
+                        }
                     }
                 }
                 Text("Ambient frame effect")
@@ -2009,7 +2076,7 @@ private fun ListenTogetherSettings(state: Screen, model: AuralisModel) {
     var configureBot by androidx.compose.runtime.remember { mutableStateOf(false) }
     if (configureBot) {
         var token by androidx.compose.runtime.remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { configureBot = false }, title = { Text("Room delivery bot") },
+        NativeDialog(onDismissRequest = { configureBot = false }, title = { Text("Room delivery bot") },
             text = {
                 Column {
                     Text("Add the bot to the source channel before queuing a song.")
@@ -2025,7 +2092,7 @@ private fun ListenTogetherSettings(state: Screen, model: AuralisModel) {
             }, dismissButton = { TextButton(onClick = { configureBot = false }) { Text("Cancel") } })
     }
     if (shareChannel) {
-        AlertDialog(onDismissRequest = { shareChannel = false }, title = { Text("Queue current song") },
+        NativeDialog(onDismissRequest = { shareChannel = false }, title = { Text("Queue current song") },
             text = { OutlinedTextField(channelHandle, { channelHandle = it },
                 label = { Text("Telegram username or private invite (optional)") }, singleLine = true) },
             confirmButton = {
@@ -2044,7 +2111,7 @@ private fun ListenTogetherSettings(state: Screen, model: AuralisModel) {
             val values = target.getJSONArray("permissions")
             mutableStateOf((0 until values.length()).map(values::getString).toSet())
         }
-        AlertDialog(onDismissRequest = { participant = null; removing = false },
+        NativeDialog(onDismissRequest = { participant = null; removing = false },
             title = { Text(if (removing) "Remove ${target.getString("name")}?" else target.getString("name")) },
             text = {
                 if (removing) Text("The participant will leave the room and the invitation link will change.")
@@ -2151,7 +2218,7 @@ private fun AudioProcessingSettings(state: Screen, model: AuralisModel) {
     var preamp by androidx.compose.runtime.remember(source) { mutableFloatStateOf(profile.optInt("preamp_db").toFloat()) }
     var normalization by androidx.compose.runtime.remember(source) { mutableStateOf(profile.optString("normalize")) }
     var limiter by androidx.compose.runtime.remember(source) { mutableStateOf(profile.optBoolean("limit_peaks")) }
-    AlertDialog(onDismissRequest = { editing = false }, title = { Text("Audio processing") }, text = {
+    NativeDialog(onDismissRequest = { editing = false }, title = { Text("Audio processing") }, text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             listOf("60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz").forEachIndexed { index, label ->
                 Text("$label · ${gains[index].toInt()} dB")
@@ -2183,7 +2250,7 @@ private fun MediaMetadataSettings(state: Screen, model: AuralisModel, item: NowP
     var token by androidx.compose.runtime.remember(item.id) { mutableStateOf("") }
     var rememberToken by androidx.compose.runtime.remember(item.id) { mutableStateOf(false) }
     var unlockToken by androidx.compose.runtime.remember(item.id) { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = { editing = false }, title = { Text("Media details") }, text = {
+    NativeDialog(onDismissRequest = { editing = false }, title = { Text("Media details") }, text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true)
             OutlinedTextField(year, { year = it }, label = { Text("Release year") }, singleLine = true)
@@ -2223,7 +2290,7 @@ private fun MediaMetadataSettings(state: Screen, model: AuralisModel, item: NowP
     }, dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } })
     if (unlockToken) {
         var passphrase by androidx.compose.runtime.remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { unlockToken = false }, title = { Text("Unlock synced TMDB token") },
+        NativeDialog(onDismissRequest = { unlockToken = false }, title = { Text("Unlock synced TMDB token") },
             text = { OutlinedTextField(passphrase, { passphrase = it }, label = { Text("Sync passphrase") },
                 visualTransformation = PasswordVisualTransformation(), singleLine = true) },
             confirmButton = {
@@ -2244,7 +2311,7 @@ private fun ProviderCredentialSync(model: AuralisModel, enabled: Boolean) {
     var deepL by androidx.compose.runtime.remember { mutableStateOf(true) }
     var credential by androidx.compose.runtime.remember { mutableStateOf("") }
     var passphrase by androidx.compose.runtime.remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("Sync provider credential") },
+    NativeDialog(onDismissRequest = { open = false }, title = { Text("Sync provider credential") },
         text = {
             Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
