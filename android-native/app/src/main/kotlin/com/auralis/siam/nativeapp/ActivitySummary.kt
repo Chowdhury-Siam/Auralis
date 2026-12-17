@@ -1,7 +1,21 @@
 package com.auralis.siam.nativeapp
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -33,14 +47,16 @@ private data class ActivityReport(
     val artists: List<Pair<String, Long>> = emptyList(),
     val watched: Int? = null,
     val days: List<ActivityDay> = emptyList(),
+    val tracks: Int = 0,
+    val topTrack: String? = null,
 )
 
 @Composable
-internal fun ActivitySummary(telegramReady: Boolean) {
+internal fun ActivitySummary(telegramReady: Boolean, initialSelection: String = "", historyOnly: Boolean = false) {
     val runtime = (LocalContext.current.applicationContext as NativeApplication).runtime
     val revision by runtime.activityRevision.collectAsStateWithLifecycle()
     val writeError by runtime.activityError.collectAsStateWithLifecycle()
-    var selected by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable(initialSelection) { mutableStateOf(initialSelection) }
     var retry by rememberSaveable { mutableStateOf(0) }
     var report by androidx.compose.runtime.remember(selected) { mutableStateOf<ActivityReport?>(null) }
     var imported by androidx.compose.runtime.remember(telegramReady) { mutableStateOf<JSONObject?>(null) }
@@ -70,12 +86,14 @@ internal fun ActivitySummary(telegramReady: Boolean) {
         } catch (_: app.auralis.core.AuralisError) { null }
         failed = report == null
     }
+    if (!historyOnly && initialSelection.isEmpty()) {
     Text("Playback activity", style = MaterialTheme.typography.titleMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (name in listOf("Listening", "Watching")) {
             FilterChip(selected = name == selected, onClick = { selected = if (selected == name) "" else name },
                 label = { Text(name) })
         }
+    }
     }
     if (writeError) Text("Playback activity could not be saved.", color = MaterialTheme.colorScheme.error)
     if (selected.isEmpty()) return
@@ -86,6 +104,7 @@ internal fun ActivitySummary(telegramReady: Boolean) {
         Text("Loading activity…")
     }
     report?.let { data ->
+        if (!historyOnly) {
         Text("${data.plays} plays · ${data.time / 60000} minutes")
         data.watched?.let { Text("$it marked watched") }
         if (data.artists.isNotEmpty()) {
@@ -97,6 +116,7 @@ internal fun ActivitySummary(telegramReady: Boolean) {
             for (day in data.days) {
                 Text("${day.date} · ${day.plays} plays · ${day.milliseconds / 60000} minutes")
             }
+        }
         }
         Text("Recent history", style = MaterialTheme.typography.titleSmall)
         if (data.history.isEmpty()) Text("No recorded activity.")
@@ -144,11 +164,13 @@ private fun listeningReport(data: JSONObject): ActivityReport {
     val entries = listening?.optJSONObject("tracks") ?: return ActivityReport(0, 0, emptyList(), days = days)
     val rows = JSONArray()
     val recent = mutableListOf<Pair<String, RecentActivity>>()
+    val titles = mutableListOf<String>()
     for (id in entries.keys()) {
         val row = entries.optJSONObject(id) ?: continue
         val artist = row.optString("artist").trim().ifBlank { "Unknown artist" }
         val title = row.optString("title")
         val at = row.opt("lastListened") as? String
+        titles += title
         rows.put(json("id" to id, "title" to title.lowercase(), "artist" to artist, "artist_key" to artist.lowercase(),
             "milliseconds" to row.optLong("milliseconds"), "plays" to row.optLong("plays")))
         if (at != null) recent += at to RecentActivity(title, "$artist · ${at.take(10)}")
@@ -159,7 +181,8 @@ private fun listeningReport(data: JSONObject): ActivityReport {
         recent.sortedByDescending { it.first }.take(20).map { it.second },
         if (artists == null) emptyList() else List(minOf(artists.length(), 5)) {
             artists.getJSONArray(it).let { row -> row.getString(0) to row.getLong(1) }
-        }, days = days)
+        }, days = days, tracks = titles.size,
+        topTrack = summary?.optJSONArray("time_order")?.optInt(0, -1)?.let { titles.getOrNull(it) })
 }
 
 private fun watchingReport(data: JSONObject): ActivityReport {
@@ -209,4 +232,78 @@ private fun activityDays(data: JSONObject?): List<ActivityDay> {
         if (days.size > 7) days.pollFirstEntry()
     }
     return days.descendingMap().values.toList()
+}
+
+/** Flutter's Home listening/watching preview, backed by the same persisted activity counters. */
+@Composable
+internal fun HomeActivityCard(video: Boolean, telegramReady: Boolean) {
+    val runtime = (LocalContext.current.applicationContext as NativeApplication).runtime
+    val revision by runtime.activityRevision.collectAsStateWithLifecycle()
+    var details by remember { mutableStateOf(false) }
+    var failed by remember(video) { mutableStateOf(false) }
+    val report by produceState<ActivityReport?>(null, video, revision) {
+        failed = false
+        value = withContext(Dispatchers.IO) {
+            try {
+                val snapshot = runtime.activity.snapshot()
+                if (video) watchingReport(snapshot) else listeningReport(snapshot)
+            } catch (_: IOException) { null }
+            catch (_: JSONException) { null }
+        }
+        failed = value == null
+    }
+    val colors = MaterialTheme.colorScheme
+    val title = if (video) "Watching stats" else "Listening stats"
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .55f))) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            HomeSectionHeading(title) { details = true }
+            Spacer(Modifier.height(8.dp))
+            val data = report
+            if (data == null) {
+                Text(if (failed) "Saved activity could not be read." else "Loading activity…", color = colors.onSurfaceVariant)
+            } else {
+                val minutes = data.time.coerceAtLeast(0) / 60000
+                Text("All time", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(4.dp))
+                Text(if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m",
+                    style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
+                Text(if (video) "${data.plays} plays · ${data.watched ?: 0} watched" else "${data.plays} plays · ${data.tracks} tracks",
+                    style = MaterialTheme.typography.bodyLarge)
+                data.topTrack?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Top track", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(4.dp))
+                    Text(it, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("Last 7 days", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                val labels = remember(revision) {
+                    val date = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -6) }
+                    val format = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+                    List(7) { format.format(date.time).also { date.add(Calendar.DAY_OF_YEAR, 1) } }
+                }
+                val days = labels.map { date -> data.days.firstOrNull { it.date == date } ?: ActivityDay(date) }
+                val largest = days.maxOf { it.milliseconds }.coerceAtLeast(1)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    days.forEach { day ->
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.BottomCenter) {
+                                val height = (48.0 * (day.milliseconds.toDouble() / largest)).coerceAtLeast(3.0).toFloat()
+                                Box(Modifier.fillMaxWidth(.8f).height(height.dp).clip(RoundedCornerShape(24.dp))
+                                    .background(if (day.milliseconds > 0) colors.primary else colors.outlineVariant.copy(alpha = .55f)))
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(day.date.takeLast(5), fontSize = 10.sp, color = colors.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+    if (details) NativeDialog(onDismissRequest = { details = false }, title = { Text(title) },
+        text = { ActivitySummary(telegramReady, if (video) "Watching" else "Listening") },
+        confirmButton = { TextButton(onClick = { details = false }) { Text("Close") } })
 }
