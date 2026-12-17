@@ -74,6 +74,9 @@ pub(crate) fn command(args: &[String]) -> bool {
     {
         return false;
     }
+    if args.len() == 3 && args[0] == "set" && args[1] == "hwdec" {
+        return matches!(args[2].as_str(), "auto-safe" | "no" | "videotoolbox");
+    }
     match args[0].as_str() {
         "set" | "add" | "multiply" | "cycle" | "cycle-values" => {
             args.get(1).is_some_and(|name| option(name))
