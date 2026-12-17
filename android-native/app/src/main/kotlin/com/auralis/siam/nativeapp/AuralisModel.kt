@@ -41,7 +41,7 @@ internal data class Screen(
     val volume: Float = .70f, val repeat: String = "off",
     val now: NowPlaying? = null, val proxyIssue: Boolean = false, val shuffled: Boolean = false,
     val offlineDownload: OfflineDownload? = null,
-    val qrLink: String? = null, val playlists: List<String> = emptyList(),
+    val authError: String? = null, val qrLink: String? = null, val playlists: List<String> = emptyList(),
     val automaticUpdates: Boolean = false, val savedQueue: Boolean = false,
     val reducedMotion: Boolean = false, val preloadVideo: Boolean = true, val autoMix: Boolean = false,
     val navigationStyle: String = "fullWidth", val navigationRadius: Float = 28f,
@@ -127,6 +127,7 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
                 }
             } }
             viewModelScope.launch { client.status.collect { value -> screen.update { it.copy(authorization = value) } } }
+            viewModelScope.launch { client.authError.collect { value -> screen.update { it.copy(authError = value) } } }
             viewModelScope.launch { client.qrLink.collect { value -> screen.update { it.copy(qrLink = value) } } }
             viewModelScope.launch { client.proxyIssue.collect { value -> screen.update { it.copy(proxyIssue = value) } } }
             viewModelScope.launch { client.channels.collect { value -> screen.update { it.copy(available = value) } } }
@@ -260,7 +261,7 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
     fun select(request: Selection) {
         val selection = if (request.source.saved) request.copy(
             sort = if (request.source.video) savedVideoOrder else savedMusicOrder) else request
-        screen.update { it.copy(selection = selection, offset = 0, page = Page(0, null, emptyList())) }
+        screen.update { it.copy(selection = selection, offset = 0, page = Page(0, null, emptyList()), pageAccount = null) }
         reload()
     }
 
@@ -297,7 +298,7 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
                             .sortedBy { preferred[it.id] ?: Int.MAX_VALUE }
                     } else emptyList()
                     val channel = selection.channel?.takeIf { wanted -> channels.any { it.id == wanted } }
-                        ?: channels.firstOrNull()?.id
+                        ?: channels.firstOrNull()?.id.takeIf { selection.source != Source.Music }
                     val series = if (selection.singleSeries && account != null) {
                         val chosen = channels.firstOrNull { it.id == channel }
                         if (chosen == null) null else {
@@ -336,10 +337,13 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
                     } else if (playlistPicker || selection.singleSeries && series == null) {
                         Page(0, null, emptyList())
                     } else library.browse(tab.source, account, channel, tab.search, tab.sort,
-                        offset, current.page.revision.takeIf { pin }, series, tab.edition, tab.view, tab.artist, tab.album, tab.playlist, savedPlayCounts(tab, account))
+                        offset, current.page.revision.takeIf { pin }, series, tab.edition, tab.view, tab.artist, tab.album, tab.playlist, savedPlayCounts(tab, account),
+                        musicChannels = channels.map(Channel::id).take(512))
                     Browse(tab, page, channels, library.currentFolder(), playlists)
                 }
-                screen.update { it.copy(selection = tab, page = page, offset = offset, indexed = indexed, folder = folder, playlists = playlists) }
+                if (tab.source.accountScoped && currentTelegramAccount() != account) return@launch
+                screen.update { it.copy(selection = tab, page = page, offset = offset, indexed = indexed, folder = folder,
+                    playlists = playlists, pageAccount = account.takeIf { tab.source.accountScoped }) }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 screen.update { it.copy(error = "The library could not be read. Refresh and try again.") }
@@ -452,6 +456,14 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         checkNotNull(telegram).connect(id.trim().toLong(), hash.trim())
     }
 
+    fun startTelegram() = runAction("Connecting to Telegram") { checkNotNull(telegram).connect(restoreOnly = false) }
+
+    suspend fun loginCountries() = checkNotNull(telegram).countries()
+    suspend fun savedTelegramProxy() = checkNotNull(telegram).savedProxy()
+    suspend fun changeTelegramProxy(proxy: LoginProxy?) = checkNotNull(telegram).setProxy(proxy)
+    suspend fun checkTelegramProxy(proxy: LoginProxy) = checkNotNull(telegram).checkProxy(proxy)
+    fun changeLoginPhone(value: String) = runAction("Sending to Telegram") { checkNotNull(telegram).changePhone(value) }
+
     fun restore() = runAction("Restoring Telegram") { checkNotNull(telegram).connect() }
 
     fun submit(value: String) = runAction("Sending to Telegram") { checkNotNull(telegram).submit(value) }
@@ -547,6 +559,15 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         return (0 until hidden.length()).map(hidden::getLong).toSet()
     }
 
+    suspend fun homeDownloadCount(account: String, video: Boolean): Int = withContext(io) {
+        if (currentTelegramAccount() != account) return@withContext 0
+        try {
+            library.ensureDownloads(account)
+            library.browse(if (video) Source.SavedVideo else Source.SavedMusic, account, null, "", "title", 0, null).count
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { 0 }
+    }
+
     suspend fun homeChannels(video: Boolean): List<Channel> {
         val account = currentTelegramAccount() ?: return emptyList()
         return withContext(io) {
@@ -569,7 +590,8 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         val nextOrder = withContext(io) {
             library.capture(selection.source, account, selection.channel,
                 selection.sort, selection.search, current.page.revision, current.offset + position, track,
-                current.page.series, selection.edition, selection.view, selection.artist, selection.album, selection.playlist, current.page.mixed, current.page.projection, savedPlayCounts(selection, account))
+                current.page.series, selection.edition, selection.view, selection.artist, selection.album, selection.playlist, current.page.mixed, current.page.projection, savedPlayCounts(selection, account),
+                musicChannels = current.indexed.map(Channel::id).take(512))
         }
         runtime.play(track, nextOrder, account)
     }
