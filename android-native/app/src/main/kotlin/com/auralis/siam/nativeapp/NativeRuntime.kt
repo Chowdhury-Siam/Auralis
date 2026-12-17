@@ -595,8 +595,48 @@ internal class NativeRuntime(app: Application) {
         }
     }
 
+    private data class DismissedMusic(val item: NowPlaying, val order: PlayOrder,
+        val account: String?, val position: Long, val paused: Boolean, val shuffle: Boolean, val expires: Long)
+    private var dismissedMusic: DismissedMusic? = null
+
+    suspend fun dismissMusic(expected: Long, position: Long, paused: Boolean): Boolean = withContext(Dispatchers.IO) {
+        state.withLock {
+            val item = now.value?.takeIf { it.id == expected && !it.video } ?: return@withLock false
+            val queue = order?.takeIf { !it.source.video } ?: return@withLock false
+            val snapshot = DismissedMusic(item, queue, telegram?.account?.value, position.coerceAtLeast(0),
+                paused, shuffled.value, android.os.SystemClock.elapsedRealtime() + 6000)
+            dismissedMusic = snapshot
+            preload?.cancel(); now.value = null; order = null; shuffled.value = false
+            TelegramPlayback.clear(); clearSavedQueue()
+            scope.launch {
+                kotlinx.coroutines.delay(6000)
+                state.withLock { if (dismissedMusic === snapshot) dismissedMusic = null }
+            }
+            true
+        }
+    }
+
+    suspend fun undoDismissMusic(): Boolean = withContext(Dispatchers.IO) {
+        state.withLock {
+            val saved = dismissedMusic ?: return@withLock false
+            dismissedMusic = null
+            if (now.value != null || playId != saved.item.id || saved.account != telegram?.account?.value ||
+                android.os.SystemClock.elapsedRealtime() > saved.expires) return@withLock false
+            val track = saved.order.track(saved.order.selected)?.takeIf { it.id == saved.item.track.id } ?: return@withLock false
+            val uri = available(track, saved.order.source)
+            if (saved.account != telegram?.account?.value) return@withLock false
+            bindLocalMedia(track, saved.order.source, uri)
+            order = saved.order; shuffled.value = saved.shuffle
+            now.value = saved.item.copy(id = ++playId, uri = uri, resumeMs = saved.position, startPaused = saved.paused, mixedFrom = null)
+            library.rememberQueue(saved.order, saved.account); savedQueue.value = saved.order.snapshot != null
+            rememberPortable(saved.order); prime(saved.order)
+            true
+        }
+    }
+
     suspend fun stop() = withContext(Dispatchers.IO) {
         state.withLock {
+            dismissedMusic = null
             preload?.cancel()
             now.value = null
             order = null
