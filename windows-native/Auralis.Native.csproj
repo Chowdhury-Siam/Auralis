@@ -14,6 +14,8 @@
   <ItemGroup>
     <PackageReference Include="Jint" Version="4.2.1" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250606001" />
+    <Content Include="../native/material-icons/**/*" Link="material-icons/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../native/ui-color/palette.js" Link="ui-color/palette.js"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../native/ui-color/node_modules/@material/material-color-utilities/LICENSE" Link="ui-color/LICENSE"
@@ -35,6 +37,7 @@
     <Exec WorkingDirectory="../native/ui-color" Command="npm run build" />
   </Target>
   <Target Name="CheckCoreLibrary" BeforeTargets="Build">
+    <Error Condition="'$(Configuration)' == 'Release' And (!Exists('../native/material-icons/MaterialIcons-Regular.otf') Or !Exists('../native/material-icons/glyphs.json'))" Text="Import the original Flutter MaterialIcons font using tool/import-flutter-material-icons.py." />
     <Error Condition="!Exists('$(AuralisCoreLibrary)')" Text="Pass the absolute path to a 64-bit auralis_core.dll using -p:AuralisCoreLibrary=..." />
   </Target>
 </Project>
