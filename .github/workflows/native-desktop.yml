@@ -23,6 +23,7 @@ on:
       - 'tool/build-tdlib.ps1'
       - 'tool/build-tdlib-macos.sh'
       - 'tool/build-mpv-macos.sh'
+      - 'tool/read-mpv-macos-pins.py'
       - 'tool/build-mpv-windows.ps1'
       - 'tool/locate-inno.ps1'
       - 'tool/installer.iss'
@@ -45,6 +46,7 @@ on:
       - 'tool/build-tdlib.ps1'
       - 'tool/build-tdlib-macos.sh'
       - 'tool/build-mpv-macos.sh'
+      - 'tool/read-mpv-macos-pins.py'
       - 'tool/build-mpv-windows.ps1'
       - 'tool/locate-inno.ps1'
       - 'tool/installer.iss'
@@ -57,6 +59,9 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 120
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.ci-cache/vcpkg-binaries
+      VCPKG_DOWNLOADS: ${{ github.workspace }}/.ci-cache/vcpkg-downloads
     steps:
       - name: Require the default branch for signing
         if: inputs.signed && github.ref_name != github.event.repository.default_branch
@@ -81,28 +86,17 @@ jobs:
         with:
           flutter-version: '3.47.1'
           channel: stable
+          cache: true
       - name: Load Flutter Material icon font
         shell: bash
         run: |
           flutter --version
           flutter precache
           python tool/import-flutter-material-icons.py auto native/material-icons --expected-version 3.47.1
-      - name: Build the shared Rust library
-        working-directory: native/core
-        run: cargo build --locked --release
-      - name: Cache pinned Windows TDLib
-        id: tdlib
-        uses: actions/cache@v4
-        with:
-          path: |
-            native/*.dll
-            native/licenses/
-            native/build-manifest.json
-          key: standalone-tdlib-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/build-tdlib.ps1') }}
-      - name: Build TDLib
-        if: steps.tdlib.outputs.cache-hit != 'true'
-        run: ./tool/build-tdlib.ps1 -Jobs 2
-      - name: Compile and package WinUI
+      - uses: ./.github/actions/cache-rust-core
+      - uses: ./.github/actions/build-rust-release
+      # Compile first: WinUI does not link TDLib at build time.
+      - name: Compile WinUI and visualizer
         shell: pwsh
         run: |
           $core = Join-Path $PWD 'native/core/target/release/auralis_core.dll'
@@ -114,6 +108,70 @@ jobs:
           dotnet publish windows-native/Auralis.Native.csproj "-p:Version=$version" -c Release -r win-x64 --self-contained true -p:Platform=x64 "-p:AuralisCoreLibrary=$core" -o desktop-artifacts/windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item build/native-visualizer/Release/auralis_visualizer.dll desktop-artifacts/windows
+          if (!(Test-Path desktop-artifacts/windows/auralis_core.dll)) { throw 'Missing shared core' }
+          if (!(Test-Path desktop-artifacts/windows/Auralis.Native.exe)) { throw 'Missing WinUI executable' }
+      - name: Restore pinned Windows TDLib
+        id: tdlib
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            native/*.dll
+            native/licenses/
+            native/build-manifest.json
+          key: tdlib-windows-2022-x64-release-v4-${{ hashFiles('tool/build-tdlib.ps1') }}
+          restore-keys: |
+            standalone-tdlib-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/build-tdlib.ps1') }}
+      - name: Identify Windows image for dependency cache
+        id: tdlib-image
+        if: steps.tdlib.outputs.cache-matched-key == ''
+        shell: pwsh
+        run: '"version=$env:ImageVersion" >> $env:GITHUB_OUTPUT'
+      - name: Restore vcpkg dependency cache
+        id: vcpkg-cache
+        if: steps.tdlib.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@v4
+        with:
+          key: vcpkg-windows-2022-x64-v1-${{ steps.tdlib-image.outputs.version }}-${{ hashFiles('tool/build-tdlib.ps1') }}
+          restore-keys: vcpkg-windows-2022-x64-v1-${{ steps.tdlib-image.outputs.version }}-
+          path: |
+            .ci-cache/vcpkg-binaries/
+            .ci-cache/vcpkg-downloads/
+      - name: Prepare vcpkg cache directories
+        if: steps.tdlib.outputs.cache-matched-key == ''
+        run: New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE, $env:VCPKG_DOWNLOADS | Out-Null
+      - name: Build TDLib only if missing
+        if: steps.tdlib.outputs.cache-matched-key == ''
+        run: ./tool/build-tdlib.ps1 -Jobs 2
+      - name: Save vcpkg dependencies
+        if: ${{ !cancelled() && steps.vcpkg-cache.outputs.cache-primary-key != '' && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+          path: |
+            .ci-cache/vcpkg-binaries/
+            .ci-cache/vcpkg-downloads/
+      - name: Verify TDLib files
+        shell: pwsh
+        run: |
+          if (!(Test-Path native/tdjson.dll) -or !(Test-Path native/build-manifest.json)) { throw 'Missing pinned TDLib output' }
+          $manifest = Get-Content native/build-manifest.json -Raw | ConvertFrom-Json
+          $builder = Get-Content tool/build-tdlib.ps1 -Raw
+          if ($manifest.triplet -ne 'x64-windows' -or $manifest.configuration -ne 'Release' -or
+              !$manifest.tdlib -or !$manifest.vcpkg -or !$builder.Contains($manifest.tdlib) -or !$builder.Contains($manifest.vcpkg)) {
+            throw 'Unexpected TDLib cache manifest'
+          }
+      - name: Save compiled TDLib immediately
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            native/*.dll
+            native/licenses/
+            native/build-manifest.json
+          key: ${{ steps.tdlib.outputs.cache-primary-key }}
+      - name: Stage native dependencies
+        shell: pwsh
+        run: |
           Copy-Item native/*.dll desktop-artifacts/windows
           Copy-Item native/licenses desktop-artifacts/windows -Recurse
           Copy-Item -Path LICENSE,THIRD_PARTY_NOTICES.md -Destination desktop-artifacts/windows
@@ -198,21 +256,43 @@ jobs:
         with:
           flutter-version: '3.47.1'
           channel: stable
+          cache: true
       - name: Load Flutter Material icon font
         shell: bash
         run: |
           flutter --version
           flutter precache
           python tool/import-flutter-material-icons.py auto native/material-icons --expected-version 3.47.1
-      - name: Cache pinned macOS TDLib
+      - name: Identify Apple Silicon toolchain
+        id: toolchain
+        env:
+          TDLIB_BUILDER_HASH: ${{ hashFiles('tool/build-tdlib-macos.sh') }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          fingerprint=$(printf '%s\n' "$(xcodebuild -version)" "$(xcrun --sdk macosx --show-sdk-version)" "$(xcrun clang --version | sed -n '1p')" | shasum -a 256 | cut -d ' ' -f 1)
+          printf 'native-key=tdlib-macos-arm64-v2-%s-%s\n' "$fingerprint" "$TDLIB_BUILDER_HASH" >> "$GITHUB_OUTPUT"
+      - name: Restore pinned macOS TDLib
         id: tdlib
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: native/macos/
-          key: standalone-tdlib-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/build-tdlib-macos.sh') }}
-      - name: Build TDLib
-        if: steps.tdlib.outputs.cache-hit != 'true'
+          key: ${{ steps.toolchain.outputs.native-key }}
+          restore-keys: |
+            standalone-tdlib-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/build-tdlib-macos.sh') }}
+      - name: Build TDLib only if missing
+        if: steps.tdlib.outputs.cache-matched-key == ''
         run: bash tool/build-tdlib-macos.sh
+      - name: Verify pinned TDLib
+        run: |
+          test "$(lipo -archs native/macos/libtdjson.dylib)" = arm64
+          python3 -c 'import json,pathlib; m=json.loads(pathlib.Path("native/macos/build-manifest.json").read_text()); s=pathlib.Path("tool/build-tdlib-macos.sh").read_text(); assert m["architecture"]=="arm64" and m["tdlib"] and m["openssl"] and m["tdlib"] in s and m["openssl"] in s'
+      - name: Save compiled TDLib immediately
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/macos/
+          key: ${{ steps.tdlib.outputs.cache-primary-key }}
       - name: Compile SwiftUI
         env:
           AURALIS_MACOS_MPV_ARCHIVE: ${{ vars.NATIVE_MACOS_MPV_ARCHIVE }}
