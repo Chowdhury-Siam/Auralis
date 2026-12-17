@@ -5391,7 +5391,7 @@ mod queue_tests {
         })
         .unwrap();
         let generation = app.generation().unwrap();
-        let raw = r#"{"apiId":23,"apiHash":"01234567890123456789012345678901","databaseKey":"encryption-key","libraryIndexScope":"signed-in-account"}"#;
+        let raw = r#"{"apiId":23,"apiHash":"01234567890123456789012345678901","databaseKey":"encryption\/key","libraryIndexScope":"signed-in\/account"}"#;
         let response = app
             .command(Envelope {
                 generation,
@@ -5403,7 +5403,7 @@ mod queue_tests {
             .unwrap();
         assert_eq!(response["generation"], generation + 1);
         assert_ne!(response["account"], response["media_cache"]);
-        assert!(!response.to_string().contains("encryption-key"));
+        assert!(!response.to_string().contains("encryption/key"));
         assert_eq!(
             app.query(Query::TelegramSession).unwrap()["resume_saved_session"],
             true
