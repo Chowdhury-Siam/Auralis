@@ -3944,8 +3944,7 @@ impl Application {
                         created_at: created_at.clone(),
                         device_seed: Some(device_seed),
                     })?;
-                    let mut data =
-                        backup::verify(result["text"].as_str().ok_or(Error::Storage)?)?;
+                    let mut data = backup::verify(result["text"].as_str().ok_or(Error::Storage)?)?;
                     backup::merge_recent_ids(
                         &self.repository,
                         self.scope(),
@@ -3955,8 +3954,7 @@ impl Application {
                     data
                 } else {
                     let result = backup::export(&self.preferences, &created_at)?;
-                    let mut data =
-                        backup::verify(result["text"].as_str().ok_or(Error::Storage)?)?;
+                    let mut data = backup::verify(result["text"].as_str().ok_or(Error::Storage)?)?;
                     backup::restore_retained(&self.repository, self.scope(), &mut data)?;
                     backup::merge_recent_ids(&self.repository, self.scope(), None, &mut data)?;
                     if let Some(presentation) = self.video_presentation(self.scope())?.as_object()
@@ -3983,8 +3981,11 @@ impl Application {
                         .load_document::<Option<String>>(self.scope(), "native_worker_device")?;
                     if device.is_none() {
                         device = Some(worker::id(&(device_seed, "device"))?);
-                        self.repository
-                            .save_document(self.scope(), "native_worker_device", &device)?;
+                        self.repository.save_document(
+                            self.scope(),
+                            "native_worker_device",
+                            &device,
+                        )?;
                     }
                     let device = device.ok_or(Error::Storage)?;
                     let counters =
