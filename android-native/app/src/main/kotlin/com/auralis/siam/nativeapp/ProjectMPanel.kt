@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -175,7 +174,7 @@ internal fun ProjectMPanel(song: String, playing: Boolean, waveform: ByteArray, 
     }
     if (chooser) {
         val matches = remember(search, catalogue) { catalogue.names.filter { it.contains(search, ignoreCase = true) } }
-        AlertDialog(onDismissRequest = { chooser = false }, title = { Text("ProjectM presets") }, text = {
+        NativeDialog(onDismissRequest = { chooser = false }, title = { Text("ProjectM presets") }, text = {
             Column {
                 OutlinedTextField(search, { search = it }, label = { Text("Search presets") }, singleLine = true)
                 LazyColumn(Modifier.height(220.dp)) {
