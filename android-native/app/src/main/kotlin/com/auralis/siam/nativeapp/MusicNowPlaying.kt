@@ -2,6 +2,11 @@ package com.auralis.siam.nativeapp
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.animateDpAsState
@@ -69,14 +74,35 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
         val radius by animateDpAsState(if (playing) transportSize * .35f else transportSize / 2,
             if (state.reducedMotion) snap() else tween(200), label = "Play shape")
         val cover: @Composable (Modifier) -> Unit = { modifier ->
+            var drag by remember(now.id) { mutableFloatStateOf(0f) }
+            var isDragging by remember(now.id) { mutableStateOf(false) }
+            val offset by animateFloatAsState(if (state.reducedMotion) 0f else drag,
+                animationSpec = if (state.reducedMotion || isDragging) snap() else tween(220, easing = CubicBezierEasing(.33f,1f,.68f,1f)),
+                label = "Artwork slide")
             Surface(modifier.pointerInput(now.id, state.task) {
-                var distance = 0f
-                detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
-                    if (state.task == null && kotlin.math.abs(distance) >= 48.dp.toPx()) model.advance(if (distance < 0f) 1 else -1)
-                }) { change, delta -> change.consume(); distance += delta }
-            }.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(32.dp)),
+                var tracker = VelocityTracker()
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f; isDragging = true; tracker = VelocityTracker() },
+                    onDragCancel = { isDragging = false; drag = 0f },
+                    onDragEnd = {
+                        val velocity = tracker.calculateVelocity().x
+                        val committed = kotlin.math.abs(drag) >= minOf(80.dp.toPx(), size.width * .18f) ||
+                            (kotlin.math.abs(drag) >= 12.dp.toPx() && kotlin.math.abs(velocity) >= 600.dp.toPx())
+                        val direction = if (kotlin.math.abs(velocity) >= 600.dp.toPx()) velocity else drag
+                        isDragging = false; drag = 0f
+                        if (state.task == null && committed) model.advance(if (direction < 0f) 1 else -1)
+                    }
+                ) { change, delta ->
+                    tracker.addPosition(change.uptimeMillis,change.position)
+                    change.consume()
+                    drag=(drag+delta).coerceIn(-size.width*.35f,size.width*.35f)
+                }
+            }.graphicsLayer { translationX = offset }.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(32.dp)),
                 shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Artwork(state.artwork ?: now.track.preview, Modifier.padding(5.dp).aspectRatio(1f), 27)
+                Crossfade(targetState=state.artwork ?: now.track.preview,
+                    animationSpec=if(state.reducedMotion) snap() else tween(240),label="Artwork transition") { preview ->
+                    Artwork(preview, Modifier.padding(5.dp).aspectRatio(1f), 27)
+                }
             }
         }
         val details: @Composable (Modifier) -> Unit = { modifier ->
@@ -90,7 +116,7 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
                         if (artist.isNotBlank()) Text(artist, fontSize = (if (compact) 12 else if (spacious) 16 else 14).sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { actions = true }, enabled = editable) { Icon(painterResource(R.drawable.native_more), "More options") }
+                    IconButton(onClick = { actions = true }, enabled = editable) { Icon(nativeMaterialPainter(R.drawable.native_more), "More options") }
                 }
                 Column {
                     NativeWaveSeek(if (duration > 0f) position / duration else 0f, duration > 0f,
@@ -104,7 +130,7 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 26.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { model.advance(-1) }, enabled = state.task == null, modifier = Modifier.size(48.dp)) {
-                        Icon(painterResource(R.drawable.native_previous), "Previous track", Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(nativeMaterialPainter(R.drawable.native_previous), "Previous track", Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                     Button(onClick = {
                         if (player.isPlaying) player.pause() else {
@@ -112,11 +138,11 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
                             player.play()
                         }
                     }, modifier = Modifier.size(transportSize), shape = RoundedCornerShape(radius), contentPadding = PaddingValues(0.dp)) {
-                        Icon(painterResource(if (playing) R.drawable.native_pause else R.drawable.native_play),
+                        Icon(nativeMaterialPainter(if (playing) R.drawable.native_pause else R.drawable.native_play),
                             if (playing) "Pause" else "Play", Modifier.size(32.dp))
                     }
                     IconButton(onClick = { model.advance(1) }, enabled = state.task == null, modifier = Modifier.size(48.dp)) {
-                        Icon(painterResource(R.drawable.native_next), "Next track", Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(nativeMaterialPainter(R.drawable.native_next), "Next track", Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -151,7 +177,7 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
                             Text(track.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(track.artist, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (editable) IconButton(onClick = { nextActions = track }) { Icon(painterResource(R.drawable.native_more), "Track options") }
+                        if (editable) IconButton(onClick = { nextActions = track }) { Icon(nativeMaterialPainter(R.drawable.native_more), "Track options") }
                     }
                 }
             }
@@ -176,11 +202,11 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
     }
     nextActions?.let { TrackActions(it, state.playlists, null, { nextActions = null }, model) }
     if (actions) TrackActions(now.track, state.playlists, null, { actions = false }, model)
-    if (speeds) AlertDialog(onDismissRequest = { speeds = false }, title = { Text("Playback speed") },
+    if (speeds) NativeDialog(onDismissRequest = { speeds = false }, title = { Text("Playback speed") },
         text = { Column { for (rate in listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)) {
             FilterChip(speed == rate, { player.playbackParameters = PlaybackParameters(rate, 1f); speeds = false }, label = { Text("×$rate") })
         } } }, confirmButton = { TextButton(onClick = { speeds = false }) { Text("Close") } })
-    if (playlist) AlertDialog(onDismissRequest = { playlist = false }, title = { Text("Add to playlist") },
+    if (playlist) NativeDialog(onDismissRequest = { playlist = false }, title = { Text("Add to playlist") },
         text = { LazyColumn(Modifier.heightIn(max = 320.dp)) { items(state.playlists) { name ->
             ListItem(headlineContent = { Text(name) }, trailingContent = {
                 TextButton(onClick = { model.playlistItem(now.track, name, true); playlist = false }) { Text("Add") }
@@ -191,14 +217,14 @@ internal fun MusicNowPlaying(state: Screen, player: MediaController, model: Aura
         val result by produceState(Triple(0, 0, emptyList<Pair<Int, Track>>()), now.id, offset) {
             value = model.videoQueue(now.id, offset)
         }
-        AlertDialog(onDismissRequest = { queue = false }, title = { Text("Playback queue") },
+        NativeDialog(onDismissRequest = { queue = false }, title = { Text("Playback queue") },
             text = { LazyColumn(Modifier.heightIn(max = 400.dp)) {
                 items(result.third, key = { it.first }) { (index, track) ->
                     ListItem(headlineContent = { Text(track.title, maxLines = 2) },
                         leadingContent = { Artwork(track.preview) },
                         supportingContent = { Text(track.artist) },
                         trailingContent = { IconButton(onClick = { queue = false; model.openQueueItem(now.id, index) }) {
-                            Icon(painterResource(R.drawable.native_play), "Play")
+                            Icon(nativeMaterialPainter(R.drawable.native_play), "Play")
                         } })
                 }
                 if (result.second == 0) item { Text("No captured queue") }
