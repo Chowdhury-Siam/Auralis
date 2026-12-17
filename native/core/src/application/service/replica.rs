@@ -1452,6 +1452,15 @@ pub(super) fn stage_explicit(
     )
 }
 
+pub(super) fn stage_deleted_field(
+    db: &Connection,
+    account: &str,
+    device: &str,
+    field: Field,
+) -> Result<usize> {
+    stage_mutations(db, account, device, [(field, true)], false)
+}
+
 fn stage_mutations(
     db: &Connection,
     account: &str,
