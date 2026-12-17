@@ -6,10 +6,10 @@ output="${1:-$root/macos-native/build}"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
 export MACOSX_DEPLOYMENT_TARGET=13.0
-(cd native/core && cargo build --locked --release --target-dir "$output/rust")
 bundle="$output/Auralis Standalone.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" "$bundle/Contents/Resources/licenses"
 bash tool/build-mpv-macos.sh "$bundle/Contents/Frameworks"
+(cd native/core && cargo build --locked --release --target-dir "$output/rust")
 cp native/macos/libtdjson.dylib "$bundle/Contents/Frameworks/libtdjson.dylib"
 cp native/macos/licenses/*.txt "$bundle/Contents/Resources/licenses/"
 cp LICENSE "$bundle/Contents/Resources/licenses/Auralis.txt"
