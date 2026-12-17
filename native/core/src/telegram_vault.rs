@@ -1,7 +1,7 @@
 //! Windows saved-session vault compatible with the packaged application's DPAPI file.
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 pub(super) struct Credentials {
     pub api_id: u32,
@@ -13,9 +13,14 @@ pub(super) struct Credentials {
 #[serde(rename_all = "camelCase")]
 struct Vault<'a> {
     api_id: u32,
-    api_hash: &'a str,
-    database_key: &'a str,
-    library_index_scope: Option<&'a str>,
+    // Android JSONObject escapes '/' in base64 keys. Borrow unescaped
+    // strings, but accept the equivalent JSON-escaped representation too.
+    #[serde(borrow)]
+    api_hash: Cow<'a, str>,
+    #[serde(borrow)]
+    database_key: Cow<'a, str>,
+    #[serde(borrow)]
+    library_index_scope: Option<Cow<'a, str>>,
 }
 
 fn parse(bytes: &[u8]) -> Option<Vault<'_>> {
@@ -23,11 +28,12 @@ fn parse(bytes: &[u8]) -> Option<Vault<'_>> {
         return None;
     }
     let saved: Vault<'_> = serde_json::from_slice(bytes).ok()?;
+    let scope = saved.library_index_scope.as_deref();
     (saved.api_id > 0
         && saved.api_hash.len() == 32
         && saved.api_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
         && !saved.database_key.is_empty()
-        && !saved.library_index_scope.is_some_and(str::is_empty))
+        && !scope.is_some_and(str::is_empty))
     .then_some(saved)
 }
 
@@ -115,23 +121,24 @@ fn digest(value: &str) -> String {
 
 pub(crate) fn identity(bytes: &[u8]) -> Option<(String, String)> {
     let saved = parse(bytes)?;
-    let media = digest(saved.database_key);
+    let media = digest(&saved.database_key);
     let account = saved
         .library_index_scope
+        .as_deref()
         .map_or_else(|| media.clone(), digest);
     Some((account, media))
 }
 
 pub(super) fn decode(bytes: &[u8], expected_scope: &str) -> Option<Credentials> {
     let saved = parse(bytes)?;
-    let scope = saved.library_index_scope.unwrap_or(saved.database_key);
-    if digest(scope) != expected_scope {
+    let scope = saved.library_index_scope.as_deref();
+    if digest(scope.unwrap_or(&saved.database_key)) != expected_scope {
         return None;
     }
     Some(Credentials {
         api_id: saved.api_id,
-        api_hash: saved.api_hash.to_owned(),
-        database_key: saved.database_key.to_owned(),
+        api_hash: saved.api_hash.into_owned(),
+        database_key: saved.database_key.into_owned(),
     })
 }
 
@@ -252,11 +259,12 @@ pub(crate) fn write_windows(path: &Path, plaintext: &mut [u8]) -> Option<()> {
     if path.try_exists().ok()?
         && !with_dpapi(path, |previous| {
             let previous: serde_json::Value = serde_json::from_slice(previous).ok()?;
-            Some(previous["databaseKey"].as_str() == Some(saved.database_key))
+            Some(previous["databaseKey"].as_str() == Some(saved.database_key.as_ref()))
         })?
     {
         return None;
     }
+    drop(saved);
     let protected = dpapi(plaintext, true, |bytes| Some(bytes.to_vec()))?;
     if protected.len() > 64 * 1024 {
         return None;
@@ -277,7 +285,8 @@ pub(crate) fn retire_windows(path: &Path, account: &str, scope: &str) -> Option<
     }
     let mut plaintext = with_dpapi(path, |bytes| {
         let saved = parse(bytes)?;
-        if digest(saved.library_index_scope.unwrap_or(saved.database_key)) != account {
+        let previous_scope = saved.library_index_scope.as_deref();
+        if digest(previous_scope.unwrap_or(&saved.database_key)) != account {
             return None;
         }
         let mut settings = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
@@ -358,6 +367,17 @@ mod tests {
             "database_key": "invalid"}))
             .is_none()
         );
+    }
+
+    #[test]
+    fn android_escaped_vault_keys_keep_the_same_account_and_database_identity() {
+        let plain = br#"{"apiId":23,"apiHash":"01234567890123456789012345678901","databaseKey":"key/with/slashes","libraryIndexScope":"scope/with/slashes"}"#;
+        let escaped = br#"{"apiId":23,"apiHash":"01234567890123456789012345678901","databaseKey":"key\/with\/slashes","libraryIndexScope":"scope\/with\/slashes"}"#;
+        let (account, media) = identity(plain).unwrap();
+        assert_eq!(identity(escaped), Some((account.clone(), media)));
+        let credentials = decode(escaped, &account).unwrap();
+        assert_eq!(credentials.database_key, "key/with/slashes");
+        assert!(decode(escaped, &digest("key/with/slashes")).is_none());
     }
 
     #[test]
