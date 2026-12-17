@@ -425,7 +425,7 @@ internal sealed class TelegramWindow
             PrimaryButtonText = "Choose cover…", SecondaryButtonText = data == null ? "" : "Remove cover",
             CloseButtonText = "Close",
         };
-        var action = await dialog.ShowAsync();
+        var action = await dialog.ShowAuralisAsync();
         if (closed || account != owner || action == ContentDialogResult.None) return;
         string? update = null;
         if (action == ContentDialogResult.Primary)
@@ -466,7 +466,7 @@ internal sealed class TelegramWindow
             IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(title.Text),
         };
         title.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(title.Text);
-        var choice = await dialog.ShowAsync();
+        var choice = await dialog.ShowAuralisAsync();
         if (closed || choice == ContentDialogResult.None) return;
         var restore = choice == ContentDialogResult.Secondary;
         await Telegram(new
@@ -614,7 +614,7 @@ internal sealed class TelegramWindow
             SelectedIndex = 0 };
         var dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot,
             Title = "Video Seasons", Content = select, PrimaryButtonText = "Browse", CloseButtonText = "Cancel" };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || closed) return;
+        if (await dialog.ShowAuralisAsync() != ContentDialogResult.Primary || closed) return;
         ClearCatalogue();
         seriesTicket = prepared.GetProperty("ticket").GetUInt64();
         seriesRevision = expected;
