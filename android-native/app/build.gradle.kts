@@ -12,6 +12,13 @@ val abi = "arm64-v8a"
 val libraries = legacyApp.resolve("src/main/jniLibs")
 val release = Regex("""(?m)^version:\s*([0-9.]+)\+(\d+)\s*$""")
     .find(repo.resolve("pubspec.yaml").readText()) ?: error("Missing Auralis release version")
+// Use the same build-time Telegram application credentials as Flutter.
+val telegramApiId = providers.environmentVariable("TELEGRAM_API_ID").orNull.orEmpty().trim()
+val telegramApiHash = providers.environmentVariable("TELEGRAM_API_HASH").orNull.orEmpty().trim()
+require((telegramApiId.isEmpty() && telegramApiHash.isEmpty()) ||
+    ((telegramApiId.toLongOrNull() ?: 0L) in 1L..2147483647L && telegramApiHash.matches(Regex("[a-fA-F0-9]{32}")))) {
+    "Telegram build credentials must be a valid ID and 32-character hash, or both empty."
+}
 val signingFile = repo.resolve("android/key.properties")
 val signing = Properties().apply {
     if (signingFile.isFile) signingFile.inputStream().use { load(it) }
@@ -35,6 +42,8 @@ android {
                 arguments += "-DAURALIS_CORE_LIBRARY=${libraries.resolve("$abi/libauralis_core.so")}"
             }
         }
+        buildConfigField("String", "TELEGRAM_API_ID", "\"$telegramApiId\"")
+        buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     externalNativeBuild {
