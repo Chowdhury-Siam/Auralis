@@ -26,9 +26,12 @@ else
   printf '%s  %s\n' "$package_digest" "$scratch/manifest.tar.gz" | shasum -a 256 --check
   # Read only the two literal pins from the immutable package. Do not execute its Makefile.
   tar -xOzf "$scratch/manifest.tar.gz" macos/Makefile > "$scratch/Makefile"
-  version="$(sed -nE 's/^MPV_XCFRAMEWORKS_VERSION[[:space:]]*[?:]?=[[:space:]]*([a-zA-Z0-9._-]+)[[:space:]]*$/\1/p' "$scratch/Makefile")"
-  digest="$(sed -nE 's/^MPV_XCFRAMEWORKS_SHA256SUM[[:space:]]*[?:]?=[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\1/p' "$scratch/Makefile")"
-  [[ "$version" =~ ^[a-zA-Z0-9._-]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+  pins="$(python3 "$(dirname "${BASH_SOURCE[0]}")/read-mpv-macos-pins.py" "$scratch/Makefile")"
+  digest="$(printf '%s\n' "$pins" | sed -n '1p')"
+  version="$(printf '%s\n' "$pins" | sed -n '2p')"
+  # Explicitly reject invalid digests. A missing tag uses checksum-only metadata
+  # lookup below, never malformed /download// URLs.
+  test "${#digest}" -eq 64
   # Release tags and asset filenames can differ by a leading "v", or an
   # asset may be renamed. Accept only the bytes pinned by the pub package.
   repository=https://github.com/getmydia/libmpv-darwin-build
@@ -47,6 +50,7 @@ else
     return 1
   }
   found=false
+  if [[ -n "$version" ]]; then
   for tag in "$version" "$alternate"; do
     for filename_version in "$version" "$alternate"; do
       if download_verified "$repository/releases/download/$tag/libmpv-xcframeworks_${filename_version}_macos-universal-video-hdr.tar.gz"; then
@@ -55,7 +59,8 @@ else
       fi
     done
   done
-  if [[ "$found" == false ]]; then
+  fi
+  if [[ "$found" == false && -n "$version" ]]; then
     # Resolve renamed release assets using metadata, without accepting a
     # different build or executing the upstream Makefile.
     for tag in "$version" "$alternate"; do
@@ -90,6 +95,39 @@ PYASSETS
         fi
       done < "$scratch/urls"
       if [[ "$found" == true ]]; then break; fi
+    done
+  fi
+  if [[ "$found" == false ]]; then
+    # The release tag might not be a literal Makefile variable. Locate the
+    # pinned bytes by exact SHA-256 across release metadata instead.
+    for page in 1 2 3 4 5; do
+      if ! curl --fail --silent --show-error --location --retry 2 --proto '=https' --proto-redir '=https' \
+        -H 'Accept: application/vnd.github+json' \
+        --output "$scratch/releases.json" "https://api.github.com/repos/getmydia/libmpv-darwin-build/releases?per_page=100&page=$page"; then
+        break
+      fi
+      python3 - "$scratch/releases.json" "$digest" "$repository/releases/download/" > "$scratch/urls" <<'PYRELEASES'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    releases = json.load(stream)
+for release in releases:
+    for asset in release.get("assets", []):
+        url = asset.get("browser_download_url", "")
+        if (asset.get("digest") == "sha256:" + sys.argv[2]
+                and url.startswith(sys.argv[3])
+                and not any(c.isspace() for c in url)):
+            print(url)
+PYRELEASES
+      while IFS= read -r url; do
+        if download_verified "$url"; then
+          found=true
+          break
+        fi
+      done < "$scratch/urls"
+      if [[ "$found" == true ]]; then break; fi
+      if python3 -c 'import json,sys; sys.exit(0 if len(json.load(sys.stdin)) < 100 else 1)' < "$scratch/releases.json"; then break; fi
     done
   fi
   if [[ "$found" == false ]]; then
