@@ -141,6 +141,149 @@ pub fn export(preferences: &Preferences, created_at: &str) -> Result<Value> {
     encode_backup(&data, created_at)
 }
 
+// Same section ownership as Flutter BackupSection. Never export fields from
+// an unselected section, even if the complete account snapshot contains them.
+pub(super) fn select_sections(data: &mut Map<String, Value>, sections: &[String]) -> Result<()> {
+    use std::collections::BTreeSet;
+    if sections.len() > 16 {
+        return Err(Error::InvalidInput);
+    }
+    let mut top = BTreeSet::new();
+    let mut video = BTreeSet::new();
+    for section in sections {
+        let (fields, video_fields): (&[&str], &[&str]) = match section.as_str() {
+            "playlists" => (&["playlists"], &[]),
+            "favorites" => (&["favoriteIds"], &[]),
+            "recent" => (&["recentIds"], &[]),
+            "listening" => (&["listening"], &[]),
+            "channels" => (&["selectedChannels", "videoChannelId"], &[]),
+            "hiddenChannels" => (&["_hiddenMusicChannelIds", "_hiddenVideoChannelIds"], &[]),
+            "videoHistory" => (&["videoActivity"], &[]),
+            "watching" => (&["videoWatching"], &["watchingDays"]),
+            "videoBookmarks" => (&[], &["bookmarks", "skipSegments"]),
+            "visualizer" => (&["_musicVisualizer"], &[]),
+            "preferences" => (
+                &[
+                    "defaultInterface",
+                    "navigationStyle",
+                    "navigationRadius",
+                    "libraryScrollDirection",
+                    "reducedMotion",
+                    "automaticUpdates",
+                ],
+                &[],
+            ),
+            "musicPlayback" => (&["volume", "autoMix", "librarySort", "repeatMode"], &[]),
+            "lyrics" => (
+                &[
+                    "automaticLyrics",
+                    "automaticTranslation",
+                    "keepArtwork",
+                    "artworkPreload",
+                    "lyricsFirst",
+                    "lyricsFallback",
+                    "translationFirst",
+                    "translationFallback",
+                    "translationDirection",
+                ],
+                &[],
+            ),
+            "videoPlayback" => (
+                &[],
+                &[
+                    "librarySort",
+                    "autoAdvance",
+                    "background",
+                    "autoPip",
+                    "volumeBoost",
+                    "autoplay",
+                    "audioPitchCorrection",
+                    "defaultVideoSpeed",
+                    "autoSkip",
+                    "gpuNext",
+                    "matchRefreshRate",
+                    "hdrProfile",
+                    "ambientMode",
+                ],
+            ),
+            "videoControls" => (
+                &[],
+                &[
+                    "seekSeconds",
+                    "gestures",
+                    "gestureOptions",
+                    "strictDoubleTap",
+                    "transparentControls",
+                    "animation",
+                    "controlLayouts",
+                    "orientations",
+                ],
+            ),
+            "videoSubtitles" => (
+                &[],
+                &["subtitleStyle", "snapshotSubtitles", "channelSettings"],
+            ),
+            _ => return Err(Error::InvalidInput),
+        };
+        top.extend(fields.iter().copied());
+        video.extend(video_fields.iter().copied());
+    }
+    if let Some(value) = data
+        .get_mut("_videoPlayback")
+        .and_then(Value::as_object_mut)
+    {
+        value.retain(|key, _| video.contains(key.as_str()));
+        if !value.is_empty() {
+            top.insert("_videoPlayback");
+        }
+    }
+    data.retain(|key, _| top.contains(key.as_str()));
+    Ok(())
+}
+
+pub(super) fn merge_recent_ids(
+    repository: &Repository,
+    installation: &str,
+    telegram: Option<&str>,
+    data: &mut Map<String, Value>,
+) -> Result<()> {
+    let local = super::activity::history(&repository.db, installation, false, false, 100)?;
+    let remote = telegram
+        .map(|scope| super::activity::history(&repository.db, scope, true, false, 100))
+        .transpose()?;
+    let mut recent: Vec<_> = local["recent"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(
+            remote
+                .iter()
+                .flat_map(|value| value["recent"].as_array().into_iter().flatten()),
+        )
+        .filter_map(|row| Some((row["played_at_ms"].as_i64()?, row["id"].as_str()?)))
+        .collect();
+    recent.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut ids: Vec<_> = recent
+        .into_iter()
+        .filter(|(_, id)| seen.insert((*id).to_owned()))
+        .map(|(_, id)| Value::String(id.to_owned()))
+        .take(100)
+        .collect();
+    if let Some(old) = data.get("recentIds").and_then(Value::as_array) {
+        for id in old.iter().filter_map(Value::as_str) {
+            if ids.len() == 100 {
+                break;
+            }
+            if seen.insert(id.to_owned()) {
+                ids.push(Value::String(id.to_owned()));
+            }
+        }
+    }
+    data.insert("recentIds".into(), Value::Array(ids));
+    Ok(())
+}
+
 pub(super) fn encode_backup(data: &Map<String, Value>, created_at: &str) -> Result<Value> {
     if !stamp_valid(created_at) {
         return Err(Error::InvalidInput);
@@ -1104,6 +1247,25 @@ pub(super) fn restore_retained(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_sections_keep_only_their_owned_fields() {
+        let mut fields = serde_json::json!({
+            "volume":50,"favoriteIds":["1:2"],"recentIds":["1:3"],
+            "_videoPlayback":{"seekSeconds":10,"transparentControls":true,"autoplay":true}
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        select_sections(&mut fields, &["favorites".into(), "videoControls".into()]).unwrap();
+        assert_eq!(
+            Value::Object(fields),
+            serde_json::json!({
+                "favoriteIds":["1:2"],
+                "_videoPlayback":{"seekSeconds":10,"transparentControls":true}
+            })
+        );
+    }
 
     #[test]
     fn backup_roundtrip_and_flutter_order_preserving_restore() {
