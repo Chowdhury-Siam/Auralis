@@ -38,6 +38,12 @@ internal class Telegram(
     val updates = MutableStateFlow(0L)
     val proxyIssue = MutableStateFlow(false)
     val qrLink = MutableStateFlow<String?>(null)
+    val authError = MutableStateFlow<String?>(null)
+    companion object {
+        val hasApplicationCredentials: Boolean
+            get() = (BuildConfig.TELEGRAM_API_ID.toLongOrNull() ?: 0L) > 0 &&
+                BuildConfig.TELEGRAM_API_HASH.matches(Regex("[a-fA-F0-9]{32}"))
+    }
 
     private val dispatcher = Dispatchers.IO.limitedParallelism(1)
     private val lifecycle = Mutex()
@@ -57,32 +63,45 @@ internal class Telegram(
         return response
     }
 
-    suspend fun connect(apiId: Long? = null, apiHash: String? = null) = withContext(dispatcher) {
+    suspend fun connect(apiId: Long? = null, apiHash: String? = null,
+                        restoreOnly: Boolean = apiId == null && apiHash == null) = withContext(dispatcher) {
         lifecycle.withLock {
-            if (broker != null) return@withLock
+            if (broker != null) {
+                if (status.value !in setOf("authorizationStateClosed", "connectionError")) return@withLock
+                close()
+            }
             status.value = "connecting"
+            authError.value = null
+            var stage = "The saved Telegram credentials could not be read. Restore an encrypted account backup or retry."
             try {
-                val credentials = if (File(library.root, "credentials.aesgcm").isFile) {
+                generation = application.query(json("op" to "state")).getLong("generation")
+                val credentials = if (File(library.root, "credentials.aesgcm").isFile || File(library.root, "credentials.aesgcm.bak").isFile) {
                     val bytes = VaultCipher.readTelegramVault(library.root)
                     try { JSONObject(bytes.decodeToString()) } finally { bytes.fill(0) }
                 } else JSONObject()
+                stage = "Telegram application credentials are invalid or unavailable."
                 val plan = command("prepare_telegram_sign_in", "request" to json(
                     "existing" to credentials, "api_id" to apiId, "api_hash" to apiHash,
-                    "restore_only" to (apiId == null && apiHash == null), "database_key" to randomKey(),
+                    "restore_only" to restoreOnly, "database_key" to randomKey(),
+                    "default_api_id" to BuildConfig.TELEGRAM_API_ID.toLongOrNull()?.takeIf { hasApplicationCredentials },
+                    "default_api_hash" to BuildConfig.TELEGRAM_API_HASH.takeIf { hasApplicationCredentials },
                 ))
                 if (!plan.optBoolean("configure")) {
                     status.value = "disconnected"
                     return@withLock
                 }
                 val document = plan.getJSONObject("credentials").toString()
-                if (apiId != null || apiHash != null) {
+                stage = "Telegram credentials could not be saved securely on this device."
+                if (!restoreOnly || apiId != null || apiHash != null) {
                     val bytes = document.encodeToByteArray()
                     try { VaultCipher.storeTelegramVault(library.root, bytes) } finally { bytes.fill(0) }
                 }
+                stage = "The Telegram account could not be opened. Retry the saved account."
                 account.value = command("bootstrap_telegram_account", "credentials" to document)
                     .getString("account")
                 if (!plan.optBoolean("resume")) command("telegram_resume", "enabled" to false)
                 prepared = document
+                stage = "The Telegram native library could not start."
                 val client = TelegramTransport()
                 broker = client
                 transportEpoch++
@@ -99,6 +118,7 @@ internal class Telegram(
                         }
                     } catch (error: Exception) {
                         if (isActive) {
+                            authError.value = "Telegram disconnected. Check your connection or proxy and retry."
                             status.value = "connectionError"
                             pending.values.forEach { it.completeExceptionally(IllegalStateException("Telegram disconnected.")) }
                             clearParts()
@@ -112,10 +132,17 @@ internal class Telegram(
                         client.close()
                     }
                 }
+                // A fresh TDLib client may wait for its first request. The core can
+                // restore from Unknown as well as WaitTdlibParameters, and consumes
+                // the prepared document only once if an auth update arrives first.
+                stage = "Telegram could not authorize this session. Check the saved credentials, network or proxy and retry."
+                restoreParameters()
             } catch (error: Exception) {
                 prepared = null
+                if (broker != null) close()
+                if (authError.value == null) authError.value = stage
                 status.value = "connectionError"
-                throw error
+                throwIfCancelled(error)
             }
         }
     }
@@ -151,11 +178,13 @@ internal class Telegram(
                         catch (error: Exception) {
                             throwIfCancelled(error)
                             close()
+                            authError.value = "Telegram could not authorize this session. Check the saved credentials, network or proxy and retry."
                             status.value = "connectionError"
                         }
                     }
                 }
                 if (state == "authorizationStateReady") {
+                    authError.value = null
                     prepared = null
                     scope.launch(dispatcher) {
                         try { discover(); watchPublished() }
@@ -200,9 +229,68 @@ internal class Telegram(
         ))
     }
 
-    suspend fun submit(value: String) { invoke(Wire.Auth, json("op" to "submit", "value" to value)) }
+    private suspend fun loginAction(op: String, value: String? = null) {
+        authError.value = null
+        try { invoke(Wire.Auth, if (value == null) json("op" to op) else json("op" to op, "value" to value)) }
+        catch (error: Exception) {
+            throwIfCancelled(error)
+            if (authError.value == null) authError.value = "Telegram did not complete the request. Check your connection and try again."
+        }
+    }
 
-    suspend fun requestQr() { invoke(Wire.Auth, json("op" to "request_qr")) }
+    suspend fun submit(value: String) = loginAction("submit", value)
+
+    suspend fun changePhone(value: String) = loginAction("change_phone", value)
+
+    suspend fun countries(): List<LoginCountry> = parseLoginCountries(
+        invoke(Wire.Request, json("@type" to "getCountries")))
+
+    suspend fun savedProxy(): LoginProxy? = withContext(dispatcher) {
+        if (!File(library.root, "telegram-proxy.aesgcm").isFile) return@withContext null
+        val bytes = VaultCipher.readTelegramVault(library.root, proxy = true)
+        try {
+            val saved = JSONObject(bytes.decodeToString())
+            if (saved.length() == 0) null else checkNotNull(LoginProxy.fromFields(
+                saved.getString("server"), saved.getString("port"), saved.getString("secret")))
+        } finally { bytes.fill(0) }
+    }
+
+    private suspend fun applyProxy(proxy: LoginProxy?) {
+        val request = if (proxy == null) json("@type" to "disableProxy")
+            else json("@type" to "addProxy", "proxy" to proxy.tdlib(), "enable" to true, "comment" to "Auralis")
+        check(invoke(Wire.Request, request, 8000).optString("@type") ==
+            if (proxy == null) "ok" else "addedProxy")
+    }
+
+    suspend fun setProxy(proxy: LoginProxy?) = withContext(dispatcher) {
+        lifecycle.withLock {
+            val previous = try { savedProxy() } catch (error: Exception) { throwIfCancelled(error); null }
+            val active = broker != null && status.value !in setOf("connecting", "authorizationStateWaitTdlibParameters",
+                "authorizationStateClosed", "authorizationStateClosing")
+            if (active) applyProxy(proxy)
+            try {
+                val bytes = (proxy?.storage() ?: JSONObject()).toString().encodeToByteArray()
+                val protected = try { VaultCipher("auralis.telegram-proxy.v1").encrypt(bytes) } finally { bytes.fill(0) }
+                val file = android.util.AtomicFile(File(library.root, "telegram-proxy.aesgcm"))
+                val output = file.startWrite()
+                try { output.write(protected); file.finishWrite(output) }
+                catch (error: Exception) { file.failWrite(output); throw error }
+            } catch (error: Exception) {
+                if (active) try { applyProxy(previous) } catch (_: Exception) { proxyIssue.value = true }
+                throw error
+            }
+            proxyIssue.value = false
+        }
+    }
+
+    suspend fun checkProxy(proxy: LoginProxy): Long {
+        val response = invoke(Wire.Request, json("@type" to "pingProxy", "proxy" to proxy.tdlib()), 10_000)
+        val seconds = response.optDouble("seconds")
+        check(response.optString("@type") == "seconds" && seconds in 0.0..60.0)
+        return (seconds * 1000).toLong()
+    }
+
+    suspend fun requestQr() = loginAction("request_qr")
 
     suspend fun cancelQr() {
         invoke(Wire.Auth, json("op" to "cancel_qr"))
@@ -554,6 +642,17 @@ internal class Telegram(
                 }
                 check(accepted == 1) { "Telegram could not start this request." }
                 withTimeout(timeout.toLong() + 1000) { result.await() }.also {
+                    if (wire == Wire.Auth && it.optString("@type") == "error") {
+                        authError.value = when (it.optString("message")) {
+                            "API_ID_INVALID" -> "The Telegram application credentials are invalid."
+                            "PHONE_NUMBER_INVALID" -> "Enter a valid international phone number."
+                            "PHONE_CODE_INVALID" -> "The login code is incorrect."
+                            "PHONE_CODE_EXPIRED" -> "The login code expired. Use Change number to request another code."
+                            "PASSWORD_HASH_INVALID" -> "The two-step verification password is incorrect."
+                            "PHONE_NUMBER_BANNED" -> "Telegram does not allow sign-in with this number."
+                            else -> "Telegram rejected the request. Retry or check the proxy."
+                        }
+                    }
                     check(it.optString("@type") !in setOf("error", "auralisRequestTimeout")) {
                         "Telegram did not complete the request."
                     }
