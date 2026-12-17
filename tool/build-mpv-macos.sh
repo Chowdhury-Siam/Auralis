@@ -29,9 +29,74 @@ else
   version="$(sed -nE 's/^MPV_XCFRAMEWORKS_VERSION[[:space:]]*[?:]?=[[:space:]]*([a-zA-Z0-9._-]+)[[:space:]]*$/\1/p' "$scratch/Makefile")"
   digest="$(sed -nE 's/^MPV_XCFRAMEWORKS_SHA256SUM[[:space:]]*[?:]?=[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\1/p' "$scratch/Makefile")"
   [[ "$version" =~ ^[a-zA-Z0-9._-]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
-  curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
-    "https://github.com/getmydia/libmpv-darwin-build/releases/download/$version/libmpv-xcframeworks_${version}_macos-universal-video-hdr.tar.gz" \
-    --output "$archive"
+  # Release tags and asset filenames can differ by a leading "v", or an
+  # asset may be renamed. Accept only the bytes pinned by the pub package.
+  repository=https://github.com/getmydia/libmpv-darwin-build
+  alternate="v$version"
+  if [[ "$version" == v* ]]; then alternate="${version#v}"; fi
+  download_verified() {
+    local url="$1"
+    echo "Fetching pinned HDR libmpv: $url" >&2
+    rm -f "$archive"
+    if curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+      --output "$archive" "$url" &&
+      printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 --check; then
+      return 0
+    fi
+    rm -f "$archive"
+    return 1
+  }
+  found=false
+  for tag in "$version" "$alternate"; do
+    for filename_version in "$version" "$alternate"; do
+      if download_verified "$repository/releases/download/$tag/libmpv-xcframeworks_${filename_version}_macos-universal-video-hdr.tar.gz"; then
+        found=true
+        break 2
+      fi
+    done
+  done
+  if [[ "$found" == false ]]; then
+    # Resolve renamed release assets using metadata, without accepting a
+    # different build or executing the upstream Makefile.
+    for tag in "$version" "$alternate"; do
+      if ! curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+        -H 'Accept: application/vnd.github+json' \
+        --output "$scratch/assets.json" "https://api.github.com/repos/getmydia/libmpv-darwin-build/releases/tags/$tag"; then
+        continue
+      fi
+      python3 - "$scratch/assets.json" "$digest" "$repository/releases/download/" > "$scratch/urls" <<'PYASSETS'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    release = json.load(stream)
+digest = "sha256:" + sys.argv[2]
+prefix = sys.argv[3]
+for asset in release.get("assets", []):
+    url = asset.get("browser_download_url", "")
+    name = asset.get("name", "").lower()
+    published = asset.get("digest")
+    if not url.startswith(prefix) or any(c.isspace() for c in url):
+        continue
+    if published == digest or (
+        not published and "macos" in name and "hdr" in name and name.endswith(".tar.gz")
+    ):
+        print(url)
+PYASSETS
+      while IFS= read -r url; do
+        if download_verified "$url"; then
+          found=true
+          break
+        fi
+      done < "$scratch/urls"
+      if [[ "$found" == true ]]; then break; fi
+    done
+  fi
+  if [[ "$found" == false ]]; then
+    echo "Pinned HDR libmpv archive unavailable (tag: $version, SHA-256: $digest)." >&2
+    echo "Set NATIVE_MACOS_MPV_ARCHIVE and NATIVE_MACOS_MPV_SHA256 to a verified compatible HDR archive, or restore the pinned asset." >&2
+    exit 1
+  fi
 fi
 printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 --check
 tar -xzf "$archive" -C "$scratch"
