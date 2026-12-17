@@ -96,6 +96,10 @@ internal sealed class LibraryWindow : Window
     private Page? page;
     private PlaybackQueue? queue;
     private MediaSource? playingSource;
+    private string? activeMusicStream;
+    private long? hiddenRoomPlayer;
+    private Action? refreshRoomDismissal;
+    private bool RoomPlayerHidden => RoomActive() && hiddenRoomPlayer == activitySerial;
     private MediaSource? resumeSource;
     private long resumeAt;
     private double defaultVideoSpeed = 1;
@@ -295,7 +299,7 @@ internal sealed class LibraryWindow : Window
             panel.Children.Add(key);
             var dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot,
                 Title = "Translate with DeepL", Content = panel, PrimaryButtonText = "Translate", CloseButtonText = "Cancel" };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || session is not { } active) return;
+            if (await dialog.ShowAuralisAsync() != ContentDialogResult.Primary || session is not { } active) return;
             var credential = key.Password;
             var secret = fromSync.IsChecked == true
                 ? await Task.Run(() => NativeAccountBackup.SyncedDeepL(active, credential))
@@ -532,22 +536,73 @@ internal sealed class LibraryWindow : Window
         }
         void PreferenceToggle(StackPanel panel, string label, bool enabled, Func<bool,Task> change)
         {
-            var toggle = new ToggleSwitch { Header = label, IsOn = enabled, HorizontalAlignment = HorizontalAlignment.Stretch,
-                Foreground = NativeChrome.OnSurface };
-            toggle.Toggled += async (_,_) => await change(toggle.IsOn);
-            panel.Children.Add(new Border { Child = toggle, CornerRadius = new CornerRadius(16), Background = NativeChrome.Low,
-                BorderBrush = NativeChrome.Outline, BorderThickness = new Thickness(1), Padding = new Thickness(12,1,12,1) });
+            var row=new Grid{ColumnSpacing=12,MinHeight=52};
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            row.Children.Add(new TextBlock{Text=label,FontSize=14,TextWrapping=TextWrapping.Wrap,
+                VerticalAlignment=VerticalAlignment.Center,Foreground=NativeChrome.OnSurface});
+            var thumb=new Border{CornerRadius=new CornerRadius(12),VerticalAlignment=VerticalAlignment.Center};
+            var track=new Border{Width=52,Height=32,CornerRadius=new CornerRadius(16),BorderThickness=new Thickness(2),Child=thumb};
+            Grid.SetColumn(track,1);row.Children.Add(track);
+            var toggle=new ToggleButton{Content=row,IsChecked=enabled,Background=NativeChrome.Low,
+                CornerRadius=new CornerRadius(16),BorderThickness=new Thickness(1),Padding=new Thickness(12,1,12,1),
+                HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            AutomationProperties.SetName(toggle,label);
+            void Refresh(){
+                bool on=toggle.IsChecked==true;
+                toggle.BorderBrush=on?NativeChrome.Primary:NativeChrome.Outline;
+                track.Background=on?NativeChrome.Primary:NativeChrome.High;track.BorderBrush=on?NativeChrome.Primary:NativeChrome.Outline;
+                thumb.Width=thumb.Height=on?24:16;thumb.CornerRadius=new CornerRadius(on?12:8);
+                thumb.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;
+                thumb.Margin=new Thickness(on?2:6);thumb.Background=on?NativeChrome.OnPrimary:NativeChrome.OnSurfaceVariant;
+                thumb.Child=on?new TextBlock{Text="✓",FontSize=13,Foreground=NativeChrome.Primary,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}:null;
+            }
+            Refresh();
+            toggle.Checked+=async (_,_)=>{Refresh();await change(true);};
+            toggle.Unchecked+=async (_,_)=>{Refresh();await change(false);};
+            panel.Children.Add(toggle);
         }
         void PreferenceChoice(StackPanel panel, string label, string[] labels, int selected, Func<int,Task> change)
         {
-            var row = new Grid { ColumnSpacing = 12, MinHeight = 48 };
+            var row = new Grid { ColumnSpacing = 12, RowSpacing=6, MinHeight = 48 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5,GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6,GridUnitType.Star) });
-            row.Children.Add(new TextBlock { Text = label, FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Foreground = NativeChrome.OnSurface });
-            var choice = new ComboBox { ItemsSource = labels, SelectedIndex = Math.Clamp(selected,0,labels.Length-1),
-                HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight=48, CornerRadius=new CornerRadius(14), Background=NativeChrome.High };
-            choice.SelectionChanged += async (_,_) => { if (choice.SelectedIndex >= 0) await change(choice.SelectedIndex); };
+            row.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});row.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            var title=new TextBlock { Text = label, FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Foreground = NativeChrome.OnSurface };
+            row.Children.Add(title);
+            int current=Math.Clamp(selected,0,labels.Length-1);
+            var display=new Grid{ColumnSpacing=8};
+            display.ColumnDefinitions.Add(new ColumnDefinition());display.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            var value=new TextBlock{Text=labels[current],FontSize=13,FontWeight=FontWeights.Medium,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+            display.Children.Add(value);var arrow=NativeChrome.Icon("Down",18,NativeChrome.Primary);Grid.SetColumn(arrow,1);display.Children.Add(arrow);
+            var choice=new Button{Content=display,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                MinHeight=48,CornerRadius=new CornerRadius(14),Background=NativeChrome.High,BorderThickness=new Thickness(0),Padding=new Thickness(12,8,12,8)};
+            AutomationProperties.SetName(choice,label);
+            var choices=new StackPanel{Spacing=3};
+            var flyout=new Flyout{Content=new ScrollViewer{Content=choices,MaxHeight=360,MinWidth=160,MaxWidth=280},Placement=FlyoutPlacementMode.Bottom};
+            var presenterStyle=new Style(typeof(FlyoutPresenter));
+            presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty,NativeChrome.High));
+            presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty,new CornerRadius(20)));
+            presenterStyle.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(7)));
+            flyout.FlyoutPresenterStyle=presenterStyle;
+            flyout.Opening+=(_,_)=>{
+                choices.Children.Clear();
+                for(int i=0;i<labels.Length;i++){
+                    int index=i;bool active=index==current;
+                    var option=new Button{Content=(active?"✓  ":"")+labels[index],MinHeight=44,CornerRadius=new CornerRadius(13),
+                        HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Left,
+                        Background=active?NativeChrome.PrimaryContainer:new SolidColorBrush(Microsoft.UI.Colors.Transparent),BorderThickness=new Thickness(0)};
+                    option.Click+=async (_,_)=>{current=index;value.Text=labels[index];flyout.Hide();await change(index);};
+                    choices.Children.Add(option);
+                }
+            };
+            choice.Flyout=flyout;
             Grid.SetColumn(choice,1); row.Children.Add(choice);
+            row.SizeChanged+=(_,e)=>{
+                bool stacked=e.NewSize.Width<310;
+                Grid.SetColumn(choice,stacked?0:1);Grid.SetRow(choice,stacked?1:0);
+                Grid.SetColumnSpan(choice,stacked?2:1);Grid.SetColumnSpan(title,stacked?2:1);
+            };
             panel.Children.Add(new Border { Child=row, CornerRadius=new CornerRadius(16), Background=NativeChrome.Low,
                 BorderBrush=NativeChrome.Outline, BorderThickness=new Thickness(1), Padding=new Thickness(12,8,12,8) });
         }
@@ -650,7 +705,14 @@ internal sealed class LibraryWindow : Window
                     PreferenceChoice(panel,"Video seek step",new[]{"5 s","10 s","15 s","30 s"},Array.IndexOf(new[]{5,10,15,30},videoSeekSeconds),
                         index => SetBehavior("seek_seconds",new[]{5,10,15,30}[index]));
                     SettingsAction(panel,"Video player","Player layout and presentation",() => Run(EditVideoBehavior));
-                    SettingsAction(panel,"Settings","Advanced video settings",() => Run(EditVideoTools));
+                    SettingsHeading(panel,"Gestures & seeking");
+                    SettingsAction(panel,"Settings","Gesture shortcuts & sensitivity",()=>Run(EditVideoGestures));
+                    SettingsHeading(panel,"Advanced configuration");
+                    SettingsAction(panel,"Settings","Playback configuration",()=>Run(()=>EditVideoConfiguration(false)),"mpv.conf · Applies when the player reopens");
+                    SettingsAction(panel,"Settings","Keyboard bindings",()=>Run(()=>EditVideoConfiguration(true)),"input.conf · Applies when the player reopens");
+                    SettingsHeading(panel,"Custom playback controls");
+                    var slots=new[]{"customOne","customTwo","customThree"};
+                    for(int i=0;i<slots.Length;i++){var slot=slots[i];SettingsAction(panel,"Settings",$"Custom button {i+1}",()=>Run(()=>EditVideoCommand(slot)));}
                     break;
                 case "Library":
                     SettingsHeading(panel,"Sorting");
@@ -701,6 +763,11 @@ internal sealed class LibraryWindow : Window
                     LyricChoice("Preferred lyrics source","lyrics_first",lyricKeys,lyricNames,"lrclib");
                     LyricChoice("Fallback lyrics source","lyrics_fallback",new[]{"none"}.Concat(lyricKeys).ToArray(),new[]{"None"}.Concat(lyricNames).ToArray(),"none");
                     SettingsHeading(panel,"Translation");
+                    var direction=selected("translation_direction","japaneseEnglish");
+                    SettingsAction(panel,"Lyrics & translation","Direction",async () => {
+                        var choice=await NativeTranslationDirection.Pick(((FrameworkElement)Content).XamlRoot,direction);
+                        if(choice!=null) { await SaveLyricPreference("translation_direction",choice);OpenSection(section); }
+                    },NativeTranslationDirection.Label(direction));
                     LyricChoice("Preferred translation provider","translation_first",translateKeys,translateNames,"google");
                     LyricChoice("Fallback translation provider","translation_fallback",new[]{"none"}.Concat(translateKeys).ToArray(),new[]{"None"}.Concat(translateNames).ToArray(),"none");
                     SettingsAction(panel,"Lyrics & translation","Find and save lyrics",() => Run(FindLyrics));
@@ -757,6 +824,51 @@ internal sealed class LibraryWindow : Window
         playerArtwork = new Image { Stretch = Stretch.UniformToFill };
         playerArtwork.SetBinding(Image.SourceProperty, new Binding { Source = coverArtwork, Path = new PropertyPath("Source") });
         musicArtworkFrame = Card(playerArtwork, 30);
+        var artworkShift=new TranslateTransform();
+        musicArtworkFrame.RenderTransform=artworkShift;
+        musicArtworkFrame.ManipulationMode=ManipulationModes.TranslateX;
+        double artworkDistance=0;
+        DateTime wheelLast=DateTime.MinValue;double wheelDistance=0;bool wheelHandled=false;
+        Microsoft.UI.Xaml.Media.Animation.Storyboard? artworkReturn=null;
+        void ResetArtwork()
+        {
+            artworkReturn?.Stop();
+            if(reducedMotion) {artworkShift.X=0;return;}
+            var easing=new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode=Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut };
+            var animation=new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { From=artworkShift.X,To=0,
+                Duration=new Duration(TimeSpan.FromMilliseconds(220)),EasingFunction=easing,EnableDependentAnimation=true };
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(animation,artworkShift);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(animation,"X");
+            var storyboard=new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+            storyboard.Children.Add(animation);storyboard.Completed+=(_,_)=>{artworkShift.X=0;storyboard.Stop();};
+            artworkReturn=storyboard;storyboard.Begin();
+        }
+        musicArtworkFrame.ManipulationStarted+=(_,_)=>{artworkReturn?.Stop();artworkShift.X=0;artworkDistance=0;};
+        musicArtworkFrame.ManipulationDelta+=(_,e)=>{
+            if(activityMedia is not { Video:false } || busy)return;
+            var width=Math.Max(1,musicArtworkFrame.ActualWidth);
+            artworkDistance=Math.Clamp(artworkDistance+e.Delta.Translation.X,-width*.35,width*.35);
+            if(!reducedMotion)artworkShift.X=artworkDistance;
+            e.Handled=true;
+        };
+        musicArtworkFrame.ManipulationCompleted+=async (_,e)=>{
+            var width=Math.Max(1,musicArtworkFrame.ActualWidth);
+            var velocity=e.Velocities.Linear.X*1000;
+            bool commit=Math.Abs(artworkDistance)>=Math.Min(80,width*.18) || Math.Abs(artworkDistance)>=12 && Math.Abs(velocity)>=600;
+            int direction=(Math.Abs(velocity)>=600?velocity:artworkDistance)<0?1:-1;
+            ResetArtwork();artworkDistance=0;
+            if(commit && !busy && activityMedia is { Video:false })await Run(()=>Advance(direction));
+        };
+        musicArtworkFrame.PointerWheelChanged+=async (_,e)=>{
+            if(activityMedia is not { Video:false } || busy)return;
+            double delta=-e.GetCurrentPoint(musicArtworkFrame).Properties.MouseWheelDelta;
+            var now=DateTime.UtcNow;
+            if((now-wheelLast).TotalMilliseconds>220 || Math.Sign(wheelDistance)!=Math.Sign(delta)){wheelDistance=0;wheelHandled=false;}
+            wheelLast=now;e.Handled=true;
+            if(wheelHandled)return;
+            wheelDistance+=delta;
+            if(Math.Abs(wheelDistance)>=48){wheelHandled=true;await Run(()=>Advance(wheelDistance>0?1:-1));}
+        };
         musicArtworkFrame.Width = musicArtworkFrame.Height = 300;
         musicArtworkFrame.HorizontalAlignment = HorizontalAlignment.Center;
         playerHeader.Children.Add(musicArtworkFrame);
@@ -890,10 +1002,6 @@ internal sealed class LibraryWindow : Window
         var openPlayer = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(0),
             CornerRadius = new CornerRadius(22), Content = previewLayout };
-        openPlayer.ManipulationMode = ManipulationModes.TranslateY;
-        openPlayer.ManipulationCompleted += (_, e) => {
-            if (e.Cumulative.Translation.Y < -48) navigatePlayer?.Invoke();
-        };
         mini.Children.Add(openPlayer);
         var dockTimes = new Grid { ColumnSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
         dockTimes.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -931,6 +1039,138 @@ internal sealed class LibraryWindow : Window
             Background = NativeChrome.PrimaryContainer, BorderBrush = NativeChrome.DockOutline, BorderThickness = new Thickness(1),
             MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(12,6,12,6) };
         Add(main, miniDock);
+        var dockShift=new TranslateTransform();
+        miniDock.RenderTransform=dockShift;
+        var dismissNotice=new Grid{ColumnSpacing=12,Visibility=Visibility.Collapsed};
+        dismissNotice.ColumnDefinitions.Add(new ColumnDefinition());
+        dismissNotice.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        dismissNotice.Children.Add(new TextBlock{Text="Queue dismissed",VerticalAlignment=VerticalAlignment.Center,FontSize=14});
+        var undoDismiss=new Button{Content="Undo",Foreground=NativeChrome.Primary,Background=new SolidColorBrush(Microsoft.UI.Colors.Transparent),BorderThickness=new Thickness(0)};
+        Grid.SetColumn(undoDismiss,1);dismissNotice.Children.Add(undoDismiss);
+        var dismissNoticeCard=new Border{Child=dismissNotice,Background=NativeChrome.High,CornerRadius=new CornerRadius(16),
+            Padding=new Thickness(12,4,12,4),Visibility=Visibility.Collapsed};
+        Add(main,dismissNoticeCard);
+        (PlaybackQueue? Queue,string? Stream,ActivityMedia Media,long Position,bool Paused,long Serial,long Epoch,DateTime Expiry)? dismissedQueue=null;
+        var dismissTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(6)};
+        dismissTimer.Tick+=(_,_)=>{
+            dismissTimer.Stop();var expired=dismissedQueue;dismissedQueue=null;
+            if(RoomPlayerHidden){dismissNoticeCard.Visibility=Visibility.Visible;undoDismiss.Content="Show player";return;}
+            dismissNoticeCard.Visibility=Visibility.Collapsed;
+            if(expired is { } saved && saved.Stream is { } stream && saved.Media.Account is { } account && session is { } active &&
+                activityMedia==null && activitySerial==saved.Serial && telegramEpoch==saved.Epoch)
+            {
+                try {
+                    if(IsCurrentMusicStream(active,stream,account))
+                        Write(active,new{op="desktop_telegram",request=new{action="stop_stream"}});
+                } catch(AuralisException) { } catch(ObjectDisposedException) { }
+            }
+        };
+        refreshRoomDismissal=()=>{
+            if(hiddenRoomPlayer!=null && !RoomPlayerHidden){
+                hiddenRoomPlayer=null;dismissNoticeCard.Visibility=Visibility.Collapsed;dismissTimer.Stop();undoDismiss.Content="Undo";
+            }
+        };
+        bool CanDismissDock()=>!busy && activityMedia is {Video:false} &&
+            (RoomActive() || queue is {Video:false} || activeMusicStream!=null);
+        async Task DismissDock(long expected)
+        {
+            if(!CanDismissDock() || activitySerial!=expected || activityMedia is not { } media)return;
+            if(RoomActive()){
+                undoDismiss.Content="Undo";hiddenRoomPlayer=activitySerial;
+                dismissNotice.Visibility=Visibility.Visible;dismissNoticeCard.Visibility=Visibility.Visible;
+                dismissTimer.Stop();dismissTimer.Start();UpdateControls();return;
+            }
+            var current=queue;var stream=activeMusicStream;
+            await Run(async ()=>{
+                if(current==null && (stream==null || media.Account==null || session is not { } active || !IsCurrentMusicStream(active,stream,media.Account)))return;
+                long position=PlaybackPosition,epoch=telegramEpoch;
+                bool paused=mpvPlaying ? mpvStatus?.Playing!=true:player.PlaybackSession.PlaybackState!=MediaPlaybackState.Playing;
+                await SaveBookmark(position);
+                if(closed || activitySerial!=expected || epoch!=telegramEpoch)return;
+                queue=null;pendingMix=null;StopMpv();player.Pause();player.Source=null;
+                playingSource?.Dispose();playingSource=null;resumeSource=null;fallbackVideoSource=null;
+                activityMedia=null;activitySerial++;ResetLyrics();nowPlaying.Text="";
+                coverArtwork.Source=null;NativeChrome.ApplyPalette(null);
+                dismissedQueue=(current,stream,media,position,paused,activitySerial,epoch,DateTime.UtcNow.AddSeconds(6));
+                activeMusicStream=null;
+                dismissNotice.Visibility=Visibility.Visible;dismissNoticeCard.Visibility=Visibility.Visible;
+                dismissTimer.Stop();dismissTimer.Start();UpdateControls();
+            });
+        }
+        undoDismiss.Click+=async (_,_)=>{
+            if(RoomPlayerHidden){
+                hiddenRoomPlayer=null;undoDismiss.Content="Undo";dismissTimer.Stop();dismissNoticeCard.Visibility=Visibility.Collapsed;UpdateControls();return;
+            }
+            var saved=dismissedQueue;dismissedQueue=null;dismissTimer.Stop();dismissNoticeCard.Visibility=Visibility.Collapsed;
+            if(saved is not { } value || activityMedia!=null || activitySerial!=value.Serial || telegramEpoch!=value.Epoch || DateTime.UtcNow>value.Expiry)return;
+            await Run(async ()=>{
+                if(value.Queue is { } local) await Play(local,resume:false,savePrevious:false,restoredPosition:value.Position,paused:value.Paused);
+                else if(value.Stream is { } stream && value.Media.Account is { } account && session is { } active && IsCurrentMusicStream(active,stream,account))
+                    await PlayTelegram(stream,value.Media,roomPosition:value.Position,paused:value.Paused,savePrevious:false);
+                else message.Text="The Telegram stream changed. Choose the song again.";
+            });
+        };
+        bool dockDismissing=false;
+        bool dockExpanding=false;
+        Action<double>? updateDockExpansion=null;
+        Action? cancelDockExpansion=null;
+        Func<double>? dockTravel=null;
+        Action<double>? setDockExpansionVelocity=null;
+        Microsoft.UI.Xaml.Media.Animation.Storyboard? dockAnimation=null;
+        void AnimateDock(double target,int millis,Action? completed=null)
+        {
+            dockAnimation?.Stop();
+            if(reducedMotion){dockShift.X=target;completed?.Invoke();return;}
+            var anim=new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation{From=dockShift.X,To=target,
+                Duration=new Duration(TimeSpan.FromMilliseconds(millis)),EnableDependentAnimation=true,
+                EasingFunction=new Microsoft.UI.Xaml.Media.Animation.CubicEase{EasingMode=Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut}};
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim,dockShift);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim,"X");
+            var story=new Microsoft.UI.Xaml.Media.Animation.Storyboard();story.Children.Add(anim);
+            story.Completed+=(_,_)=>{dockShift.X=target;story.Stop();completed?.Invoke();};
+            dockAnimation=story;story.Begin();
+        }
+        openPlayer.ManipulationMode=ManipulationModes.TranslateX|ManipulationModes.TranslateY;
+        openPlayer.ManipulationStarted+=(_,_)=>{if(!dockDismissing){dockAnimation?.Stop();dockShift.X=0;}};
+        openPlayer.ManipulationDelta+=(_,e)=>{
+            var delta=e.Cumulative.Translation;
+            if(!dockDismissing && !dockExpanding && CanDismissDock() && Math.Abs(delta.X)>Math.Abs(delta.Y))
+                dockShift.X=Math.Clamp(delta.X,-miniDock.ActualWidth*.92,miniDock.ActualWidth*.92);
+            if(!dockDismissing && !reducedMotion && activityMedia is {Video:false} &&
+                (dockExpanding || delta.Y<0 && Math.Abs(delta.Y)>Math.Abs(delta.X)))
+            {
+                dockExpanding=true;dockShift.X=0;
+                updateDockExpansion?.Invoke(Math.Clamp(-delta.Y/Math.Max(1,dockTravel?.Invoke()??600),0,1));
+            }
+        };
+        openPlayer.ManipulationCompleted+=(_,e)=>{
+            if(dockDismissing)return;
+            var delta=e.Cumulative.Translation;double vx=e.Velocities.Linear.X*1000,vy=e.Velocities.Linear.Y*1000;
+            double width=Math.Max(1,miniDock.ActualWidth);
+            if(dockExpanding){
+                dockExpanding=false;
+                setDockExpansionVelocity?.Invoke(-vy/Math.Max(1,dockTravel?.Invoke()??600));
+                if(Math.Abs(vy)>500 ? vy<0 : delta.Y<-(dockTravel?.Invoke()??600)*.18)navigatePlayer?.Invoke();
+                else cancelDockExpansion?.Invoke();
+                return;
+            }
+            if(CanDismissDock() && Math.Abs(delta.X)>Math.Abs(delta.Y) &&
+                (Math.Abs(delta.X)>=width*.52 || Math.Abs(delta.X)>=Math.Min(48,width*.14) && Math.Abs(vx)>=900 && delta.X*vx>0))
+            {
+                long identity=activitySerial;dockDismissing=true;
+                double target=Math.Sign(delta.X)*((layout.ActualWidth+width)/2+12);
+                AnimateDock(target,220,()=>{_ = CompleteDockDismiss(identity);});
+                return;
+            }
+            AnimateDock(0,220);
+            if(!reducedMotion && Math.Abs(delta.Y)>Math.Abs(delta.X) &&
+                (Math.Abs(vy)>500 ? vy<0 : delta.Y<-(openPlayer.XamlRoot?.Size.Height??600)*.18))navigatePlayer?.Invoke();
+        };
+        async Task CompleteDockDismiss(long identity)
+        {
+            try{await DismissDock(identity);}finally{dockShift.X=0;dockDismissing=false;}
+        }
+
         miniDock.SizeChanged += (_, args) => {
             bool inline = args.NewSize.Width >= 576;
             if (inline && dock.Children.Contains(dockTimes)) {
@@ -955,8 +1195,133 @@ internal sealed class LibraryWindow : Window
         var bottom = new Border { Child = bottomRow, Height = 80, Visibility = Visibility.Collapsed };
         Add(main, bottom);
         var navNames = new[] { "Home", "Browse", "Library" };
+        // Music player shares the measured dock bounds, rather than scaling controls.
+        var musicCardContent=new Grid { RowSpacing=8, Padding=new Thickness(20) };
+        musicCardContent.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        musicCardContent.RowDefinitions.Add(new RowDefinition());
+        var morphHeader=new StackPanel {Orientation=Orientation.Horizontal,Spacing=10};
+        var morphClose=new Button {Content=NativeChrome.Icon("Down",24,NativeChrome.OnPrimaryContainer),
+            Width=40,Height=40,CornerRadius=new CornerRadius(20),Background=NativeChrome.PrimaryContainer};
+        AutomationProperties.SetName(morphClose,"Close now playing");
+        morphHeader.Children.Add(morphClose);
+        morphHeader.Children.Add(new TextBlock {Text="Now playing",FontSize=22,FontWeight=FontWeights.Bold,VerticalAlignment=VerticalAlignment.Center});
+        musicCardContent.Children.Add(morphHeader);
+        var morphPreview=new Image {Stretch=Stretch.Fill,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
+        var morphLayer=new Grid {Visibility=Visibility.Collapsed,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
+        Grid.SetColumn(morphLayer,1);
+        var morphShift=new TranslateTransform();
+        var morphGrid=new Grid {HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,RenderTransform=morphShift};
+        var morphVisual=Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(morphGrid);
+        var morphGeometry=morphVisual.Compositor.CreateRoundedRectangleGeometry();
+        morphVisual.Clip=morphVisual.Compositor.CreateGeometricClip(morphGeometry);
+        var morphFill=new Border {Background=NativeChrome.PrimaryContainer};
+        morphGrid.Children.Add(morphFill);
+        musicCardContent.HorizontalAlignment=HorizontalAlignment.Center;
+        musicCardContent.VerticalAlignment=VerticalAlignment.Top;
+        morphGrid.Children.Add(musicCardContent);
+        morphGrid.Children.Add(morphPreview);
+        morphLayer.Children.Add(morphGrid);
+        layout.Children.Add(morphLayer);
+        var morphTimer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(16)};
+        double morphProgress=0,morphFrom=0,morphTarget=0;
+        var morphClock=new System.Diagnostics.Stopwatch();
+        double morphVelocity=0,morphInitialVelocity=0,morphDragOrigin=1;
+        double? releaseVelocity=null;
+        setDockExpansionVelocity=v=>releaseVelocity=v;
+        bool morphHosted=false;
+        Windows.Foundation.Rect morphDock=new(12,0,1,1);
+        string VisibleDestination() => currentDestination=="Now Playing" && activityMedia is {Video:false} ? playerOrigin:currentDestination;
+        void MeasureMorphDock()
+        {
+            if(miniDock.ActualWidth<=0 || miniDock.ActualHeight<=0)return;
+            var point=miniDock.TransformToVisual(layout).TransformPoint(new Windows.Foundation.Point(0,0));
+            var origin=main.TransformToVisual(layout).TransformPoint(new Windows.Foundation.Point(0,0));
+            morphDock=new Windows.Foundation.Rect(point.X-origin.X,point.Y-origin.Y,miniDock.ActualWidth,miniDock.ActualHeight);
+        }
+        void DrawMorph()
+        {
+            double p=Math.Clamp(morphProgress,0,1);
+            double w=Math.Max(1,main.ActualWidth),h=Math.Max(1,layout.ActualHeight);
+            if(morphDock.Width<=1) morphDock=new Windows.Foundation.Rect(12,Math.Max(0,h-150),Math.Max(1,w-24),76);
+            double cw=Math.Max(1,morphDock.Width+(w-morphDock.Width)*p),ch=Math.Max(1,morphDock.Height+(h-morphDock.Height)*p);
+            morphShift.X=morphDock.X*(1-p);morphShift.Y=morphDock.Y*(1-p);
+            morphGrid.Width=cw;morphGrid.Height=ch;
+            morphGeometry.Size=new System.Numerics.Vector2((float)cw,(float)ch);
+            morphGeometry.CornerRadius=new System.Numerics.Vector2((float)(28*(1-p)));
+            morphFill.CornerRadius=new CornerRadius(28*(1-p));
+            musicCardContent.Width=w;musicCardContent.Height=h;
+            musicCardContent.Opacity=Math.Clamp((p-.28)/.62,0,1);
+            morphPreview.Width=morphDock.Width;morphPreview.Height=morphDock.Height;
+            morphPreview.Opacity=1-Math.Clamp((p-.12)/.36,0,1);
+            miniDock.Opacity=1-Math.Clamp(p/.12,0,1);
+        }
+        void FinishMorph()
+        {
+            if(morphTarget!=0)return;
+            morphLayer.Visibility=Visibility.Collapsed;
+            if(morphHosted) {
+                musicCardContent.Children.Remove(playbackPage);
+                Grid.SetRow(playbackPage,0);content.Children.Add(playbackPage);morphHosted=false;
+            }
+            playbackPage.Visibility=currentDestination=="Now Playing"?Visibility.Visible:Visibility.Collapsed;
+            miniDock.Opacity=1;miniDock.IsHitTestVisible=true;
+        }
+        morphTimer.Tick+=(_,_)=>{
+            double t=morphClock.Elapsed.TotalSeconds, omega=2*Math.PI/.44;
+            double x0=morphFrom-morphTarget,c=morphInitialVelocity+omega*x0,e=Math.Exp(-omega*t);
+            double x=(x0+c*t)*e;
+            morphVelocity=(c-omega*(x0+c*t))*e;
+            double travel=Math.Max(1,morphDock.Y);
+            if(Math.Abs(x)<1/travel && Math.Abs(morphVelocity)<10/travel) {
+                morphTimer.Stop();morphProgress=morphTarget;morphVelocity=0;DrawMorph();FinishMorph();
+            } else {morphProgress=morphTarget+x;DrawMorph();}
+        };
+        async Task CaptureMorphPreview()
+        {
+            try {
+                var bitmap=new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+                await bitmap.RenderAsync(miniDock);
+                morphPreview.Source=bitmap;
+            } catch { /* measured card animation still works without preview */ }
+        }
+        void AnimateMorph(double target)
+        {
+            morphTimer.Stop();morphFrom=morphProgress;morphTarget=target;morphInitialVelocity=Math.Clamp(releaseVelocity??morphVelocity,-6,6);releaseVelocity=null;morphClock.Restart();
+            if(reducedMotion){morphVelocity=0;morphProgress=target;DrawMorph();FinishMorph();}
+            else morphTimer.Start();
+        }
+        void OpenMorph(bool animate=true)
+        {
+            MeasureMorphDock();
+            if(!morphHosted){
+                content.Children.Remove(playbackPage);
+                Grid.SetRow(playbackPage,1);musicCardContent.Children.Add(playbackPage);morphHosted=true;
+                _=CaptureMorphPreview();
+            }
+            playbackPage.Visibility=Visibility.Visible;
+            morphLayer.Visibility=Visibility.Visible;
+            if(animate) {miniDock.IsHitTestVisible=false;morphLayer.IsHitTestVisible=true;DrawMorph();AnimateMorph(1);}
+            else {morphTimer.Stop();morphLayer.IsHitTestVisible=false;DrawMorph();}
+
+        }
+        void CloseMorph()
+        {
+            if(!morphHosted)return;
+            AnimateMorph(0);
+        }
+        dockTravel=()=>morphDock.Y>0?morphDock.Y:Math.Max(1,layout.ActualHeight-150);
+        updateDockExpansion=p=>{
+            if(!morphHosted)OpenMorph(false);
+            morphVelocity=0;morphProgress=p;DrawMorph();
+        };
+        cancelDockExpansion=()=>{morphLayer.IsHitTestVisible=false;CloseMorph();};
+        miniDock.LayoutUpdated+=(_,_)=>{if(!morphHosted)MeasureMorphDock();};
+        morphLayer.SizeChanged+=(_,_)=>{if(morphHosted)DrawMorph();};
+
         void SetChrome()
         {
+            if(hiddenRoomPlayer!=null && !RoomPlayerHidden){hiddenRoomPlayer=null;dismissNoticeCard.Visibility=Visibility.Collapsed;dismissTimer.Stop();undoDismiss.Content="Undo";}
+            string shown=VisibleDestination();
             bool mobile = layout.ActualWidth < 900;
             bool narrow = layout.ActualWidth < 1180;
             bool shortWindow = layout.ActualHeight < 560;
@@ -994,35 +1359,57 @@ internal sealed class LibraryWindow : Window
             bottom.Height = navigationStyle == "fullWidth" ? 80 : 64;
             bottom.Background = navigationStyle == "fullWidth" ? NativeChrome.Lowest : NativeChrome.High;
             bottom.CornerRadius = new CornerRadius(navigationStyle == "fullWidth" ? 0 : navigationRadius);
-            bottom.Visibility = mobile && currentDestination != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
-            mobileSettings.Visibility = mobile && currentDestination != "Now Playing" && currentDestination != "Settings" ? Visibility.Visible : Visibility.Collapsed;
-            backToPage.Visibility = currentDestination is "Now Playing" or "Settings" ? Visibility.Visible : Visibility.Collapsed;
-            header.Visibility = currentDestination == "Home" && !mobile && !narrow ? Visibility.Collapsed : Visibility.Visible;
-            miniDock.Visibility = activityMedia != null && currentDestination != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
+            bottom.Visibility = mobile && shown != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
+            mobileSettings.Visibility = mobile && shown != "Now Playing" && shown != "Settings" ? Visibility.Visible : Visibility.Collapsed;
+            backToPage.Visibility = shown is "Now Playing" or "Settings" ? Visibility.Visible : Visibility.Collapsed;
+            header.Visibility = shown == "Home" && !mobile && !narrow ? Visibility.Collapsed : Visibility.Visible;
+            miniDock.Visibility = !RoomPlayerHidden && activityMedia != null && shown != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
         }
         updateChrome = SetChrome;
         void Navigate(string destination)
         {
+            if(destination=="Now Playing" && RoomPlayerHidden){hiddenRoomPlayer=null;dismissNoticeCard.Visibility=Visibility.Collapsed;dismissTimer.Stop();undoDismiss.Content="Undo";}
             if (destination == "Now Playing" && currentDestination != "Now Playing") playerOrigin = currentDestination;
             if (destination == "Settings" && currentDestination != "Settings") settingsOrigin = currentDestination;
             currentDestination = destination;
-            title.Text = destination == "Home" ? "AURALIS" : destination == "Now Playing" ? "Now playing" : destination;
-            title.FontSize = destination == "Home" ? 14 : 22;
-            title.CharacterSpacing = destination == "Home" ? 143 : -16;
-            title.Foreground = destination == "Home" ? NativeChrome.Primary : NativeChrome.OnPrimaryContainer;
-            if (destination == "Browse") EnsureTelegram();
-            homePage.Visibility = destination == "Home" ? Visibility.Visible : Visibility.Collapsed;
-            browsePanel.Visibility = destination == "Browse" ? Visibility.Visible : Visibility.Collapsed;
-            libraryPane.Visibility = destination == "Library" ? Visibility.Visible : Visibility.Collapsed;
-            playbackPage.Visibility = destination == "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
-            settingsPage.Visibility = destination == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+            string shown=VisibleDestination();
+            title.Text = shown == "Home" ? "AURALIS" : shown == "Now Playing" ? "Now playing" : shown;
+            title.FontSize = shown == "Home" ? 14 : 22;
+            title.CharacterSpacing = shown == "Home" ? 143 : -16;
+            title.Foreground = shown == "Home" ? NativeChrome.Primary : NativeChrome.OnPrimaryContainer;
+            if (shown == "Browse") EnsureTelegram();
+            homePage.Visibility = shown == "Home" ? Visibility.Visible : Visibility.Collapsed;
+            browsePanel.Visibility = shown == "Browse" ? Visibility.Visible : Visibility.Collapsed;
+            libraryPane.Visibility = shown == "Library" ? Visibility.Visible : Visibility.Collapsed;
+            if(!morphHosted) playbackPage.Visibility = shown == "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
+            settingsPage.Visibility = shown == "Settings" ? Visibility.Visible : Visibility.Collapsed;
             if (destination == "Settings") OpenSection(null);
             foreach (var pair in new[] { (homeNav, "Home"), (browseNav, "Browse"), (libraryNav, "Library"), (playerNav, "Now Playing"), (settingsNav, "Settings") })
                 pair.Item1.Background = destination == pair.Item2 ? Ink(0x4c, 0x39, 0x7b) :
                     new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             SetChrome();
+            if(destination=="Now Playing" && activityMedia is {Video:false}) OpenMorph();
+            else if(morphHosted) {
+                if(destination=="Now Playing"){morphTimer.Stop();morphTarget=0;morphProgress=0;FinishMorph();}
+                else CloseMorph();
+            }
             RefreshHome();
         }
+        morphClose.Click+=(_,_)=>Navigate(playerOrigin);
+        morphHeader.ManipulationMode=ManipulationModes.TranslateY;
+        morphHeader.ManipulationStarted+=(_,_)=>{if(!reducedMotion){morphTimer.Stop();morphDragOrigin=Math.Clamp(morphProgress,0,1);morphVelocity=0;}};
+        morphHeader.ManipulationDelta+=(_,e)=>{
+            if(reducedMotion)return;
+            morphProgress=Math.Clamp(morphDragOrigin-e.Cumulative.Translation.Y/Math.Max(1,morphDock.Y),0,1);
+            DrawMorph();e.Handled=true;
+        };
+        morphHeader.ManipulationCompleted+=(_,e)=>{
+            if(reducedMotion)return;
+            double speed=e.Velocities.Linear.Y*1000;
+            releaseVelocity=-speed/Math.Max(1,morphDock.Y);
+            if(Math.Abs(speed)>500 ? speed>0 : morphProgress<.82) Navigate(playerOrigin);
+            else AnimateMorph(1);
+        };
         backToPage.Click += (_, _) => {
             if (currentDestination == "Settings" && settingsSection != null) OpenSection(null);
             else Navigate(currentDestination == "Now Playing" ? playerOrigin : currentDestination == "Settings" ? settingsOrigin : "Home");
@@ -1163,6 +1550,8 @@ internal sealed class LibraryWindow : Window
             closed = true;
             telegram?.Close();
             visualizer?.Close();
+            dismissTimer.Stop();
+            morphTimer.Stop();
             checkpoint.Stop();
             syncTimer.Stop();
             roomTimer.Stop();
@@ -1400,7 +1789,7 @@ internal sealed class LibraryWindow : Window
             }
             dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot, Title = "Playback Activity", CloseButtonText = "Close",
                 Content = new ScrollViewer { MaxHeight = 360, Content = panel } };
-            await dialog.ShowAsync();
+            await dialog.ShowAuralisAsync();
             if (picked is { } selected && !closed)
             {
                 string? path = null;
@@ -1459,7 +1848,7 @@ internal sealed class LibraryWindow : Window
         var dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot,
             Title = exporting ? "Export Encrypted Account" : "Restore Encrypted Account",
             Content = input, PrimaryButtonText = exporting ? "Export" : "Restore", CloseButtonText = "Cancel" };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || closed) return;
+        if (await dialog.ShowAuralisAsync() != ContentDialogResult.Primary || closed) return;
         var password = input.Password;
         input.Password = "";
         if (password.Length < (exporting ? 10 : 1))
@@ -1763,7 +2152,7 @@ internal sealed class LibraryWindow : Window
             Title = $"Auralis {selection.GetProperty("version").GetString()}",
             Content = "A standalone installer is available.", PrimaryButtonText = "Download",
             CloseButtonText = "Close" };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || closed) return;
+        if (await dialog.ShowAuralisAsync() != ContentDialogResult.Primary || closed) return;
         message.Text = "Downloading and verifying the installer…";
         var location = await DownloadUpdate(active, client, selection);
         if (closed) return;
@@ -1777,7 +2166,7 @@ internal sealed class LibraryWindow : Window
             SecondaryButtonText = "Show in folder",
             CloseButtonText = "Later",
         };
-        var choice = await ready.ShowAsync();
+        var choice = await ready.ShowAuralisAsync();
         if (closed) return;
         if (choice == ContentDialogResult.Primary)
         {
@@ -1915,7 +2304,7 @@ internal sealed class LibraryWindow : Window
         var dialog = new ContentDialog { XamlRoot = xamlRoot, Title = "Media Details", Content = form,
             PrimaryButtonText = "Save Title", SecondaryButtonText = media.Video ? "Search TMDB" : "Clear Override",
             CloseButtonText = "Cancel" };
-        var choice = await dialog.ShowAsync();
+        var choice = await dialog.ShowAuralisAsync();
         if (choice == ContentDialogResult.None || closed || activitySerial != serial) return;
         int? releaseYear = int.TryParse(year.Text, out int parsed) ? parsed : null;
         object? record = new { title = title.Text.Trim(), year = releaseYear };
@@ -1947,7 +2336,7 @@ internal sealed class LibraryWindow : Window
                     SelectedIndex = 0 };
                 var select = new ContentDialog { XamlRoot = xamlRoot, Title = "Select Catalogue Entry", Content = options,
                     PrimaryButtonText = "Use Selection", CloseButtonText = "Cancel" };
-                if (await select.ShowAsync() != ContentDialogResult.Primary || options.SelectedIndex < 0
+                if (await select.ShowAuralisAsync() != ContentDialogResult.Primary || options.SelectedIndex < 0
                     || closed || activitySerial != serial) return;
                 record = candidates[options.SelectedIndex];
             }
@@ -2088,7 +2477,7 @@ internal sealed class LibraryWindow : Window
         settings.Children.Add(limiter);
         var dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot, Title = "Audio Processing",
             Content = new ScrollViewer { Content = settings, MaxHeight = 500 }, PrimaryButtonText = "Apply", CloseButtonText = "Cancel" };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await dialog.ShowAuralisAsync() != ContentDialogResult.Primary) return;
         var updated = new { gains_db = sliders.Select(slider => (int)Math.Round(slider.Value)).ToArray(),
             preamp_db = (int)Math.Round(preamp.Value), normalize = mode.SelectedItem as string ?? "off",
             limit_peaks = limiter.IsChecked == true };
@@ -2218,7 +2607,7 @@ internal sealed class LibraryWindow : Window
             panel.Children.Add(link);
             var join = new ContentDialog { XamlRoot = xamlRoot, Title = "Listen Together", Content = panel,
                 PrimaryButtonText = "Join Room", SecondaryButtonText = "Create Room", CloseButtonText = "Cancel" };
-            var result = await join.ShowAsync();
+            var result = await join.ShowAuralisAsync();
             if (result == ContentDialogResult.Primary)
                 await UpdateRoom(new { action = "join", name = name.Text, invite = link.Text });
             else if (result == ContentDialogResult.Secondary)
@@ -2373,7 +2762,7 @@ internal sealed class LibraryWindow : Window
                 panel.Children.Add(queueSong);
             }
         }
-        switch (await dialog.ShowAsync())
+        switch (await dialog.ShowAuralisAsync())
         {
             case ContentDialogResult.Secondary:
                 await UpdateRoom(new { action = "leave" });
@@ -2413,7 +2802,7 @@ internal sealed class LibraryWindow : Window
         var dialog = new ContentDialog { XamlRoot = xamlRoot, Title = "Manage Listen Together Participants",
             Content = panel, PrimaryButtonText = "Apply Permissions", SecondaryButtonText = "Remove Participant",
             CloseButtonText = "Cancel" };
-        var result = await dialog.ShowAsync();
+        var result = await dialog.ShowAuralisAsync();
         if (picker.SelectedIndex < 0 || !RoomActive()) return;
         var target = members[picker.SelectedIndex];
         var member_id = target.GetProperty("id").GetString();
@@ -2428,7 +2817,7 @@ internal sealed class LibraryWindow : Window
                 Title = $"Remove {target.GetProperty("name").GetString()}?",
                 Content = "The invitation link will change.",
                 PrimaryButtonText = "Remove", CloseButtonText = "Cancel" };
-            if (await confirm.ShowAsync() == ContentDialogResult.Primary)
+            if (await confirm.ShowAuralisAsync() == ContentDialogResult.Primary)
                 await UpdateRoom(new { action = "remove", member_id });
         }
     }
@@ -2550,6 +2939,44 @@ internal sealed class LibraryWindow : Window
         finally { roomRequests.Release(); }
     }
 
+    private async Task EditVideoGestures()
+    {
+        if(session is not { } active)return;
+        var view=active.Query(new{op="video_presentation"});
+        var config=view.TryGetProperty("gestureOptions",out var existing)&&existing.ValueKind==JsonValueKind.Object
+            ?existing.EnumerateObject().ToDictionary(x=>x.Name,x=>(object)x.Value.Clone()):new Dictionary<string,object>();
+        var disabled=existing.ValueKind==JsonValueKind.Object&&existing.TryGetProperty("disabled",out var ignored)&&ignored.ValueKind==JsonValueKind.Array?
+            ignored.EnumerateArray().Select(x=>x.GetString()??"").ToHashSet():new HashSet<string>();
+        var panel=new StackPanel{Spacing=8};
+        panel.Children.Add(new TextBlock{Text="Individual gestures",FontSize=14,FontWeight=FontWeights.Bold,Foreground=NativeChrome.Primary});
+        foreach(var (key,label) in new[]{("pinchZoom","Pinch to zoom"),("panZoom","Drag to pan a zoomed video"),("keyboard","Keyboard playback shortcuts"),("spaceHold","Hold Space for temporary speed")})
+        {
+            var toggle=new ToggleSwitch{Header=label,IsOn=!disabled.Contains(key)};
+            toggle.Toggled+=(_,_)=>{if(toggle.IsOn)disabled.Remove(key);else disabled.Add(key);};
+            panel.Children.Add(new Border{Child=toggle,Background=NativeChrome.Low,CornerRadius=new CornerRadius(16),Padding=new Thickness(12,4,12,4)});
+        }
+        panel.Children.Add(new TextBlock{Text="Sensitivity & timing",FontSize=14,FontWeight=FontWeights.Bold,Foreground=NativeChrome.Primary});
+        void Numeric(string key,string label,double fallback,double[] values,string unit,bool integer=false)
+        {
+            double current=config.TryGetValue(key,out var obj)&&obj is JsonElement element&&element.TryGetDouble(out var saved)?saved:fallback;
+            var choice=new ComboBox{Header=label,ItemsSource=values.Select(v=>$"{v:g}{unit}").ToArray(),SelectedIndex=Math.Max(0,Array.IndexOf(values,current)),
+                HorizontalAlignment=HorizontalAlignment.Stretch,MinHeight=48,CornerRadius=new CornerRadius(14),Background=NativeChrome.High};
+            choice.SelectionChanged+=(_,_)=>{if(choice.SelectedIndex>=0)config[key]=integer?(object)(int)values[choice.SelectedIndex]:values[choice.SelectedIndex];};
+            panel.Children.Add(choice);
+        }
+        Numeric("zoomSensitivity","Pinch zoom sensitivity",1,new[]{.5,1d,1.5,2},"×");
+        Numeric("boostRate","Temporary speed",2,new[]{1.25,1.5,1.75,2d,2.5,3},"×");
+        Numeric("spaceHoldMs","Space-hold delay",400,new[]{250d,400,600,800}," ms",true);
+        var dialog=new ContentDialog{XamlRoot=((FrameworkElement)Content).XamlRoot,Title="Gesture shortcuts & sensitivity",
+            Content=new ScrollViewer{Content=panel},PrimaryButtonText="Apply",CloseButtonText="Cancel"};
+        if(await dialog.ShowAuralisAsync(500,600)!=ContentDialogResult.Primary||closed)return;
+        config["disabled"]=disabled.OrderBy(x=>x).ToArray();
+        Write(active,new{op="set_video_presentation",key="gestureOptions",value=config});
+        if(activityMedia is {Video:true} media)
+            currentVideoTimeline=active.Query(new{op="video_timeline",id=media.Id,telegram=media.Telegram,expected_account=media.Account});
+        nativeKeysSerial=-1;
+    }
+
     private async Task EditVideoBehavior()
     {
         if (session is not { } active) return;
@@ -2582,7 +3009,7 @@ internal sealed class LibraryWindow : Window
 
         var dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot,
             Title = "Video Playback", Content = panel, PrimaryButtonText = "Save", CloseButtonText = "Cancel" };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await dialog.ShowAuralisAsync() != ContentDialogResult.Primary) return;
         var play = autoplay.IsChecked == true;
         var next = advance.IsChecked == true;
         var correct = pitch.IsChecked == true;
@@ -2614,7 +3041,7 @@ internal sealed class LibraryWindow : Window
         var dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot,
             Title = "Sync Provider Credential", Content = form,
             PrimaryButtonText = "Encrypt and Queue", CloseButtonText = "Cancel" };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || closed) return;
+        if (await dialog.ShowAuralisAsync() != ContentDialogResult.Primary || closed) return;
         var service = provider.SelectedIndex == 0 ? "deep_l" : "tmdb";
         var token = key.Password.Trim();
         var password = passphrase.Password;
@@ -2641,7 +3068,7 @@ internal sealed class LibraryWindow : Window
             PrimaryButtonText = signedIn ? "Merge settings now" : "Connect",
             SecondaryButtonText = signedIn ? "Sign out" : ""
         };
-        var choice = await dialog.ShowAsync();
+        var choice = await dialog.ShowAuralisAsync();
         if (choice == ContentDialogResult.None || closed) return;
         object? login = signedIn ? null : new { origin = origin.Text, username = username.Text,
             password = password.Password, platform = "windows" };
@@ -2862,7 +3289,8 @@ internal sealed class LibraryWindow : Window
 
     private void UpdatePlayerPresentation()
     {
-        if (miniDock != null) miniDock.Visibility = activityMedia != null && currentDestination != "Now Playing" ? Visibility.Visible : Visibility.Collapsed;
+        refreshRoomDismissal?.Invoke();
+        if (miniDock != null) miniDock.Visibility = !RoomPlayerHidden && activityMedia != null && (currentDestination != "Now Playing" || activityMedia.Video == false) ? Visibility.Visible : Visibility.Collapsed;
         if (videoArea != null) videoArea.Visibility = activityMedia != null ? Visibility.Visible : Visibility.Collapsed;
         nativeOutput.MinHeight = activityMedia?.Video == true ? 128 : 72;
         nativeOutput.MaxHeight = activityMedia?.Video == true ? 320 : 100;
@@ -3138,6 +3566,7 @@ internal sealed class LibraryWindow : Window
     {
         if (signedOut) telegramEpoch++;
         fallbackVideoSource = null;
+        activeMusicStream=null;
         if (signedOut && page?.Saved == true)
         {
             page = null;
@@ -3187,6 +3616,13 @@ internal sealed class LibraryWindow : Window
         Activate();
     }
 
+    private static bool IsCurrentMusicStream(AuralisSession active,string stream,string account)
+    {
+        var snapshot=Write(active,new{op="desktop_telegram",request=new{action="poll"}});
+        return snapshot.TryGetProperty("account",out var owner)&&owner.GetString()==account &&
+            snapshot.TryGetProperty("stream_url",out var url)&&url.GetString()==stream;
+    }
+
     private async Task StopTelegramStream()
     {
         if (session is not { } active) return;
@@ -3212,7 +3648,7 @@ internal sealed class LibraryWindow : Window
         UpdateControls();
     }
 
-    private async Task Play(PlaybackQueue candidate, bool resume, bool savePrevious = true)
+    private async Task Play(PlaybackQueue candidate, bool resume, bool savePrevious = true, long? restoredPosition = null, bool paused = false)
     {
         long epoch = telegramEpoch;
         var active = session ?? throw new InvalidOperationException();
@@ -3232,7 +3668,7 @@ internal sealed class LibraryWindow : Window
         var position = await Task.Run(() =>
         {
             if (!candidate.Saved) BindLocalMedia(active, media.Id, path);
-            return resume || candidate.Video ? BookmarkPosition(active, media) : 0;
+            return restoredPosition ?? (resume || candidate.Video ? BookmarkPosition(active, media) : 0);
         });
         await Task.Run(() => Index(candidate.Saved, new { op = "queue", command = new {
             operation = "queue_select", queue = candidate.Id, position = candidate.Selected } }, candidate.Account));
@@ -3245,7 +3681,7 @@ internal sealed class LibraryWindow : Window
         activitySerial++;
         activityPaused = true;
         nowPlaying.Text = candidate.Media.Label;
-        StartPlayback(path, replacement, position);
+        StartPlayback(path, replacement, position, paused: paused);
     }
 
     private static void BindLocalMedia(AuralisSession active, string id, string path)
@@ -3278,6 +3714,8 @@ internal sealed class LibraryWindow : Window
     private void StartPlayback(string path, MediaSource replacement, long position, bool paused = false, bool nativeOnly = false)
     {
         pendingMix = null;
+        activeMusicStream=activityMedia is {Telegram:true,Video:false} &&
+            Uri.TryCreate(path,UriKind.Absolute,out var stream) && stream.Scheme=="http" && stream.Host=="127.0.0.1" ? path:null;
         fallbackVideoSource = activityMedia is { Telegram: true, Video: true }
             && Uri.TryCreate(path, UriKind.Absolute, out var remote) && remote.Host == "127.0.0.1" ? path : null;
         currentVideoTimeline = null;
@@ -3338,25 +3776,52 @@ internal sealed class LibraryWindow : Window
 
     private async Task EditVideoTools()
     {
-        if (session is not { } active) return;
-        var settings = active.Query(new { op = "video_tools" }).GetProperty("settings");
-        var mpv = new TextBox { Header = "mpv.conf", AcceptsReturn = true, MinHeight = 70, Text = settings.GetProperty("mpvConfig").GetString() ?? "" };
-        var input = new TextBox { Header = "input.conf", AcceptsReturn = true, MinHeight = 70, Text = settings.GetProperty("inputConfig").GetString() ?? "" };
-        var buttons = new TextBox { Header = "Custom buttons JSON", AcceptsReturn = true, MinHeight = 70,
-            Text = JsonSerializer.Serialize(settings.GetProperty("commands"), new JsonSerializerOptions { WriteIndented = true }) };
-        var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(mpv);
-        panel.Children.Add(input);
-        panel.Children.Add(buttons);
-        var dialog = new ContentDialog { XamlRoot = ((FrameworkElement)Content).XamlRoot, Title = "Advanced Video Settings",
-            Content = new ScrollViewer { Content = panel }, PrimaryButtonText = "Save", CloseButtonText = "Cancel" };
-        var accepted = await dialog.ShowAsync();
-        if (accepted != ContentDialogResult.Primary || closed) return;
-        using var commands = JsonDocument.Parse(buttons.Text);
-        videoTools = Write(active, new { op = "set_video_tools", settings = new {
-            mpvConfig = mpv.Text, inputConfig = input.Text, commands = commands.RootElement } });
-        nativeKeysSerial = -1;
-        playerLayoutStamp = null;
+        var choices=new ComboBox{ItemsSource=new[]{"Playback configuration","Keyboard bindings","Custom button 1","Custom button 2","Custom button 3"},SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
+        var dialog=new ContentDialog{XamlRoot=((FrameworkElement)Content).XamlRoot,Title="Advanced configuration",Content=choices,PrimaryButtonText="Open",CloseButtonText="Cancel"};
+        if(await dialog.ShowAuralisAsync()!=ContentDialogResult.Primary || closed)return;
+        int index=choices.SelectedIndex;
+        if(index==0||index==1) await EditVideoConfiguration(index==1);
+        else if(index>=2&&index<=4) await EditVideoCommand(new[]{"customOne","customTwo","customThree"}[index-2]);
+    }
+    private async Task EditVideoConfiguration(bool input)
+    {
+        if(session is not { } active)return;
+        var settings=active.Query(new {op="video_tools"}).GetProperty("settings");
+        var key=input?"inputConfig":"mpvConfig";var filename=input?"input.conf":"mpv.conf";
+        var text=new TextBox{Header=filename,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=160,MaxHeight=240,MaxLength=32768,
+            FontFamily=new FontFamily("Consolas"),Text=settings.GetProperty(key).GetString()??"",PlaceholderText=input?"Ctrl+j seek 10":"keep-open=yes"};
+        var stack=new StackPanel{Spacing=10};
+        stack.Children.Add(new TextBlock{Text="Advanced options. Changes load when you reopen the player.",TextWrapping=TextWrapping.Wrap});
+        stack.Children.Add(text);
+        var dialog=new ContentDialog{XamlRoot=((FrameworkElement)Content).XamlRoot,Title=filename,Content=stack,PrimaryButtonText="Save",CloseButtonText="Cancel"};
+        if(await dialog.ShowAuralisAsync()!=ContentDialogResult.Primary || closed)return;
+        if(text.Text.Contains('\0'))throw new InvalidOperationException("Invalid configuration");
+        var update=settings.EnumerateObject().ToDictionary(x=>x.Name,x=>(object)x.Value.Clone());
+        update[key]=text.Text;
+        videoTools=Write(active,new{op="set_video_tools",settings=update});nativeKeysSerial=-1;playerLayoutStamp=null;
+    }
+    private async Task EditVideoCommand(string slot)
+    {
+        if(session is not { } active)return;
+        var settings=active.Query(new {op="video_tools"}).GetProperty("settings");
+        var commands=settings.GetProperty("commands").EnumerateObject().ToDictionary(x=>x.Name,x=>(object)x.Value.Clone());
+        var existing=commands.TryGetValue(slot,out var old)&&old is JsonElement element?element:default;
+        var label=new TextBox{Header="Button label",Text=existing.ValueKind==JsonValueKind.Object?existing.GetProperty("label").GetString()??"":""};
+        var args=new TextBox{Header="Command arguments",AcceptsReturn=true,MinHeight=80,TextWrapping=TextWrapping.Wrap,
+            FontFamily=new FontFamily("Consolas"),Text=existing.ValueKind==JsonValueKind.Object?existing.GetProperty("args").GetRawText():""};
+        var panel=new StackPanel{Spacing=10};panel.Children.Add(label);panel.Children.Add(args);
+        var dialog=new ContentDialog{XamlRoot=((FrameworkElement)Content).XamlRoot,Title=slot switch{"customOne"=>"Custom button 1","customTwo"=>"Custom button 2",_=>"Custom button 3"},
+            Content=panel,PrimaryButtonText="Save",SecondaryButtonText="Remove",CloseButtonText="Cancel"};
+        var result=await dialog.ShowAuralisAsync();
+        if(closed||result==ContentDialogResult.None)return;
+        if(result==ContentDialogResult.Secondary)commands.Remove(slot);
+        else {
+            using var parsed=JsonDocument.Parse(args.Text);
+            if(parsed.RootElement.ValueKind!=JsonValueKind.Array||string.IsNullOrWhiteSpace(label.Text))throw new InvalidOperationException("Invalid command");
+            commands[slot]=new{label=label.Text.Trim(),args=parsed.RootElement.Clone()};
+        }
+        var update=settings.EnumerateObject().ToDictionary(x=>x.Name,x=>(object)x.Value.Clone());update["commands"]=commands;
+        videoTools=Write(active,new{op="set_video_tools",settings=update});nativeKeysSerial=-1;playerLayoutStamp=null;
     }
 
     private static Button QuickPlayerButton(string label, Action action)
@@ -3660,6 +4125,7 @@ internal sealed class LibraryWindow : Window
                 resumeSource = null;
                 resumeAt = snapshot.Position;
                 if (media.Video) fallbackVideoSource = path;
+                else activeMusicStream=path;
                 activityMedia = media;
                 activitySerial++;
                 activityPaused = true;
@@ -4251,7 +4717,7 @@ internal sealed class LibraryWindow : Window
         choices.SelectionChanged += (_, _) => radius.Visibility = choices.SelectedIndex == 2 ? Visibility.Collapsed : Visibility.Visible;
         var dialog = new ContentDialog { Title = "Appearance & startup", Content = controls,
             XamlRoot = ((FrameworkElement)Content).XamlRoot, PrimaryButtonText = "Save", CloseButtonText = "Cancel" };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await dialog.ShowAuralisAsync() != ContentDialogResult.Primary) return;
         var selected = new[] { "classic", "expressive", "fullWidth" }[Math.Clamp(choices.SelectedIndex,0,2)];
         var value = radius.Value; var reduced = motion.IsOn;
         var settings = await Task.Run(() =>
