@@ -115,6 +115,7 @@ pub enum Request {
     FallbackVideo {
         source: String,
         step: Option<i8>,
+    target: Option<usize>,
         ended: Option<bool>,
     },
     Saved {
@@ -698,6 +699,7 @@ impl DesktopTelegram {
                     attempted: false,
                     ended: false,
                     step: None,
+                    target: None,
                 });
             }
             Request::FallbackVideo { .. } => return Err(Error::InvalidTransition),
@@ -986,6 +988,7 @@ impl DesktopTelegram {
             attempted: false,
             ended: false,
             step: None,
+            target: None,
         })
     }
 
@@ -1030,6 +1033,43 @@ impl DesktopTelegram {
         }
     }
 
+    pub(super) fn video_queue_page(&self, offset: usize, limit: usize) -> Result<Value> {
+        if !(1..=64).contains(&limit) {
+            return Err(Error::Limit);
+        }
+        let queue = self
+            .stream_queue
+            .as_ref()
+            .filter(|queue| queue.video)
+            .ok_or(Error::NotFound)?;
+        let ticket = queue.ticket.ok_or(Error::NotFound)?;
+        if offset >= queue.count {
+            return Err(Error::InvalidInput);
+        }
+        let page = self.video_series(
+            json!({"operation":"queue_window","queue":ticket,"offset":offset,"limit":limit}),
+        )?;
+        Ok(json!({
+            "ticket":ticket,"selected":queue.index,"count":queue.count,"rows":page["rows"]
+        }))
+    }
+
+    pub(super) fn select_video_queue(&mut self, ticket: u64, index: usize) -> Result<bool> {
+        let queue = self.stream_queue.as_ref().ok_or(Error::NotFound)?;
+        if !queue.video || queue.ticket != Some(ticket) || index >= queue.count {
+            return Err(Error::StaleGeneration);
+        }
+        if index == queue.index {
+            return Ok(false);
+        }
+        self.cancel_mix();
+        let queue = self.stream_queue.as_mut().ok_or(Error::NotFound)?;
+        queue.step = None;
+        queue.target = Some(index);
+        queue.attempted = false;
+        Ok(true)
+    }
+
     pub(super) fn video_stream_queue(&self) -> bool {
         self.stream_queue.as_ref().is_some_and(|queue| queue.video)
     }
@@ -1056,14 +1096,18 @@ impl DesktopTelegram {
         if self.stream.is_none() || self.pending.is_some() {
             return Ok(None);
         }
-        let Some(index) = super::service::queue_destination(
-            queue.count,
-            Some(queue.index),
-            queue.step.unwrap_or(1),
-            repeat,
-            queue.step.is_none(),
-        )
-        .filter(|index| *index != queue.index) else {
+        let Some(index) = queue
+            .target
+            .or_else(|| {
+                super::service::queue_destination(
+                    queue.count,
+                    Some(queue.index),
+                    queue.step.unwrap_or(1),
+                    repeat,
+                    queue.step.is_none(),
+                )
+            })
+            .filter(|index| *index != queue.index) else {
             return Ok(None);
         };
         let track = if let Some(ticket) = queue.ticket {
@@ -1121,6 +1165,7 @@ impl DesktopTelegram {
         queue.attempted = false;
         queue.ended = false;
         queue.step = None;
+        queue.target = None;
         let mut media = target.media;
         media["url"] = json!(stream.url);
         self.stream = Some(stream);
@@ -1132,7 +1177,7 @@ impl DesktopTelegram {
             return false;
         };
         queue.ended |= ended;
-        queue.ended || queue.step.is_some()
+        queue.ended || queue.step.is_some() || queue.target.is_some()
     }
 
     pub(super) fn can_step(&self, step: i8, repeat: super::service::Repeat) -> bool {
@@ -1152,6 +1197,7 @@ impl DesktopTelegram {
         self.cancel_mix();
         if let Some(queue) = &mut self.stream_queue {
             queue.step = Some(step);
+            queue.target = None;
             queue.attempted = false;
         }
         Ok(true)
@@ -1160,13 +1206,14 @@ impl DesktopTelegram {
     pub(super) fn manual_step(&self) -> bool {
         self.stream_queue
             .as_ref()
-            .is_some_and(|queue| queue.step.is_some())
+            .is_some_and(|queue| queue.step.is_some() || queue.target.is_some())
     }
 
     pub(super) fn cancel_step(&mut self) {
         self.cancel_mix();
         if let Some(queue) = &mut self.stream_queue {
             queue.step = None;
+            queue.target = None;
         }
     }
 
