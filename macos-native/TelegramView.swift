@@ -316,20 +316,20 @@ struct TelegramView: View {
     .padding(20)
     .frame(width: embedded ? nil : 720, height: embedded ? nil : 580)
     .sheet(isPresented: $editing) {
-      Form {
-        TextField("Title", text: $editTitle)
-        TextField("Artist", text: $editArtist)
-        TextField("Album", text: $editAlbum)
-        HStack {
-          Button("Restore Original") { Task { await saveMusicEdit(restore: true) } }
-          Spacer()
-          Button("Cancel") { editing = false }
-          Button("Save") { Task { await saveMusicEdit(restore: false) } }
-            .disabled(editTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      NativeDialogCard(title:"Edit music details",palette:.initial,width:440) {
+        VStack(alignment:.leading,spacing:10) {
+          TextField("Title",text:$editTitle)
+          TextField("Artist",text:$editArtist)
+          TextField("Album",text:$editAlbum)
+        }
+      } actions:{
+        HStack(spacing:8) {
+          Button("Restore Original"){Task {await saveMusicEdit(restore:true)}}.buttonStyle(NativeDialogActionStyle(palette:.initial))
+          Button("Cancel"){editing=false}.buttonStyle(NativeDialogActionStyle(palette:.initial))
+          Button("Save"){Task {await saveMusicEdit(restore:false)}}.buttonStyle(NativeDialogActionStyle(palette:.initial,primary:true))
+            .disabled(editTitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
         }
       }
-      .padding(20)
-      .frame(width: 420)
     }
     .task {
       while !Task.isCancelled {
@@ -609,13 +609,79 @@ actor TelegramWorker {
     self.core = core
   }
 
+  func readyForSetup() -> Bool {
+    transportOpen && ((try? call(["action":"poll"]))?["state"] as? String == "authorizationStateReady")
+  }
+
+  private func cacheRoot() throws -> (URL,String) {
+    guard let core,let account=try core.query(["op":"telegram_session"])["saved_account"] as? String,
+          account.count==64, account.allSatisfy({$0.isASCII && $0.isHexDigit}) else {
+      throw AuralisError(code:"telegram_unavailable")
+    }
+    let path=root.appendingPathComponent("telegram/accounts/\(account)/cache",isDirectory:true)
+    guard path.standardizedFileURL.path==path.resolvingSymlinksInPath().standardizedFileURL.path else {
+      throw AuralisError(code:"invalid_cache_path")
+    }
+    return (path,account)
+  }
+
+  func cacheEntries(video:Bool,protected:Bool) throws -> [NativeCacheEntry] {
+    guard let (folder,account)=try? cacheRoot() else {return []}
+    let keys:Set<URLResourceKey>=[.isRegularFileKey,.isSymbolicLinkKey,.isDirectoryKey,.fileSizeKey,.contentModificationDateKey]
+    let folders:[String:NativeCacheEntry.Category]=video
+      ? ["videos":.playback,"video":.playback,"thumbnails":.videoThumbnails,"video_thumbnails":.videoThumbnails]
+      : ["music":.playback,"audio":.playback,"audios":.playback,"photos":.artwork]
+    let snapshot=transportOpen ? try? call(["action":"poll"]) : nil
+    let inUse=protected || snapshot?["busy"] as? Bool==true || snapshot?["stream_url"] as? String != nil
+    var result:[NativeCacheEntry]=[]
+    for (directory,category) in folders {
+      let base=folder.appendingPathComponent(directory,isDirectory:true)
+      guard base.standardizedFileURL.path==base.resolvingSymlinksInPath().standardizedFileURL.path,
+            let enumerator=FileManager.default.enumerator(at:base,includingPropertiesForKeys:Array(keys),options:[.skipsHiddenFiles]) else{continue}
+      for case let file as URL in enumerator {
+        guard let values=try? file.resourceValues(forKeys:keys) else{continue}
+        if values.isSymbolicLink==true {enumerator.skipDescendants();continue}
+        guard values.isRegularFile==true,let size=values.fileSize,size>=0 else{continue}
+        result.append(NativeCacheEntry(url:file,account:account,category:category,bytes:Int64(size),
+            modified:values.contentModificationDate,inUse:inUse))
+      }
+    }
+    return result.sorted{$0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending}
+  }
+
+  func removeCache(_ entries:[NativeCacheEntry]) throws -> Int {
+    guard !entries.isEmpty else{return 0}
+    let (folder,account)=try cacheRoot()
+    guard entries.allSatisfy({$0.account==account && !$0.inUse && $0.record==nil && $0.url != nil}) else{throw AuralisError(code:"cache_account_changed")}
+    let wasOpen=transportOpen
+    if wasOpen {
+      let current=try call(["action":"poll"])
+      guard current["state"] as? String=="authorizationStateReady",current["busy"] as? Bool==false,
+            current["stream_url"] as? String==nil else{throw AuralisError(code:"cache_in_use")}
+      transportOpen=false
+      do { _ = try command(["op":"desktop_telegram","request":["action":"suspend_for_backup"]]) }
+      catch {resumeIfSaved();throw error}
+    }
+    defer { if wasOpen {resumeIfSaved()} }
+    let fresh=try cacheEntries(video:false,protected:false)+cacheEntries(video:true,protected:false)
+    let valid=Dictionary(fresh.map{($0.id,$0)},uniquingKeysWith:{ first,_ in first })
+    var count=0
+    for item in entries {
+      guard let current=valid[item.id],let url=current.url,current.account==account,current.bytes==item.bytes,
+            current.modified==item.modified,url.path.hasPrefix(folder.path+"/"),
+            url.resolvingSymlinksInPath().path==url.path else{continue}
+      do { try FileManager.default.removeItem(at:url);count+=1 } catch {continue}
+    }
+    return count
+  }
+
   func resumeIfSaved() {
     guard !transportOpen, core != nil,
           FileManager.default.fileExists(atPath: root.appendingPathComponent("credentials.aesgcm").path) else { return }
     _ = try? open(apiId: nil, apiHash: "")
   }
 
-  func exportAccount(to url: URL, password: String) throws {
+  func exportAccount(to url: URL, password: String, sections: [String]? = nil) throws {
     guard let core, let account = try core.query(["op": "telegram_session"])["saved_account"] as? String else {
       throw AuralisError(code: "telegram_unavailable")
     }
@@ -624,8 +690,10 @@ actor TelegramWorker {
     let database = telegramRoot.appendingPathComponent("accounts").appendingPathComponent(account)
       .appendingPathComponent("database")
     let stamp = ISO8601DateFormatter().string(from: Date())
-    let data = try core.query(["op": "export_account_data", "root": telegramRoot.path, "device_seed": NativeWorker.nonce(),
-                               "expected_account": account, "created_at": stamp])
+    var request:[String:Any] = ["op": "export_account_data", "root": telegramRoot.path, "device_seed": NativeWorker.nonce(),
+                               "expected_account": account, "created_at": stamp]
+    if let sections {request["op"]="export_selected_backup";request["sections"]=sections}
+    let data = try core.query(request)
     guard let backup = data["text"] as? String else { throw AuralisError(code: "account_backup_unavailable") }
     let payload: String
     do {
@@ -635,7 +703,7 @@ actor TelegramWorker {
       }
       _ = try command(["op": "desktop_telegram", "request": ["action": "suspend_for_backup"]])
       let result = try core.query(["op": "capture_account_backup", "database": database.path,
-        "backup": backup, "credentials": JSONSerialization.jsonObject(with: credentials)])
+        "backup": backup, "credentials": JSONSerialization.jsonObject(with: credentials), "include_native": sections == nil])
       guard let text = result["payload"] as? String else { throw AuralisError(code: "account_backup_unavailable") }
       payload = text
     }
@@ -925,6 +993,18 @@ actor TelegramWorker {
       }
     }
     return result
+  }
+
+  // The Rust broker keeps its captured queue while the transport is stopped.
+  // Validate URL and account inside the actor, without a suspension between
+  // checking and releasing the stream; never stop a newer selection.
+  func isCurrentStream(_ url:URL,account:String)->Bool {
+    guard let snapshot=try? call(["action":"poll"]) else{return false}
+    return snapshot["account"] as? String==account && snapshot["stream_url"] as? String==url.absoluteString
+  }
+  func stopStreamIfCurrent(_ url:URL,account:String) {
+    guard isCurrentStream(url,account:account) else{return}
+    stopStream()
   }
 
   func stopStream() {
