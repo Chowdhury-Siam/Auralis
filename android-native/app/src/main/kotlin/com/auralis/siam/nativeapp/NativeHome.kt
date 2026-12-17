@@ -1,7 +1,21 @@
 package com.auralis.siam.nativeapp
 
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -78,7 +92,7 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                             color = Color.White.copy(alpha = .70f))
                         Button(onClick = { if (track != null) play(featured, 0) else if (account == null) openAccount() else openBrowse() },
                             shape = NativeDesign.control, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEADDFF), contentColor = Color(0xFF211047))) {
-                            Icon(painterResource(if (track != null) R.drawable.native_play else R.drawable.native_browse), null, Modifier.size(20.dp))
+                            Icon(nativeMaterialPainter(if (track != null) R.drawable.native_play else R.drawable.native_browse), null, Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(if (track != null) "Play video" else if (account == null) "Connect Telegram" else "Browse videos")
                         }
@@ -104,10 +118,10 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     if (!wide && featured.isNotEmpty()) FilledIconButton(onClick = { play(featured.shuffled(), 0) },
-                                        modifier = Modifier.size(60.dp)) { Icon(painterResource(R.drawable.native_shuffle), "Shuffle Daily Mix", Modifier.size(26.dp)) }
+                                        modifier = Modifier.size(60.dp)) { Icon(nativeMaterialPainter(R.drawable.native_shuffle), "Shuffle Daily Mix", Modifier.size(26.dp)) }
                                 }
                                 if (wide && featured.isNotEmpty()) Button(onClick = { play(featured.shuffled(), 0) }, shape = NativeDesign.control) {
-                                    Icon(painterResource(R.drawable.native_shuffle), null); Spacer(Modifier.width(8.dp)); Text("Shuffle Daily Mix")
+                                    Icon(nativeMaterialPainter(R.drawable.native_shuffle), null); Spacer(Modifier.width(8.dp)); Text("Shuffle Daily Mix")
                                 }
                                 if (featured.isEmpty()) FilledTonalButton(onClick = if (account == null) openAccount else openBrowse,
                                     shape = NativeDesign.control) { Text(if (account == null) "Connect Telegram" else "Choose channels") }
@@ -117,7 +131,7 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                             BoxWithConstraints(modifier.height(if (desktop) 210.dp else if (wide) 205.dp else 128.dp)) {
                                 val main = if (desktop) 156.dp else if (wide) 142.dp else 102.dp
                                 val small = if (desktop) 88.dp else if (wide) 78.dp else 52.dp
-                                if (featured.isEmpty()) Icon(painterResource(R.drawable.native_wave), null, Modifier.size(90.dp).align(Alignment.Center),
+                                if (featured.isEmpty()) Icon(nativeMaterialPainter(R.drawable.native_wave), null, Modifier.size(90.dp).align(Alignment.Center),
                                     tint = MaterialTheme.colorScheme.primary.copy(alpha = .32f))
                                 val x = listOf(.04f, -.84f, .88f, .72f)
                                 val y = listOf(-.12f, .5f, .47f, -.8f)
@@ -158,7 +172,7 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                             Text(if (data?.familiar == true) "Familiar artists and fresh picks" else "From your library",
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        if (featured.isNotEmpty()) FilledTonalIconButton(onClick = { play(featured, 0) }) { Icon(painterResource(R.drawable.native_play), "Play Daily Mix") }
+                        if (featured.isNotEmpty()) FilledTonalIconButton(onClick = { play(featured, 0) }) { Icon(nativeMaterialPainter(R.drawable.native_play), "Play Daily Mix") }
                     }
                     if (featured.isEmpty()) Text("Tracks from your library will appear here.", Modifier.padding(16.dp))
                     else {
@@ -242,9 +256,35 @@ private fun HomeTrack(track: Track, action: () -> Unit) {
 }
 
 @Composable
-internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: () -> Unit, previous: () -> Unit, next: () -> Unit) {
+internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: () -> Unit, previous: () -> Unit, next: () -> Unit, onBounds: ((Rect) -> Unit)? = null, transitionCopy: Boolean = false, dismiss: (() -> Unit)? = null, expandDrag: ((Float?) -> Unit)? = null, travelPx: Float? = null, expandVelocity: ((Float) -> Unit)? = null) {
     val now = state.now ?: return
     val open by rememberUpdatedState(onOpen)
+    val dismissCurrent by rememberUpdatedState(dismiss)
+    val expandCurrent by rememberUpdatedState(expandDrag)
+    val velocityCurrent by rememberUpdatedState(expandVelocity)
+    val animation = remember(now.id) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var dismissing by remember(now.id) { mutableStateOf(false) }
+    val enabled = dismiss != null && !transitionCopy && state.task == null
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val dismissAction: (Float, Float) -> Unit = { direction, width ->
+        if (!dismissing && enabled) {
+            dismissing = true
+            scope.launch {
+                val target = direction * ((with(density) { screenWidth.toPx() } + width) / 2 + with(density) { 12.dp.toPx() })
+                try {
+                    if (state.reducedMotion) animation.snapTo(target)
+                    else animation.animateTo(target, tween(220, easing = CubicBezierEasing(.215f,.61f,.355f,1f)))
+                    dismissCurrent?.invoke()
+                } finally {
+                    animation.snapTo(0f)
+                    dismissing = false
+                }
+            }
+        }
+    }
+    val playerTravel = LocalConfiguration.current.screenHeightDp.dp
     var playing by remember(player) { mutableStateOf(false) }
     var position by remember(now.id, player) { mutableStateOf(0L) }
     var duration by remember(now.id, player) { mutableStateOf(0L) }
@@ -261,7 +301,36 @@ internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: (
     val detail = titleColor.copy(alpha = .80f)
     val skipColor = colors.scrim.copy(alpha = .25f).compositeOver(colors.primaryContainer)
     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Surface(Modifier.widthIn(max = 820.dp).fillMaxWidth(), shape = NativeDesign.dock,
+        Surface(Modifier.widthIn(max = 820.dp).fillMaxWidth()
+            .onGloballyPositioned { onBounds?.invoke(it.boundsInRoot()) }
+            .then(if(enabled) Modifier.semantics {
+                customActions = listOf(CustomAccessibilityAction("Dismiss playback queue") {
+                    dismissAction(1f, with(density) { minOf(screenWidth,820.dp).toPx() }); true
+                })
+            }.pointerInput(now.id, enabled, dismissing) {
+                if(dismissing) return@pointerInput
+                var distance=0f
+                var offset=0f
+                var tracker=VelocityTracker()
+                detectHorizontalDragGestures(onDragStart={
+                    tracker=VelocityTracker();distance=0f;offset=animation.value
+                    scope.launch {animation.stop()}
+                },onDragCancel={
+                    scope.launch {animation.animateTo(0f,spring(dampingRatio=.84f,stiffness=280f))}
+                },onDragEnd={
+                    val velocity=tracker.calculateVelocity().x
+                    val width=size.width.toFloat()
+                    val fling=kotlin.math.abs(distance)>=minOf(48.dp.toPx(),width*.14f) && kotlin.math.abs(velocity)>=900.dp.toPx() &&
+                        kotlin.math.sign(velocity)==kotlin.math.sign(distance)
+                    if(kotlin.math.abs(distance)>=width*.52f || fling) dismissAction(kotlin.math.sign(distance),width)
+                    else scope.launch {animation.animateTo(0f,spring(dampingRatio=.84f,stiffness=280f),initialVelocity=velocity.coerceIn(-1800.dp.toPx(),1800.dp.toPx()))}
+                }) {change,delta->
+                    change.consume();tracker.addPosition(change.uptimeMillis,change.position)
+                    distance+=delta;offset=(offset+delta).coerceIn(-size.width*.92f,size.width*.92f)
+                    scope.launch {animation.snapTo(offset)}
+                }
+            } else Modifier)
+            .graphicsLayer {translationX=animation.value}, shape = NativeDesign.dock,
             color = colors.primaryContainer, shadowElevation = 8.dp,
             border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .45f))) {
             BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, top = 7.dp, end = 12.dp, bottom = 3.dp)) {
@@ -272,7 +341,7 @@ internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: (
                         if (inline) Text(dockTime(position), fontSize = 11.sp, color = detail)
                         NativeWaveSeek(if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
                             player != null && duration > 0, playing, state.reducedMotion,
-                            onSeek = { player?.seekTo((it * duration).toLong()) },
+                            onSeek = { if(!transitionCopy) player?.seekTo((it * duration).toLong()) },
                             modifier = Modifier.weight(1f).height(if (inline) 44.dp else 22.dp),
                             active = titleColor, inactive = titleColor.copy(alpha = .24f))
                         if (inline) Text(dockTime(duration), fontSize = 11.sp, color = detail)
@@ -281,11 +350,23 @@ internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: (
                 Column {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Row((if (inline) Modifier.width(minOf(252.dp, availableWidth * .30f)) else Modifier.weight(1f))
-                            .clip(RoundedCornerShape(22.dp)).pointerInput(now.id) {
+                            .clip(RoundedCornerShape(22.dp)).pointerInput(now.id, playerTravel, state.reducedMotion, transitionCopy, travelPx) {
+                                if (state.reducedMotion || transitionCopy) return@pointerInput
                                 var distance = 0f
-                                detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
-                                    if (distance < -48.dp.toPx()) open()
-                                }) { change, delta -> change.consume(); distance += delta }
+                                var tracker = VelocityTracker()
+                                val travel=(travelPx ?: playerTravel.toPx()).coerceAtLeast(1f)
+                                detectVerticalDragGestures(onDragStart = { distance = 0f; tracker = VelocityTracker();expandCurrent?.invoke(0f) },
+                                    onDragCancel={velocityCurrent?.invoke(0f);expandCurrent?.invoke(null)},onDragEnd = {
+                                    val speed = tracker.calculateVelocity().y
+                                    velocityCurrent?.invoke(-speed/travel)
+                                    if (if (kotlin.math.abs(speed) > 500.dp.toPx()) speed < 0 else distance < -travel * .18f) open()
+                                    expandCurrent?.invoke(null)
+                                }) { change, delta ->
+                                    change.consume()
+                                    tracker.addPosition(change.uptimeMillis, change.position)
+                                    distance = (distance + delta).coerceIn(-travel,0f)
+                                    expandCurrent?.invoke(-distance/travel)
+                                }
                             }.clickable(onClick = onOpen),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.size(44.dp).clip(CircleShape)) { Artwork(state.artwork ?: now.track.preview, Modifier.fillMaxSize(), 0) }
@@ -300,17 +381,17 @@ internal fun NativeMiniPlayer(state: Screen, player: MediaController?, onOpen: (
                         Spacer(Modifier.width(8.dp))
                         FilledTonalIconButton(onClick = previous, enabled = state.task == null, modifier = Modifier.size(40.dp),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = skipColor, contentColor = titleColor)) {
-                            Icon(painterResource(R.drawable.native_previous), "Previous track")
+                            Icon(nativeMaterialPainter(R.drawable.native_previous), "Previous track")
                         }
                         Spacer(Modifier.width(3.dp))
                         FilledIconButton(enabled = player != null, modifier = Modifier.size(40.dp),
-                            onClick = { if (player?.isPlaying == true) player.pause() else player?.play() }) {
-                            Icon(painterResource(if (playing) R.drawable.native_pause else R.drawable.native_play), if (playing) "Pause" else "Play")
+                            onClick = { if(!transitionCopy) {if (player?.isPlaying == true) player.pause() else player?.play()} }) {
+                            Icon(nativeMaterialPainter(if (playing) R.drawable.native_pause else R.drawable.native_play), if (playing) "Pause" else "Play")
                         }
                         Spacer(Modifier.width(3.dp))
                         FilledTonalIconButton(onClick = next, enabled = state.task == null, modifier = Modifier.size(40.dp),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = skipColor, contentColor = titleColor)) {
-                            Icon(painterResource(R.drawable.native_next), "Next track")
+                            Icon(nativeMaterialPainter(R.drawable.native_next), "Next track")
                         }
                     }
                     if (!inline) timeline(Modifier.fillMaxWidth())
