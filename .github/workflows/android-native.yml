@@ -88,6 +88,9 @@ jobs:
           bash tool/build-mpv-android.sh
       - name: Build the isolated Android test variant
         id: debug-build
+        env:
+          TELEGRAM_API_ID: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_HASH || '' }}
         run: bash tool/gradle-android-ci.sh testDebugUnitTest assembleDebug assembleDebugAndroidTest
       - name: Verify the isolated Android APK
         id: debug-ready
@@ -100,6 +103,9 @@ jobs:
           test "$(apkanalyzer manifest application-id "$apk")" = com.auralis.siam.native.debug
       - name: Run Android lint
         id: debug-lint
+        env:
+          TELEGRAM_API_ID: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_HASH || '' }}
         run: bash tool/gradle-android-ci.sh lintDebug
       - name: Save Gradle downloads
         if: ${{ !cancelled() && steps.debug-build.outcome == 'success' && steps.gradle-downloads.outputs.cache-hit != 'true' }}
@@ -137,7 +143,14 @@ jobs:
           fi
       - name: Build and verify signed APK for installation testing
         if: steps.signing.outputs.signed == 'true'
+        env:
+          TELEGRAM_API_ID: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_API_HASH || '' }}
         run: |
+          if [ -z "$TELEGRAM_API_ID" ] || [ -z "$TELEGRAM_API_HASH" ]; then
+            echo "Signed standalone APKs require the Telegram application credentials used by Flutter." >&2
+            exit 1
+          fi
           bash tool/gradle-android-ci.sh assembleRelease
           apk=android-native/app/build/outputs/apk/release/app-release.apk
           test "$(apkanalyzer manifest application-id "$apk")" = com.auralis.siam
