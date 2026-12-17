@@ -188,12 +188,13 @@ internal class Library(private val context: Context) {
     fun browse(source: Source, account: String?, channel: Long?, search: String, sort: String,
                offset: Int, revision: Any?, series: SeriesTicket? = null, edition: Int? = null,
                view: MusicView = MusicView.Songs, artist: String? = null, album: String? = null,
-               playlist: String? = null, plays: JSONObject? = null): Page {
+               playlist: String? = null, plays: JSONObject? = null, musicChannels: List<Long> = emptyList()): Page {
         val command = json("op" to "page", "video" to source.video,
             "offset" to offset, "limit" to 64, "revision" to revision, "search" to search.take(256))
         val response = when {
             source.telegram -> {
-                if (account == null || channel == null) return Page(0, null, emptyList())
+                val chats = if (channel != null) listOf(channel) else if (source == Source.Music) musicChannels else emptyList()
+                if (account == null || chats.isEmpty()) return Page(0, null, emptyList())
                 val path = repository(account, source.video)
                 if (!path.isFile) return Page(0, null, emptyList())
                 if (series != null) {
@@ -210,7 +211,7 @@ internal class Library(private val context: Context) {
                     return Page(response.optInt("count"), null, tracks, series)
                 }
                 MediaRepository.library(path.path, json(
-                    "channels" to JSONArray(listOf(channel)), "revision" to revision,
+                    "channels" to JSONArray(chats), "revision" to revision,
                     "offset" to offset, "limit" to 64, "view" to view.wire,
                     "sort" to sort, "search" to search.take(256), "artist" to artist, "album" to album,
                     "membership" to membership(view, playlist),
@@ -345,12 +346,14 @@ internal class Library(private val context: Context) {
     fun capture(source: Source, account: String?, channel: Long?, sort: String, search: String,
                 revision: Any?, position: Int, track: Track, series: SeriesTicket?, edition: Int?,
                 view: MusicView, artist: String?, album: String?, playlist: String?, mixed: Boolean,
-                projection: String?, plays: JSONObject? = null): PlayOrder {
+                projection: String?, plays: JSONObject? = null, musicChannels: List<Long> = emptyList()): PlayOrder {
         val onDevice = source == Source.DeviceMusic || source == Source.DeviceVideo
         val ticket: JSONObject?
         val read = queueCommands(source, account)
         if (source.telegram) {
-            val chat = checkNotNull(channel)
+            val chat = channel
+            val chats = if (chat != null) listOf(chat) else if (source == Source.Music) musicChannels else emptyList()
+            check(chats.isNotEmpty())
             val command = if (mixed) {
                 json("operation" to "video_mixed_capture", "chat" to chat,
                     "revision" to (revision as JSONArray).getLong(0), "media" to track.id, "projection" to projection)
@@ -363,7 +366,7 @@ internal class Library(private val context: Context) {
                     "position" to position, "sort" to sort)
             } else {
                 json("operation" to "queue_create", "selected" to position, "id" to track.id,
-                    "query" to json("channels" to JSONArray(listOf(chat)), "revision" to revision,
+                    "query" to json("channels" to JSONArray(chats), "revision" to revision,
                         "offset" to 0, "limit" to 64, "view" to view.wire, "sort" to sort, "search" to search.take(256),
                         "artist" to artist, "album" to album, "membership" to membership(view, playlist),
                         "video_title" to (source.video && sort == "title")))
