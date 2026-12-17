@@ -199,8 +199,8 @@ internal fun NativeTelegramAccount(state: Screen, model: AuralisModel, stop: () 
             sentPhone = number
             if (editing) { model.changeLoginPhone(number); editing = false } else model.submit(number)
         } else if (initial) {
-            if (configured) model.startTelegram()
-            else if (apiId.toLongOrNull()?.let { it > 0 } == true && hash.matches(Regex("[0-9a-fA-F]{32}"))) {
+            if (configured) model.startTelegram(useApplicationIdentity = state.authorization == "connectionError")
+            else if (apiId.toLongOrNull()?.let { it in 1..2147483647L } == true && hash.matches(Regex("[0-9a-fA-F]{32}"))) {
                 model.connect(apiId, hash); hash = ""
             } else error = "Enter a valid Telegram API ID and hash."
         } else if (value.isNotBlank()) { model.submit(value); value = "" }
@@ -241,7 +241,8 @@ internal fun NativeTelegramAccount(state: Screen, model: AuralisModel, stop: () 
                     }
                     Spacer(Modifier.height(18.dp))
                     Button(onClick = ::submit, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                        enabled = enabled, shape = NativeDesign.control) { Text("Connect Telegram") }
+                        enabled = enabled && (configured || (apiId.toLongOrNull()?.let { it in 1..2147483647L } == true &&
+                            hash.matches(Regex("[0-9a-fA-F]{32}")))), shape = NativeDesign.control) { Text("Connect Telegram") }
                 } else if (enteringPhone) {
                     OutlinedButton(onClick = { countries = true }, enabled = enabled,
                         shape = NativeDesign.control, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
