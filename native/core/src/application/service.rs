@@ -5,6 +5,7 @@ mod activity;
 mod artwork;
 mod audio;
 pub(super) mod backup;
+mod cache_management;
 mod gzip;
 mod jobs;
 mod metadata_provider;
@@ -469,6 +470,12 @@ pub enum Command {
         token: Option<String>,
         expected_worker: Option<String>,
     },
+    EvictMediaCache {
+        telegram: bool,
+        video: bool,
+        expected_account: Option<String>,
+        selections: Vec<cache_management::CacheSelection>,
+    },
     SetProviderArtwork {
         id: String,
         telegram: bool,
@@ -839,6 +846,13 @@ pub enum Query {
         created_at: String,
         device_seed: Option<String>,
     },
+    ExportSelectedBackup {
+        root: std::path::PathBuf,
+        expected_account: Option<String>,
+        created_at: String,
+        device_seed: String,
+        sections: Vec<String>,
+    },
     AccountBackupParameters,
     WrapAccountBackup {
         salt: String,
@@ -855,6 +869,7 @@ pub enum Query {
         database: Option<std::path::PathBuf>,
         credentials: Option<Value>,
         windows_vault: Option<std::path::PathBuf>,
+        include_native: Option<bool>,
     },
     OnlineRoom {
         now_ms: i64,
@@ -872,6 +887,10 @@ pub enum Query {
         now_ms: i64,
         ready: bool,
         ended: bool,
+    },
+    VideoStreamQueuePage {
+        offset: usize,
+        limit: usize,
     },
     VideoPresentation,
     VideoTools,
@@ -953,6 +972,13 @@ pub enum Query {
     MetadataSeason {
         record: metadata_provider::Record,
         response: Option<Value>,
+    },
+    MediaCacheInventory {
+        telegram: bool,
+        video: bool,
+        expected_account: Option<String>,
+        after: Option<String>,
+        limit: usize,
     },
     Artwork {
         id: String,
@@ -1643,6 +1669,16 @@ impl Application {
                 tx.commit()?;
                 ("metadata", json!({"id":id,"changed":true}))
             }
+            Command::EvictMediaCache {
+                telegram,
+                video,
+                expected_account,
+                selections,
+            } => {
+                let removed =
+                    self.evict_cache(telegram, video, expected_account.as_deref(), selections)?;
+                ("media_cache", removed)
+            }
             Command::SetProviderArtwork {
                 id,
                 telegram,
@@ -2159,7 +2195,12 @@ impl Application {
                 return Ok(view);
             }
             Command::SetVideoPresentation { key, slot, value } => {
-                if !backup::valid_presentation(&key, slot.as_deref(), &value) {
+                let reset = key == "controlLayouts"
+                    && slot
+                        .as_deref()
+                        .is_some_and(|zone| backup::VIDEO_ZONES.contains(&zone))
+                    && value.is_null();
+                if !reset && !backup::valid_presentation(&key, slot.as_deref(), &value) {
                     return Err(Error::InvalidInput);
                 }
                 let service = format!("flutter_backup:video:{key}");
@@ -2178,13 +2219,12 @@ impl Application {
                     } else {
                         vec!["videoSetting".into(), key]
                     };
-                    replica::stage_explicit(
-                        &tx,
-                        owner,
-                        device,
-                        vec![replica::Field { path, value }],
-                        false,
-                    )?;
+                    let field = replica::Field { path, value };
+                    if reset {
+                        replica::stage_deleted_field(&tx, owner, device, field)?;
+                    } else {
+                        replica::stage_explicit(&tx, owner, device, vec![field], false)?;
+                    }
                 }
                 tx.execute(
                     "INSERT OR REPLACE INTO app_document VALUES(?1,?2,?3)",
@@ -2561,6 +2601,23 @@ impl Application {
                     let mut broker = telegram.lock().map_err(|_| Error::Closed)?;
                     let planned = broker.step_stream(step, self.preferences.repeat)?;
                     drop(broker);
+                    if planned {
+                        let _ = player.handle(Request::CancelMix, None);
+                    }
+                    return Ok(json!({"accepted":planned}));
+                }
+                if let Request::SelectVideoQueue { ticket, index } = request {
+                    if !player.has_remote_stream() {
+                        return Err(Error::InvalidTransition);
+                    }
+                    let telegram = self
+                        .desktop_telegram
+                        .as_ref()
+                        .ok_or(Error::InvalidTransition)?;
+                    let planned = telegram
+                        .lock()
+                        .map_err(|_| Error::Closed)?
+                        .select_video_queue(ticket, index)?;
                     if planned {
                         let _ = player.handle(Request::CancelMix, None);
                     }
@@ -3872,6 +3929,72 @@ impl Application {
                 }
                 backup::encode_backup(&data, &created_at)
             }
+            Query::ExportSelectedBackup {
+                root,
+                expected_account,
+                created_at,
+                device_seed,
+                sections,
+            } => {
+                let mut data = if let Some(account) = expected_account {
+                    let (scope, _) = self.bookmark_scope(true, true, Some(&account))?;
+                    let result = self.query(Query::ExportAccountData {
+                        root,
+                        expected_account: account,
+                        created_at: created_at.clone(),
+                        device_seed: Some(device_seed),
+                    })?;
+                    let mut data =
+                        backup::verify(result["text"].as_str().ok_or(Error::Storage)?)?;
+                    backup::merge_recent_ids(
+                        &self.repository,
+                        self.scope(),
+                        Some(&scope),
+                        &mut data,
+                    )?;
+                    data
+                } else {
+                    let result = backup::export(&self.preferences, &created_at)?;
+                    let mut data =
+                        backup::verify(result["text"].as_str().ok_or(Error::Storage)?)?;
+                    backup::restore_retained(&self.repository, self.scope(), &mut data)?;
+                    backup::merge_recent_ids(&self.repository, self.scope(), None, &mut data)?;
+                    if let Some(presentation) = self.video_presentation(self.scope())?.as_object()
+                        && let Some(video) = data["_videoPlayback"].as_object_mut()
+                    {
+                        video.extend(presentation.clone());
+                    }
+                    data.insert("_musicVisualizer".into(), self.visualizer_settings()?);
+                    let subtitles = backup::subtitle_style(
+                        &self.repository,
+                        self.scope(),
+                        self.scope(),
+                        self.worker.account(),
+                    )?;
+                    if !subtitles.is_empty() {
+                        data["_videoPlayback"]["subtitleStyle"] = Value::Object(subtitles);
+                    }
+                    valid_key(&device_seed, 64)?;
+                    if device_seed.len() < 32 {
+                        return Err(Error::InvalidInput);
+                    }
+                    let mut device = self
+                        .repository
+                        .load_document::<Option<String>>(self.scope(), "native_worker_device")?;
+                    if device.is_none() {
+                        device = Some(worker::id(&(device_seed, "device"))?);
+                        self.repository
+                            .save_document(self.scope(), "native_worker_device", &device)?;
+                    }
+                    let device = device.ok_or(Error::Storage)?;
+                    let counters =
+                        sync_activity::read(&self.repository.db, &device, self.scope(), None)?;
+                    sync_activity::merge_backup(&mut data, counters);
+                    data
+                };
+                backup::select_sections(&mut data, &sections)?;
+                backup::encode_backup(&data, &created_at)
+            }
             Query::AccountBackupParameters => Ok(account_backup::parameters()),
             Query::WrapAccountBackup { salt, sealed } => account_backup::wrap(salt, sealed),
             Query::UnwrapAccountBackup { text } => account_backup::unwrap(&text),
@@ -3881,11 +4004,12 @@ impl Application {
                 database,
                 credentials,
                 windows_vault,
+                include_native,
             } => {
                 if database.is_some() && self.desktop_telegram.is_some() {
                     return Err(Error::InvalidTransition);
                 }
-                let native = if database.is_some() {
+                let native = if database.is_some() && include_native.unwrap_or(true) {
                     let account = self
                         .saved_telegram_account()?
                         .ok_or(Error::InvalidTransition)?;
@@ -3974,6 +4098,13 @@ impl Application {
                 chat,
                 expected_account,
             } => self.catalogue_inherited_edits(chat, &expected_account),
+            Query::VideoStreamQueuePage { offset, limit } => self
+                .desktop_telegram
+                .as_ref()
+                .ok_or(Error::NotFound)?
+                .lock()
+                .map_err(|_| Error::Closed)?
+                .video_queue_page(offset, limit),
             Query::VideoPresentation => self.video_presentation(&self.media_scope()),
             Query::SavedPlayCounts { expected_account } => {
                 self.saved_play_counts(&expected_account)
@@ -4185,6 +4316,19 @@ impl Application {
                 )?;
                 Ok(json!({"artwork":artwork,"compressed":compressed}))
             }
+            Query::MediaCacheInventory {
+                telegram,
+                video,
+                expected_account,
+                after,
+                limit,
+            } => self.cache_inventory(
+                telegram,
+                video,
+                expected_account.as_deref(),
+                after.as_deref(),
+                limit,
+            ),
             Query::Artwork {
                 id,
                 telegram,
@@ -5080,6 +5224,7 @@ impl Application {
                 }
             }
         }
+        layouts.retain(|_, value| !value.is_null());
         result.insert("controlLayouts".into(), Value::Object(layouts));
         Ok(Value::Object(result))
     }
