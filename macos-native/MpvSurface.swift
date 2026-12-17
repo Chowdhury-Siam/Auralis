@@ -51,7 +51,7 @@ struct MpvTrack: Identifiable {
 }
 
 struct MpvControls: View {
-  let library: LibraryModel
+  @ObservedObject var library: LibraryModel
   let state: MpvState
   @State private var seek = 0.0
   @State private var seeking = false
@@ -59,9 +59,47 @@ struct MpvControls: View {
   @State private var subtitles = false
   @State private var secondary = false
   @State private var tracks: [MpvTrack] = []
+  @State private var showQueue=false
+  @State private var showInformation=false
+  @State private var layoutVisible=false
+  private var presentation:NativeVideoControlLayout {
+    NativeVideoControlLayout(["controlLayouts":library.videoTimeline?.controlLayouts ?? [:],
+      "transparentControls":library.videoTimeline?.transparentControls ?? false,
+      "animation":library.videoTimeline?.animation ?? "standard"])
+  }
+  private var controlAnimation:Animation? {
+    if library.reducedMotion{return nil}
+    switch presentation.animation{
+    case "elastic":return .spring(response:0.38,dampingFraction:0.58)
+    case "scale":return .easeInOut(duration:0.25)
+    case "slide":return .easeOut(duration:0.22)
+    case "fade":return .easeInOut(duration:0.16)
+    default:return .easeOut(duration:0.18)
+    }
+  }
+  private var controlTransition:AnyTransition {
+    if library.reducedMotion{return .identity}
+    switch presentation.animation{
+    case "elastic","scale":return .scale(scale:0.86).combined(with:.opacity)
+    case "slide":return .offset(y:12).combined(with:.opacity)
+    default:return .opacity
+    }
+  }
 
   @MainActor @ViewBuilder private func layoutControl(_ control: String) -> some View {
     switch control {
+    case "decoder":
+      Menu("Decoder"){
+        Button("Automatic"){library.mpvAction(["action":"video_command","args":["set","hwdec","auto-safe"]])}
+        Button("Hardware (VideoToolbox)"){library.mpvAction(["action":"video_command","args":["set","hwdec","videotoolbox"]])}
+        Button("Software"){library.mpvAction(["action":"video_command","args":["set","hwdec","no"]])}
+      }
+    case "lock":
+      Button("Lock controls"){library.videoControlsLocked=true}
+    case "queue":
+      Button("Now playing queue"){showQueue=true}
+    case "stats":
+      Button("Playback information"){showInformation=true}
     case "audio", "subtitles":
       Button(control == "audio" ? "Audio" : "Subtitles") {
         subtitles = control == "subtitles"
@@ -90,12 +128,20 @@ struct MpvControls: View {
         library.seekPlayback(by: control == "skipBack" ? -1 : 1)
       }
     case "skipSegments":
-      if let segment = library.currentSkipSegment {
-        Button("Skip Segment") { library.seekPlayback(to: segment.at) }
+      Menu("Skip segments"){
+        if let segment=library.currentSkipSegment{Button("Skip current segment"){library.seekPlayback(to:segment.at)}}
+        ForEach(Array((library.videoTimeline?.segments ?? []).enumerated()),id:\.offset){item in
+          Button(item.element.label.isEmpty ? "Skip segment "+String(item.offset+1):item.element.label){
+            library.seekPlayback(to:item.element.at)
+          }
+        }
+        if library.videoTimeline?.segments.isEmpty != false {Text("No saved segments")}
       }
     case "customOne", "customTwo", "customThree":
       if let button = library.videoButtons[control] {
         Button(button.label) { library.mpvAction(["action": "video_command", "args": button.args]) }
+      }else{
+        Button(NativeVideoControlLayout.controls.first{$0.0==control}?.1 ?? "Custom button"){library.editVideoCommand(slot:control)}
       }
     default: EmptyView()
     }
@@ -103,26 +149,26 @@ struct MpvControls: View {
 
   var body: some View {
     VStack {
-    if library.playingVideo, let layouts = library.videoTimeline?.controlLayouts, !layouts.isEmpty {
+    if library.playingVideo && library.videoControlsLocked {
+      Button("Unlock controls"){library.videoControlsLocked=false}
+        .buttonStyle(NativeDialogActionStyle(palette:library.palette,primary:true))
+    }else{
+    if library.playingVideo && layoutVisible {
       GeometryReader { geometry in
         let window = NSApp.keyWindow?.contentLayoutRect.size ?? geometry.size
-        let mode = window.width > window.height ? "landscape" : "portrait"
+        let wide = window.width > window.height
         VStack {
-          ForEach(["top", "bottom"], id: \.self) { side in
-            HStack {
-              ForEach(Array((layouts["\(mode):\(side)Start"] ?? []).prefix(side == "top" ? 3 : 5)), id: \.self) {
-                layoutControl($0)
-              }
+          ForEach(["top","bottom"],id:\.self){side in
+            HStack{
+              ForEach(presentation.buttons(side+"Start",wide:wide),id:\.self){layoutControl($0)}
               Spacer()
-              ForEach(Array((layouts["\(mode):\(side)End"] ?? []).prefix(side == "top" ? 3 : 5)), id: \.self) {
-                layoutControl($0)
-              }
+              ForEach(presentation.buttons(side+"End",wide:wide),id:\.self){layoutControl($0)}
             }
           }
-        }
-      }
-      .frame(height: 56)
-      .background(Color.primary.opacity(library.videoTimeline?.transparentControls == true ? 0 : 0.06))
+        }.buttonStyle(.borderless)
+      }.frame(height:56)
+        .background(presentation.transparent ? Color.clear:library.palette.high.opacity(0.6))
+        .transition(controlTransition)
     }
     HStack {
       Button(state.paused ? "Play" : "Pause") {
@@ -138,28 +184,21 @@ struct MpvControls: View {
         }
       Text(String(format: "%lld:%02lld", state.position / 60_000, state.position / 1000 % 60))
         .monospacedDigit()
-      Menu("Speed") {
-        ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
-          Button(String(format: "%g×", speed)) { library.mpvAction(["action": "speed", "speed": speed]) }
+      if !library.playingVideo {
+        Menu("Speed"){
+          ForEach([0.5,0.75,1.0,1.25,1.5,2.0],id:\.self){speed in
+            Button(String(format:"%g×",speed)){library.mpvAction(["action":"speed","speed":speed])}
+          }
+        }
+        Button("Audio Track"){
+          subtitles=false;secondary=false;tracks=library.mediaTracks(subtitles:false);showTracks=true
+        }
+        Button("Subtitles"){
+          subtitles=true;secondary=false;tracks=library.mediaTracks(subtitles:true);showTracks=true
         }
       }
-      Button("Audio Track") {
-        subtitles = false
-        secondary = false
-        tracks = library.mediaTracks(subtitles: false)
-        showTracks = true
-      }
-      Button("Subtitles") {
-        subtitles = true
-        secondary = false
-        tracks = library.mediaTracks(subtitles: true)
-        showTracks = true
-      }
-      Button("Second Subtitles") {
-        subtitles = true
-        secondary = true
-        tracks = library.mediaTracks(subtitles: true, secondary: true)
-        showTracks = true
+      Button("Second Subtitles"){
+        subtitles=true;secondary=true;tracks=library.mediaTracks(subtitles:true,secondary:true);showTracks=true
       }
       .popover(isPresented: $showTracks) {
         ScrollView {
@@ -220,7 +259,77 @@ struct MpvControls: View {
       }
     }
     }
+    }
     .disabled(!state.ready)
+    .onAppear{withAnimation(controlAnimation){layoutVisible=true}}
+    .onChange(of:library.playbackIdentity){_ in library.videoControlsLocked=false;layoutVisible=false;withAnimation(controlAnimation){layoutVisible=true}}
+    .animation(controlAnimation,value:library.videoControlsLocked)
+    .sheet(isPresented:$showQueue){NativeVideoQueuePanel(library:library,close:{showQueue=false})}
+    .sheet(isPresented:$showInformation){
+      NativeDialogCard(title:"Playback information",palette:library.palette,width:440){
+        VStack(alignment:.leading,spacing:8){
+          Text(library.currentMediaTitle ?? "Video").font(NativeTypography.font(size:16,weight:.bold))
+          Text("Duration: "+String(format:"%lld:%02lld",state.duration/60_000,state.duration/1000%60))
+          Text("Playback speed: "+state.speed.formatted()+"×")
+          Text("HDR input: "+(state.hdrInput ? "Yes":"No"))
+          Text("HDR output: "+(state.hdrWindow ? "Yes":"No"))
+          Button("Show decoder and video details"){library.mpvAction(["action":"video_command","args":["show-text","Video: ${video-codec}  ${width}x${height}  Decoder: ${hwdec-current}  FPS: ${container-fps}","5000"]]);showInformation=false}
+        }
+      }actions:{Button("Done"){showInformation=false}.buttonStyle(NativeDialogActionStyle(palette:library.palette,primary:true))}
+    }
+  }
+}
+
+private struct NativeVideoQueuePanel:View {
+  @ObservedObject var library:LibraryModel
+  let close:()->Void
+  @State private var page:LibraryModel.VideoQueuePage?
+  @State private var offset=0
+  @State private var busy=true
+  @State private var issue:String?
+  @State private var identity:UInt64=0
+  private func load(_ start:Int) async{
+    busy=true;defer{busy=false}
+    let serial=library.playbackIdentity
+    do{
+      let value=try await library.videoQueuePage(offset:start)
+      guard serial==library.playbackIdentity else{page=nil;issue="The playback queue changed.";return}
+      page=value;offset=start;identity=serial;issue=nil
+    }
+    catch{issue="This playback source has no accessible queue."}
+  }
+  var body:some View{
+    NativeDialogCard(title:"Now playing queue",palette:library.palette,width:500){
+      VStack(alignment:.leading,spacing:8){
+        if busy{ProgressView()}
+        if let issue{Text(issue).font(NativeTypography.font(size:14))}
+        if let page{
+          Text("\(page.selected+1) of \(page.count)").foregroundStyle(library.palette.variant)
+          ScrollView{
+            LazyVStack(spacing:5){
+              ForEach(page.rows.indices,id:\.self){index in
+                let row=page.rows[index];let position=offset+index
+                Button{close();Task{await library.selectVideoQueue(page,index:position,expectedIdentity:identity)}}label:{
+                  NativeSettingsCard(palette:library.palette,selected:position==page.selected){
+                    HStack{
+                      NativeMaterialIcon(name:position==page.selected ? "play_arrow_rounded":"movie_outlined",size:20,color:library.palette.primary)
+                      VStack(alignment:.leading){Text(row.title).lineLimit(2);if let artist=row.artist{Text(artist).font(NativeTypography.font(size:12)).foregroundStyle(library.palette.variant)}}
+                      Spacer()
+                    }
+                  }
+                }.buttonStyle(.plain).disabled(position==page.selected || busy)
+              }
+            }
+          }.frame(maxHeight:340)
+          HStack{
+            Button("Previous page"){Task{await load(max(0,offset-64))}}.disabled(offset==0 || busy)
+            Spacer()
+            Button("Next page"){Task{await load(offset+64)}}.disabled(offset+64>=page.count || busy)
+          }
+        }
+      }
+    }actions:{Button("Done",action:close).buttonStyle(NativeDialogActionStyle(palette:library.palette,primary:true))}
+      .task{await load(0);if let page,page.selected>=64{await load(page.selected/64*64)}}
   }
 }
 
