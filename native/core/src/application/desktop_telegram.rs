@@ -115,7 +115,7 @@ pub enum Request {
     FallbackVideo {
         source: String,
         step: Option<i8>,
-    target: Option<usize>,
+        target: Option<usize>,
         ended: Option<bool>,
     },
     Saved {
@@ -1107,7 +1107,8 @@ impl DesktopTelegram {
                     queue.step.is_none(),
                 )
             })
-            .filter(|index| *index != queue.index) else {
+            .filter(|index| *index != queue.index)
+        else {
             return Ok(None);
         };
         let track = if let Some(ticket) = queue.ticket {
