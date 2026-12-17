@@ -52,8 +52,12 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                         openBrowse: () -> Unit, openAccount: () -> Unit,
-                        openLibrary: (Source) -> Unit, openPlayer: () -> Unit) {
-    val account = model.currentTelegramAccount()
+                        openLibrary: (Source) -> Unit, openPlayer: () -> Unit, openRoom: () -> Unit) {
+    val account = model.currentTelegramAccount().takeIf { state.authorization == "authorizationStateReady" }
+    var history by remember { mutableStateOf(false) }
+    val count by produceState(0, account, video, state.offlineDownload, state.notice) {
+        value = if (account == null) 0 else model.homeDownloadCount(account, video)
+    }
     var expanded by remember(video) { mutableStateOf(false) }
     var error by remember(account, video) { mutableStateOf(false) }
     var retry by remember { mutableStateOf(0) }
@@ -73,9 +77,14 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
         model.playHome(data, tracks, index)
         openPlayer()
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (video) 8.dp else 28.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
+            if (!video) {
+                Text("AURALIS", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary, letterSpacing = 2.sp)
+                Spacer(Modifier.height(10.dp))
+            }
             if (video) {
                 val track = featured.firstOrNull()
                 Box(Modifier.fillMaxWidth().heightIn(min = 280.dp).clip(RoundedCornerShape(26.dp))
@@ -106,7 +115,7 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                         val desktop = availableWidth >= 900.dp
                         val intro: @Composable (Modifier) -> Unit = { modifier ->
                             Column(modifier.padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("Your Mix", fontSize = if (desktop) 60.sp else if (wide) 64.sp else 49.sp,
@@ -115,7 +124,7 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                                         Text(if (featured.isNotEmpty()) "A daily mix from your music library."
                                             else if (account == null) "Connect Telegram to bring your music into Auralis."
                                             else "Choose the Telegram channels you want in your music library.",
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                                     }
                                     if (!wide && featured.isNotEmpty()) FilledIconButton(onClick = { play(featured.shuffled(), 0) },
                                         modifier = Modifier.size(60.dp)) { Icon(nativeMaterialPainter(R.drawable.native_shuffle), "Shuffle Daily Mix", Modifier.size(26.dp)) }
@@ -124,7 +133,11 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                                     Icon(nativeMaterialPainter(R.drawable.native_shuffle), null); Spacer(Modifier.width(8.dp)); Text("Shuffle Daily Mix")
                                 }
                                 if (featured.isEmpty()) FilledTonalButton(onClick = if (account == null) openAccount else openBrowse,
-                                    shape = NativeDesign.control) { Text(if (account == null) "Connect Telegram" else "Choose channels") }
+                                    shape = NativeDesign.control) {
+                                    Icon(nativeMaterialPainter(if (account == null) "send_rounded" else "library_music_rounded", R.drawable.native_library_music), null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (account == null) "Connect Telegram" else "Choose channels", fontWeight = FontWeight.Medium)
+                                }
                             }
                         }
                         val collage: @Composable (Modifier) -> Unit = { modifier ->
@@ -152,25 +165,36 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
             }
             if (error) TextButton(onClick = { retry++ }) { Text("Retry loading Home") }
         }
-        if (state.savedQueue) item {
-            HomeShortcut("Resume playback", "Continue your saved queue", "▶") { model.restoreQueue(); openPlayer() }
+        item {
+            Column {
+                if (state.savedQueue) {
+                    HomeActionCard("Resume", "Continue your saved queue", "play_circle_outline_rounded", R.drawable.native_play, true) {
+                        model.restoreQueue(); openPlayer()
+                    }
+                    Spacer(Modifier.height(5.dp))
+                }
+                if (!video) HomeActionCard("Listen Together", if (state.room != null) "Room active" else "Host or join a room",
+                    if (state.room != null) "spatial_audio_rounded" else "groups_rounded", R.drawable.native_pref_room, true, openRoom)
+                if (count > 0) HomeActionCard(if (video) "Downloaded videos" else "Downloaded music",
+                    "Telegram · Available offline", "download_done_rounded", R.drawable.native_down, false) {
+                    openLibrary(if (video) Source.SavedVideo else Source.SavedMusic)
+                }
+                HomeActionCard("On Device", if (video) "Browse videos in a folder" else "Browse music in a folder",
+                    "folder_outlined", R.drawable.native_library_music, false) {
+                    openLibrary(if (video) Source.DeviceVideo else Source.DeviceMusic)
+                }
+            }
         }
-        item { HomeShortcut("Downloads", "Saved for offline playback", "↓") {
-            openLibrary(if (video) Source.SavedVideo else Source.SavedMusic)
-        } }
-        item { HomeShortcut("On Device", "Media from your device", if (video) "▣" else "♫") {
-            openLibrary(if (video) Source.DeviceVideo else Source.DeviceMusic)
-        } }
         if (!video) item {
-            Card(shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
                 Column {
                     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Daily Mix", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                             Text(if (data?.familiar == true) "Familiar artists and fresh picks" else "From your library",
-                                style = MaterialTheme.typography.bodySmall)
+                                style = MaterialTheme.typography.bodyLarge)
                         }
                         if (featured.isNotEmpty()) FilledTonalIconButton(onClick = { play(featured, 0) }) { Icon(nativeMaterialPainter(R.drawable.native_play), "Play Daily Mix") }
                     }
@@ -187,16 +211,93 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
                 }
             }
         }
-        if (recent.isNotEmpty()) {
-            item { Text(if (video) "Recently opened" else "Recently played", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-            items(recent, key = { it.id }) { track -> HomeTrack(track) { play(recent, recent.indexOf(track)) } }
+        item {
+            Column {
+                HomeSectionHeading(if (video) "Recently opened" else "Recently played") { history = true }
+                Spacer(Modifier.height(10.dp))
+                if (recent.isEmpty()) Text(if (video) "Your recent videos will appear here." else "Your recent tracks will appear here.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        if (recent.isNotEmpty()) item {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth >= 300.dp && LocalConfiguration.current.fontScale <= 1.5f) 2 else 1
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    recent.take(6).withIndex().chunked(columns).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { (index, track) ->
+                                Box(Modifier.weight(1f)) { HomeRecentPill(track, index) { play(recent, index) } }
+                            }
+                            if (row.size < columns) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
         }
         if (video && data != null && data.channels.isNotEmpty()) item {
             HomeShortcut("Your channels", "${data.channels.size} channels", "◈", openBrowse)
         }
         item {
-            Card(shape = RoundedCornerShape(24.dp)) {
-                Column(Modifier.padding(16.dp)) { ActivitySummary(account != null) }
+            HomeActivityCard(video, account != null)
+
+        }
+    }
+    if (history) NativeDialog(onDismissRequest = { history = false },
+        title = { Text(if (video) "Watching history" else "Listening history") },
+        text = {
+            recent.forEachIndexed { index, track -> HomeTrack(track) { history = false; play(recent, index) } }
+            ActivitySummary(account != null, if (video) "Watching" else "Listening", historyOnly = true)
+        }, confirmButton = { TextButton(onClick = { history = false }) { Text("Close") } })
+}
+
+@Composable
+private fun HomeRecentPill(track: Track, index: Int, play: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val (background, foreground) = when (index % 5) {
+        0 -> colors.primaryContainer to colors.onPrimaryContainer
+        1 -> colors.tertiaryContainer to colors.onTertiaryContainer
+        2 -> colors.tertiary to colors.onTertiary
+        3 -> colors.secondaryContainer to colors.onSecondaryContainer
+        else -> colors.secondary to colors.onSecondary
+    }
+    Surface(onClick = play, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+        color = background, contentColor = foreground) {
+        Row(Modifier.fillMaxWidth().padding(start = 5.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Artwork(track.preview, Modifier.size(35.dp), 18)
+            Column(Modifier.weight(1f)) {
+                Text(track.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(nativeMaterialPainter(R.drawable.native_play), null, Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+internal fun HomeSectionHeading(title: String, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        FilledTonalIconButton(onClick = open) {
+            Icon(nativeMaterialPainter("arrow_forward_rounded", R.drawable.native_chevron), "Open $title", Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeActionCard(title: String, detail: String, icon: String, fallback: Int, compact: Boolean, action: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = action, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(if (compact) 24.dp else 16.dp),
+        color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .55f))) {
+        Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 60.dp else 86.dp)
+            .padding(horizontal = if (compact) 12.dp else 28.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 18.dp)) {
+            Icon(nativeMaterialPainter(icon, fallback), null, Modifier.size(24.dp), tint = if (compact) colors.primary else colors.onSurfaceVariant)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (compact) FontWeight.Bold else FontWeight.Normal)
+                Text(detail, style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant)
             }
         }
     }
@@ -206,20 +307,89 @@ internal fun NativeHome(state: Screen, model: AuralisModel, video: Boolean,
 internal fun NativeChannelBrowse(state: Screen, model: AuralisModel, video: Boolean,
                                 onAccount: () -> Unit, onChannel: (Channel) -> Unit) {
     var query by remember(video) { mutableStateOf("") }
-    val account = model.currentTelegramAccount()
+    var searching by remember(video) { mutableStateOf(false) }
+    val ready = state.authorization == "authorizationStateReady"
+    val account = model.currentTelegramAccount().takeIf { ready }
     val channels by produceState<List<Channel>>(emptyList(), account, video, state.indexed, state.authorization) {
         value = emptyList()
-        try { value = model.homeChannels(video) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        if (account != null) try { value = model.homeChannels(video) }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val colors = MaterialTheme.colorScheme
+    val accent = if (video) colors.tertiary else colors.primary
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            OutlinedTextField(query, { query = it.take(256) }, Modifier.fillMaxWidth(),
-                singleLine = true, placeholder = { Text("Search channels") }, shape = RoundedCornerShape(16.dp))
+            Surface(shape = NativeDesign.card, border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .8f))) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 94.dp).background(Brush.linearGradient(listOf(
+                    accent.copy(alpha = .08f).compositeOver(colors.surface),
+                    accent.copy(alpha = .21f).compositeOver(colors.surfaceContainerHigh))))) {
+                    androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                        val center = androidx.compose.ui.geometry.Offset(size.width - 21.dp.toPx(), size.height * .73f)
+                        if (!video) {
+                            drawCircle(accent.copy(alpha = .11f), 63.dp.toPx(), center)
+                            listOf(63,54,48,42,36,22,5).forEach { radius ->
+                                drawCircle(accent.copy(alpha = .26f), radius.dp.toPx(), center,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                            }
+                        } else {
+                            val width = 94.dp.toPx()
+                            val height = 178.dp.toPx()
+                            val origin = androidx.compose.ui.geometry.Offset(center.x - width / 2, center.y - 66.dp.toPx())
+                            val line = accent.copy(alpha = .26f)
+                            drawRoundRect(accent.copy(alpha = .11f), origin, androidx.compose.ui.geometry.Size(width, height),
+                                androidx.compose.ui.geometry.CornerRadius(9.dp.toPx()))
+                            drawRoundRect(line, origin, androidx.compose.ui.geometry.Size(width, height),
+                                androidx.compose.ui.geometry.CornerRadius(9.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().align(Alignment.Center).padding(start = 18.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Browse channels", style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.ExtraBold, letterSpacing = (-.65).sp))
+                            Spacer(Modifier.height(5.dp))
+                            Text(if (account == null) "${if (video) "Video" else "Music"} on Telegram"
+                                else "${channels.size} ${if (video) "video" else "music"} ${if (channels.size == 1) "channel" else "channels"}",
+                                style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalIconButton(onClick = { searching = !searching; if (!searching) query = "" },
+                            modifier = Modifier.size(48.dp), colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = colors.surfaceContainerHighest, contentColor = colors.onSurface)) {
+                            Icon(nativeMaterialPainter(if (searching) "close_rounded" else "search_rounded", R.drawable.native_pref_search),
+                                if (searching) "Close search" else "Search channels", Modifier.size(23.dp))
+                        }
+                    }
+                }
+            }
         }
-        item { HomeShortcut(if (account == null) "Connect Telegram" else "Manage channels",
-            if (account == null) "Sign in to access your library" else "${channels.size} indexed channels", "↗", onAccount) }
-        items(channels.filter { it.title.contains(query, ignoreCase = true) }, key = { it.id }) { channel ->
-            HomeShortcut(channel.title, if (video) "Video channel" else "Music channel", if (video) "▣" else "♫") { onChannel(channel) }
+        if (searching) item {
+            OutlinedTextField(query, { query = it.take(256) }, Modifier.fillMaxWidth(),
+                singleLine = true, placeholder = { Text("Search channels") }, shape = NativeDesign.control)
+        }
+        if (!ready) item {
+            Surface(Modifier.widthIn(max = 520.dp).fillMaxWidth(), shape = NativeDesign.card,
+                color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .55f))) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(colors.primaryContainer.copy(alpha = .6f)),
+                            contentAlignment = Alignment.Center) {
+                            Icon(nativeMaterialPainter("send_rounded", R.drawable.native_chevron), null, Modifier.size(20.dp), tint = colors.primary)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (video) "Connect Telegram for your videos" else "Connect Telegram for your music",
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    FilledTonalButton(onClick = onAccount, shape = NativeDesign.control) { Text("Connect Telegram") }
+                }
+            }
+        } else {
+            item { HomeShortcut("Manage channels", "${channels.size} indexed channels", "↗", onAccount) }
+            items(channels.filter { it.title.contains(query, ignoreCase = true) }, key = { it.id }) { channel ->
+                HomeShortcut(channel.title, if (video) "Video channel" else "Music channel", if (video) "▣" else "♫") { onChannel(channel) }
+            }
         }
     }
 }
@@ -242,7 +412,7 @@ internal fun HomeShortcut(title: String, detail: String, symbol: String, action:
 }
 
 @Composable
-private fun HomeTrack(track: Track, action: () -> Unit) {
+internal fun HomeTrack(track: Track, action: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = action).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Artwork(track.preview)
