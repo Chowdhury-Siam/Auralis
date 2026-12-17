@@ -58,6 +58,7 @@ internal data class Screen(
     val translationDirection: String = "japaneseEnglish",
     val syncUser: String? = null,
     val room: JSONObject? = null,
+    val hiddenRoomPlayer: Long? = null,
     val audioProfile: JSONObject? = null,
     val artwork: String? = null,
     val customArtwork: Boolean = false,
@@ -93,7 +94,7 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
             telegram = client
             viewModelScope.launch {
                 runtime.now.collectLatest { value ->
-                    screen.update { it.copy(now = value, artwork = null, customArtwork = false, metadata = null, metadataMatches = emptyList(), videoTimeline = null) }
+                    screen.update { it.copy(now = value, hiddenRoomPlayer = it.hiddenRoomPlayer?.takeIf { id -> id == value?.id }, notice = if (value != null && it.notice == "Queue dismissed") null else it.notice, artwork = null, customArtwork = false, metadata = null, metadataMatches = emptyList(), videoTimeline = null) }
                     if (value != null) {
                         readArtwork(value)
                         readMetadata(value)
@@ -587,6 +588,31 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
 
     fun restoreQueue() = runAction("Restoring playback queue") { runtime.restoreQueue() }
 
+    private var dismissNoticeJob: Job? = null
+    fun dismissMusicQueue(id: Long, position: Long, paused: Boolean) = runAction("Dismissing queue") {
+        if (screen.value.room != null) {
+            if (screen.value.now?.id != id || screen.value.now?.video != false) return@runAction
+            screen.update { it.copy(hiddenRoomPlayer = id, notice = "Queue dismissed") }
+        } else if (!runtime.dismissMusic(id, position, paused)) return@runAction
+        screen.update { it.copy(notice = "Queue dismissed") }
+        dismissNoticeJob?.cancel()
+        dismissNoticeJob = viewModelScope.launch {
+            delay(6000)
+            screen.update { if (it.notice == "Queue dismissed") it.copy(notice = null) else it }
+        }
+    }
+    fun undoDismissMusicQueue() = runAction("Restoring queue") {
+        dismissNoticeJob?.cancel()
+        val restored = if (screen.value.hiddenRoomPlayer != null) {
+            val valid = screen.value.room != null && screen.value.now?.id == screen.value.hiddenRoomPlayer
+            screen.update { it.copy(hiddenRoomPlayer = null) }
+            valid
+        } else runtime.undoDismissMusic()
+        screen.update { it.copy(notice = if (restored) null else "The dismissed queue is no longer available.") }
+    }
+
+    fun showRoomPlayer() { screen.update { it.copy(hiddenRoomPlayer = null, notice = if (it.notice == "Queue dismissed") null else it.notice) } }
+
     fun stopPlayback() = runAction("Stopping playback") { runtime.stop() }
 
     fun volume(fraction: Float) {
@@ -766,6 +792,8 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
     fun lyricsFirst(source: LyricSource) = setPreference("lyrics_first", source.preference)
 
     fun lyricsFallback(source: LyricSource?) = setPreference("lyrics_fallback", source?.preference ?: JSONObject.NULL)
+
+    fun translationDirection(value: String) = setPreference("translation_direction", value)
 
     fun translationFirst(source: LyricTranslator) = setPreference("translation_first", source.preference)
 
@@ -1272,7 +1300,10 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
         if (request.optString("action") != "poll") roomLock.lock()
         try {
             val result = withContext(Dispatchers.IO) { NativeWorker.room(checkNotNull(shared), library.root, request) }
-            screen.update { it.copy(room = result.takeIf { it.optBoolean("active") || it.optBoolean("recovering") }) }
+            screen.update { current -> current.copy(
+                room = result.takeIf { it.optBoolean("active") || it.optBoolean("recovering") },
+                hiddenRoomPlayer = current.hiddenRoomPlayer.takeIf { result.optBoolean("active") },
+                notice = if (!result.optBoolean("active") && current.hiddenRoomPlayer != null && current.notice == "Queue dismissed") null else current.notice) }
             if (!result.optBoolean("active") && roomPlayer == screen.value.now?.id && roomPlayer != null) {
                 runtime.stop()
                 roomMedia = null
@@ -1342,7 +1373,7 @@ internal class AuralisModel(app: Application) : AndroidViewModel(app) {
                 runCatching { checkNotNull(shared).query(json("op" to "online_room", "now_ms" to 0))
                     .let { it.optBoolean("active") || it.optBoolean("recovering") } }.getOrDefault(false)
             }
-            if (!active) screen.update { it.copy(room = null) }
+            if (!active) screen.update { it.copy(hiddenRoomPlayer = null, room = null) }
         }
     }
 
