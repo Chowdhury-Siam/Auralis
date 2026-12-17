@@ -18,7 +18,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -184,7 +183,7 @@ internal fun PlaybackPanels(item: NowPlaying, positionMs: Long, audioSessionId: 
     if (showDeepL) {
         var key by remember { mutableStateOf("") }
         var fromSync by remember { mutableStateOf(false) }
-        AlertDialog(onDismissRequest = { showDeepL = false }, title = { Text("Translate with DeepL") },
+        NativeDialog(onDismissRequest = { showDeepL = false }, title = { Text("Translate with DeepL") },
             text = {
                 Column {
                     TextButton(onClick = { fromSync = !fromSync; key = "" }) {
