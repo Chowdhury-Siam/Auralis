@@ -64,7 +64,7 @@ internal fun NativeNavigation(style: String, radius: Float, reducedMotion: Boole
                     Box(Modifier.size(width, if (full) 32.dp else if (expressive) 28.dp else 40.dp)
                         .clip(RoundedCornerShape(20.dp)).background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
                         contentAlignment = Alignment.Center) {
-                        Icon(painterResource(icons[index]), null, Modifier.size(if (full) 24.dp else 21.dp),
+                        Icon(nativeMaterialPainter(icons[index]), null, Modifier.size(if (full) 24.dp else 21.dp),
                             tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (full || expressive) Text(label,
@@ -87,7 +87,7 @@ internal fun NativeSidebar(selected: Int, video: Boolean, narrow: Boolean, short
         horizontalAlignment = Alignment.CenterHorizontally) {
         if (!short) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(painterResource(R.drawable.native_wave), null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(nativeMaterialPainter(R.drawable.native_wave), null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
                 if (!narrow) Text("Auralis", fontSize = 27.sp, letterSpacing = (-1.3).sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(if (narrow) 28.dp else 40.dp))
@@ -103,7 +103,7 @@ internal fun NativeSidebar(selected: Int, video: Boolean, narrow: Boolean, short
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (narrow) Arrangement.Center else Arrangement.spacedBy(12.dp)) {
                 val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                Icon(painterResource(icons[index]), if (narrow) label else null, Modifier.size(23.dp), tint = color)
+                Icon(nativeMaterialPainter(icons[index]), if (narrow) label else null, Modifier.size(23.dp), tint = color)
                 if (!narrow) Text(label, color = color, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(8.dp))
@@ -111,7 +111,7 @@ internal fun NativeSidebar(selected: Int, video: Boolean, narrow: Boolean, short
         Spacer(Modifier.weight(1f))
         IconButton(onClick = settings, colors = IconButtonDefaults.iconButtonColors(
             containerColor = if (settingsSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)) {
-            Icon(painterResource(R.drawable.native_settings), "Settings")
+            Icon(nativeMaterialPainter(R.drawable.native_settings), "Settings")
         }
     }
 }
@@ -189,13 +189,13 @@ internal fun NativePreferenceTile(title: String, detail: String, open: () -> Uni
                     "About & updates" -> R.drawable.native_pref_about
                     else -> R.drawable.native_settings
                 }
-                Icon(painterResource(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(nativeMaterialPainter(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
             }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(painterResource(R.drawable.native_chevron), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(nativeMaterialPainter(R.drawable.native_chevron), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -235,7 +235,7 @@ internal fun <T> NativePreferenceChoice(title: String, value: T, values: List<T>
                     shape = NativeDesign.field, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label(value), Modifier.weight(1f), fontSize = 13.sp)
-                        Icon(painterResource(R.drawable.native_down), null, Modifier.size(20.dp))
+                        Icon(nativeMaterialPainter(R.drawable.native_down), null, Modifier.size(20.dp))
                     }
                 }
                 DropdownMenu(expanded, { expanded = false }, modifier = Modifier.widthIn(min = 160.dp, max = 280.dp),
