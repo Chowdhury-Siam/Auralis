@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Text;
-using Windows.System;
+using VirtualKey = Windows.System.VirtualKey;
 using System.Text.Json;
 using Windows.Media.Core;
 using Windows.Media.Playback;
