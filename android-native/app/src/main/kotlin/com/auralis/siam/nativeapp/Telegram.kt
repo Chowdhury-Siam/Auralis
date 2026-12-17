@@ -1,6 +1,7 @@
 package com.auralis.siam.nativeapp
 
 import app.auralis.core.AuralisSession
+import app.auralis.core.AuralisError
 import app.auralis.core.TelegramTransport
 import com.auralis.siam.BuildConfig
 import com.auralis.siam.VaultCipher
@@ -140,7 +141,11 @@ internal class Telegram(
             } catch (error: Exception) {
                 prepared = null
                 if (broker != null) close()
-                if (authError.value == null) authError.value = stage
+                if (authError.value == null) {
+                    // Report the core's stable diagnostic code, never the vault or server payload.
+                    val code = (error as? AuralisError)?.code?.takeIf { it.matches(Regex("[a-z_]{1,48}")) }
+                    authError.value = if (code == null) stage else "$stage ($code)"
+                }
                 status.value = "connectionError"
                 throwIfCancelled(error)
             }
