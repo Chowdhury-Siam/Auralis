@@ -115,7 +115,6 @@ pub enum Request {
     FallbackVideo {
         source: String,
         step: Option<i8>,
-        target: Option<usize>,
         ended: Option<bool>,
     },
     Saved {
@@ -154,6 +153,7 @@ struct StreamQueue {
     attempted: bool,
     ended: bool,
     step: Option<i8>,
+    target: Option<usize>,
 }
 
 struct MixTarget {
