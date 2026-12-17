@@ -42,6 +42,10 @@ pub enum Request {
     StepStream {
         step: i8,
     },
+    SelectVideoQueue {
+        ticket: u64,
+        index: usize,
+    },
     Pause {
         paused: bool,
     },
