@@ -1,0 +1,142 @@
+name: Publish Auralis release
+on:
+  workflow_dispatch:
+    inputs:
+      tested_commit:
+        description: Full SHA of a tested main commit (defaults to current main)
+        type: string
+        required: false
+  workflow_run:
+    workflows: [Android APK build, Windows x64 build, macOS Apple Silicon build]
+    types: [completed]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: stable-release-${{ github.repository }}
+  queue: max
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Match successful platform builds
+        id: runs
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {resolve} = require('./tool/release-policy.cjs');
+            const manual = context.eventName === 'workflow_dispatch';
+            const testedCommit = manual ? context.payload.inputs?.tested_commit?.trim() : '';
+            const result = await resolve(github, context, {allowAndroidOnly: true, includeMacos: true, testedCommit});
+            for (const [key,value] of Object.entries(result)) core.setOutput(key,value);
+            if (!result.ready) {
+              const reason = result.reason ?? 'No eligible build runs were found.';
+              await core.summary.addRaw(reason, true).write();
+              if (manual && !result.alreadyStable) core.setFailed(reason);
+              else core.info(reason);
+            } else if (result.macos_skip_reason) {
+              await core.summary.addRaw(result.macos_skip_reason, true).write();
+              core.info(result.macos_skip_reason);
+            }
+      - name: Stage the Android publisher from main
+        if: steps.runs.outputs.ready == 'true'
+        shell: pwsh
+        run: Copy-Item tool/publish-android.py (Join-Path $env:RUNNER_TEMP 'auralis-publish-android.py')
+      - name: Checkout tested source
+        if: steps.runs.outputs.ready == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.runs.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download tested Windows bundle
+        if: steps.runs.outputs.ready == 'true' && steps.runs.outputs.windows_run != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.runs.outputs.windows_run }}
+          artifact-ids: ${{ steps.runs.outputs.windows_artifact_id }}
+          merge-multiple: true
+          path: dist
+      - name: Download tested Android bundle
+        if: steps.runs.outputs.ready == 'true' && steps.runs.outputs.android_run != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.runs.outputs.android_run }}
+          artifact-ids: ${{ steps.runs.outputs.android_artifact_id }}
+          merge-multiple: true
+          path: dist/android
+      - name: Download optional tested Android x64 bundle
+        if: steps.runs.outputs.ready == 'true' && steps.runs.outputs.x64_run != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.runs.outputs.x64_run }}
+          artifact-ids: ${{ steps.runs.outputs.x64_artifact_id }}
+          merge-multiple: true
+          path: dist/android-x64
+      - name: Download tested Apple Silicon installer
+        if: steps.runs.outputs.ready == 'true' && steps.runs.outputs.macos_run != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.runs.outputs.macos_run }}
+          artifact-ids: ${{ steps.runs.outputs.macos_artifact_id }}
+          merge-multiple: true
+          path: dist/macos
+      - name: Verify and publish the selected bundles
+        if: steps.runs.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA: ${{ steps.runs.outputs.head_sha }}
+          ANDROID_RUN: ${{ steps.runs.outputs.android_run }}
+          WINDOWS_RUN: ${{ steps.runs.outputs.windows_run }}
+          MACOS_RUN: ${{ steps.runs.outputs.macos_run }}
+          SIGNED: ${{ steps.runs.outputs.signed }}
+          ABI: arm64-v8a
+          X64_RUN: ${{ steps.runs.outputs.x64_run }}
+          X64_SIGNED: ${{ steps.runs.outputs.x64_signed }}
+        run: |
+          $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
+          $env:GITHUB_REF_TYPE = 'branch'
+          $env:GITHUB_REF_NAME = 'main'
+          $env:GITHUB_REF = 'refs/heads/main'
+          $env:GITHUB_SHA = $env:TESTED_SHA
+          python tool/release-notes.py --output dist/release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Release notes validation failed.' }
+          $AndroidPublisher = Join-Path $env:RUNNER_TEMP 'auralis-publish-android.py'
+          if ($env:ANDROID_RUN) {
+            python $AndroidPublisher --project-root .
+            if ($LASTEXITCODE -ne 0) { throw 'Android arm64 publishing failed. See the preceding error.' }
+          }
+          if ($env:X64_RUN) {
+            if ($env:ANDROID_RUN) { Move-Item dist/android dist/android-arm64 }
+            Move-Item dist/android-x64 dist/android
+            $env:ABI = 'x86_64'
+            $env:SIGNED = $env:X64_SIGNED
+            python $AndroidPublisher --project-root .
+            if ($LASTEXITCODE -ne 0) { throw 'Android x64 publishing failed. See the preceding error.' }
+          }
+          if ($env:WINDOWS_RUN) { ./tool/publish-release.ps1 }
+          if ($env:MACOS_RUN) {
+            python tool/publish-macos.py
+            if ($LASTEXITCODE -ne 0) { throw 'macOS installer publication failed.' }
+          }
+      - name: Record consumed build artifacts
+        if: steps.runs.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.runs.outputs.receipt }}
+          path: dist/release-notes.md
+          if-no-files-found: error
