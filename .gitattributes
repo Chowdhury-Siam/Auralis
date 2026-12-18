@@ -1,4 +1,0 @@
-
-*.sh text eol=lf
-android/gradlew text eol=lf
-*.py text eol=lf
