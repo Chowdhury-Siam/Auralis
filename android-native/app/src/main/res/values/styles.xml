@@ -1,5 +1,0 @@
-<resources>
-    <style name="AuralisNativeTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowActionModeOverlay">true</item>
-    </style>
-</resources>
