@@ -38,11 +38,10 @@ class TelegramService extends ChangeNotifier {
     this.vault, {
     TdTransport? transport,
     TdTransport Function()? createTransport,
-    File? retiredProxyFile,
+    this._retiredProxyFile,
     this.applicationApiId = const int.fromEnvironment('TELEGRAM_API_ID'),
     this.applicationApiHash = const String.fromEnvironment('TELEGRAM_API_HASH'),
-  }) : _retiredProxyFile = retiredProxyFile,
-       _createTransport = createTransport ?? TdTransport.new,
+  }) : _createTransport = createTransport ?? TdTransport.new,
        _transport = transport ?? (createTransport ?? TdTransport.new)();
   final Directory directory;
   final SecretVault vault;
