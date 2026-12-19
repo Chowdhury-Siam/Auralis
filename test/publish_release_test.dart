@@ -9,6 +9,7 @@ void main() {
   group('stable release publisher', () {
     late Directory project;
     late String commit;
+    late String taggedCommit;
     var invocation = 0;
 
     setUpAll(() async {
@@ -18,6 +19,7 @@ void main() {
       for (final path in [
         'tool/package.ps1',
         'tool/publish-release.ps1',
+        'tool/release_source_check.py',
         'test/fixtures/fake_github_publish.ps1',
       ]) {
         final file = File('${project.path}/$path');
@@ -52,7 +54,25 @@ void main() {
         'rev-parse',
         'HEAD',
       ], workingDirectory: project.path);
-      commit = '${head.stdout}'.trim();
+      taggedCommit = '${head.stdout}'.trim();
+      final ciFile = File('${project.path}/.github/workflows/publish-release.yml');
+      await ciFile.parent.create(recursive: true);
+      await ciFile.writeAsString('# Publishing-only change\n');
+      for (final args in [
+        ['add', '.github/workflows/publish-release.yml'],
+        [
+          '-c', 'user.name=Fixture',
+          '-c', 'user.email=fixture@example.invalid',
+          '-c', 'commit.gpgsign=false',
+          'commit', '-m', 'CI-only fix',
+        ],
+      ]) {
+        final result = await Process.run('git', args, workingDirectory: project.path);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+      }
+      final ciHead = await Process.run('git', ['rev-parse', 'HEAD'],
+          workingDirectory: project.path);
+      commit = '${ciHead.stdout}'.trim();
       await Directory('${project.path}/dist').create();
       for (final name in [
         'auralis-0.9.0-windows-x64.zip',
@@ -90,6 +110,7 @@ void main() {
           'GITHUB_SHA': commit,
           'AURALIS_FIXTURE_CALLS': calls.path,
           'AURALIS_FIXTURE_SCENARIO': scenario,
+          'AURALIS_FIXTURE_TAGGED_SHA': taggedCommit,
           ...environment,
         },
       );
@@ -227,6 +248,14 @@ void main() {
         expect(calls.any(changes), isFalse);
       });
     }
+
+    test('a draft can resume on a CI-only commit without moving its tag', () async {
+      final (result, calls) = await run('ci-only-draft');
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(calls.any((args) => args.contains('POST')), isFalse);
+      expect(calls.any((args) => args.take(2).join(' ') == 'release create'), isFalse);
+      expect(calls.last, contains('--draft=false'));
+    });
 
     test('a digest mismatch leaves the release unpublished', () async {
       final (result, calls) = await run('bad-digest');
