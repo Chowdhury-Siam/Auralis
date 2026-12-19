@@ -47,10 +47,15 @@ jobs:
               await core.summary.addRaw(result.macos_skip_reason, true).write();
               core.info(result.macos_skip_reason);
             }
-      - name: Stage the Android publisher from main
+      - name: Stage release publishers from main
         if: steps.runs.outputs.ready == 'true'
         shell: pwsh
-        run: Copy-Item tool/publish-android.py (Join-Path $env:RUNNER_TEMP 'auralis-publish-android.py')
+        run: |
+          python -m unittest discover -s tool -p 'test_release_source_check.py'
+          if ($LASTEXITCODE -ne 0) { throw 'Release source verification tests failed.' }
+          $PublisherDir = Join-Path $env:RUNNER_TEMP 'auralis-publishers'
+          New-Item -ItemType Directory -Force $PublisherDir | Out-Null
+          Copy-Item tool/publish-android.py, tool/publish-release.ps1, tool/publish-macos.py, tool/release_source_check.py $PublisherDir
       - name: Checkout tested source
         if: steps.runs.outputs.ready == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -117,7 +122,8 @@ jobs:
           $env:GITHUB_SHA = $env:TESTED_SHA
           python tool/release-notes.py --output dist/release-notes.md
           if ($LASTEXITCODE -ne 0) { throw 'Release notes validation failed.' }
-          $AndroidPublisher = Join-Path $env:RUNNER_TEMP 'auralis-publish-android.py'
+          $PublisherDir = Join-Path $env:RUNNER_TEMP 'auralis-publishers'
+          $AndroidPublisher = Join-Path $PublisherDir 'publish-android.py'
           if ($env:ANDROID_RUN) {
             python $AndroidPublisher --project-root .
             if ($LASTEXITCODE -ne 0) { throw 'Android arm64 publishing failed. See the preceding error.' }
@@ -130,9 +136,12 @@ jobs:
             python $AndroidPublisher --project-root .
             if ($LASTEXITCODE -ne 0) { throw 'Android x64 publishing failed. See the preceding error.' }
           }
-          if ($env:WINDOWS_RUN) { ./tool/publish-release.ps1 }
+          if ($env:WINDOWS_RUN) {
+            & (Join-Path $PublisherDir 'publish-release.ps1') -ProjectRoot (Get-Location).Path
+            if ($LASTEXITCODE -ne 0) { throw 'Windows publishing failed. See the preceding error.' }
+          }
           if ($env:MACOS_RUN) {
-            python tool/publish-macos.py
+            python (Join-Path $PublisherDir 'publish-macos.py')
             if ($LASTEXITCODE -ne 0) { throw 'macOS installer publication failed.' }
           }
       - name: Record consumed build artifacts
