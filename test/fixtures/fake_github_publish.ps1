@@ -15,19 +15,21 @@ function gh {
                 'published' { return '[[{"tag_name":"v0.9.0","draft":false,"prerelease":false}]]' }
                 'pagination' { return '[[],[{"tag_name":"v0.9.0","draft":false,"prerelease":false}]]' }
                 'prerelease' { return '[[{"tag_name":"v0.9.0","draft":false,"prerelease":true}]]' }
+                'ci-only-draft' { return '[[{"tag_name":"v0.9.0","draft":true,"prerelease":false}]]' }
                 'draft' { return '[[{"tag_name":"v0.9.0","draft":true,"prerelease":false}]]' }
                 'older-version' { return '[[{"tag_name":"v1.0.0","draft":false,"prerelease":false}]]' }
                 default { return '[[]]' }
             }
         }
         if ($Endpoint -like '*/git/matching-refs/tags/*') {
-            if ($Scenario -in @('tag', 'wrong-tag-commit', 'draft')) {
+            if ($Scenario -in @('tag', 'wrong-tag-commit', 'draft', 'ci-only-draft')) {
                 return '[{"ref":"refs/tags/v0.9.0"}]'
             }
             return '[]'
         }
         if ($Endpoint -like '*/commits/v*') {
             if ($Scenario -eq 'wrong-tag-commit') { return ('0' * 40) }
+            if ($Scenario -eq 'ci-only-draft') { return $env:AURALIS_FIXTURE_TAGGED_SHA }
             return $env:GITHUB_SHA
         }
         if ($Endpoint -like '*/git/refs' -and $Arguments -contains 'POST') { return '{}' }
