@@ -140,7 +140,7 @@ class AndroidPublishTest(unittest.TestCase):
         create = next(args for args in self.github.calls if "repos/fixture/auralis/releases" in args)
         self.assertIn("POST", create)
         self.assertIn("tag_name=v0.9.0", create)
-        self.assertIn(f"target_commitish={self.github.tag}", create)
+        self.assertFalse(any(arg.startswith("target_commitish=") for arg in create))
         self.assertIn("draft=true", create)
         self.assertIn("prerelease=false", create)
         self.assertFalse(any(args[:2] == ("release", "edit") for args in self.github.calls))
@@ -153,7 +153,8 @@ class AndroidPublishTest(unittest.TestCase):
         self.commit()
         self.run_publish(GITHUB_SHA=publisher.git(self.root, "rev-parse", "HEAD"))
         create = next(args for args in self.github.calls if "repos/fixture/auralis/releases" in args)
-        self.assertIn(f"target_commitish={tagged}", create)
+        self.assertEqual(self.github.tag, tagged)
+        self.assertFalse(any(arg.startswith("target_commitish=") for arg in create))
         self.assertFalse(any("/git/refs" in arg for args in self.mutations() for arg in args))
 
     def test_create_response_failure_recovers_only_a_confirmed_draft(self):
@@ -170,7 +171,8 @@ class AndroidPublishTest(unittest.TestCase):
     def test_rejected_draft_reports_github_response_without_uploading(self):
         self.github.release = None
         self.github.create_error = subprocess.CalledProcessError(
-            1, ["gh", "api"], stderr="gh: Resource not accessible by integration (HTTP 403)\nCheck access",
+            1, ["gh", "api", "--method", "POST", "repos/fixture/auralis/releases"],
+            stderr="gh: Resource not accessible by integration (HTTP 403)\nCheck access",
         )
         stderr = io.StringIO()
         with (
@@ -181,6 +183,8 @@ class AndroidPublishTest(unittest.TestCase):
         ):
             self.assertEqual(publisher.main(), 1)
         self.assertIn("Resource not accessible by integration (HTTP 403)%0ACheck access", stderr.getvalue())
+        self.assertIn("POST repos/fixture/auralis/releases", stderr.getvalue())
+        self.assertIn("RELEASE_PUBLISH_TOKEN", stderr.getvalue())
         self.assertEqual(len(self.mutations()), 1)
         self.assertFalse(self.github.uploaded)
 
