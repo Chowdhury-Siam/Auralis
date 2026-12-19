@@ -8,6 +8,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from release_source_check import verify
+
 
 def github_json(*args):
     return json.loads(subprocess.check_output(["gh", "api", *args]))
@@ -29,8 +31,9 @@ def main():
     if version is None:
         raise ValueError("The app needs a stable version.")
     tag = f"v{version[1]}"
-    if github_json(f"repos/{repo}/commits/{tag}")["sha"] != sha:
-        raise ValueError("The release tag does not match the tested macOS commit.")
+    tagged = github_json(f"repos/{repo}/commits/{tag}")["sha"]
+    if tagged != sha:
+        verify(Path.cwd(), tagged, sha)
     release_path = f"repos/{repo}/releases/tags/{tag}"
     release = github_json(release_path)
     if release["draft"] or release["prerelease"] or release["tag_name"] != tag:
