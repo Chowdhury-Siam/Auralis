@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.443
+
+- Remove Telegram MTProto proxy settings and public proxy discovery; use direct Telegram connections and retire saved proxy settings on upgrade.
+
 ## 0.1.442
 
 - Restore backups that include the Library scroll direction and support older backups.
