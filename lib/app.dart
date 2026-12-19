@@ -39,7 +39,6 @@ import 'telegram/telegram_service.dart';
 import 'telegram/phone_login.dart';
 import 'telegram/channel_library.dart';
 import 'telegram_downloads.dart';
-import 'telegram_proxy_view.dart';
 import 'telegram_song_update.dart';
 import 'telegram_video_view.dart';
 import 'video_settings.dart';
@@ -4156,13 +4155,6 @@ class _PlayerShellState extends State<PlayerShell>
       accent: telegram.ready,
       onTap: telegram.ready ? null : _openTelegram,
     ),
-    if (telegram.supportsMtprotoProxy)
-      SettingsActionTile(
-        icon: Icons.alt_route_rounded,
-        title: 'Telegram proxy',
-        subtitle: 'Choose a public MTProto proxy or paste your own link',
-        onTap: () => showTelegramProxySettings(context, telegram),
-      ),
     if (telegram.ready)
       SettingsActionTile(
         icon: Icons.logout_rounded,
@@ -4533,14 +4525,6 @@ class _AuthFormState extends State<AuthForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (td.supportsMtprotoProxy) ...[
-          OutlinedButton.icon(
-            onPressed: () => showTelegramProxySettings(context, td),
-            icon: const Icon(Icons.alt_route_rounded),
-            label: const Text('Telegram proxy'),
-          ),
-          const SizedBox(height: 12),
-        ],
         if (td.suggestedProfile case final profile?
             when (initial || enteringPhone) && !_editingNumber && !td.credentialRecoveryRequired)
           Padding(
