@@ -79,7 +79,10 @@ Future<void> main() async {
     final telegram = TelegramService(
       Directory(p.join(root.path, 'telegram')),
       vault,
-      proxyVault: vaultFor('telegram-proxy', AndroidSecretVault.telegramProxy),
+      retiredProxyFile: File(p.join(
+        root.path,
+        Platform.isWindows ? 'telegram-proxy.dpapi' : 'telegram-proxy.aesgcm',
+      )),
     );
     final deepL = DeepLApi(vaultFor('deepl', AndroidSecretVault.deepL));
     final translationUsage = TranslationUsage(
