@@ -98,7 +98,9 @@ jobs:
         if: steps.runs.outputs.ready == 'true'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          # The built-in token cannot always tag an older tested commit.
+          # An optional repository-scoped release token supports those retries.
+          GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN || github.token }}
           TESTED_SHA: ${{ steps.runs.outputs.head_sha }}
           ANDROID_RUN: ${{ steps.runs.outputs.android_run }}
           WINDOWS_RUN: ${{ steps.runs.outputs.windows_run }}
