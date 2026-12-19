@@ -1,6 +1,12 @@
 {
-  "current": "0.1.442",
+  "current": "0.1.443",
   "releases": [
+    {
+      "version": "0.1.443",
+      "changes": [
+        "Remove Telegram MTProto proxy settings and public proxy discovery; use direct Telegram connections and retire saved proxy settings on upgrade."
+      ]
+    },
     {
       "version": "0.1.442",
       "changes": [
