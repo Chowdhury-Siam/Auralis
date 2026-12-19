@@ -116,12 +116,14 @@ def publish(root, env):
     else:
         gh("api", "--method", "POST", f"repos/{repo}/git/refs",
            "-f", f"ref=refs/tags/{tag}", "-f", f"sha={commit}")
-        tagged = commit
     if not existing:
+        # The tag already exists at the verified commit. Do not send an explicit
+        # historical target_commitish: it is unnecessary for an existing tag
+        # and can trigger GitHub's workflow-file permission guard.
         # The Windows publisher applies the checked release notes on publication.
         try:
             existing = gh("api", "--method", "POST", f"repos/{repo}/releases",
-                          "-f", f"tag_name={tag}", "-f", f"target_commitish={tagged}",
+                          "-f", f"tag_name={tag}",
                           "-f", f"name=Auralis {version}",
                           "-F", "draft=true", "-F", "prerelease=false")
         except subprocess.CalledProcessError as create_error:
@@ -192,8 +194,24 @@ def main():
         output = (error.stderr or error.stdout or "").strip()
         command = Path(error.cmd[0]).name
         message = f"{command} exited with status {error.returncode}"
+        if command in ("gh", "gh.exe") and len(error.cmd) > 1:
+            args = error.cmd[1:]
+            if args[0] == "api":
+                endpoint = next((arg for arg in args if arg.startswith("repos/")), "")
+                method = args[args.index("--method") + 1] if "--method" in args else "GET"
+                message += f" ({method} {endpoint})"
+            elif args[:2] == ["release", "upload"]:
+                message += " (release upload)"
         if output:
             message += f": {output}"
+        if command in ("gh", "gh.exe") and (
+                "HTTP 403" in output or "Resource not accessible by integration" in output):
+            message += (
+                " | GitHub denied the publishing operation. If tagging or releasing an older tested "
+                "commit, configure the repository Actions secret RELEASE_PUBLISH_TOKEN with "
+                "Contents and Workflows read/write access, or create the exact tested version tag "
+                "manually. Check repository tag rules and token access. Never move an existing tag."
+            )
     annotation = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print(f"::error::Android publishing stopped: {annotation}", file=sys.stderr)
     return 1
