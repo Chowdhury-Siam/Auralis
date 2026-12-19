@@ -1,4 +1,5 @@
 #requires -Version 7.4
+param([string]$ProjectRoot = (Split-Path $PSScriptRoot -Parent))
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $Repository = $env:GITHUB_REPOSITORY
@@ -8,8 +9,8 @@ if ($env:GITHUB_EVENT_NAME -notin @('push', 'workflow_dispatch') -or
     throw 'Only main builds and stable version tags can publish a release.'
 }
 if ($Repository -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$') { throw 'Invalid GitHub repository.' }
-$ProjectRoot = Split-Path $PSScriptRoot -Parent
-$Version = & (Join-Path $PSScriptRoot 'package.ps1') -ValidateOnly
+$ProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
+$Version = & (Join-Path $ProjectRoot 'tool/package.ps1') -ValidateOnly
 $Tag = "v$Version"
 $Commit = $env:GITHUB_SHA
 if ($Commit -notmatch '^[0-9a-f]{40}$' -or (git -C $ProjectRoot rev-parse HEAD) -ne $Commit) {
@@ -34,7 +35,13 @@ $TagRef = gh api "repos/$Repository/git/matching-refs/tags/$Tag" `
     --jq "[.[] | select(.ref == `"refs/tags/$Tag`")]" | ConvertFrom-Json
 if ($TagRef) {
     $TaggedCommit = gh api "repos/$Repository/commits/$Tag" --jq '.sha'
-    if ($TaggedCommit -ne $Commit) { throw "$Tag points to another commit. Bump pubspec.yaml; tags are never moved." }
+    if ($TaggedCommit -ne $Commit) {
+        # Publishing-only fixes may resume a draft without moving its tag.
+        python (Join-Path $PSScriptRoot 'release_source_check.py') --project-root $ProjectRoot $TaggedCommit $Commit
+        if ($LASTEXITCODE -ne 0) {
+            throw "$Tag points to another commit with unverified or different app/build sources. Bump pubspec.yaml if the app changed; tags are never moved."
+        }
+    }
 } elseif ($env:GITHUB_REF_TYPE -eq 'tag') {
     throw "The triggering tag $Tag does not exist."
 } else {
