@@ -66,6 +66,15 @@ tag is protected by a repository policy, resolve that policy with the repository
 owner. The publisher still verifies the tested commit and protects published
 assets. A CI-only publishing fix does not require a version bump.
 
+The Windows publisher also resumes an unpublished draft when the existing tag
+and selected tested commit differ only in the explicitly allowed publishing
+infrastructure files. It compares complete Git trees locally; app, native,
+build, dependency and packaging changes require a new version. macOS uses
+the same check when accompanying that draft. The tag is never moved.
+The guarded workflow stages all publishers from current main before checking
+out the exact tested artifact commit, so older artifacts can be retried using
+the fixed publisher.
+
 ## Release notes
 
 Write changes under `## <version>` at the top of `CHANGELOG.md`, bump `pubspec.yaml`,
