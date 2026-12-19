@@ -43,6 +43,29 @@ path remains available; changing signing keys cannot preserve an installed app.
 No workflow or release has been run or modified on GitHub from this workspace.
 Add the source to your repository and run the new workflows on that commit.
 
+## GitHub publishing HTTP 403
+
+The guarded publish job requests `contents: write` and normally uses GitHub's
+built-in token. GitHub may reject creation of a tag or release for a historical
+tested commit if the token cannot modify workflow files. This can happen after
+a CI-only fix, even when the job already has write permission.
+
+For automatic recovery with historical artifacts, create a fine-grained GitHub
+personal access token scoped only to the Auralis repository, with **Contents:
+Read and write** and **Workflows: Read and write**. Save it in repository
+**Settings → Secrets and variables → Actions** as `RELEASE_PUBLISH_TOKEN`.
+The publisher uses it only in the guarded publishing step; builds and artifact
+downloads retain their built-in tokens. If the secret is absent the existing
+built-in token remains the default. Respect repository rulesets and keep the
+token short-lived; rotate it when necessary.
+
+Alternatively, with your own GitHub credentials, create the missing version tag
+at the exact selected tested SHA, then dispatch **Publish Auralis release** with
+that SHA. Never force-push or move a tag that already exists. If a release or
+tag is protected by a repository policy, resolve that policy with the repository
+owner. The publisher still verifies the tested commit and protects published
+assets. A CI-only publishing fix does not require a version bump.
+
 ## Release notes
 
 Write changes under `## <version>` at the top of `CHANGELOG.md`, bump `pubspec.yaml`,
