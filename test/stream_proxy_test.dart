@@ -1234,6 +1234,51 @@ void main() {
     expect(downloads, [(0, bytes.length), (prefix, 495)]);
   });
 
+  test('music recovers from transient prefix errors and an active stalled transfer', () async {
+    final bytes = _VideoRanges.bytes(0, 500);
+    var downloads = 0, probes = 0, prefixes = 0;
+    final errors = <String>[];
+    final proxy = TelegramStreamProxy((json) async {
+      switch (json['@type']) {
+        case 'downloadFile':
+          downloads++;
+        case 'getFileDownloadedPrefixSize':
+          if (prefixes++ == 0) throw TdException(500, 'Temporary failure');
+          return {'size': downloads > 1 ? bytes.length : 0};
+        case 'getFile':
+          probes++;
+          return {
+            'local': {
+              'is_downloading_active': true,
+              'download_offset': 0,
+              'downloaded_size': 0,
+            },
+          };
+        case 'readFilePart':
+          final offset = json['offset'] as int;
+          return {
+            'data': base64Encode(
+              bytes.sublist(offset, offset + (json['count'] as int)),
+            ),
+          };
+      }
+      return {};
+    }, stallTimeout: const Duration(seconds: 3));
+    final client = HttpClient();
+    final subscription = proxy.errors.listen(errors.add);
+    addTearDown(() async {
+      client.close(force: true);
+      await proxy.close();
+      await subscription.cancel();
+    });
+    final uri = await proxy.uri(_song(bytes.length));
+    final response = await (await client.getUrl(uri)).close();
+    expect(await response.expand((chunk) => chunk).toList(), bytes);
+    expect(downloads, 2);
+    expect(probes, 3);
+    expect(errors, isEmpty);
+  });
+
   test('a music seek supersedes a pending refill status check', () async {
     final probing = Completer<void>();
     final oldStatus = Completer<Json>();
