@@ -1292,22 +1292,37 @@ class PlayerController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      if (track.fileId == null &&
-          _telegramTrack(track) &&
+      if (_telegramTrack(track) &&
           offlineUri?.call(track) == null &&
           restoreTrack != null) {
-        final resolved = await restoreTrack!(track);
+        // A disk Library snapshot may hold a file ID from an older TDLib
+        // session. Resolve the message lazily, only when playback is requested.
+        Track? resolved;
+        try {
+          resolved = await restoreTrack!(track);
+        } catch (_) {
+          // A cached file may still be playable if Telegram is temporarily
+          // unavailable. A track with no cached reference cannot be opened.
+          if (track.fileId == null) rethrow;
+        }
         if (generation != _generation || _closed) return;
-        if (resolved == null || resolved.localUri != null) {
+        if (resolved != null &&
+            resolved.localUri == null &&
+            resolved.fileId != null &&
+            resolved.size > 0 &&
+            (resolved.fileId != track.fileId ||
+                resolved.size != track.size ||
+                resolved.remoteFileUniqueId != track.remoteFileUniqueId)) {
+          if (index >= 0 && index < queue.length && queue[index].id == track.id) {
+            queue[index] = resolved;
+          }
+          if (identical(track, _retainedPlayingTrack)) {
+            _retainedPlayingTrack = resolved;
+          }
+          track = resolved;
+        } else if (track.fileId == null) {
           throw StateError('Saved track is unavailable.');
         }
-        if (index >= 0 && index < queue.length && queue[index].id == track.id) {
-          queue[index] = resolved;
-        }
-        if (identical(track, _retainedPlayingTrack)) {
-          _retainedPlayingTrack = resolved;
-        }
-        track = resolved;
       }
       final Uri uri;
       final download = offlineUri?.call(track);
