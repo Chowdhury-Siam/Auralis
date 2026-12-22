@@ -1,6 +1,12 @@
 {
-  "current": "0.1.443",
+  "current": "0.1.444",
   "releases": [
+    {
+      "version": "0.1.444",
+      "changes": [
+        "Recover stalled Telegram music buffers and refresh saved song references before playback."
+      ]
+    },
     {
       "version": "0.1.443",
       "changes": [
