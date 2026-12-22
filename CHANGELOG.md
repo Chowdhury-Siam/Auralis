@@ -1,5 +1,9 @@
 # Auralis changes
 
+## 0.1.444
+
+- Recover stalled Telegram music buffers and refresh saved song references before playback.
+
 ## 0.1.443
 
 - Remove Telegram MTProto proxy settings and public proxy discovery; use direct Telegram connections and retire saved proxy settings on upgrade.
