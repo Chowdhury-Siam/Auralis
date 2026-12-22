@@ -2131,9 +2131,14 @@ class TelegramService extends ChangeNotifier {
     final client = transport;
     final message = await client.request({
       '@type': 'getMessage', 'chat_id': parts[0], 'message_id': parts[1],
-    });
+    }, timeout: reference.fileId == null
+        ? const Duration(seconds: 30)
+        : const Duration(seconds: 3));
     if (!ready || !identical(client, transport)) return null;
-    return Track.fromMessage(message, reference.source);
+    final restored = Track.fromMessage(message, reference.source);
+    // Do not reuse a different account's stale file or silently replace the
+    // selected message with an unrelated file.
+    return restored?.id == reference.id ? restored : null;
   }
 
   Future<Track?> restoreVideo(Track reference) async {
