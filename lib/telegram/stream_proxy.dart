@@ -447,9 +447,6 @@ class TelegramStreamProxy {
     try {
       final cache = videoCache;
       final cacheKey = cache?.keyFor(track);
-      if (cache == null) {
-        await current(_download(fileId, range.start, range.length));
-      }
       var offset = range.start;
       var pendingStartup = startupDownload;
       var downloadStart = offset, downloadEnd = offset;
@@ -460,6 +457,36 @@ class TelegramStreamProxy {
         milliseconds: min(2000, max(100, stallTimeout.inMilliseconds ~/ 4)),
       );
       var nextAudioCheck = DateTime.now().add(audioCheckInterval);
+      var lastDownloadSize = -1;
+      var unchangedChecks = 0;
+      var restartedAtOffset = false;
+
+      bool transient(Object failure) =>
+          failure is TimeoutException ||
+          failure is TdException && failure.code >= 500;
+
+      Future<T> audioRequest<T>(Future<T> Function() operation) async {
+        while (active()) {
+          final remaining = deadline.difference(DateTime.now());
+          if (remaining <= Duration.zero) {
+            throw TimeoutException('Telegram buffer stalled');
+          }
+          try {
+            return await current(operation().timeout(remaining));
+          } catch (failure) {
+            if (!active() || !transient(failure)) rethrow;
+            await current(
+              Future<void>.delayed(const Duration(milliseconds: 100)),
+            );
+          }
+        }
+        throw StateError('Playback range superseded');
+      }
+
+      if (cache == null) {
+        await audioRequest(() => _download(fileId, range.start, range.length));
+      }
+
       Future<void> fillWindow() async {
         final length = min(_videoWindow, range.end - offset + 1);
         await current(_download(fileId, offset, length));
@@ -474,23 +501,27 @@ class TelegramStreamProxy {
         }
         if (cache == null && !now.isBefore(nextAudioCheck)) {
           nextAudioCheck = now.add(audioCheckInterval);
-          final file = await current(
-            request({'@type': 'getFile', 'file_id': fileId})
-                .timeout(deadline.difference(now)),
+          final file = await audioRequest(
+            () => request({'@type': 'getFile', 'file_id': fileId}),
           );
           if (!active()) return;
           final local = file['local'] as Json?;
           final downloadOffset = local?['download_offset'] as num? ?? 0;
-          // Leave a slow download running if it can still reach this byte.
-          // A stopped or displaced transfer needs the unread suffix.
+          final downloadedSize =
+              (local?['downloaded_size'] as num? ?? 0).toInt();
+          unchangedChecks = downloadedSize == lastDownloadSize
+              ? unchangedChecks + 1
+              : 0;
+          lastDownloadSize = downloadedSize;
+          // TDLib can keep reporting an active transfer after it stops making
+          // progress. Re-request the unread suffix once at this byte; do not
+          // repeatedly reset a slow but progressing download.
           if (local?['is_downloading_active'] != true ||
-              downloadOffset > offset) {
-            await current(
-              _download(
-                fileId,
-                offset,
-                range.end - offset + 1,
-              ).timeout(deadline.difference(DateTime.now())),
+              downloadOffset > offset ||
+              (!restartedAtOffset && unchangedChecks >= 2)) {
+            restartedAtOffset = true;
+            await audioRequest(
+              () => _download(fileId, offset, range.end - offset + 1),
             );
           }
         }
@@ -519,7 +550,9 @@ class TelegramStreamProxy {
         // TDLib reports a contiguous prefix. Reuse its end across video
         // cache pages within this request, and recheck after a seek or miss.
         if (cache == null || offset >= availableEnd) {
-          final downloaded = await current(_downloaded(fileId, offset));
+          final downloaded = cache == null
+              ? await audioRequest(() => _downloaded(fileId, offset))
+              : await current(_downloaded(fileId, offset));
           if (!active()) break;
           availableEnd = offset + max(0, downloaded);
         }
@@ -568,7 +601,7 @@ class TelegramStreamProxy {
           if (!active()) rethrow;
           if (cache == null) {
             if (failure is! FormatException &&
-                failure is! TimeoutException &&
+                !transient(failure) &&
                 !(failure is TdException &&
                     failure.code == 400 &&
                     !_invalidReference(failure))) {
@@ -597,6 +630,9 @@ class TelegramStreamProxy {
         final now = DateTime.now();
         deadline = now.add(stallTimeout);
         nextAudioCheck = now.add(audioCheckInterval);
+        lastDownloadSize = -1;
+        unchangedChecks = 0;
+        restartedAtOffset = false;
       }
     } on SocketException {
       // The player closes its old request when seeking or changing tracks.
