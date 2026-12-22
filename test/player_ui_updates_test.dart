@@ -21,6 +21,32 @@ const track = Track(
 );
 
 void main() {
+  test('opening a cached Telegram song refreshes its stale file ID', () async {
+    const cached = Track(
+      id: '-100:5', title: 'Song', artist: 'Artist', source: 'Music',
+      fileId: 12, size: 100,
+    );
+    const refreshed = Track(
+      id: '-100:5', title: 'Song', artist: 'Artist', source: 'Music',
+      fileId: 99, size: 100,
+    );
+    final player = PlayerController(
+      FakeAudio(),
+      TelegramStreamProxy((_) async => {}),
+      MemorySettings(),
+      restoreTrack: (reference) async {
+        expect(reference.fileId, 12);
+        return refreshed;
+      },
+    );
+    addTearDown(player.shutdown);
+    await player.play(cached, from: [cached]);
+    expect(player.current?.fileId, 99);
+    expect(player.proxy.isStreaming(99), isTrue);
+    expect(player.proxy.isStreaming(12), isFalse);
+    expect(player.error, isNull);
+  });
+
   test('structural UI relay preserves all existing events without forwarding progress ticks', () async {
     final audio = FakeAudio();
     final player = PlayerController(
